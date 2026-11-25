@@ -1,0 +1,107 @@
+#if os(macOS)
+import Foundation
+import UserNotifications
+
+struct CodexQuotaNotificationDeliveryResult: Sendable, Equatable {
+    let notification: CodexQuotaNotification
+    let delivered: Bool
+}
+
+protocol CodexQuotaNotificationDelivering: Sendable {
+    func deliver(_ notifications: [CodexQuotaNotification]) async -> [CodexQuotaNotificationDeliveryResult]
+    func authorizationState(requestIfNeeded: Bool) async -> CodexNotificationAuthorizationState
+}
+
+extension CodexQuotaNotificationDelivering {
+    func authorizationState(requestIfNeeded: Bool) async -> CodexNotificationAuthorizationState {
+        .authorized
+    }
+}
+
+struct CodexNoopQuotaNotificationDelivery: CodexQuotaNotificationDelivering {
+    func deliver(_ notifications: [CodexQuotaNotification]) async -> [CodexQuotaNotificationDeliveryResult] {
+        notifications.map { CodexQuotaNotificationDeliveryResult(notification: $0, delivered: true) }
+    }
+
+    func authorizationState(requestIfNeeded: Bool) async -> CodexNotificationAuthorizationState {
+        .authorized
+    }
+}
+
+final class CodexUserNotificationDelivery: CodexQuotaNotificationDelivering, @unchecked Sendable {
+    private let centerProvider: @Sendable () -> UNUserNotificationCenter
+
+    init(centerProvider: @escaping @Sendable () -> UNUserNotificationCenter = { .current() }) {
+        self.centerProvider = centerProvider
+    }
+
+    func deliver(_ notifications: [CodexQuotaNotification]) async -> [CodexQuotaNotificationDeliveryResult] {
+        let center = centerProvider()
+        guard notifications.isEmpty == false,
+              await canDeliver(center: center) else {
+            return notifications.map {
+                CodexQuotaNotificationDeliveryResult(notification: $0, delivered: false)
+            }
+        }
+
+        var results: [CodexQuotaNotificationDeliveryResult] = []
+        for notification in notifications {
+            let content = UNMutableNotificationContent()
+            content.title = notification.title
+            content.body = notification.body
+            content.sound = .default
+            let request = UNNotificationRequest(
+                identifier: notification.id,
+                content: content,
+                trigger: nil
+            )
+            let delivered = await add(request, center: center)
+            results.append(CodexQuotaNotificationDeliveryResult(notification: notification, delivered: delivered))
+        }
+        return results
+    }
+
+    func authorizationState(requestIfNeeded: Bool) async -> CodexNotificationAuthorizationState {
+        let center = centerProvider()
+        switch await authorizationStatus(center: center) {
+        case .authorized, .provisional, .ephemeral:
+            return .authorized
+        case .notDetermined:
+            guard requestIfNeeded else { return .notDetermined }
+            return await requestAuthorization(center: center) ? .authorized : .denied
+        case .denied:
+            return .denied
+        @unknown default:
+            return .unknown
+        }
+    }
+
+    private func canDeliver(center: UNUserNotificationCenter) async -> Bool {
+        await authorizationState(requestIfNeeded: true) == .authorized
+    }
+
+    private func authorizationStatus(center: UNUserNotificationCenter) async -> UNAuthorizationStatus {
+        await withCheckedContinuation { continuation in
+            center.getNotificationSettings { settings in
+                continuation.resume(returning: settings.authorizationStatus)
+            }
+        }
+    }
+
+    private func requestAuthorization(center: UNUserNotificationCenter) async -> Bool {
+        await withCheckedContinuation { continuation in
+            center.requestAuthorization(options: [.alert, .sound]) { granted, _ in
+                continuation.resume(returning: granted)
+            }
+        }
+    }
+
+    private func add(_ request: UNNotificationRequest, center: UNUserNotificationCenter) async -> Bool {
+        await withCheckedContinuation { continuation in
+            center.add(request) { error in
+                continuation.resume(returning: error == nil)
+            }
+        }
+    }
+}
+#endif

@@ -34,6 +34,8 @@ Saved API credentials use device-only Keychain storage with synchronization disa
 
 On iOS, the app shares quota percentages, reset times, observation timestamps, API balance and preview/stale indicators with its widget extension through a local App Group. This cache contains no credentials, account identifiers, email addresses or session-log paths. The extension does not contact OpenAI.
 
+On iOS, optional quota notifications are local notifications. Codexex decides on your device, from the quota readings it already holds, whether to schedule one with iOS, and nothing about them is sent to Magrathean or any other server. They are off until you turn them on in Settings, which is when iOS asks for permission. They are removed when you turn them off, sign out or reset the app.
+
 Local iOS background diagnostics contain timestamps, registration and refresh outcomes, HTTP status codes, app state, background-refresh availability, protected-data availability and low-power status. They contain no provider credentials, installation secrets, account identifiers, quota values or usage history, and are not uploaded automatically.
 
 ## Data we do not collect from the app

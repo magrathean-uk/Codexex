@@ -4,4 +4,6 @@ Open Settings > Accounts > OpenAI API to inspect API setup and preview monitorin
 
 The widget extension offers subscription quota and API balance in small and medium Home Screen widgets. Live Activities display subscription quota and start explicitly from Settings after a real account reading. Background updates use content-free app wake notifications; the phone obtains readings directly from the provider. Delivery timing is controlled by iOS.
 
+Settings > Notifications has an opt-in toggle for local quota notifications. The permission prompt appears only when it is switched on, never at launch or onboarding. They are calculated and scheduled on the device, and preview mode shows the section but never schedules notifications.
+
 Saved credentials and browser sign-in remain on the device. The optional wake service does not receive provider credentials, account identity, quota values or usage history. Diagnostics remain local.
