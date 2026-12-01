@@ -39,6 +39,24 @@ final class CodexiOSDesignRenderTests: XCTestCase {
         await plus.start()
         let weekly = makeModel(defaults: defaults, historyRoot: fixtureRoot, outcome: .loaded(Self.snapshot(plan: "PRO")))
         await weekly.start()
+        // One redacted observation supplies both views, including the original check time.
+        // Derive reset dates from the capture clock so both periods remain active.
+        let fixtureClock = Date(timeIntervalSince1970: floor(Date().timeIntervalSince1970))
+        let comparisonSnapshot = Self.comparisonSnapshot(now: fixtureClock)
+        let observation = XCTAttachment(string: "capturedAt=\(fixtureClock.ISO8601Format()); 5-hour=76% left, reset=\(fixtureClock.addingTimeInterval(118 * 60).ISO8601Format()); weekly=32% left, reset=\(fixtureClock.addingTimeInterval(3 * 86_400).ISO8601Format())")
+        observation.name = "dashboard-two-window-observation"
+        observation.lifetime = .keepAlways
+        add(observation)
+        let fresh = makeModel(defaults: defaults, historyRoot: fixtureRoot, outcome: .loaded(comparisonSnapshot))
+        await fresh.start()
+        let stale = makeModel(defaults: defaults, historyRoot: fixtureRoot, outcome: .unavailable(
+            message: "Could not refresh. Try again.", hasStoredCredentials: true, retry: .immediate))
+        stale.snapshot = comparisonSnapshot
+        await stale.start()
+        XCTAssertEqual(fresh.snapshot, comparisonSnapshot)
+        XCTAssertEqual(stale.liveAccountState, .unavailable)
+        XCTAssertEqual(stale.snapshot, comparisonSnapshot, "The failed check must retain the original amounts and capturedAt.")
+        XCTAssertNotNil(stale.errorMessage)
         let api = makeAPI(connected: true)
         api.refresh()
         await api.waitForPendingRequest()
@@ -66,14 +84,20 @@ final class CodexiOSDesignRenderTests: XCTestCase {
             ("api-key-rejected", navigation(CodexiOSConnectionDesignFixtures.key(monitor: rejectedAPI, initialKey: "invalid-fixture"))),
             ("api-balance", navigation(CodexiOSConnectionDesignFixtures.balance(monitor: api))),
             ("api-reports", navigation(CodexiOSConnectionDesignFixtures.reports(monitor: api))),
+            ("dashboard-two-window-fresh", AnyView(CodexiOSRootView(model: fresh))),
+            ("dashboard-two-window-stale", AnyView(CodexiOSRootView(model: stale))),
             ("dashboard-plus", AnyView(CodexiOSRootView(model: plus))),
             ("dashboard-weekly-only", AnyView(CodexiOSRootView(model: weekly)))
         ]
+        XCTAssertEqual(Set(fixtures.map(\.0)).count, fixtures.count, "Fixture IDs must identify distinct captures.")
+        XCTAssertTrue(fixtures.contains { $0.0 == "dashboard-two-window-fresh" })
+        XCTAssertTrue(fixtures.contains { $0.0 == "dashboard-two-window-stale" })
         let configurations: [CaptureConfiguration] = [
             .init(name: "iphone", size: CGSize(width: 393, height: 852), dynamicType: .large),
             .init(name: "narrow", size: CGSize(width: 375, height: 667), dynamicType: .large),
             .init(name: "ipad-landscape", size: CGSize(width: 1024, height: 768), dynamicType: .large),
-            .init(name: "iphone-ax3", size: CGSize(width: 393, height: 852), dynamicType: .accessibility3)
+            .init(name: "iphone-ax3", size: CGSize(width: 393, height: 852), dynamicType: .accessibility3),
+            .init(name: "ipad-landscape-ax3", size: CGSize(width: 1024, height: 768), dynamicType: .accessibility3)
         ]
         for configuration in configurations {
             for scheme in [ColorScheme.light, .dark] {
@@ -205,6 +229,14 @@ final class CodexiOSDesignRenderTests: XCTestCase {
             return (Data(body.utf8), HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!)
         }), load: { connected ? .init(key: "sk-design-fixture", kind: .admin) : nil },
             persist: { _ in }, delete: {}, loadConsent: { connected }, persistConsent: { _ in })
+    }
+
+    private static func comparisonSnapshot(now: Date) -> CodexSnapshot {
+        CodexSnapshot(capturedAt: now, executablePath: "Design fixture",
+            account: .init(authType: "chatGPT", email: nil, planType: "PLUS"),
+            limits: [.init(id: "codex", rawLimitName: "Codex", bucket: .codex,
+                primary: .init(usedPercent: 24, windowDurationMinutes: 300, resetsAt: now.addingTimeInterval(118 * 60)),
+                secondary: .init(usedPercent: 68, windowDurationMinutes: 10_080, resetsAt: now.addingTimeInterval(3 * 86_400)), credits: nil)])
     }
 
     private static func snapshot(plan: String) -> CodexSnapshot {
