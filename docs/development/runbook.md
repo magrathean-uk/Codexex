@@ -281,13 +281,14 @@ hostload run --pool xcode --strict --label Codexex-archive-export -- bash -c '
 ```
 
 Export the three `CODEXEX_` variables before running the job. The subshell
-limits `umask 022` to packaging; it does not change the caller's shell. Prepare
-any signing credentials separately with private permissions, outside the
-archive and export directories. If automatic provisioning requires an API key,
-pass the appropriate `xcodebuild` authentication options from that private
-location and remove temporary key material after use. Never copy it into a
-package. Inspect the exported app and extension versions and signing before
-recording the candidate receipt.
+limits `umask 022` to packaging. Prepare any temporary signing key outside the
+archive and export directories in a private directory under `umask 077`. When
+automatic provisioning requires an API key, add `-allowProvisioningUpdates`,
+`-authenticationKeyPath`, `-authenticationKeyID` and
+`-authenticationKeyIssuerID` to the applicable `xcodebuild` invocation using
+that private key path. Remove temporary key material after use. Inspect the
+exported app and extension versions and signing before recording the candidate
+receipt.
 
 On 27 November 2026, the first macOS package was rejected with error 90255:
 the archive inherited umask 077, leaving CodeResources and the embedded profile
