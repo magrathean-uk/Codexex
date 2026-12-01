@@ -18,16 +18,18 @@ public struct MonitoringWidgetSnapshot: Codable, Equatable, Sendable {
 
     public init(snapshot: CodexSnapshot? = nil, quotaStale: Bool = false,
                 apiRemainingUSD: Decimal? = nil, apiUpdatedAt: Date? = nil,
-                apiStale: Bool = false, isPreview: Bool = false) {
+                apiStale: Bool = false, isPreview: Bool = false,
+                previousQuota: MonitoringWidgetSnapshot? = nil) {
         version = Self.schemaVersion
+        let previousQuota = snapshot == nil ? previousQuota : nil
         let weekly = snapshot?.codexLimit?.weeklyWindow
         let fiveHour = snapshot?.codexLimit?.fiveHourWindow
-        weeklyPercentLeft = weekly.flatMap { $0.remainingPercent.isFinite ? Int($0.remainingPercent.rounded()) : nil }
-        fiveHourPercentLeft = fiveHour.flatMap { $0.remainingPercent.isFinite ? Int($0.remainingPercent.rounded()) : nil }
-        weeklyResetAt = weekly?.resetsAt
-        fiveHourResetAt = fiveHour?.resetsAt
-        quotaUpdatedAt = weeklyPercentLeft == nil && fiveHourPercentLeft == nil ? nil : snapshot?.capturedAt
-        self.quotaStale = quotaStale
+        weeklyPercentLeft = weekly.flatMap { $0.remainingPercent.isFinite ? Int($0.remainingPercent.rounded()) : nil } ?? previousQuota?.weeklyPercentLeft
+        fiveHourPercentLeft = fiveHour.flatMap { $0.remainingPercent.isFinite ? Int($0.remainingPercent.rounded()) : nil } ?? previousQuota?.fiveHourPercentLeft
+        weeklyResetAt = previousQuota?.weeklyResetAt ?? weekly?.resetsAt
+        fiveHourResetAt = previousQuota?.fiveHourResetAt ?? fiveHour?.resetsAt
+        quotaUpdatedAt = previousQuota?.quotaUpdatedAt ?? (weeklyPercentLeft == nil && fiveHourPercentLeft == nil ? nil : snapshot?.capturedAt)
+        self.quotaStale = quotaStale || (previousQuota?.quotaStale ?? false)
         self.apiRemainingUSD = apiRemainingUSD
         self.apiUpdatedAt = apiUpdatedAt
         self.apiStale = apiStale

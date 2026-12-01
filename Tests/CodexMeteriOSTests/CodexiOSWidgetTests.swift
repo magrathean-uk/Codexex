@@ -8,9 +8,10 @@ import CodexMeterCore
         makeModel(installed: installed, service: StubCodexiOSService(outcomeHandler: { outcome }))
     }
 
-    private func makeModel(installed: Bool, service: StubCodexiOSService) -> (CodexiOSModel, WidgetRecorder, StubBackgroundRefreshScheduler, StubCodexiOSService) {
+    private func makeModel(installed: Bool, service: StubCodexiOSService, cached: MonitoringWidgetSnapshot? = nil) -> (CodexiOSModel, WidgetRecorder, StubBackgroundRefreshScheduler, StubCodexiOSService) {
         let defaults = UserDefaults(suiteName: "WidgetTests.\(UUID().uuidString)")!
         let widgets = WidgetRecorder(installed: installed)
+        widgets.last = cached
         let scheduler = StubBackgroundRefreshScheduler()
         let api = OpenAIMonitorModel(load: { nil }, persist: { _ in }, delete: {}, loadConsent: { false }, persistConsent: { _ in })
         let model = CodexiOSModel(service: service, defaults: defaults,
@@ -19,6 +20,72 @@ import CodexMeterCore
             backgroundRefreshScheduler: scheduler, widgetPublisher: widgets, apiMonitor: api,
             openURLAction: { _ in true }, copyTextAction: { _ in })
         return (model, widgets, scheduler, service)
+    }
+
+    @Test func coldUnavailableRetainsCachedQuotaWithoutRehydratingModel() async throws {
+        let observedAt = Date(timeIntervalSince1970: 1_800_000_000)
+        let snapshot = CodexiOSPreviewData.snapshot(now: observedAt)
+        let cached = MonitoringWidgetSnapshot(snapshot: snapshot, apiRemainingUSD: 2, apiUpdatedAt: observedAt)
+        let service = StubCodexiOSService(outcomeHandler: { .unavailable(
+            message: "No quota data yet. Try again.", hasStoredCredentials: true, retry: .immediate
+        ) })
+        let (model, widgets, _, _) = makeModel(installed: true, service: service, cached: cached)
+
+        await model.refresh()
+        let published = try #require(widgets.last)
+        #expect(published.weeklyPercentLeft == 32)
+        #expect(published.fiveHourPercentLeft == 76)
+        #expect(published.quotaUpdatedAt == observedAt)
+        #expect(published.weeklyResetAt == cached.weeklyResetAt)
+        #expect(published.fiveHourResetAt == cached.fiveHourResetAt)
+        #expect(published.quotaStale)
+        #expect(published.apiRemainingUSD == nil)
+        #expect(model.snapshot == nil)
+        #expect(widgets.published.allSatisfy { $0.weeklyPercentLeft == 32 && $0.quotaUpdatedAt == observedAt })
+    }
+
+    @Test func apiObservationWhileCheckingRetainsCachedQuota() async throws {
+        let observedAt = Date(timeIntervalSince1970: 1_800_000_000)
+        let cached = MonitoringWidgetSnapshot(snapshot: CodexiOSPreviewData.snapshot(now: observedAt))
+        let (model, widgets, _, _) = makeModel(installed: true,
+            service: StubCodexiOSService(outcomeHandler: { .signedOut }), cached: cached)
+
+        await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+            widgets.onPublish = { continuation.resume() }
+            model.apiMonitor.saveKey("", kind: .regular)
+        }
+        let published = try #require(widgets.last)
+        #expect(model.isCheckingSavedAccount)
+        #expect(published.weeklyPercentLeft == 32)
+        #expect(published.quotaUpdatedAt == observedAt)
+        #expect(published.apiStale)
+    }
+
+    @Test func coldUnavailableDoesNotRetainPreviewQuota() async throws {
+        let cached = MonitoringWidgetSnapshot(snapshot: CodexiOSPreviewData.snapshot(), isPreview: true)
+        let service = StubCodexiOSService(outcomeHandler: { .unavailable(
+            message: "No quota data yet. Try again.", hasStoredCredentials: true, retry: .immediate
+        ) })
+        let (model, widgets, _, _) = makeModel(installed: true, service: service, cached: cached)
+
+        await model.refresh()
+        let published = try #require(widgets.last)
+        #expect(published.weeklyPercentLeft == nil)
+        #expect(published.quotaUpdatedAt == nil)
+        #expect(!published.isPreview)
+    }
+
+    @Test(arguments: [CodexiOSSnapshotOutcome.signedOut, .authExpired("Sign in again.")])
+    func coldAccountExitClearsCachedQuota(outcome: CodexiOSSnapshotOutcome) async throws {
+        let cached = MonitoringWidgetSnapshot(snapshot: CodexiOSPreviewData.snapshot())
+        let (model, widgets, _, _) = makeModel(installed: true,
+            service: StubCodexiOSService(outcomeHandler: { outcome }), cached: cached)
+
+        await model.refresh()
+        let published = try #require(widgets.last)
+        #expect(published.weeklyPercentLeft == nil)
+        #expect(published.fiveHourPercentLeft == nil)
+        #expect(published.quotaUpdatedAt == nil)
     }
 
     @Test func unavailableAfterSuccessPublishesLastObservationAsStale() async throws {
@@ -190,9 +257,14 @@ private actor WidgetOutcomeSequence {
 @MainActor private final class WidgetRecorder: CodexiOSWidgetPublishing {
     let installed: Bool
     var last: MonitoringWidgetSnapshot?
+    var published: [MonitoringWidgetSnapshot] = []
+    var onPublish: (() -> Void)?
     var clearCount = 0
     init(installed: Bool) { self.installed = installed }
-    func publish(_ value: MonitoringWidgetSnapshot) { last = value }
+    func publish(_ value: MonitoringWidgetSnapshot) {
+        last = value; published.append(value)
+        let callback = onPublish; onPublish = nil; callback?()
+    }
     func clear() { last = .empty; clearCount += 1 }
     func hasInstalledWidgets() async -> Bool { installed }
     func currentSnapshot() -> MonitoringWidgetSnapshot? { last }

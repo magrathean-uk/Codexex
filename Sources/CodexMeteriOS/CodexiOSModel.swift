@@ -840,13 +840,17 @@ final class CodexiOSModel {
 
     private func publishWidgetData() {
         guard !isResetting else { widgetPublisher.clear(); return }
+        let current = widgetPublisher.currentSnapshot()
+        let canRetainQuota = snapshot == nil && !previewModeEnabled
+            && (liveAccountState == .checking || (liveAccountState == .unavailable && retriesTransientAccountFailure))
+        let previousQuota = canRetainQuota && current?.isPreview == false && current?.isValid == true ? current : nil
         let lastBalance = apiMonitor.balance == nil && apiMonitor.error != nil
-            ? widgetPublisher.currentSnapshot() : nil
+            ? current : nil
         widgetPublisher.publish(.init(snapshot: snapshot, quotaStale: errorMessage != nil,
             apiRemainingUSD: apiMonitor.balance?.remainingUSD ?? lastBalance?.apiRemainingUSD,
             apiUpdatedAt: apiMonitor.balance?.fetchedAt ?? lastBalance?.apiUpdatedAt,
             apiStale: apiMonitor.error != nil || apiMonitor.balanceError != nil,
-            isPreview: previewModeEnabled))
+            isPreview: previewModeEnabled, previousQuota: previousQuota))
     }
 
     private var hasWidgetRefreshSource: Bool {
@@ -856,7 +860,7 @@ final class CodexiOSModel {
 
     private func observeWidgetData() {
         withObservationTracking {
-            _ = snapshot; _ = errorMessage; _ = previewModeEnabled; _ = isResetting
+            _ = snapshot; _ = errorMessage; _ = previewModeEnabled; _ = isResetting; _ = liveAccountState
             _ = apiMonitor.balance; _ = apiMonitor.error; _ = apiMonitor.balanceError; _ = apiMonitor.hasKey
         } onChange: { [weak self] in
             Task { @MainActor in
