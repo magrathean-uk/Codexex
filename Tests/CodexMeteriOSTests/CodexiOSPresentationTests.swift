@@ -94,6 +94,48 @@ final class CodexiOSPresentationTests: XCTestCase {
         )
     }
 
+    func testExpiredWeeklyResetKeepsLastCheckAndNamesPassedDate() throws {
+        let captured = Date(timeIntervalSince1970: 1_700_000_000)
+        let reset = captured.addingTimeInterval(3600)
+        let now = reset.addingTimeInterval(60)
+        let message = try XCTUnwrap(CodexiOSResetDashboardView.staleMessage(
+            capturedAt: captured, weeklyReset: reset, error: nil, retryAvailableAt: nil, now: now
+        ))
+        XCTAssertTrue(message.contains(captured.formatted(date: .abbreviated, time: .shortened)))
+        XCTAssertTrue(message.contains("last check"))
+        XCTAssertTrue(message.contains("Refresh"))
+        XCTAssertEqual(CodexiOSResetDashboardView.resetText(for: reset, now: now),
+                       "Reset passed on \(reset.formatted(date: .abbreviated, time: .shortened))")
+    }
+
+    func testFreshAndUnknownWeeklyResetDoNotInventStaleness() {
+        let now = Date(timeIntervalSince1970: 1_700_000_000)
+        let future = now.addingTimeInterval(3600)
+        for reset in [future, nil] {
+            XCTAssertNil(CodexiOSResetDashboardView.staleMessage(
+                capturedAt: now, weeklyReset: reset, error: nil, retryAvailableAt: nil, now: now
+            ))
+        }
+        XCTAssertTrue(CodexiOSResetDashboardView.resetText(for: future, now: now).hasSuffix("in 1h 00m"))
+    }
+
+    func testStaleRateLimitShowsReasonAndRetryTimeUntilCooldownEnds() throws {
+        let now = Date(timeIntervalSince1970: 1_700_000_000)
+        let retry = now.addingTimeInterval(90)
+        XCTAssertTrue(CodexiOSResetDashboardView.isRetryCoolingDown(until: retry, now: now))
+        let message = try XCTUnwrap(CodexiOSResetDashboardView.staleMessage(
+            capturedAt: now, weeklyReset: nil, error: "Rate limited.", retryAvailableAt: retry, now: now
+        ))
+        XCTAssertTrue(message.contains("Rate limited."))
+        XCTAssertTrue(message.contains(retry.formatted(date: .abbreviated, time: .standard)))
+        XCTAssertFalse(message.contains("Use Refresh"))
+        XCTAssertFalse(CodexiOSResetDashboardView.isRetryCoolingDown(until: retry, now: retry))
+        let ready = try XCTUnwrap(CodexiOSResetDashboardView.staleMessage(
+            capturedAt: now, weeklyReset: nil, error: "Rate limited.", retryAvailableAt: retry, now: retry
+        ))
+        XCTAssertTrue(ready.contains("Use Refresh"))
+    }
+
     func testHistoryEmptyStatesExplainObservationsAndRefresh() {
         for mode in CodexiOSHistoryMode.allCases {
             let message = CodexiOSHistoryPresentation.emptyMessage(samples: [], mode: mode, showFiveHour: true)

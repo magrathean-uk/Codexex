@@ -1,6 +1,20 @@
 import SwiftUI
 import CodexMeterCore
 
+private struct DashboardTimelineSchedule: TimelineSchedule {
+    let retryAvailableAt: Date?
+
+    func entries(from startDate: Date, mode: TimelineScheduleMode) -> some Sequence<Date> {
+        sequence(first: startDate) { previous in
+            let next = previous.addingTimeInterval(60)
+            if let retryAvailableAt, retryAvailableAt > previous, retryAvailableAt < next {
+                return retryAvailableAt
+            }
+            return next
+        }
+    }
+}
+
 struct CodexiOSResetDashboardView: View {
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
@@ -33,8 +47,10 @@ struct CodexiOSResetDashboardView: View {
     }
 
     var body: some View {
-        TimelineView(.periodic(from: .now, by: 60)) { context in
+        TimelineView(DashboardTimelineSchedule(retryAvailableAt: model.retryAvailableAt)) { context in
             let activeFiveHourWindow = activeFiveHourWindow(now: context.date)
+            let cooldown = Self.isRetryCoolingDown(until: model.retryAvailableAt, now: context.date)
+            let staleMessage = Self.staleMessage(capturedAt: snapshot.capturedAt, weeklyReset: weeklyWindow?.resetsAt, error: model.errorMessage, retryAvailableAt: model.retryAvailableAt, now: context.date)
 
             VStack(alignment: .leading, spacing: 0) {
                 Text("Your allowance")
@@ -43,8 +59,8 @@ struct CodexiOSResetDashboardView: View {
                     .accessibilityAddTraits(.isHeader)
                     .padding(.bottom, CodexiOSTheme.dashboardSectionSpacing)
 
-                if model.errorMessage != nil {
-                    Label("Showing allowance from the last check on \(snapshot.capturedAt.formatted(date: .abbreviated, time: .shortened)). Could not refresh. Use Refresh to try again.", systemImage: "exclamationmark.circle")
+                if let staleMessage {
+                    Label(staleMessage, systemImage: "exclamationmark.circle")
                         .font(CodexiOSTheme.dashboardBody)
                         .fixedSize(horizontal: false, vertical: true)
                         .padding(.bottom, 24)
@@ -66,7 +82,7 @@ struct CodexiOSResetDashboardView: View {
                         .padding(.top, CodexiOSTheme.dashboardSectionSpacing)
                 }
 
-                footer
+                footer(isStale: staleMessage != nil, cooldown: cooldown)
                     .padding(.top, CodexiOSTheme.dashboardSectionSpacing)
             }
             .padding(.horizontal, CodexiOSTheme.dashboardSectionSpacing)
@@ -74,11 +90,11 @@ struct CodexiOSResetDashboardView: View {
             .padding(.bottom, 32)
             .frame(maxWidth: 620, alignment: .leading)
             .frame(maxWidth: .infinity, alignment: .top)
+            .toolbar { navigationActions(cooldown: cooldown) }
         }
         .foregroundStyle(CodexiOSTheme.dashboardText)
         .navigationTitle("Codexex")
         .navigationBarTitleDisplayMode(.inline)
-        .toolbar { navigationActions }
     }
 
     private func creditsRow(_ credits: CodexCredits) -> some View {
@@ -103,7 +119,7 @@ struct CodexiOSResetDashboardView: View {
         .accessibilityIdentifier("ios.dashboard.codexCredits")
     }
 
-    private var navigationActions: some ToolbarContent {
+    private func navigationActions(cooldown: Bool) -> some ToolbarContent {
         ToolbarItemGroup(placement: .topBarTrailing) {
             NavigationLink {
                 CodexiOSSettingsView(model: model, onMatrixThemeEnabled: onMatrixThemeEnabled)
@@ -126,7 +142,7 @@ struct CodexiOSResetDashboardView: View {
                 }
                 .frame(minWidth: CodexiOSTheme.dashboardMinimumTapTarget, minHeight: CodexiOSTheme.dashboardMinimumTapTarget)
             }
-            .disabled(model.isRefreshing)
+            .disabled(model.isRefreshing || cooldown)
             .accessibilityLabel(model.isRefreshing ? "Refreshing quota" : "Refresh quota")
             .accessibilityIdentifier("ios.dashboard.refresh")
         }
@@ -166,7 +182,28 @@ struct CodexiOSResetDashboardView: View {
         guard let date else { return "Reset time unavailable" }
         let formattedDate = date.formatted(.dateTime.weekday(.wide).day().month(.wide))
         let time = date.formatted(date: .omitted, time: .shortened)
+        if date <= now {
+            return "Reset passed on \(date.formatted(date: .abbreviated, time: .shortened))"
+        }
         return "Resets \(formattedDate) at \(time) · \(relativeReset(date, now: now))"
+    }
+
+    static func isRetryCoolingDown(until date: Date?, now: Date) -> Bool {
+        guard let date else { return false }
+        return date > now
+    }
+
+    static func staleMessage(capturedAt: Date, weeklyReset: Date?, error: String?, retryAvailableAt: Date?, now: Date) -> String? {
+        let expired = weeklyReset.map { $0 <= now } ?? false
+        guard error != nil || expired else { return nil }
+        var message = "Showing allowance from the last check on \(capturedAt.formatted(date: .abbreviated, time: .shortened))."
+        if let error, !error.isEmpty { message += " \(error)" }
+        if isRetryCoolingDown(until: retryAvailableAt, now: now), let retryAvailableAt {
+            message += " Try again after \(retryAvailableAt.formatted(date: .abbreviated, time: .standard))."
+        } else {
+            message += " Use Refresh to check your current allowance."
+        }
+        return message
     }
 
     private var unavailableResetHero: some View {
@@ -179,18 +216,18 @@ struct CodexiOSResetDashboardView: View {
         }
     }
 
-    private var footer: some View {
+    private func footer(isStale: Bool, cooldown: Bool) -> some View {
         Group {
             if dynamicTypeSize.isAccessibilitySize {
                 VStack(alignment: .leading, spacing: 12) {
-                    if model.errorMessage == nil { footerStatus }
-                    refreshButton
+                    if !isStale { footerStatus }
+                    refreshButton(cooldown: cooldown)
                 }
             } else {
                 HStack(spacing: 12) {
-                    if model.errorMessage == nil { footerStatus }
+                    if !isStale { footerStatus }
                     Spacer(minLength: 8)
-                    refreshButton
+                    refreshButton(cooldown: cooldown)
                 }
             }
         }
@@ -210,7 +247,7 @@ struct CodexiOSResetDashboardView: View {
         .fixedSize(horizontal: false, vertical: true)
     }
 
-    private var refreshButton: some View {
+    private func refreshButton(cooldown: Bool) -> some View {
         Button {
             Task { await model.refresh() }
         } label: {
@@ -219,7 +256,7 @@ struct CodexiOSResetDashboardView: View {
                 .contentShape(Rectangle())
         }
         .foregroundStyle(accent)
-        .disabled(model.isRefreshing)
+        .disabled(model.isRefreshing || cooldown)
         .accessibilityIdentifier("ios.dashboard.refreshFooter")
     }
 
