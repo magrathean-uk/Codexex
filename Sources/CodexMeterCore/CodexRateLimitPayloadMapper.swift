@@ -51,18 +51,38 @@ public enum CodexRateLimitPayloadMapper {
         credits: CreditsPayload?,
         capturedAt: Date
     ) -> CodexRawQuotaLimit {
-        CodexRawQuotaLimit(
+        let primary = window(from: details?.primaryWindow, capturedAt: capturedAt)
+        let secondary = window(from: details?.secondaryWindow, capturedAt: capturedAt)
+        let rejectedWindows = [
+            primary == nil ? details?.primaryWindow : nil,
+            secondary == nil ? details?.secondaryWindow : nil
+        ].compactMap { $0 }
+        let fallback: CodexUntaggedQuotaWindowFallback?
+        if rejectedWindows.contains(where: { ($0.limitWindowSeconds ?? 0) > 0 }) {
+            fallback = .disabled
+        } else if !rejectedWindows.isEmpty,
+                  let primaryPayload = details?.primaryWindow,
+                  let secondaryPayload = details?.secondaryWindow,
+                  (primaryPayload.limitWindowSeconds ?? 0) <= 0,
+                  (secondaryPayload.limitWindowSeconds ?? 0) <= 0 {
+            fallback = .positional
+        } else {
+            fallback = nil
+        }
+
+        return CodexRawQuotaLimit(
             id: id,
             rawLimitName: name,
-            primary: window(from: details?.primaryWindow, capturedAt: capturedAt),
-            secondary: window(from: details?.secondaryWindow, capturedAt: capturedAt),
+            primary: primary,
+            secondary: secondary,
             credits: credits.map {
                 CodexCredits(
                     hasCredits: $0.hasCredits,
                     unlimited: $0.unlimited,
                     balance: $0.balance
                 )
-            }
+            },
+            untaggedWindowFallback: fallback
         )
     }
 

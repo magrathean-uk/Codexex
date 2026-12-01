@@ -149,4 +149,61 @@ final class CodexRateLimitPayloadMapperTests: XCTestCase {
         XCTAssertNil(snapshot.codexLimit?.primary)
         XCTAssertNil(snapshot.codexLimit?.secondary)
     }
+
+    func testRejectedTaggedWindowDoesNotClassifyUntaggedSibling() throws {
+        let fixtures = [
+            #"{"primary_window":{"used_percent":0},"secondary_window":{"limit_window_seconds":604800}}"#,
+            #"{"primary_window":{"limit_window_seconds":18000},"secondary_window":{"used_percent":0}}"#
+        ]
+        for (index, fixture) in fixtures.enumerated() {
+            let snapshot = try CodexRateLimitPayloadMapper.snapshot(
+                from: Data("{\"rate_limit\":\(fixture)}".utf8),
+                account: CodexAccount(authType: "chatGPT", email: nil, planType: nil)
+            )
+            let retained = index == 0 ? snapshot.codexLimit?.primary : snapshot.codexLimit?.secondary
+            XCTAssertEqual(retained?.usedPercent, 0)
+            XCTAssertNil(retained?.windowDurationMinutes)
+            XCTAssertNil(snapshot.codexLimit?.fiveHourWindow)
+            XCTAssertNil(snapshot.codexLimit?.weeklyWindow)
+        }
+    }
+
+    func testRejectedUntaggedWindowDoesNotBorrowOtherPosition() throws {
+        let fixtures = [
+            (#"{"primary_window":{"used_percent":23},"secondary_window":{}}"#, true),
+            (#"{"primary_window":{},"secondary_window":{"used_percent":37}}"#, false)
+        ]
+        for (fixture, primaryValid) in fixtures {
+            let snapshot = try CodexRateLimitPayloadMapper.snapshot(
+                from: Data("{\"rate_limit\":\(fixture)}".utf8),
+                account: CodexAccount(authType: "chatGPT", email: nil, planType: nil)
+            )
+            XCTAssertEqual(snapshot.codexLimit?.fiveHourWindow?.usedPercent, primaryValid ? 23 : nil)
+            XCTAssertEqual(snapshot.codexLimit?.weeklyWindow?.usedPercent, primaryValid ? nil : 37)
+        }
+    }
+
+    func testValidUntaggedWindowsKeepLegacyFallback() throws {
+        let fixtures = [
+            (#"{"primary_window":{"used_percent":23}}"#, 23.0, 23.0),
+            (#"{"primary_window":{"used_percent":23},"secondary_window":{"used_percent":37}}"#, 23.0, 37.0)
+        ]
+        for (fixture, fiveHour, weekly) in fixtures {
+            let snapshot = try CodexRateLimitPayloadMapper.snapshot(
+                from: Data("{\"rate_limit\":\(fixture)}".utf8),
+                account: CodexAccount(authType: "chatGPT", email: nil, planType: nil)
+            )
+            XCTAssertEqual(snapshot.codexLimit?.fiveHourWindow?.usedPercent, fiveHour)
+            XCTAssertEqual(snapshot.codexLimit?.weeklyWindow?.usedPercent, weekly)
+        }
+    }
+
+    func testLegacyCodexLimitDecodesWithoutFallbackPolicy() throws {
+        let data = Data(#"{"id":"codex","bucket":"codex","primary":{"usedPercent":23}}"#.utf8)
+        let limit = try JSONDecoder().decode(CodexLimit.self, from: data)
+
+        XCTAssertNil(limit.untaggedWindowFallback)
+        XCTAssertEqual(limit.fiveHourWindow?.usedPercent, 23)
+        XCTAssertEqual(limit.weeklyWindow?.usedPercent, 23)
+    }
 }
