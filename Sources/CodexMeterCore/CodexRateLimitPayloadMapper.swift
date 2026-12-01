@@ -70,7 +70,7 @@ public enum CodexRateLimitPayloadMapper {
         from payload: WindowPayload?,
         capturedAt: Date
     ) -> CodexRawQuotaWindow? {
-        guard let payload else { return nil }
+        guard let payload, let usedPercent = payload.usedPercent, usedPercent.isFinite else { return nil }
         let resetAt = payload.resetAt.map(Date.init(timeIntervalSince1970:))
             ?? payload.resetAfterSeconds.map { capturedAt.addingTimeInterval(TimeInterval($0)) }
         let durationMinutes = payload.limitWindowSeconds.flatMap { seconds -> Int? in
@@ -79,7 +79,7 @@ public enum CodexRateLimitPayloadMapper {
         }
 
         return CodexRawQuotaWindow(
-            usedPercent: payload.usedPercent,
+            usedPercent: usedPercent,
             windowDurationMinutes: durationMinutes,
             resetsAt: resetAt
         )
@@ -122,7 +122,7 @@ private struct RateLimitDetails: Decodable {
 }
 
 private struct WindowPayload: Decodable {
-    let usedPercent: Double
+    let usedPercent: Double?
     let limitWindowSeconds: Int?
     let resetAfterSeconds: Int?
     let resetAt: TimeInterval?
@@ -136,7 +136,7 @@ private struct WindowPayload: Decodable {
 
     init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
-        usedPercent = try container.decodeLossyDouble(forKey: .usedPercent) ?? 0
+        usedPercent = try container.decodeLossyDouble(forKey: .usedPercent)
         limitWindowSeconds = try container.decodeLossyInt(forKey: .limitWindowSeconds)
         resetAfterSeconds = try container.decodeLossyInt(forKey: .resetAfterSeconds)
         resetAt = try container.decodeLossyDouble(forKey: .resetAt)
