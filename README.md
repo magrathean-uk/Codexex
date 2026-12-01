@@ -23,16 +23,20 @@ invoices.
 
 ## Features
 
-- Compact macOS menu bar popup, Settings, onboarding, refresh controls, notifications,
-  appearance choices, and launch-at-login support.
+- On macOS, the menu bar shows the reported 5-hour quota value, or the weekly
+  value when the 5-hour window is unavailable. The connected popup shows quota
+  and reset timing, reported credits, the last check and refresh controls.
+  Settings includes notifications, appearance and launch-at-login controls.
 - Native iPhone and iPad quota views, Preview Mode, settings, and an optional Live
   Activity for the Lock Screen and Dynamic Island.
 - Codex extra-usage credits alongside subscription quota on Mac and iOS, refreshed
   from the same signed-in response when a credit balance is reported.
-- On-device quota history and forecast views.
-- On macOS, reads official local Codex session logs to show token burn, project and model
-  activity, cache-read pressure, tool-loop signals, and context-window pressure when the
-  relevant data is present.
+- On iPhone and iPad, an on-device Usage history view shows quota history and forecasts.
+- On macOS, Settings → Data → Local activity shows access to the Codex sessions
+  folder. The local reader can analyse token burn, project and model activity,
+  cache-read pressure, tool-loop signals and context-window pressure when the
+  relevant data is present. Local details can appear in the popup when no quota
+  snapshot is displayed.
 - First-use choice of ChatGPT subscription sign-in or OpenAI API access. Public API mode checks model access and organization Admin usage/cost reports. An optional unofficial credit-balance reader is disabled until the user accepts a warning about account restriction, suspension or ban risk. It is not an official or provider-approved method. Validated credentials stay in device-only Keychain storage; monitoring never generates content.
 - ChatGPT sign-in through an OAuth device-code flow; the macOS app uses a bundled Rust
   helper behind a sandboxed XPC service.
@@ -44,7 +48,9 @@ web view to observe the billing page's session authorization; it does not import
 browser's cookies or inspect password fields. Codexex does not send
 OpenAI credentials, account identity, quota values, or usage history to a Magrathean
 account service. See the [privacy notice](https://magrathean.uk/solutions/codexex/privacy/) for the full
-picture, including the optional iOS Live Activity wake path.
+picture, including the optional iOS Live Activity wake path. The runbook records
+the [13 October 2026 background refresh receipt](docs/development/runbook.md#ios-live-activity)
+and its locked-device limitation.
 
 ## Getting started
 

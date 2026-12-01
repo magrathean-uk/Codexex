@@ -1,9 +1,10 @@
 # Codexex Runbook
 
-The iOS app and widget extension are configured for version `6.2.0`, build `27`.
-The macOS targets retain version `6.1.1`, build `26`. Keep these per-platform
-`MARKETING_VERSION` and `CURRENT_PROJECT_VERSION` values in `project.yml`;
-regenerate the Xcode project after changing them.
+The version and build numbers for each target are in `project.yml`. Regenerate
+the Xcode project after changing them. On 1 December 2026, the Mac and iOS
+store versions were 6.3.0 (28), and the UK listing was free. Check the
+[App Store listing](https://apps.apple.com/gb/app/codexex/id6762058457) for
+current availability and pricing.
 
 ## Architecture map
 
@@ -201,6 +202,11 @@ touch targets, VoiceOver or device text scaling.
 The macOS status item uses the OpenAI mark followed by the weekly value when the
 5-hour window is unavailable. Any account shows the main Codex 5-hour window
 when OpenAI reports one, regardless of plan name.
+With a quota snapshot, the popup presents the reset dashboard, reported credits,
+the last check and refresh controls. Settings → Data → Local activity contains
+the Sessions folder access status and chooser. Local-usage details can appear in
+the popup when no quota snapshot is displayed. The iPhone and iPad app has a
+separate Usage history view with quota history and forecasts.
 
 ## Helper and XPC flow
 
@@ -237,12 +243,11 @@ is stripped with Apple's `strip` after its slices are combined; set
 
 Keep review-facing copy in those files. Do not recreate `FEATURES.md`, `APP_REVIEW.md`, or ad hoc release notes.
 
-## Paid packaging
+## Packaging
 
-Use paid-upfront App Store pricing for the current product. The repo has no
-StoreKit products, entitlement-gated premium paths, paywall, subscription, or
-in-app purchase target. Do not add one without approved product identifiers,
-review copy, restore-purchase UX, and StoreKit tests.
+The repo has no StoreKit products, entitlement-gated premium paths, paywall,
+subscription, or in-app purchase target. Do not add one without approved product
+identifiers, review copy, restore-purchase UX, and StoreKit tests.
 
 Preview Mode must remain useful regardless of pricing so App Review can inspect
 the reset dashboard, refresh controls, notifications settings, and account settings offline.
