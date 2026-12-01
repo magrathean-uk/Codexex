@@ -5,8 +5,6 @@ struct CodexiOSResetDashboardView: View {
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @AppStorage(CodexiOSSettingsKeys.showUsedQuota) private var showUsedQuota = false
-    @ScaledMetric(relativeTo: .largeTitle) private var dashboardTitleSize = 42
-    @ScaledMetric(relativeTo: .largeTitle) private var allowanceSize = 78
 
     @Bindable var model: CodexiOSModel
     let snapshot: CodexSnapshot
@@ -40,14 +38,14 @@ struct CodexiOSResetDashboardView: View {
 
             VStack(alignment: .leading, spacing: 0) {
                 Text("Your allowance")
-                    .font(dynamicTypeSize.isAccessibilitySize ? .title2.weight(.bold) : .system(size: dashboardTitleSize, weight: .bold))
+                    .font(CodexiOSTheme.dashboardTitle)
                     .fixedSize(horizontal: false, vertical: true)
                     .accessibilityAddTraits(.isHeader)
-                    .padding(.bottom, 22)
+                    .padding(.bottom, CodexiOSTheme.dashboardSectionSpacing)
 
                 if model.errorMessage != nil {
                     Label("Showing allowance from the last check on \(snapshot.capturedAt.formatted(date: .abbreviated, time: .shortened)). Could not refresh. Use Refresh to try again.", systemImage: "exclamationmark.circle")
-                        .font(.callout)
+                        .font(CodexiOSTheme.dashboardBody)
                         .fixedSize(horizontal: false, vertical: true)
                         .padding(.bottom, 24)
                 }
@@ -57,7 +55,7 @@ struct CodexiOSResetDashboardView: View {
                 }
                 if let weeklyWindow {
                     allowancePeriod(weeklyWindow, name: "Weekly", now: context.date)
-                        .padding(.top, activeFiveHourWindow == nil ? 0 : 32)
+                        .padding(.top, activeFiveHourWindow == nil ? 0 : CodexiOSTheme.dashboardSectionSpacing)
                 }
                 if activeFiveHourWindow == nil && weeklyWindow == nil {
                     unavailableResetHero
@@ -65,19 +63,19 @@ struct CodexiOSResetDashboardView: View {
 
                 if let credits = CodexQuotaPresentationRules.visibleCredits(snapshot.codexLimit?.credits) {
                     creditsRow(credits)
-                        .padding(.top, 28)
+                        .padding(.top, CodexiOSTheme.dashboardSectionSpacing)
                 }
 
                 footer
-                    .padding(.top, 72)
+                    .padding(.top, CodexiOSTheme.dashboardSectionSpacing)
             }
-            .padding(.horizontal, 24)
-            .padding(.top, 22)
+            .padding(.horizontal, CodexiOSTheme.dashboardSectionSpacing)
+            .padding(.top, CodexiOSTheme.dashboardSpacing)
             .padding(.bottom, 32)
             .frame(maxWidth: 620, alignment: .leading)
             .frame(maxWidth: .infinity, alignment: .top)
         }
-        .foregroundStyle(.primary)
+        .foregroundStyle(CodexiOSTheme.dashboardText)
         .navigationTitle("Codexex")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar { navigationActions }
@@ -90,17 +88,17 @@ struct CodexiOSResetDashboardView: View {
 
         return layout {
             Text("Codex credits")
-                .foregroundStyle(.secondary)
+                .foregroundStyle(CodexiOSTheme.dashboardSecondaryText)
             if !dynamicTypeSize.isAccessibilitySize {
                 Spacer(minLength: 8)
             }
             Text(credits.displayText)
                 .fontWeight(.semibold)
                 .monospacedDigit()
-                .foregroundStyle(credits.isNegativeBalance ? Color.red : .primary)
+                .foregroundStyle(CodexiOSTheme.dashboardText)
                 .fixedSize(horizontal: false, vertical: true)
         }
-        .font(.body)
+        .font(CodexiOSTheme.dashboardBody)
         .accessibilityElement(children: .combine)
         .accessibilityIdentifier("ios.dashboard.codexCredits")
     }
@@ -111,7 +109,7 @@ struct CodexiOSResetDashboardView: View {
                 CodexiOSSettingsView(model: model, onMatrixThemeEnabled: onMatrixThemeEnabled)
             } label: {
                 Image(systemName: "gearshape")
-                    .frame(width: 44, height: 44)
+                    .frame(minWidth: CodexiOSTheme.dashboardMinimumTapTarget, minHeight: CodexiOSTheme.dashboardMinimumTapTarget)
             }
             .accessibilityLabel("Settings")
             .accessibilityIdentifier("ios.dashboard.settings")
@@ -126,7 +124,7 @@ struct CodexiOSResetDashboardView: View {
                         Image(systemName: "arrow.clockwise")
                     }
                 }
-                .frame(width: 44, height: 44)
+                .frame(minWidth: CodexiOSTheme.dashboardMinimumTapTarget, minHeight: CodexiOSTheme.dashboardMinimumTapTarget)
             }
             .disabled(model.isRefreshing)
             .accessibilityLabel(model.isRefreshing ? "Refreshing quota" : "Refresh quota")
@@ -142,13 +140,13 @@ struct CodexiOSResetDashboardView: View {
             Text("\(name) allowance")
                 .font(.title2.weight(.semibold))
             Text(percentage)
-                .font(dynamicTypeSize.isAccessibilitySize ? .largeTitle.weight(.semibold) : .system(size: allowanceSize, weight: .semibold))
+                .font(CodexiOSTheme.dashboardMetric)
                 .monospacedDigit()
                 .foregroundStyle(accent)
                 .fixedSize(horizontal: false, vertical: true)
             Text(reset)
-                .font(.body)
-                .foregroundStyle(.secondary)
+                .font(CodexiOSTheme.dashboardBody)
+                .foregroundStyle(CodexiOSTheme.dashboardSecondaryText)
                 .fixedSize(horizontal: false, vertical: true)
             ProgressView(value: displayedPercent(for: window), total: 100)
                 .tint(accent)
@@ -176,8 +174,8 @@ struct CodexiOSResetDashboardView: View {
             Text("Reset time unavailable")
                 .font(.title2.weight(.semibold))
             Text("Refresh to check your current allowance.")
-                .font(.body)
-                .foregroundStyle(.secondary)
+                .font(CodexiOSTheme.dashboardBody)
+                .foregroundStyle(CodexiOSTheme.dashboardSecondaryText)
         }
     }
 
@@ -196,29 +194,31 @@ struct CodexiOSResetDashboardView: View {
                 }
             }
         }
-        .font(.callout)
+        .font(CodexiOSTheme.dashboardCaption)
     }
 
     private var footerStatus: some View {
         Group {
             if let lastUpdatedAt = model.lastUpdatedAt {
                 Text("Checked \(lastUpdatedAt.formatted(date: .omitted, time: .shortened))")
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(CodexiOSTheme.dashboardSecondaryText)
             } else {
                 Text("Not checked yet")
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(CodexiOSTheme.dashboardSecondaryText)
             }
         }
         .fixedSize(horizontal: false, vertical: true)
     }
 
     private var refreshButton: some View {
-        Button("Refresh") {
+        Button {
             Task { await model.refresh() }
+        } label: {
+            Text("Refresh")
+                .frame(minWidth: CodexiOSTheme.dashboardMinimumTapTarget, minHeight: CodexiOSTheme.dashboardMinimumTapTarget)
+                .contentShape(Rectangle())
         }
         .foregroundStyle(accent)
-        .frame(minWidth: 44, minHeight: 44)
-        .contentShape(Rectangle())
         .disabled(model.isRefreshing)
         .accessibilityIdentifier("ios.dashboard.refreshFooter")
     }
