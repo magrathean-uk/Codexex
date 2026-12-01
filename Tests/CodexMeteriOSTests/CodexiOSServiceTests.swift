@@ -43,6 +43,12 @@ final class CodexiOSServiceTests: XCTestCase {
             #"{}"#,
             #"{"future_field":{"value":42}}"#,
             #"{"credits":{}}"#,
+            #"{"credits":{"has_credits":true}}"#,
+            #"{"credits":{"has_credits":true,"balance":"invalid"}}"#,
+            #"{"credits":{"balance":"12.50 USD"}}"#,
+            #"{"credits":{"balance":"1e"}}"#,
+            #"{"credits":{"balance":"NaN"}}"#,
+            #"{"credits":{"balance":"Infinity"}}"#,
             #"{"rate_limit":{"primary_window":{"used_percent":0},"secondary_window":{"limit_window_seconds":604800}}}"#
         ]
         for payload in payloads {
@@ -70,6 +76,8 @@ final class CodexiOSServiceTests: XCTestCase {
         let payloads: [(String, Double?, Double?, String?)] = [
             (#"{"credits":{"has_credits":false,"unlimited":false,"balance":"0"}}"#, nil, nil, "0"),
             (#"{"credits":{"has_credits":true,"unlimited":false,"balance":"12.50"}}"#, nil, nil, "12.50"),
+            (#"{"credits":{"has_credits":false,"balance":"-12.50"}}"#, nil, nil, "-12.50"),
+            (#"{"credits":{"has_credits":false,"unlimited":true}}"#, nil, nil, nil),
             (#"{"rate_limit":{"primary_window":{"used_percent":0,"limit_window_seconds":18000},"secondary_window":{}}}"#, 0, nil, nil),
             (#"{"rate_limit":{"primary_window":{},"secondary_window":{"used_percent":100,"limit_window_seconds":604800}}}"#, nil, 100, nil)
         ]
