@@ -68,7 +68,7 @@ struct CodexiOSRootView: View {
                         .frame(maxWidth: .infinity)
                         .padding(.bottom, 24)
                     }
-                } else if !model.apiMonitor.hasKey || model.previewModeEnabled {
+                } else if !model.apiMonitor.hasKey || model.previewModeEnabled || model.liveAccountState == .unavailable {
                     if #available(iOS 26.0, *) {
                         GlassEffectContainer(spacing: 12) {
                             responsiveLayout
@@ -174,7 +174,9 @@ struct CodexiOSRootView: View {
                 Text(statusCardTitle)
                     .font(.headline.weight(.semibold))
 
-                Text(model.statusMessage)
+                Text(model.liveAccountState == .unavailable && model.snapshot == nil
+                     ? "Your current allowance could not be read. Try again."
+                     : model.statusMessage)
                     .font(.callout)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
@@ -385,7 +387,7 @@ struct CodexiOSRootView: View {
                         quotaCard(limit)
                     }
                 }
-            } else {
+            } else if model.liveAccountState != .unavailable {
                 emptyCard
             }
         }

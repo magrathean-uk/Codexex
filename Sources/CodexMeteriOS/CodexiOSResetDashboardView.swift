@@ -45,6 +45,13 @@ struct CodexiOSResetDashboardView: View {
                     .accessibilityAddTraits(.isHeader)
                     .padding(.bottom, 22)
 
+                if model.errorMessage != nil {
+                    Label("Showing allowance from the last check on \(snapshot.capturedAt.formatted(date: .abbreviated, time: .shortened)). Could not refresh. Use Refresh to try again.", systemImage: "exclamationmark.circle")
+                        .font(.callout)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .padding(.bottom, 24)
+                }
+
                 if let activeFiveHourWindow {
                     allowancePeriod(activeFiveHourWindow, name: "5-hour", now: context.date)
                 }
@@ -59,14 +66,6 @@ struct CodexiOSResetDashboardView: View {
                 if let credits = CodexQuotaPresentationRules.visibleCredits(snapshot.codexLimit?.credits) {
                     creditsRow(credits)
                         .padding(.top, 28)
-                }
-
-                if let errorMessage = model.errorMessage {
-                    Label("Could not refresh. Showing the last check. \(errorMessage)", systemImage: "exclamationmark.circle")
-                        .font(.callout)
-                        .foregroundStyle(.primary)
-                        .fixedSize(horizontal: false, vertical: true)
-                        .padding(.top, 24)
                 }
 
                 footer
@@ -186,12 +185,12 @@ struct CodexiOSResetDashboardView: View {
         Group {
             if dynamicTypeSize.isAccessibilitySize {
                 VStack(alignment: .leading, spacing: 12) {
-                    footerStatus
+                    if model.errorMessage == nil { footerStatus }
                     refreshButton
                 }
             } else {
                 HStack(spacing: 12) {
-                    footerStatus
+                    if model.errorMessage == nil { footerStatus }
                     Spacer(minLength: 8)
                     refreshButton
                 }
