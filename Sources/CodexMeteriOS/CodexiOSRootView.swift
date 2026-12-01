@@ -944,6 +944,20 @@ private struct CodexiOSHistoryGraph: View {
 }
 
 enum CodexiOSTheme {
+    // Shared presentation roles for the quota dashboard; the product's adaptive green stays local to it.
+    static let dashboardText = MagraColor.text
+    static let dashboardSecondaryText = MagraColor.text2
+    static let dashboardTitle = MagraType.pageTitle
+    static let dashboardMetric = MagraType.heroMetric
+    static let dashboardBody = MagraType.body
+    static let dashboardCaption = MagraType.caption
+    static let dashboardSpacing = MagraSpace.l
+    static let dashboardSectionSpacing = MagraSpace.heroSpacing
+    static let dashboardMinimumTapTarget = MagraLayout.minimumTapTarget
+    static func dashboardValueMotion(reduceMotion: Bool) -> Animation {
+        MagraMotion.value(reduceMotion: reduceMotion)
+    }
+
     static let prominentTint = Color(red: 0.05, green: 0.35, blue: 0.72)
     static let actionTint = Color(uiColor: UIColor { traits in
         traits.userInterfaceStyle == .dark
