@@ -202,6 +202,15 @@ actor CodexiOSService: CodexiOSServiceProtocol {
                 expectedGeneration: generation,
                 store: pendingStore
             )
+            guard let limit = snapshot.codexLimit,
+                  limit.fiveHourWindow != nil || limit.weeklyWindow != nil
+                    || CodexQuotaPresentationRules.visibleCredits(limit.credits) != nil else {
+                return .unavailable(
+                    message: "No quota data yet. Try again.",
+                    hasStoredCredentials: true,
+                    retry: .immediate
+                )
+            }
             return .loaded(snapshot)
         } catch let failure as CodexiOSHTTPFailure where failure.status == 401 {
             guard credentialCoordinator.isCurrent(generation) else { return .superseded }

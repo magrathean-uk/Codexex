@@ -38,6 +38,61 @@ final class CodexiOSServiceTests: XCTestCase {
         XCTAssertEqual(requestCount.value, 0)
     }
 
+    func testSuccessfulResponsesWithoutDisplayableQuotaAreUnavailable() async throws {
+        let payloads = [
+            #"{}"#,
+            #"{"future_field":{"value":42}}"#,
+            #"{"credits":{}}"#,
+            #"{"rate_limit":{"primary_window":{"used_percent":0},"secondary_window":{"limit_window_seconds":604800}}}"#
+        ]
+        for payload in payloads {
+            let backend = InMemorySecureDataStore()
+            let tokenStore = CodexiOSTokenStore(backend: backend)
+            let tokens = makeTokens()
+            try tokenStore.save(tokens)
+            CodexiOSURLProtocolStub.handler = { request in
+                Self.response(for: request, status: 200, data: Data(payload.utf8))
+            }
+            let service = makeService(backend: backend)
+
+            let outcome = try await service.fetchSnapshot()
+
+            XCTAssertEqual(outcome, .unavailable(
+                message: "No quota data yet. Try again.",
+                hasStoredCredentials: true,
+                retry: .immediate
+            ), payload)
+            XCTAssertEqual(try tokenStore.load(), tokens, payload)
+        }
+    }
+
+    func testSuccessfulPartialQuotaAndVisibleCreditsRemainLoaded() async throws {
+        let payloads: [(String, Double?, Double?, String?)] = [
+            (#"{"credits":{"has_credits":false,"unlimited":false,"balance":"0"}}"#, nil, nil, "0"),
+            (#"{"credits":{"has_credits":true,"unlimited":false,"balance":"12.50"}}"#, nil, nil, "12.50"),
+            (#"{"rate_limit":{"primary_window":{"used_percent":0,"limit_window_seconds":18000},"secondary_window":{}}}"#, 0, nil, nil),
+            (#"{"rate_limit":{"primary_window":{},"secondary_window":{"used_percent":100,"limit_window_seconds":604800}}}"#, nil, 100, nil)
+        ]
+        for (payload, fiveHour, weekly, credits) in payloads {
+            let backend = InMemorySecureDataStore()
+            try CodexiOSTokenStore(backend: backend).save(makeTokens())
+            CodexiOSURLProtocolStub.handler = { request in
+                Self.response(for: request, status: 200, data: Data(payload.utf8))
+            }
+            let service = makeService(backend: backend)
+
+            let outcome = try await service.fetchSnapshot()
+
+            guard case .loaded(let snapshot) = outcome, let limit = snapshot.codexLimit else {
+                XCTFail("Expected displayable quota for \(payload), got \(outcome)")
+                continue
+            }
+            XCTAssertEqual(limit.fiveHourWindow?.usedPercent, fiveHour, payload)
+            XCTAssertEqual(limit.weeklyWindow?.usedPercent, weekly, payload)
+            XCTAssertEqual(limit.credits?.balance, credits, payload)
+        }
+    }
+
     func testEarlyUsage401RefreshesAndRetriesOnce() async throws {
         let backend = InMemorySecureDataStore()
         let tokenStore = CodexiOSTokenStore(backend: backend)
