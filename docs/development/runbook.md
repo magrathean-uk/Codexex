@@ -252,6 +252,50 @@ identifiers, review copy, restore-purchase UX, and StoreKit tests.
 Preview Mode must remain useful regardless of pricing so App Review can inspect
 the reset dashboard, refresh controls, notifications settings, and account settings offline.
 
+### Archive and export
+
+Run the release smoke and the applicable checks above first. Use the existing
+single Mac build lane and routed environment. Set `CODEXEX_SCHEME` to
+`CodexMeteriOS` or `CodexMeterApp`, and `CODEXEX_DESTINATION` to
+`generic/platform=iOS` or `generic/platform=macOS` respectively. Set
+`CODEXEX_PACKAGE_DIR` to a fresh directory under `$CLEAN_DEV_BUILDS` for this
+candidate. From the repository root, archive and export in the same gated job:
+
+```bash
+source ~/dev/machine/env.zsh
+hostload run --pool xcode --strict --label Codexex-archive-export -- bash -c '
+  set -eu
+  umask 022
+  xcodebuild -jobs 4 -project CodexMeter.xcodeproj \
+    -scheme "${CODEXEX_SCHEME:?set scheme}" \
+    -destination "${CODEXEX_DESTINATION:?set destination}" \
+    -derivedDataPath "${XCODE_DERIVED_DATA_PATH:?load routed env}/codexex-derived-data" \
+    -clonedSourcePackagesDirPath "${SWIFTPM_SHARED_CACHE:?load routed env}/codexex-swiftpm-cache" \
+    -archivePath "${CODEXEX_PACKAGE_DIR:?set package directory}/Codexex.xcarchive" \
+    archive
+  xcodebuild -exportArchive \
+    -archivePath "$CODEXEX_PACKAGE_DIR/Codexex.xcarchive" \
+    -exportPath "$CODEXEX_PACKAGE_DIR/export" \
+    -exportOptionsPlist AppStore/ExportOptions-AppStoreConnect.plist
+'
+```
+
+Export the three `CODEXEX_` variables before running the job. The subshell
+limits `umask 022` to packaging; it does not change the caller's shell. Prepare
+any signing credentials separately with private permissions, outside the
+archive and export directories. If automatic provisioning requires an API key,
+pass the appropriate `xcodebuild` authentication options from that private
+location and remove temporary key material after use. Never copy it into a
+package. Inspect the exported app and extension versions and signing before
+recording the candidate receipt.
+
+On 27 November 2026, the first macOS package was rejected with error 90255:
+the archive inherited umask 077, leaving CodeResources and the embedded profile
+unreadable to other users. The successful recovery made the archive readable,
+then re-exported it. A separate launch was refused immediately with exit 125
+and a command-file permissions note; its cause was not established. The
+packaging umask does not establish a fix for that launch refusal.
+
 ## Review smoke path
 
 1. Launch the app.
