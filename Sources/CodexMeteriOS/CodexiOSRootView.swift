@@ -713,32 +713,11 @@ enum CodexiOSQuotaPresentation {
     }
 
     static func weeklyWindow(for limit: CodexLimit) -> CodexQuotaWindow? {
-        exactWindow(
-            for: limit,
-            durationMinutes: 10_080,
-            untaggedFallback: limit.secondary ?? limit.primary
-        )
+        limit.weeklyWindow
     }
 
     static func fiveHourWindow(for limit: CodexLimit) -> CodexQuotaWindow? {
-        exactWindow(
-            for: limit,
-            durationMinutes: 300,
-            untaggedFallback: limit.primary ?? limit.secondary
-        )
-    }
-
-    private static func exactWindow(
-        for limit: CodexLimit,
-        durationMinutes: Int,
-        untaggedFallback: CodexQuotaWindow?
-    ) -> CodexQuotaWindow? {
-        let candidates = [limit.primary, limit.secondary].compactMap { $0 }
-        if let exact = candidates.first(where: { $0.windowDurationMinutes == durationMinutes }) {
-            return exact
-        }
-        guard candidates.allSatisfy({ $0.windowDurationMinutes == nil }) else { return nil }
-        return untaggedFallback
+        limit.fiveHourWindow
     }
 }
 

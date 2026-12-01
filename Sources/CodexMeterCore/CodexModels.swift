@@ -169,6 +169,11 @@ public enum CodexLimitBucket: String, Sendable, Codable, CaseIterable {
     }
 }
 
+public enum CodexUntaggedQuotaWindowFallback: String, Codable, Sendable {
+    case positional
+    case disabled
+}
+
 public struct CodexLimit: Sendable, Equatable, Codable, Identifiable {
     public let id: String
     public let rawLimitName: String?
@@ -176,6 +181,7 @@ public struct CodexLimit: Sendable, Equatable, Codable, Identifiable {
     public let primary: CodexQuotaWindow?
     public let secondary: CodexQuotaWindow?
     public let credits: CodexCredits?
+    public let untaggedWindowFallback: CodexUntaggedQuotaWindowFallback?
 
     public init(
         id: String,
@@ -183,7 +189,8 @@ public struct CodexLimit: Sendable, Equatable, Codable, Identifiable {
         bucket: CodexLimitBucket,
         primary: CodexQuotaWindow?,
         secondary: CodexQuotaWindow?,
-        credits: CodexCredits? = nil
+        credits: CodexCredits? = nil,
+        untaggedWindowFallback: CodexUntaggedQuotaWindowFallback? = nil
     ) {
         self.id = id
         self.rawLimitName = rawLimitName
@@ -191,6 +198,7 @@ public struct CodexLimit: Sendable, Equatable, Codable, Identifiable {
         self.primary = primary
         self.secondary = secondary
         self.credits = credits
+        self.untaggedWindowFallback = untaggedWindowFallback
     }
 
     public var displayName: String {
@@ -211,14 +219,18 @@ public struct CodexLimit: Sendable, Equatable, Codable, Identifiable {
     }
 
     public var fiveHourWindow: CodexQuotaWindow? {
-        resolvedWindow(preferredMinutes: 300, fallback: primary ?? secondary)
+        resolvedWindow(preferredMinutes: 300, positionalFallback: primary, legacyFallback: primary ?? secondary)
     }
 
     public var weeklyWindow: CodexQuotaWindow? {
-        resolvedWindow(preferredMinutes: 10_080, fallback: secondary ?? primary)
+        resolvedWindow(preferredMinutes: 10_080, positionalFallback: secondary, legacyFallback: secondary ?? primary)
     }
 
-    private func resolvedWindow(preferredMinutes: Int, fallback: CodexQuotaWindow?) -> CodexQuotaWindow? {
+    private func resolvedWindow(
+        preferredMinutes: Int,
+        positionalFallback: CodexQuotaWindow?,
+        legacyFallback: CodexQuotaWindow?
+    ) -> CodexQuotaWindow? {
         if primary?.windowDurationMinutes == preferredMinutes {
             return primary
         }
@@ -229,7 +241,11 @@ public struct CodexLimit: Sendable, Equatable, Codable, Identifiable {
         // Positional fallback is only safe for older responses without duration metadata.
         let candidates = [primary, secondary].compactMap { $0 }
         guard candidates.allSatisfy({ $0.windowDurationMinutes == nil }) else { return nil }
-        return fallback
+        switch untaggedWindowFallback {
+        case .positional: return positionalFallback
+        case .disabled: return nil
+        case nil: return legacyFallback
+        }
     }
 }
 

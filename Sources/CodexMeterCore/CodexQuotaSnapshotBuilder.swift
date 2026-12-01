@@ -18,19 +18,22 @@ public struct CodexRawQuotaLimit: Sendable, Equatable {
     public let primary: CodexRawQuotaWindow?
     public let secondary: CodexRawQuotaWindow?
     public let credits: CodexCredits?
+    public let untaggedWindowFallback: CodexUntaggedQuotaWindowFallback?
 
     public init(
         id: String,
         rawLimitName: String?,
         primary: CodexRawQuotaWindow?,
         secondary: CodexRawQuotaWindow?,
-        credits: CodexCredits?
+        credits: CodexCredits?,
+        untaggedWindowFallback: CodexUntaggedQuotaWindowFallback? = nil
     ) {
         self.id = id
         self.rawLimitName = rawLimitName
         self.primary = primary
         self.secondary = secondary
         self.credits = credits
+        self.untaggedWindowFallback = untaggedWindowFallback
     }
 }
 
@@ -60,7 +63,8 @@ public enum CodexQuotaSnapshotBuilder {
             bucket: CodexLimitBucket.infer(limitId: rawLimit.id, limitName: rawLimit.rawLimitName),
             primary: rawLimit.primary.map(window(from:)),
             secondary: rawLimit.secondary.map(window(from:)),
-            credits: rawLimit.credits
+            credits: rawLimit.credits,
+            untaggedWindowFallback: rawLimit.untaggedWindowFallback
         )
     }
 
