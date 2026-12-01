@@ -745,6 +745,23 @@ struct CodexiOSHistoryScreen: View {
     }
 }
 
+enum CodexiOSHistoryPresentation {
+    static func emptyMessage(
+        samples: [CodexUsageHistorySample], mode: CodexiOSHistoryMode, showFiveHour: Bool, now: Date = Date()
+    ) -> String? {
+        switch mode {
+        case .dailyPeaks:
+            let weekly = CodexUsageHistoryAnalytics.points(from: samples, series: .weekly)
+            let fiveHour = showFiveHour ? CodexUsageHistoryAnalytics.points(from: samples, series: .fiveHour) : []
+            guard weekly.isEmpty && fiveHour.isEmpty else { return nil }
+            return "No usage observations yet. History builds as quota is checked. Return to quota and tap Refresh to check now."
+        case .monthly:
+            guard CodexUsageHistoryAnalytics.monthlyHistory(from: samples, series: .weekly, now: now) == nil else { return nil }
+            return "No weekly observations in the last 30 days. History builds as quota is checked. Return to quota and tap Refresh to check now."
+        }
+    }
+}
+
 private struct CodexiOSHistoryCard: View {
     let samples: [CodexUsageHistorySample]
     let mode: CodexiOSHistoryMode
@@ -783,24 +800,32 @@ private struct CodexiOSHistoryCard: View {
 
     @ViewBuilder
     private var historyContent: some View {
-        switch mode {
-        case .dailyPeaks:
-            CodexiOSHistoryGraph(fiveHourPoints: fiveHourPoints, weeklyPoints: weeklyPoints)
-            FlowLayout(spacing: 8) {
-                if showFiveHour {
-                    chip("5H", PopupPresentation.historyLegendValue(for: fiveHourForecast))
+        if let message = CodexiOSHistoryPresentation.emptyMessage(samples: samples, mode: mode, showFiveHour: showFiveHour) {
+            Text(message)
+                .font(.callout)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+                .accessibilityIdentifier("ios.history.empty")
+        } else {
+            switch mode {
+            case .dailyPeaks:
+                CodexiOSHistoryGraph(fiveHourPoints: fiveHourPoints, weeklyPoints: weeklyPoints)
+                FlowLayout(spacing: 8) {
+                    if showFiveHour {
+                        chip("5H", PopupPresentation.historyLegendValue(for: fiveHourForecast))
+                    }
+                    chip("Weekly", PopupPresentation.historyLegendValue(for: weeklyForecast))
                 }
-                chip("Weekly", PopupPresentation.historyLegendValue(for: weeklyForecast))
-            }
-        case .monthly:
-            CodexiOSHistoryGraph(fiveHourPoints: [], weeklyPoints: weeklyPoints)
-            FlowLayout(spacing: 8) {
-                if let month = CodexUsageHistoryAnalytics.monthlyHistory(from: samples, series: .weekly) {
-                    chip("Peak", "\(Int(month.peakPercent.rounded()))%")
-                    chip("Average", "\(Int(month.averageDailyPeakPercent.rounded()))%")
-                    chip("Data", "\(month.dayCount) days")
-                } else {
-                    chip("Data", "No samples")
+            case .monthly:
+                CodexiOSHistoryGraph(fiveHourPoints: [], weeklyPoints: weeklyPoints)
+                FlowLayout(spacing: 8) {
+                    if let month = CodexUsageHistoryAnalytics.monthlyHistory(from: samples, series: .weekly) {
+                        chip("Peak", "\(Int(month.peakPercent.rounded()))%")
+                        chip("Average", "\(Int(month.averageDailyPeakPercent.rounded()))%")
+                        chip("Data", "\(month.dayCount) days")
+                    } else {
+                        chip("Data", "No samples")
+                    }
                 }
             }
         }

@@ -94,6 +94,48 @@ final class CodexiOSPresentationTests: XCTestCase {
         )
     }
 
+    func testHistoryEmptyStatesExplainObservationsAndRefresh() {
+        for mode in CodexiOSHistoryMode.allCases {
+            let message = CodexiOSHistoryPresentation.emptyMessage(samples: [], mode: mode, showFiveHour: true)
+            XCTAssertNotNil(message)
+            XCTAssertTrue(message?.contains("observations") == true)
+            XCTAssertTrue(message?.contains("Refresh") == true)
+        }
+    }
+
+    func testHistoryKeepsOneAndMultipleRealWeeklySamples() throws {
+        let now = Date()
+        let samples = [historySample(at: now.addingTimeInterval(-86_400), used: 23), historySample(at: now, used: 47)]
+        for history in [Array(samples.suffix(1)), samples] {
+            for mode in CodexiOSHistoryMode.allCases {
+                XCTAssertNil(CodexiOSHistoryPresentation.emptyMessage(samples: history, mode: mode, showFiveHour: false, now: now))
+            }
+            let month = try XCTUnwrap(CodexUsageHistoryAnalytics.monthlyHistory(from: history, series: .weekly, now: now))
+            XCTAssertEqual(month.peakPercent, 47)
+            XCTAssertEqual(month.sampleCount, history.count)
+            XCTAssertEqual(CodexUsageHistoryAnalytics.points(from: history, series: .weekly).last?.usedPercent, 47)
+        }
+    }
+
+    func testHistoryEmptyStateMatchesVisibleSeriesAndMonthWindow() {
+        let now = Date()
+        let fiveHourOnly = CodexUsageHistorySample(
+            capturedAt: now, fiveHour: .init(usedPercent: 15, windowDurationMinutes: 300, resetsAt: nil), weekly: nil
+        )
+        XCTAssertNil(CodexiOSHistoryPresentation.emptyMessage(samples: [fiveHourOnly], mode: .dailyPeaks, showFiveHour: true, now: now))
+        XCTAssertNotNil(CodexiOSHistoryPresentation.emptyMessage(samples: [fiveHourOnly], mode: .dailyPeaks, showFiveHour: false, now: now))
+        XCTAssertNotNil(CodexiOSHistoryPresentation.emptyMessage(samples: [fiveHourOnly], mode: .monthly, showFiveHour: true, now: now))
+        let old = historySample(at: now.addingTimeInterval(-31 * 86_400), used: 30)
+        XCTAssertNotNil(CodexiOSHistoryPresentation.emptyMessage(samples: [old], mode: .monthly, showFiveHour: false, now: now))
+    }
+
+    private func historySample(at date: Date, used: Double) -> CodexUsageHistorySample {
+        CodexUsageHistorySample(
+            capturedAt: date, fiveHour: nil,
+            weekly: .init(usedPercent: used, windowDurationMinutes: 10_080, resetsAt: nil)
+        )
+    }
+
     private func makeLimit(fiveHourUsed: Double, weeklyUsed: Double) -> CodexLimit {
         CodexLimit(
             id: "codex",
