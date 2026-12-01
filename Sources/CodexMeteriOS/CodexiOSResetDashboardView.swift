@@ -6,8 +6,6 @@ struct CodexiOSResetDashboardView: View {
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @AppStorage(CodexiOSSettingsKeys.showUsedQuota) private var showUsedQuota = false
     @ScaledMetric(relativeTo: .largeTitle) private var dashboardTitleSize = 42
-    @ScaledMetric(relativeTo: .largeTitle) private var resetTimeSize = 102
-    @ScaledMetric(relativeTo: .title) private var relativeResetSize = 50
     @ScaledMetric(relativeTo: .largeTitle) private var allowanceSize = 78
 
     @Bindable var model: CodexiOSModel
@@ -41,27 +39,21 @@ struct CodexiOSResetDashboardView: View {
             let activeFiveHourWindow = activeFiveHourWindow(now: context.date)
 
             VStack(alignment: .leading, spacing: 0) {
-                Text(activeFiveHourWindow == nil && weeklyWindow != nil ? "Weekly allowance" : "Your next reset")
+                Text("Your allowance")
                     .font(dynamicTypeSize.isAccessibilitySize ? .title2.weight(.bold) : .system(size: dashboardTitleSize, weight: .bold))
                     .fixedSize(horizontal: false, vertical: true)
                     .accessibilityAddTraits(.isHeader)
                     .padding(.bottom, 22)
 
                 if let activeFiveHourWindow {
-                    resetHero(window: activeFiveHourWindow, name: "5-hour", now: context.date)
-                } else if let weeklyWindow {
-                    weeklyAllowanceHero(weeklyWindow)
-                } else {
-                    unavailableResetHero
+                    allowancePeriod(activeFiveHourWindow, name: "5-hour", now: context.date)
                 }
-
                 if let weeklyWindow {
-                    weeklyReset(
-                        weeklyWindow,
-                        now: context.date,
-                        showsAllowance: activeFiveHourWindow != nil
-                    )
-                        .padding(.top, 62)
+                    allowancePeriod(weeklyWindow, name: "Weekly", now: context.date)
+                        .padding(.top, activeFiveHourWindow == nil ? 0 : 32)
+                }
+                if activeFiveHourWindow == nil && weeklyWindow == nil {
+                    unavailableResetHero
                 }
 
                 if let credits = CodexQuotaPresentationRules.visibleCredits(snapshot.codexLimit?.credits) {
@@ -143,38 +135,41 @@ struct CodexiOSResetDashboardView: View {
         }
     }
 
-    private func resetHero(window: CodexQuotaWindow, name: String, now: Date) -> some View {
-        VStack(alignment: .leading, spacing: 0) {
-            if let resetsAt = window.resetsAt {
-                Text(resetsAt.formatted(date: .omitted, time: .shortened))
-                    .font(dynamicTypeSize.isAccessibilitySize ? .largeTitle.weight(.semibold) : .system(size: resetTimeSize, weight: .semibold))
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.7)
-                    .monospacedDigit()
-                    .foregroundStyle(accent)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .accessibilityLabel("Next reset at \(resetsAt.formatted(date: .omitted, time: .shortened))")
-            }
+    private func allowancePeriod(_ window: CodexQuotaWindow, name: String, now: Date) -> some View {
+        let percentage = percentageText(for: window)
+        let reset = Self.resetText(for: window.resetsAt, now: now)
 
-            Text("\(dayLabel(for: window.resetsAt, now: now)) · \(name) window")
-                .font(.body)
-                .foregroundStyle(.secondary)
-                .padding(.top, 2)
-
-            if let resetsAt = window.resetsAt {
-                Text(relativeReset(resetsAt, now: now))
-                    .font(dynamicTypeSize.isAccessibilitySize ? .title2.weight(.semibold) : .system(size: relativeResetSize, weight: .semibold))
-                    .fixedSize(horizontal: false, vertical: true)
-                    .padding(.top, 20)
-            }
-
-            Text(availabilityText(for: window, name: name))
-                .font(.headline)
+        return VStack(alignment: .leading, spacing: 8) {
+            Text("\(name) allowance")
+                .font(.title2.weight(.semibold))
+            Text(percentage)
+                .font(dynamicTypeSize.isAccessibilitySize ? .largeTitle.weight(.semibold) : .system(size: allowanceSize, weight: .semibold))
+                .monospacedDigit()
                 .foregroundStyle(accent)
                 .fixedSize(horizontal: false, vertical: true)
-                .accessibilityLabel("\(name) allowance: \(availabilityText(for: window, name: name))")
-                .padding(.top, 18)
+            Text(reset)
+                .font(.body)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+            ProgressView(value: displayedPercent(for: window), total: 100)
+                .tint(accent)
+                .accessibilityHidden(true)
+                .padding(.top, 8)
         }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(Self.periodSummary(name: name, percentage: percentage, reset: reset))
+        .accessibilityIdentifier("ios.dashboard.allowance.\(name == "Weekly" ? "weekly" : "fiveHour")")
+    }
+
+    static func periodSummary(name: String, percentage: String, reset: String) -> String {
+        "\(name) allowance, \(percentage), \(reset)"
+    }
+
+    static func resetText(for date: Date?, now: Date) -> String {
+        guard let date else { return "Reset time unavailable" }
+        let formattedDate = date.formatted(.dateTime.weekday(.wide).day().month(.wide))
+        let time = date.formatted(date: .omitted, time: .shortened)
+        return "Resets \(formattedDate) at \(time) · \(relativeReset(date, now: now))"
     }
 
     private var unavailableResetHero: some View {
@@ -184,58 +179,6 @@ struct CodexiOSResetDashboardView: View {
             Text("Refresh to check your current allowance.")
                 .font(.body)
                 .foregroundStyle(.secondary)
-        }
-    }
-
-    private func weeklyAllowanceHero(_ window: CodexQuotaWindow) -> some View {
-        VStack(alignment: .leading, spacing: 0) {
-            Text(percentageText(for: window))
-                .font(dynamicTypeSize.isAccessibilitySize ? .largeTitle.weight(.semibold) : .system(size: allowanceSize, weight: .semibold))
-                .lineLimit(1)
-                .minimumScaleFactor(0.7)
-                .monospacedDigit()
-                .foregroundStyle(accent)
-                .fixedSize(horizontal: false, vertical: true)
-
-            ProgressView(value: displayedPercent(for: window), total: 100)
-                .tint(accent)
-                .accessibilityHidden(true)
-                .padding(.top, 24)
-        }
-    }
-
-    private func weeklyReset(
-        _ window: CodexQuotaWindow,
-        now: Date,
-        showsAllowance: Bool
-    ) -> some View {
-        VStack(alignment: .leading, spacing: 24) {
-            Text("Weekly reset")
-                .font(.title2.weight(.semibold))
-                .accessibilityAddTraits(.isHeader)
-
-            if let resetsAt = window.resetsAt {
-                VStack(alignment: .leading, spacing: 4) {
-                    Text("\(resetsAt.formatted(.dateTime.weekday(.wide))) \(resetsAt.formatted(.dateTime.day().month(.wide)))")
-                        .font(.title3.weight(.medium))
-                        .fixedSize(horizontal: false, vertical: true)
-                    Text("\(resetsAt.formatted(date: .omitted, time: .shortened)) · \(relativeReset(resetsAt, now: now))")
-                        .font(.callout)
-                        .foregroundStyle(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-                .accessibilityElement(children: .combine)
-            } else {
-                Text("Reset time unavailable")
-                    .font(.body)
-                    .foregroundStyle(.secondary)
-            }
-
-            if showsAllowance {
-                weeklyAllowance(window)
-                    .padding(.top, 4)
-                    .accessibilityElement(children: .combine)
-            }
         }
     }
 
@@ -281,40 +224,10 @@ struct CodexiOSResetDashboardView: View {
         .accessibilityIdentifier("ios.dashboard.refreshFooter")
     }
 
-    @ViewBuilder
-    private func weeklyAllowance(_ window: CodexQuotaWindow) -> some View {
-        if dynamicTypeSize.isAccessibilitySize {
-            VStack(alignment: .leading, spacing: 4) {
-                weeklyAllowanceLabel
-                weeklyAllowancePercentage(window)
-            }
-        } else {
-            HStack(alignment: .firstTextBaseline, spacing: 12) {
-                weeklyAllowanceLabel
-                Spacer(minLength: 8)
-                weeklyAllowancePercentage(window)
-            }
-        }
-    }
-
-    private var weeklyAllowanceLabel: some View {
-        Text("Weekly allowance")
-            .font(.body)
-            .foregroundStyle(.secondary)
-    }
-
-    private func weeklyAllowancePercentage(_ window: CodexQuotaWindow) -> some View {
-        Text(percentageText(for: window))
-            .font(.title3.weight(.semibold))
-            .foregroundStyle(accent)
-            .monospacedDigit()
-    }
-
     private func activeFiveHourWindow(now: Date) -> CodexQuotaWindow? {
-        if let fiveHourWindow, let resetsAt = fiveHourWindow.resetsAt, resetsAt > now {
-            return fiveHourWindow
-        }
-        return nil
+        guard let fiveHourWindow else { return nil }
+        guard let resetsAt = fiveHourWindow.resetsAt else { return fiveHourWindow }
+        return resetsAt > now ? fiveHourWindow : nil
     }
 
     private func displayedPercent(for window: CodexQuotaWindow) -> Double {
@@ -322,21 +235,15 @@ struct CodexiOSResetDashboardView: View {
     }
 
     private func percentageText(for window: CodexQuotaWindow) -> String {
-        "\(Int(displayedPercent(for: window).rounded()))% \(showUsedQuota ? "used" : "left")"
+        Self.percentageText(for: window, showUsed: showUsedQuota)
     }
 
-    private func availabilityText(for window: CodexQuotaWindow, name: String) -> String {
-        percentageText(for: window)
+    static func percentageText(for window: CodexQuotaWindow, showUsed: Bool) -> String {
+        let value = showUsed ? window.clampedUsedPercent : window.remainingPercent
+        return "\(Int(value.rounded()))% \(showUsed ? "used" : "left")"
     }
 
-    private func dayLabel(for date: Date?, now: Date) -> String {
-        guard let date else { return "Upcoming" }
-        return Calendar.current.isDate(date, inSameDayAs: now)
-            ? "Today"
-            : date.formatted(.dateTime.weekday(.wide))
-    }
-
-    private func relativeReset(_ date: Date, now: Date) -> String {
+    private static func relativeReset(_ date: Date, now: Date) -> String {
         let minutes = max(0, Int(ceil(date.timeIntervalSince(now) / 60)))
         if minutes <= 0 { return "now" }
         if minutes >= 24 * 60 {
