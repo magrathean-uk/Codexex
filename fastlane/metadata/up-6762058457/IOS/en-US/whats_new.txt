@@ -1,1 +1,1 @@
-OpenAI API monitoring, quota and API balance widgets, and clearer onboarding and Settings for iPhone and iPad.
+See your Codex allowance and reset time together on iPhone and iPad. Unavailable quota no longer appears as unused allowance. If a refresh fails after a successful check, the last reading keeps its original check time.

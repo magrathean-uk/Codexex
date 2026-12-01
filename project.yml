@@ -98,6 +98,7 @@ targets:
     platform: iOS
     sources:
       - path: Sources/CodexMeteriOS
+      - path: Sources/CodexDesign
       - path: Sources/CodexMeterApp/Assets.xcassets
       - path: Sources/CodexMeterApp/Support/CodexSummarySnooze.swift
       - path: Sources/CodexMeterApp/Support/CodexUsageHistoryAnalytics.swift
@@ -114,8 +115,8 @@ targets:
         PRODUCT_NAME: Codexex
         PRODUCT_BUNDLE_IDENTIFIER: com.magrathean.CodexexApp
         TARGETED_DEVICE_FAMILY: "1,2"
-        MARKETING_VERSION: 6.3.0
-        CURRENT_PROJECT_VERSION: 28
+        MARKETING_VERSION: 6.3.1
+        CURRENT_PROJECT_VERSION: 29
         ASSETCATALOG_COMPILER_APPICON_NAME: iOSAppIcon
         GENERATE_INFOPLIST_FILE: NO
         INFOPLIST_FILE: Sources/CodexMeteriOS/Info.plist
@@ -139,8 +140,8 @@ targets:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.magrathean.CodexexApp.widgets
         PRODUCT_NAME: CodexMeterWidgets
-        MARKETING_VERSION: 6.3.0
-        CURRENT_PROJECT_VERSION: 28
+        MARKETING_VERSION: 6.3.1
+        CURRENT_PROJECT_VERSION: 29
         GENERATE_INFOPLIST_FILE: NO
         INFOPLIST_FILE: Sources/CodexMeterWidgets/Info.plist
         CODE_SIGN_ENTITLEMENTS: AppStore/CodexexWidgets.entitlements

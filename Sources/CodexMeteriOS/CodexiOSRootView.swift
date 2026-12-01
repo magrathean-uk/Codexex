@@ -979,9 +979,6 @@ enum CodexiOSTheme {
     static let dashboardSpacing = MagraSpace.l
     static let dashboardSectionSpacing = MagraSpace.heroSpacing
     static let dashboardMinimumTapTarget = MagraLayout.minimumTapTarget
-    static func dashboardValueMotion(reduceMotion: Bool) -> Animation {
-        MagraMotion.value(reduceMotion: reduceMotion)
-    }
 
     static let prominentTint = Color(red: 0.05, green: 0.35, blue: 0.72)
     static let actionTint = Color(uiColor: UIColor { traits in
