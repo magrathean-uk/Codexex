@@ -174,9 +174,7 @@ struct CodexiOSRootView: View {
                 Text(statusCardTitle)
                     .font(.headline.weight(.semibold))
 
-                Text(model.liveAccountState == .unavailable && model.snapshot == nil
-                     ? "Your current allowance could not be read. Try again."
-                     : model.statusMessage)
+                Text(model.statusMessage)
                     .font(.callout)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
@@ -634,7 +632,7 @@ struct CodexiOSRootView: View {
         case .authExpired:
             return "Sign-in expired"
         case .unavailable:
-            return "Quota unavailable"
+            return "Current allowance unavailable"
         case .signedOut:
             return "Sign in"
         case .signedIn:
