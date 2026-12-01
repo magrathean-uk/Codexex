@@ -5,10 +5,13 @@ import CodexMeterCore
 
 @Suite @MainActor struct CodexiOSWidgetTests {
     private func makeModel(installed: Bool, outcome: CodexiOSSnapshotOutcome) -> (CodexiOSModel, WidgetRecorder, StubBackgroundRefreshScheduler, StubCodexiOSService) {
+        makeModel(installed: installed, service: StubCodexiOSService(outcomeHandler: { outcome }))
+    }
+
+    private func makeModel(installed: Bool, service: StubCodexiOSService) -> (CodexiOSModel, WidgetRecorder, StubBackgroundRefreshScheduler, StubCodexiOSService) {
         let defaults = UserDefaults(suiteName: "WidgetTests.\(UUID().uuidString)")!
         let widgets = WidgetRecorder(installed: installed)
         let scheduler = StubBackgroundRefreshScheduler()
-        let service = StubCodexiOSService(outcomeHandler: { outcome })
         let api = OpenAIMonitorModel(load: { nil }, persist: { _ in }, delete: {}, loadConsent: { false }, persistConsent: { _ in })
         let model = CodexiOSModel(service: service, defaults: defaults,
             historyStore: CodexUsageHistoryStore(fileURL: URL.temporaryDirectory.appendingPathComponent(UUID().uuidString).appendingPathComponent("history.json")),
@@ -16,6 +19,62 @@ import CodexMeterCore
             backgroundRefreshScheduler: scheduler, widgetPublisher: widgets, apiMonitor: api,
             openURLAction: { _ in true }, copyTextAction: { _ in })
         return (model, widgets, scheduler, service)
+    }
+
+    @Test func unavailableAfterSuccessPublishesLastObservationAsStale() async throws {
+        let observedAt = Date(timeIntervalSince1970: 1_800_000_000)
+        let snapshot = CodexiOSPreviewData.snapshot(now: observedAt, planType: "PRO")
+        let sequence = WidgetOutcomeSequence([.loaded(snapshot), .unavailable(
+            message: "No quota data yet. Try again.", hasStoredCredentials: true, retry: .immediate
+        )])
+        let (model, widgets, _, _) = makeModel(installed: true,
+            service: StubCodexiOSService(outcomeHandler: { await sequence.next() }))
+
+        await model.refresh()
+        let initial = try #require(widgets.last)
+        #expect(initial.weeklyPercentLeft == 60)
+        #expect(initial.quotaUpdatedAt == observedAt)
+        #expect(!initial.quotaIsStale(at: observedAt))
+        #expect(initial.quotaIsStale(at: observedAt.addingTimeInterval(MonitoringWidgetSnapshot.freshnessInterval)))
+
+        await model.refresh()
+        let retained = try #require(widgets.last)
+        #expect(retained.weeklyPercentLeft == 60)
+        #expect(retained.quotaUpdatedAt == observedAt)
+        #expect(retained.quotaStale)
+        #expect(retained.quotaIsStale(at: observedAt))
+        #expect(model.liveAccountState == .unavailable)
+    }
+
+    @Test func unavailableFirstObservationPublishesNoQuota() async throws {
+        let (model, widgets, _, _) = makeModel(installed: true, outcome: .unavailable(
+            message: "No quota data yet. Try again.", hasStoredCredentials: true, retry: .immediate
+        ))
+
+        await model.refresh()
+        let published = try #require(widgets.last)
+        #expect(published.weeklyPercentLeft == nil)
+        #expect(published.fiveHourPercentLeft == nil)
+        #expect(published.quotaUpdatedAt == nil)
+        #expect(model.snapshot == nil)
+        #expect(model.liveAccountState == .unavailable)
+        #expect(model.canAutoRefresh)
+    }
+
+    @Test func genuineZeroRemainingIsPublished() async throws {
+        let observedAt = Date(timeIntervalSince1970: 1_800_000_000)
+        let snapshot = CodexSnapshot(capturedAt: observedAt, executablePath: "iOS test",
+            account: CodexAccount(authType: "chatgpt", email: nil, planType: "pro"),
+            limits: [CodexLimit(id: "codex", rawLimitName: "Codex", bucket: .codex,
+                primary: CodexQuotaWindow(usedPercent: 100, windowDurationMinutes: 10_080, resetsAt: nil),
+                secondary: nil)])
+        let (model, widgets, _, _) = makeModel(installed: true, outcome: .loaded(snapshot))
+
+        await model.refresh()
+        let published = try #require(widgets.last)
+        #expect(published.weeklyPercentLeft == 0)
+        #expect(published.quotaUpdatedAt == observedAt)
+        #expect(!published.quotaStale)
     }
 
     @Test func widgetRefreshesWithoutLiveActivity() async {
@@ -120,6 +179,12 @@ import CodexMeterCore
         #expect(widgets.last?.apiUpdatedAt == date)
         #expect(widgets.last?.apiStale == true)
     }
+}
+
+private actor WidgetOutcomeSequence {
+    private var outcomes: [CodexiOSSnapshotOutcome]
+    init(_ outcomes: [CodexiOSSnapshotOutcome]) { self.outcomes = outcomes }
+    func next() -> CodexiOSSnapshotOutcome { outcomes.removeFirst() }
 }
 
 @MainActor private final class WidgetRecorder: CodexiOSWidgetPublishing {
