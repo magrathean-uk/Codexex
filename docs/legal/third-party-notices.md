@@ -3,7 +3,7 @@
 This page lists the third-party material that Codexex ships and the licence each part is
 under.
 
-Last updated 28 September 2026.
+Last updated 2 December 2026.
 
 The attribution and notice text that must accompany a Codexex distribution is in
 [NOTICE](../../NOTICE). This page is the full inventory behind it.
@@ -46,37 +46,39 @@ in `Helper/CodexexHelper/deny.toml`.
 
 | Dependency | Locked version | Licence |
 | --- | --- | --- |
-| `codex-protocol`, `codex-backend-client`, `codex-client`, `codex-login` ([openai/codex](https://github.com/openai/codex) at `be6e8eac029b183056b7e4402879f15d2c85f61b`) | 0.147.0 | Apache-2.0 |
+| `codex-protocol`, `codex-backend-client`, `codex-client`, `codex-login` ([openai/codex](https://github.com/openai/codex) at `fcff6f6317b59220fa4a928b10c8f75cc706960d`) | 0.173.0 | Apache-2.0 |
 | `anyhow` | 1.0.104 | MIT OR Apache-2.0 |
-| `base64` | 0.22.1 | MIT OR Apache-2.0 |
+| `base64` | 0.23.1 | MIT OR Apache-2.0 |
 | `chrono` | 0.4.45 | MIT OR Apache-2.0 |
 | `httpdate` | 1.0.3 | MIT OR Apache-2.0 |
-| `libc` | 0.2.184 | MIT OR Apache-2.0 |
+| `libc` | 0.2.191 | MIT OR Apache-2.0 |
 | `reqwest` | 0.12.28 | MIT OR Apache-2.0 |
 | `serde` | 1.0.229 | MIT OR Apache-2.0 |
-| `serde_json` | 1.0.151 | MIT OR Apache-2.0 |
-| `thiserror` | 2.0.20 | MIT OR Apache-2.0 |
-| `tokio` | 1.53.1 | MIT |
+| `serde_json` | 1.0.154 | MIT OR Apache-2.0 |
+| `thiserror` | 2.0.21 | MIT OR Apache-2.0 |
+| `tokio` | 1.54.1 | MIT |
 | `urlencoding` | 2.1.3 | MIT |
 
-`Cargo.toml` replaces two crates.io packages with forks:
+`Cargo.toml` replaces four crates.io packages with forks or pinned upstream revisions:
 
 | Crate | Fork and revision | Version | Licence |
 | --- | --- | --- | --- |
-| `tokio-tungstenite` | [openai-oss-forks/tokio-tungstenite](https://github.com/openai-oss-forks/tokio-tungstenite) at `0e5b2d73aa18dd9f0a50ee9ff199d5aef7594186` | 0.28.0 | MIT |
-| `tungstenite` | [openai-oss-forks/tungstenite-rs](https://github.com/openai-oss-forks/tungstenite-rs) at `4fffad30fe373adbdcffab9545e9e9bf4f2fc19f` | 0.27.0 | MIT OR Apache-2.0 |
+| `tokio-tungstenite` | [openai-oss-forks/tokio-tungstenite](https://github.com/openai-oss-forks/tokio-tungstenite) at `7a920470d62138955446b64220c7609e46ad770e` | 0.28.0 | MIT |
+| `tungstenite` | [openai-oss-forks/tungstenite-rs](https://github.com/openai-oss-forks/tungstenite-rs) at `e19950ef7828cb311e6d51a6bedcebf0192e055c` | 0.27.0 | MIT OR Apache-2.0 |
+| `sqlx-core` | [transact-rs/sqlx](https://github.com/transact-rs/sqlx) at `10462fa4414c6c7f1ed1d39bb31678e3b726878c` | 0.9.0 | MIT OR Apache-2.0 |
+| `sqlx-sqlite` | [transact-rs/sqlx](https://github.com/transact-rs/sqlx) at `10462fa4414c6c7f1ed1d39bb31678e3b726878c` | 0.9.0 | MIT OR Apache-2.0 |
 
 The development dependencies (`pretty_assertions`, `serial_test`, `tempfile`, `wiremock`
 and the extra `tokio` test features) are used only for tests and do not ship.
 
 ### OpenAI Codex crates
 
-The four direct `codex-*` dependencies bring in 39 crates from the
+The four direct `codex-*` dependencies bring in 55 crates from the
 [openai/codex](https://github.com/openai/codex) repository at commit
-`be6e8eac029b183056b7e4402879f15d2c85f61b`, all at version 0.147.0 and all under
+`fcff6f6317b59220fa4a928b10c8f75cc706960d`, all at version 0.173.0 and all under
 Apache-2.0:
 
-`codex-agent-identity`, `codex-api`, `codex-async-utils`, `codex-aws-auth`, `codex-backend-client`, `codex-backend-openapi-models`, `codex-client`, `codex-collaboration-mode-templates`, `codex-config`, `codex-execpolicy`, `codex-extension-items`, `codex-features`, `codex-feedback`, `codex-file-system`, `codex-git-utils`, `codex-http-client`, `codex-keyring-store`, `codex-login`, `codex-model-provider`, `codex-model-provider-info`, `codex-models-manager`, `codex-network-proxy`, `codex-otel`, `codex-protocol`, `codex-response-debug-context`, `codex-secrets`, `codex-terminal-detection`, `codex-utils-absolute-path`, `codex-utils-cache`, `codex-utils-home-dir`, `codex-utils-image`, `codex-utils-output-truncation`, `codex-utils-path`, `codex-utils-path-uri`, `codex-utils-pty`, `codex-utils-rustls-provider`, `codex-utils-string`, `codex-utils-template`, `codex-websocket-client`
+`codex-agent-identity`, `codex-api`, `codex-async-utils`, `codex-aws-auth`, `codex-backend-client`, `codex-backend-openapi-models`, `codex-client`, `codex-collaboration-mode-templates`, `codex-config`, `codex-context-fragments`, `codex-execpolicy-rules`, `codex-extension-items`, `codex-features`, `codex-feedback`, `codex-file-search`, `codex-file-system`, `codex-git-utils`, `codex-guardian-context`, `codex-history`, `codex-http-client`, `codex-http-headers-helper`, `codex-keyring-store`, `codex-login`, `codex-model-provider`, `codex-model-provider-info`, `codex-models-manager`, `codex-network-proxy`, `codex-otel`, `codex-prompts`, `codex-protocol`, `codex-response-debug-context`, `codex-rollout`, `codex-runtime-agent-instance`, `codex-secrets`, `codex-state`, `codex-terminal-detection`, `codex-thread-context-ids`, `codex-utils-absolute-path`, `codex-utils-cache`, `codex-utils-home-dir`, `codex-utils-image`, `codex-utils-model-facing-id`, `codex-utils-output-truncation`, `codex-utils-path`, `codex-utils-path-uri`, `codex-utils-process`, `codex-utils-pty`, `codex-utils-redacted-string`, `codex-utils-rustls-provider`, `codex-utils-stream-parser`, `codex-utils-string`, `codex-utils-template`, `codex-websocket-client`, `codex-windows-sandbox`, `codex-workload-identity`
 
 The repository's `NOTICE` file at that commit is reproduced verbatim in
 [NOTICE](../../NOTICE).

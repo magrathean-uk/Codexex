@@ -468,6 +468,9 @@ fn persist_tokens(opts: &codex_login::ServerOptions, tokens: TokenExchangeResp) 
         id_token: parse_chatgpt_jwt_claims(&tokens.id_token).map_err(std::io::Error::other)?,
         access_token: tokens.access_token,
         refresh_token: tokens.refresh_token,
+        // Same as pre-0.173 records: upstream treats missing provenance/owner as legacy and keeps them usable.
+        oauth_provenance: None,
+        login_owner_id: None,
         account_id: None,
     };
     token_data.account_id = token_data.id_token.chatgpt_account_id.clone();

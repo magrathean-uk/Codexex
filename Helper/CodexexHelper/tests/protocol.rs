@@ -1104,6 +1104,8 @@ fn persist_chatgpt_auth(codex_home: &std::path::Path) {
             id_token: parse_chatgpt_jwt_claims(&id_token).unwrap(),
             access_token: "access-token-123".to_string(),
             refresh_token: "refresh-token-123".to_string(),
+            oauth_provenance: None,
+            login_owner_id: None,
             account_id: Some("account-123".to_string()),
         }),
         last_refresh: Some(Utc::now()),
