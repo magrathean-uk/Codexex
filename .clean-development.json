@@ -9,5 +9,37 @@
   ],
   "depDirs": [
     "Prototypes/MatrixQuota/node_modules"
-  ]
+  ],
+  "lanes": {
+    "helper-tests": {
+      "host": "linux",
+      "cmd": "cargo test --locked -j \"$HOSTMAN_JOBS\" --manifest-path Helper/CodexexHelper/Cargo.toml",
+      "reason": "Rust device-auth helper; 53 tests verified on Hostman 2 Dec 2026 (project name codexex)"
+    },
+    "cargo-deny": {
+      "host": "linux",
+      "cmd": "cargo deny --manifest-path Helper/CodexexHelper/Cargo.toml check licenses bans sources",
+      "reason": "CI runs this on ubuntu-latest"
+    },
+    "swift-test": {
+      "host": "mac",
+      "cmd": "swift test",
+      "reason": "Core imports Darwin, Security and CryptoKit; menu bar app needs macOS"
+    },
+    "xcode-test": {
+      "host": "mac",
+      "cmd": "xcodegen generate --spec project.yml && xcodebuild -project CodexMeter.xcodeproj -scheme CodexMeterApp test",
+      "reason": "Xcode project, macOS app, XPC and signing settings"
+    },
+    "companions-check": {
+      "host": "mac",
+      "cmd": "bash Scripts/check-codexex-companions.sh",
+      "reason": "checks Apple companion targets (iOS, widgets)"
+    },
+    "release-smoke": {
+      "host": "mac",
+      "cmd": "bash Scripts/release-smoke.sh",
+      "reason": "runs xcodebuild build-settings smoke for release"
+    }
+  }
 }
