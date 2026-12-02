@@ -27,11 +27,13 @@ struct CodexiOSRootView: View {
                             OpenAIMonitorView(monitor: model.apiMonitor, configuration: false)
                             if model.snapshot == nil {
                                 HStack(spacing: 10) {
-                                    settingsActionButton
+                                    if model.liveAccountState != .unavailable {
+                                        settingsActionButton
+                                    }
                                     Button {
                                         model.apiMonitor.refresh()
                                     } label: {
-                                        Label("Refresh", systemImage: "arrow.clockwise")
+                                        Label("Refresh API", systemImage: "arrow.clockwise")
                                     }
                                     .buttonStyle(CodexiOSTopButtonStyle())
                                     .disabled(model.apiMonitor.isRefreshing)
@@ -354,7 +356,7 @@ struct CodexiOSRootView: View {
                 Button {
                     Task { await model.refresh() }
                 } label: {
-                    Text(model.isRefreshing ? "Retrying" : "Retry")
+                    Text(model.isRefreshing ? "Retrying subscription" : "Retry subscription")
                 }
                 .buttonStyle(CodexiOSPrimaryButtonStyle())
                 .disabled(model.isRefreshing)
@@ -754,7 +756,8 @@ enum CodexiOSHistoryPresentation {
             let weekly = CodexUsageHistoryAnalytics.points(from: samples, series: .weekly)
             let fiveHour = showFiveHour ? CodexUsageHistoryAnalytics.points(from: samples, series: .fiveHour) : []
             guard weekly.isEmpty && fiveHour.isEmpty else { return nil }
-            return "No usage observations yet. History builds as quota is checked. Return to quota and tap Refresh to check now."
+            let series = showFiveHour ? "weekly or 5-hour" : "weekly"
+            return "No \(series) observations yet. History builds as quota is checked. Return to quota and tap Refresh to check now."
         case .monthly:
             guard CodexUsageHistoryAnalytics.monthlyHistory(from: samples, series: .weekly, now: now) == nil else { return nil }
             return "No weekly observations in the last 30 days. History builds as quota is checked. Return to quota and tap Refresh to check now."
