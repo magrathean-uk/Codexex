@@ -14,7 +14,7 @@
     "helper-tests": {
       "host": "linux",
       "cmd": "cargo test --locked -j \"$HOSTMAN_JOBS\" --manifest-path Helper/CodexexHelper/Cargo.toml",
-      "reason": "Rust device-auth helper; 53 tests verified on Hostman 2 Dec 2026 (project name codexex)"
+      "reason": "Rust device-auth helper; 53 tests verified on Hostman 2 Dec 2026 (hostman-run needs lowercase name codexex; lanes prints Codexex, substitute)"
     },
     "cargo-deny": {
       "host": "linux",
