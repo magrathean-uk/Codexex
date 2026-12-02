@@ -60,7 +60,7 @@ struct CodexiOSResetDashboardView: View {
                     .padding(.bottom, CodexiOSTheme.dashboardSectionSpacing)
 
                 if let staleMessage {
-                    Label(staleMessage, systemImage: "exclamationmark.circle")
+                    Label(dynamicTypeSize.isAccessibilitySize ? Self.staleSummary(capturedAt: snapshot.capturedAt) : staleMessage, systemImage: "exclamationmark.circle")
                         .font(CodexiOSTheme.dashboardBody)
                         .fixedSize(horizontal: false, vertical: true)
                         .padding(.bottom, 24)
@@ -79,6 +79,13 @@ struct CodexiOSResetDashboardView: View {
 
                 if let credits = CodexQuotaPresentationRules.visibleCredits(snapshot.codexLimit?.credits) {
                     creditsRow(credits)
+                        .padding(.top, CodexiOSTheme.dashboardSectionSpacing)
+                }
+
+                if dynamicTypeSize.isAccessibilitySize, staleMessage != nil {
+                    Text(Self.staleDetails(error: model.errorMessage, retryAvailableAt: model.retryAvailableAt, now: context.date))
+                        .font(CodexiOSTheme.dashboardBody)
+                        .fixedSize(horizontal: false, vertical: true)
                         .padding(.top, CodexiOSTheme.dashboardSectionSpacing)
                 }
 
@@ -196,12 +203,21 @@ struct CodexiOSResetDashboardView: View {
     static func staleMessage(capturedAt: Date, weeklyReset: Date?, error: String?, retryAvailableAt: Date?, now: Date) -> String? {
         let expired = weeklyReset.map { $0 <= now } ?? false
         guard error != nil || expired else { return nil }
-        var message = "Showing allowance from the last check on \(capturedAt.formatted(date: .abbreviated, time: .shortened))."
-        if let error, !error.isEmpty { message += " \(error)" }
+        return "Showing allowance from the last check on \(capturedAt.formatted(date: .abbreviated, time: .shortened)). \(staleDetails(error: error, retryAvailableAt: retryAvailableAt, now: now))"
+    }
+
+    static func staleSummary(capturedAt: Date) -> String {
+        "Last check: \(capturedAt.formatted(date: .abbreviated, time: .shortened))."
+    }
+
+    static func staleDetails(error: String?, retryAvailableAt: Date?, now: Date) -> String {
+        var message = error.flatMap { $0.isEmpty ? nil : $0 } ?? ""
         if isRetryCoolingDown(until: retryAvailableAt, now: now), let retryAvailableAt {
-            message += " Try again after \(retryAvailableAt.formatted(date: .abbreviated, time: .standard))."
+            if !message.isEmpty { message += " " }
+            message += "Try again after \(retryAvailableAt.formatted(date: .abbreviated, time: .standard))."
         } else {
-            message += " Use Refresh to check your current allowance."
+            if !message.isEmpty { message += " " }
+            message += "Use Refresh to check your current allowance."
         }
         return message
     }

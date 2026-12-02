@@ -62,7 +62,7 @@ final class CodexiOSPresentationTests: XCTestCase {
         )
     }
 
-    func testAllowanceSummaryKeepsPeriodAmountAndResetInOrder() {
+    @MainActor func testAllowanceSummaryKeepsPeriodAmountAndResetInOrder() {
         XCTAssertEqual(
             CodexiOSResetDashboardView.periodSummary(
                 name: "5-hour", percentage: "4% left", reset: "Reset time unavailable"
@@ -77,7 +77,7 @@ final class CodexiOSPresentationTests: XCTestCase {
         )
     }
 
-    func testAllowancePercentageRespectsUsedPreferenceForEachWindow() throws {
+    @MainActor func testAllowancePercentageRespectsUsedPreferenceForEachWindow() throws {
         let limit = makeLimit(fiveHourUsed: 96, weeklyUsed: 28)
         let fiveHour = try XCTUnwrap(CodexiOSQuotaPresentation.fiveHourWindow(for: limit))
         let weekly = try XCTUnwrap(CodexiOSQuotaPresentation.weeklyWindow(for: limit))
@@ -87,14 +87,14 @@ final class CodexiOSPresentationTests: XCTestCase {
         XCTAssertEqual(CodexiOSResetDashboardView.percentageText(for: weekly, showUsed: true), "28% used")
     }
 
-    func testUnknownResetHasExplicitText() {
+    @MainActor func testUnknownResetHasExplicitText() {
         XCTAssertEqual(
             CodexiOSResetDashboardView.resetText(for: nil, now: Date()),
             "Reset time unavailable"
         )
     }
 
-    func testExpiredWeeklyResetKeepsLastCheckAndNamesPassedDate() throws {
+    @MainActor func testExpiredWeeklyResetKeepsLastCheckAndNamesPassedDate() throws {
         let captured = Date(timeIntervalSince1970: 1_700_000_000)
         let reset = captured.addingTimeInterval(3600)
         let now = reset.addingTimeInterval(60)
@@ -108,7 +108,7 @@ final class CodexiOSPresentationTests: XCTestCase {
                        "Reset passed on \(reset.formatted(date: .abbreviated, time: .shortened))")
     }
 
-    func testFreshAndUnknownWeeklyResetDoNotInventStaleness() {
+    @MainActor func testFreshAndUnknownWeeklyResetDoNotInventStaleness() {
         let now = Date(timeIntervalSince1970: 1_700_000_000)
         let future = now.addingTimeInterval(3600)
         for reset in [future, nil] {
@@ -119,7 +119,7 @@ final class CodexiOSPresentationTests: XCTestCase {
         XCTAssertTrue(CodexiOSResetDashboardView.resetText(for: future, now: now).hasSuffix("in 1h 00m"))
     }
 
-    func testStaleRateLimitShowsReasonAndRetryTimeUntilCooldownEnds() throws {
+    @MainActor func testStaleRateLimitShowsReasonAndRetryTimeUntilCooldownEnds() throws {
         let now = Date(timeIntervalSince1970: 1_700_000_000)
         let retry = now.addingTimeInterval(90)
         XCTAssertTrue(CodexiOSResetDashboardView.isRetryCoolingDown(until: retry, now: now))
@@ -129,11 +129,19 @@ final class CodexiOSPresentationTests: XCTestCase {
         XCTAssertTrue(message.contains("Rate limited."))
         XCTAssertTrue(message.contains(retry.formatted(date: .abbreviated, time: .standard)))
         XCTAssertFalse(message.contains("Use Refresh"))
+        let summary = CodexiOSResetDashboardView.staleSummary(capturedAt: now)
+        XCTAssertTrue(summary.contains(now.formatted(date: .abbreviated, time: .shortened)))
+        XCTAssertFalse(summary.contains("Rate limited"))
+        let details = CodexiOSResetDashboardView.staleDetails(error: "Rate limited.", retryAvailableAt: retry, now: now)
+        XCTAssertTrue(details.contains("Rate limited."))
+        XCTAssertTrue(details.contains(retry.formatted(date: .abbreviated, time: .standard)))
+        XCTAssertFalse(details.contains("Use Refresh"))
         XCTAssertFalse(CodexiOSResetDashboardView.isRetryCoolingDown(until: retry, now: retry))
         let ready = try XCTUnwrap(CodexiOSResetDashboardView.staleMessage(
             capturedAt: now, weeklyReset: nil, error: "Rate limited.", retryAvailableAt: retry, now: retry
         ))
         XCTAssertTrue(ready.contains("Use Refresh"))
+        XCTAssertTrue(CodexiOSResetDashboardView.staleDetails(error: "Rate limited.", retryAvailableAt: retry, now: retry).contains("Use Refresh"))
     }
 
     func testHistoryEmptyStatesExplainObservationsAndRefresh() {

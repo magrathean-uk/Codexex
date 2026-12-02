@@ -112,6 +112,13 @@ final class CodexiOSDesignRenderTests: XCTestCase {
                     attachment.name = name
                     attachment.lifetime = .keepAlways
                     add(attachment)
+                    if configuration.dynamicType.isAccessibilitySize && fixtureName.hasPrefix("dashboard-two-window-") {
+                        let scrolled = try await capture(view, configuration: configuration, scheme: scheme, defaults: defaults, scrollToBottom: true)
+                        let attachment = XCTAttachment(image: scrolled)
+                        attachment.name = name + "-scrolled"
+                        attachment.lifetime = .keepAlways
+                        add(attachment)
+                    }
                 }
             }
         }
@@ -162,7 +169,7 @@ final class CodexiOSDesignRenderTests: XCTestCase {
             let collection = candidates.compactMap { $0 as? UICollectionView }.max { $0.contentSize.height < $1.contentSize.height }
             let preferredScrollView: UIScrollView? = collection ?? candidates.max { $0.contentSize.height < $1.contentSize.height }
             let scrollView = try XCTUnwrap(preferredScrollView,
-                "Settings must contain its native Form scroll view.")
+                "Fixture must contain its native scroll view.")
             var previousHeight: CGFloat = -1
             var stablePasses = 0
             // Native Form row heights are lazy. Request the actual final item before settling the content extent.
