@@ -615,8 +615,11 @@ public enum CodexLocalUsageDirectoryReader {
     }
 
     public static func defaultSessionsURL() -> URL {
-        if let codexHome = ProcessInfo.processInfo.environment["CODEX_HOME"],
-           codexHome.isEmpty == false {
+        defaultSessionsURL(codexHome: ProcessInfo.processInfo.environment["CODEX_HOME"])
+    }
+
+    static func defaultSessionsURL(codexHome: String?) -> URL {
+        if let codexHome, codexHome.isEmpty == false {
             return URL(fileURLWithPath: codexHome).appending(path: "sessions", directoryHint: .isDirectory)
         }
         return defaultCodexHomeURL()

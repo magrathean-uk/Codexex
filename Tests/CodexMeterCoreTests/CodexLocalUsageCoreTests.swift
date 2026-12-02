@@ -828,9 +828,18 @@ final class CodexLocalUsageCoreTests: XCTestCase {
         let passwd = try XCTUnwrap(getpwuid(getuid()))
         let loginHome = String(cString: passwd.pointee.pw_dir)
 
+        for codexHome: String? in [nil, ""] {
+            XCTAssertEqual(
+                CodexLocalUsageDirectoryReader.defaultSessionsURL(codexHome: codexHome).path,
+                "\(loginHome)/.codex/sessions"
+            )
+        }
+    }
+
+    func testDefaultSessionsURLUsesCodexHomeOverride() {
         XCTAssertEqual(
-            CodexLocalUsageDirectoryReader.defaultSessionsURL().path,
-            "\(loginHome)/.codex/sessions"
+            CodexLocalUsageDirectoryReader.defaultSessionsURL(codexHome: "/tmp/custom-codex-home").path,
+            "/tmp/custom-codex-home/sessions"
         )
     }
 

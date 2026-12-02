@@ -97,8 +97,8 @@ require_text "com.apple.security.app-sandbox" AppStore/Codexex.entitlements
 require_text "com.apple.security.app-sandbox" AppStore/CodexexXPCService.entitlements
 require_text "com.apple.security.inherit" AppStore/CodexexHelper.entitlements
 require_text "ChatGPT/OpenAI sign-in" PRIVACY.md
-require_text "Paid packaging" docs/development/runbook.md
-require_text "paid-upfront App Store pricing" docs/development/runbook.md
+require_text "### Archive and export" docs/development/runbook.md
+require_text "umask 022" docs/development/runbook.md
 grep -Eq 'MARKETING_VERSION: [0-9]+\.[0-9]+\.[0-9]+' project.yml || fail "missing marketing version"
 grep -Eq 'CURRENT_PROJECT_VERSION: [1-9][0-9]*' project.yml || fail "missing positive build number"
 require_text "OpenAILogo" Sources/CodexMeterApp/UI/StatusBarLabel.swift
