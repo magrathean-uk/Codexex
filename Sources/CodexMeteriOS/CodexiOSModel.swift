@@ -41,6 +41,7 @@ final class CodexiOSModel {
     private let backgroundRefreshScheduler: any CodexiOSBackgroundRefreshScheduling
     private let pushRegistrationManager: any CodexiOSPushRegistering
     private let widgetPublisher: any CodexiOSWidgetPublishing
+    private let notificationScheduler: CodexiOSQuotaNotificationScheduler
     private var hasInstalledWidgets = false
 
     let apiMonitor: OpenAIMonitorModel
@@ -66,6 +67,9 @@ final class CodexiOSModel {
     private(set) var isLiveActivityStale = false
     private(set) var liveActivityID: String?
     private(set) var liveAccountState: CodexiOSLiveAccountState
+    private(set) var quotaNotificationsEnabled: Bool
+    private(set) var quotaNotificationAuthorizationState: CodexNotificationAuthorizationState = .unknown
+    private(set) var isUpdatingQuotaNotifications = false
 
     private var liveActivityGeneration = 0
     private var liveActivityOperationCount = 0
@@ -83,6 +87,7 @@ final class CodexiOSModel {
         backgroundRefreshScheduler: any CodexiOSBackgroundRefreshScheduling = CodexiOSSystemBackgroundRefreshScheduler(),
         pushRegistrationManager: any CodexiOSPushRegistering = codexiOSSharedPushRegistrationManager,
         widgetPublisher: any CodexiOSWidgetPublishing = CodexiOSWidgetPublisher(),
+        notificationCenter: any CodexiOSNotificationCenter = CodexiOSSystemNotificationCenter(),
         apiMonitor: OpenAIMonitorModel? = nil,
         openURLAction: @escaping CodexiOSOpenURLAction = { url in
             await UIApplication.shared.open(url)
@@ -110,6 +115,9 @@ final class CodexiOSModel {
         self.backgroundRefreshScheduler = backgroundRefreshScheduler
         self.pushRegistrationManager = pushRegistrationManager
         self.widgetPublisher = widgetPublisher
+        let notificationScheduler = CodexiOSQuotaNotificationScheduler(center: notificationCenter, defaults: defaults)
+        self.notificationScheduler = notificationScheduler
+        quotaNotificationsEnabled = notificationScheduler.isEnabled
         self.apiMonitor = apiMonitor ?? OpenAIMonitorModel()
         let storedPreviewModeEnabled = defaults.bool(forKey: CodexiOSSettingsKeys.previewModeEnabled)
         hasCompletedOnboarding = defaults.bool(forKey: CodexiOSSettingsKeys.hasCompletedOnboarding)
@@ -364,6 +372,7 @@ final class CodexiOSModel {
         refreshWhenActive: Bool
     ) async {
         await synchronizeWidgetAvailability()
+        await refreshQuotaNotificationAuthorization()
         guard previewModeEnabled == false else { return }
         if autoCheckSignInOnReturn, hasPendingSignIn {
             await checkSignInAfterReturn()
@@ -407,6 +416,7 @@ final class CodexiOSModel {
         snapshot = nil
         lastUpdatedAt = nil
         clearPendingSignIn()
+        notificationScheduler.clear()
         publishWidgetData()
         await stopLiveActivity(announce: false)
         do {
@@ -432,6 +442,7 @@ final class CodexiOSModel {
         accountOperationGeneration &+= 1
         invalidateLiveActivityOperations()
         backgroundRefreshScheduler.cancel()
+        notificationScheduler.clear()
         await stopLiveActivity(announce: false)
 
         var failures: [String] = []
@@ -451,13 +462,16 @@ final class CodexiOSModel {
                 clearTokens: {},
                 clearPendingAuth: {},
                 clearHistory: {},
-                clearAPIKey: {} // The injected monitor owns credential removal above.
+                clearAPIKey: {}, // The injected monitor owns credential removal above.
+                clearNotifications: {} // The injected scheduler cleared them above.
             )
         } catch {
             failures.append(message(for: error))
         }
 
         previewModeEnabled = false
+        quotaNotificationsEnabled = false
+        notificationScheduler.clear()
         apiMonitor.setPreview(false)
         snapshot = nil
         usageHistory = []
@@ -489,6 +503,7 @@ final class CodexiOSModel {
 
     func enablePreviewMode() {
         backgroundRefreshScheduler.cancel()
+        notificationScheduler.clear()
         accountOperationGeneration &+= 1
         let generation = accountOperationGeneration
         invalidateLiveActivityOperations()
@@ -571,7 +586,9 @@ final class CodexiOSModel {
             liveAccountState = .signedIn
             retriesTransientAccountFailure = false
             completeOnboarding()
+            let notificationGeneration = accountOperationGeneration
             usageHistory = await historyStore.append(snapshot: snapshot)
+            await updateQuotaNotifications(with: snapshot, generation: notificationGeneration)
             await updateLiveActivity(with: snapshot)
         case .signedOut:
             errorMessage = nil
@@ -581,6 +598,7 @@ final class CodexiOSModel {
             lastUpdatedAt = nil
             liveAccountState = hasPendingSignIn ? .pendingSignIn : .signedOut
             retriesTransientAccountFailure = false
+            notificationScheduler.clear()
             if hasPendingSignIn == false {
                 invalidateLiveActivityOperations()
                 await stopLiveActivity(announce: false)
@@ -594,6 +612,7 @@ final class CodexiOSModel {
             clearPendingSignIn()
             liveAccountState = .authExpired
             retriesTransientAccountFailure = false
+            notificationScheduler.clear()
             invalidateLiveActivityOperations()
             await stopLiveActivity(announce: false)
         case .unavailable(let message, let hasStoredCredentials, let retry):
@@ -694,6 +713,81 @@ final class CodexiOSModel {
         defaults.set(CodexSummarySnooze.expiryDate(snapshot: snapshot), forKey: CodexiOSSettingsKeys.summarySnoozeExpiresAt)
     }
 
+    /// Quota notifications need background refreshes while the account may still
+    /// be signed in; a signed-out or expired account has nothing to announce.
+    private var wantsNotificationRefresh: Bool {
+        guard quotaNotificationsEnabled, previewModeEnabled == false else { return false }
+        switch liveAccountState {
+        case .checking, .unavailable, .signedIn: return true
+        case .signedOut, .authExpired, .pendingSignIn: return false
+        }
+    }
+
+    var quotaNotificationStatusMessage: String? {
+        quotaNotificationAuthorizationState == .denied
+            ? "Blocked by iOS. Allow notifications in Settings."
+            : nil
+    }
+
+    func setQuotaNotificationsEnabled(_ enabled: Bool) async {
+        guard isUpdatingQuotaNotifications == false else { return }
+        isUpdatingQuotaNotifications = true
+        defer { isUpdatingQuotaNotifications = false }
+
+        guard enabled else {
+            notificationScheduler.isEnabled = false
+            quotaNotificationsEnabled = false
+            notificationScheduler.clear()
+            await synchronizeWidgetAvailability()
+            return
+        }
+
+        // The only place that may show the system permission prompt.
+        let state = await notificationScheduler.authorizationState(requestIfNeeded: true)
+        quotaNotificationAuthorizationState = state
+        guard state == .authorized else {
+            notificationScheduler.isEnabled = false
+            quotaNotificationsEnabled = false
+            return
+        }
+        notificationScheduler.isEnabled = true
+        quotaNotificationsEnabled = true
+        if let snapshot {
+            await updateQuotaNotifications(with: snapshot, generation: accountOperationGeneration)
+        }
+        scheduleBackgroundLiveActivityRefreshIfNeeded()
+    }
+
+    /// Reads the current permission without prompting. A revoked permission
+    /// turns the preference off, as on the Mac.
+    func refreshQuotaNotificationAuthorization() async {
+        let state = await notificationScheduler.authorizationState(requestIfNeeded: false)
+        quotaNotificationAuthorizationState = state
+        if state == .denied, quotaNotificationsEnabled {
+            notificationScheduler.isEnabled = false
+            quotaNotificationsEnabled = false
+            notificationScheduler.clear()
+            await synchronizeWidgetAvailability()
+        }
+    }
+
+    func openNotificationSettings() async {
+        guard let url = URL(string: UIApplication.openSettingsURLString) else { return }
+        _ = await openURLAction(url)
+    }
+
+    private func updateQuotaNotifications(with snapshot: CodexSnapshot, generation: UInt64) async {
+        guard previewModeEnabled == false,
+              isResetting == false,
+              generation == accountOperationGeneration else { return }
+        let insights = CodexUsageHistoryAnalytics.insights(
+            snapshot: snapshot,
+            samples: usageHistory,
+            now: snapshot.capturedAt
+        )
+        await notificationScheduler.update(snapshot: snapshot, insights: insights, now: snapshot.capturedAt)
+    }
+
     func refreshLiveActivityInBackground(refreshAPIWidgets: Bool = true) async -> Bool {
         isHandlingBackgroundRefresh = true
         defer {
@@ -703,7 +797,7 @@ final class CodexiOSModel {
         await recoverLiveActivity()
         await synchronizeWidgetAvailability()
         guard Task.isCancelled == false else { return false }
-        guard (isLiveActivityRunning || hasInstalledWidgets), previewModeEnabled == false else {
+        guard (isLiveActivityRunning || hasInstalledWidgets || wantsNotificationRefresh), previewModeEnabled == false else {
             backgroundRefreshScheduler.cancel()
             return true
         }
@@ -824,7 +918,7 @@ final class CodexiOSModel {
 
     private func scheduleBackgroundLiveActivityRefreshIfNeeded() {
         guard isHandlingBackgroundRefresh == false,
-              (isLiveActivityRunning || (hasInstalledWidgets && hasWidgetRefreshSource)),
+              (isLiveActivityRunning || (hasInstalledWidgets && hasWidgetRefreshSource) || wantsNotificationRefresh),
               !previewModeEnabled, !isResetting else { return }
         backgroundRefreshScheduler.schedule(cadence: liveActivityCadence)
     }
@@ -832,7 +926,8 @@ final class CodexiOSModel {
     private func synchronizeWidgetAvailability() async {
         hasInstalledWidgets = await widgetPublisher.hasInstalledWidgets()
         guard !Task.isCancelled else { return }
-        if previewModeEnabled || (!isLiveActivityRunning && (!hasInstalledWidgets || !hasWidgetRefreshSource)) {
+        if previewModeEnabled
+            || (!isLiveActivityRunning && !wantsNotificationRefresh && (!hasInstalledWidgets || !hasWidgetRefreshSource)) {
             backgroundRefreshScheduler.cancel()
         }
         scheduleBackgroundLiveActivityRefreshIfNeeded()

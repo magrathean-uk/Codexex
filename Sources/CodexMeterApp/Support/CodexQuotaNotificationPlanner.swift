@@ -1,6 +1,4 @@
-#if os(macOS)
 import Foundation
-import UserNotifications
 import CodexMeterCore
 
 enum CodexQuotaNotificationKind: String, Sendable, Equatable, CaseIterable {
@@ -15,6 +13,12 @@ struct CodexQuotaNotification: Identifiable, Sendable, Equatable {
     let title: String
     let body: String
     let fingerprint: String
+}
+
+/// A notification that should be delivered at a known future time.
+struct CodexQuotaScheduledNotification: Sendable, Equatable {
+    let notification: CodexQuotaNotification
+    let fireDate: Date
 }
 
 struct CodexQuotaNotificationPlan: Sendable, Equatable {
@@ -82,6 +86,7 @@ enum CodexQuotaNotificationPlanner {
     private static let pressureThreshold = 90.0
     private static let resetSoonThreshold = 70.0
     private static let resetSoonSeconds: TimeInterval = 15 * 60
+    static let resetSoonLeadTime: TimeInterval = resetSoonSeconds
     private static let pressureResetGuardSeconds: TimeInterval = 30 * 60
     private static let weeklyProjectionThreshold = 100.0
 
@@ -171,8 +176,44 @@ enum CodexQuotaNotificationPlanner {
             return nil
         }
 
+        return resetSoonNotification(window: window, resetsAt: resetsAt, describedAt: now)
+    }
+
+    /// The reset reminder for a 5-hour window that is still more than the lead
+    /// time away, so a platform that can schedule ahead does not need a refresh
+    /// at the moment of delivery. Windows already inside the lead time are
+    /// covered by `plan`.
+    static func scheduledResetSoon(
+        snapshot: CodexSnapshot?,
+        preferences: CodexQuotaNotificationPreferences,
+        now: Date
+    ) -> CodexQuotaScheduledNotification? {
+        guard preferences.isEnabled,
+              preferences.resetReminderEnabled,
+              let snapshot,
+              snapshot.showsFiveHourLimit,
+              let window = snapshot.codexLimit?.fiveHourWindow,
+              window.clampedUsedPercent >= resetSoonThreshold,
+              let resetsAt = window.resetsAt else {
+            return nil
+        }
+
+        let fireDate = resetsAt.addingTimeInterval(-resetSoonSeconds)
+        guard fireDate > now else { return nil }
+
+        return CodexQuotaScheduledNotification(
+            notification: resetSoonNotification(window: window, resetsAt: resetsAt, describedAt: fireDate),
+            fireDate: fireDate
+        )
+    }
+
+    private static func resetSoonNotification(
+        window: CodexQuotaWindow,
+        resetsAt: Date,
+        describedAt: Date
+    ) -> CodexQuotaNotification {
         let percent = Int(window.clampedUsedPercent.rounded())
-        let resetText = CodexFormatting.relativeResetText(now: now, resetAt: resetsAt)
+        let resetText = CodexFormatting.relativeResetText(now: describedAt, resetAt: resetsAt)
         let fingerprint = fingerprint(
             kind: .fiveHourResetSoon,
             resetAt: resetsAt
@@ -233,113 +274,9 @@ enum CodexQuotaNotificationPlanner {
     }
 }
 
-struct CodexQuotaNotificationDeliveryResult: Sendable, Equatable {
-    let notification: CodexQuotaNotification
-    let delivered: Bool
-}
-
 enum CodexNotificationAuthorizationState: Sendable, Equatable {
     case unknown
     case notDetermined
     case authorized
     case denied
 }
-
-protocol CodexQuotaNotificationDelivering: Sendable {
-    func deliver(_ notifications: [CodexQuotaNotification]) async -> [CodexQuotaNotificationDeliveryResult]
-    func authorizationState(requestIfNeeded: Bool) async -> CodexNotificationAuthorizationState
-}
-
-extension CodexQuotaNotificationDelivering {
-    func authorizationState(requestIfNeeded: Bool) async -> CodexNotificationAuthorizationState {
-        .authorized
-    }
-}
-
-struct CodexNoopQuotaNotificationDelivery: CodexQuotaNotificationDelivering {
-    func deliver(_ notifications: [CodexQuotaNotification]) async -> [CodexQuotaNotificationDeliveryResult] {
-        notifications.map { CodexQuotaNotificationDeliveryResult(notification: $0, delivered: true) }
-    }
-
-    func authorizationState(requestIfNeeded: Bool) async -> CodexNotificationAuthorizationState {
-        .authorized
-    }
-}
-
-final class CodexUserNotificationDelivery: CodexQuotaNotificationDelivering, @unchecked Sendable {
-    private let centerProvider: @Sendable () -> UNUserNotificationCenter
-
-    init(centerProvider: @escaping @Sendable () -> UNUserNotificationCenter = { .current() }) {
-        self.centerProvider = centerProvider
-    }
-
-    func deliver(_ notifications: [CodexQuotaNotification]) async -> [CodexQuotaNotificationDeliveryResult] {
-        let center = centerProvider()
-        guard notifications.isEmpty == false,
-              await canDeliver(center: center) else {
-            return notifications.map {
-                CodexQuotaNotificationDeliveryResult(notification: $0, delivered: false)
-            }
-        }
-
-        var results: [CodexQuotaNotificationDeliveryResult] = []
-        for notification in notifications {
-            let content = UNMutableNotificationContent()
-            content.title = notification.title
-            content.body = notification.body
-            content.sound = .default
-            let request = UNNotificationRequest(
-                identifier: notification.id,
-                content: content,
-                trigger: nil
-            )
-            let delivered = await add(request, center: center)
-            results.append(CodexQuotaNotificationDeliveryResult(notification: notification, delivered: delivered))
-        }
-        return results
-    }
-
-    func authorizationState(requestIfNeeded: Bool) async -> CodexNotificationAuthorizationState {
-        let center = centerProvider()
-        switch await authorizationStatus(center: center) {
-        case .authorized, .provisional, .ephemeral:
-            return .authorized
-        case .notDetermined:
-            guard requestIfNeeded else { return .notDetermined }
-            return await requestAuthorization(center: center) ? .authorized : .denied
-        case .denied:
-            return .denied
-        @unknown default:
-            return .unknown
-        }
-    }
-
-    private func canDeliver(center: UNUserNotificationCenter) async -> Bool {
-        await authorizationState(requestIfNeeded: true) == .authorized
-    }
-
-    private func authorizationStatus(center: UNUserNotificationCenter) async -> UNAuthorizationStatus {
-        await withCheckedContinuation { continuation in
-            center.getNotificationSettings { settings in
-                continuation.resume(returning: settings.authorizationStatus)
-            }
-        }
-    }
-
-    private func requestAuthorization(center: UNUserNotificationCenter) async -> Bool {
-        await withCheckedContinuation { continuation in
-            center.requestAuthorization(options: [.alert, .sound]) { granted, _ in
-                continuation.resume(returning: granted)
-            }
-        }
-    }
-
-    private func add(_ request: UNNotificationRequest, center: UNUserNotificationCenter) async -> Bool {
-        await withCheckedContinuation { continuation in
-            center.add(request) { error in
-                continuation.resume(returning: error == nil)
-            }
-        }
-    }
-}
-#endif

@@ -147,6 +147,39 @@ final class CodexQuotaNotificationPlannerTests: XCTestCase {
         XCTAssertEqual(plan.notifications.map(\.kind), [.fiveHourPressure])
     }
 
+    func testSchedulesResetReminderAheadAtResetMinusLeadTime() throws {
+        let snapshot = makeSnapshot(fiveHourUsed: 80, fiveHourResetOffset: 2 * 60 * 60)
+
+        let scheduled = try XCTUnwrap(CodexQuotaNotificationPlanner.scheduledResetSoon(
+            snapshot: snapshot,
+            preferences: .enabled,
+            now: now
+        ))
+
+        XCTAssertEqual(scheduled.fireDate, now.addingTimeInterval(2 * 60 * 60 - 15 * 60))
+        XCTAssertEqual(scheduled.notification.kind, .fiveHourResetSoon)
+        XCTAssertEqual(scheduled.notification.body, "80% used, resets in 15m.")
+        XCTAssertEqual(scheduled.notification.fingerprint, "fiveHourResetSoon|1800007200")
+    }
+
+    func testDoesNotScheduleResetReminderInsideLeadTimeOrBelowThreshold() {
+        XCTAssertNil(CodexQuotaNotificationPlanner.scheduledResetSoon(
+            snapshot: makeSnapshot(fiveHourUsed: 80, fiveHourResetOffset: 10 * 60),
+            preferences: .enabled,
+            now: now
+        ))
+        XCTAssertNil(CodexQuotaNotificationPlanner.scheduledResetSoon(
+            snapshot: makeSnapshot(fiveHourUsed: 40, fiveHourResetOffset: 2 * 60 * 60),
+            preferences: .enabled,
+            now: now
+        ))
+        XCTAssertNil(CodexQuotaNotificationPlanner.scheduledResetSoon(
+            snapshot: makeSnapshot(fiveHourUsed: 80, fiveHourResetOffset: 2 * 60 * 60),
+            preferences: .disabled,
+            now: now
+        ))
+    }
+
     private func makeSnapshot(
         fiveHourUsed: Double,
         fiveHourResetOffset: TimeInterval,

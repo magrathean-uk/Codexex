@@ -1,0 +1,503 @@
+import XCTest
+import CodexMeterCore
+@testable import Codexex
+
+@MainActor
+private final class RecordingNotificationCenter: CodexiOSNotificationCenter {
+    var state: CodexNotificationAuthorizationState
+    var stateAfterPrompt: CodexNotificationAuthorizationState = .authorized
+    private(set) var promptCount = 0
+    private(set) var statusChecks = 0
+    private(set) var added: [CodexiOSNotificationRequest] = []
+    private(set) var pending: [String: CodexiOSNotificationRequest] = [:]
+    private(set) var delivered: [String: CodexiOSNotificationRequest] = [:]
+    private(set) var removedPending: [String] = []
+    private(set) var removedDelivered: [String] = []
+
+    init(state: CodexNotificationAuthorizationState = .authorized) {
+        self.state = state
+    }
+
+    func authorizationState(requestIfNeeded: Bool) async -> CodexNotificationAuthorizationState {
+        statusChecks += 1
+        if requestIfNeeded, state == .notDetermined {
+            promptCount += 1
+            state = stateAfterPrompt
+        }
+        return state
+    }
+
+    func add(_ request: CodexiOSNotificationRequest) async -> Bool {
+        added.append(request)
+        // Same identifier replaces, as UNUserNotificationCenter does.
+        if request.fireDate == nil {
+            pending.removeValue(forKey: request.identifier)
+            delivered[request.identifier] = request
+        } else {
+            pending[request.identifier] = request
+        }
+        return true
+    }
+
+    func removePending(identifiers: [String]) {
+        removedPending += identifiers
+        identifiers.forEach { pending.removeValue(forKey: $0) }
+    }
+
+    func removeDelivered(identifiers: [String]) {
+        removedDelivered += identifiers
+        identifiers.forEach { delivered.removeValue(forKey: $0) }
+    }
+}
+
+@MainActor
+private struct NoopWidgetPublisher: CodexiOSWidgetPublishing {
+    func publish(_ value: MonitoringWidgetSnapshot) {}
+    func clear() {}
+    func hasInstalledWidgets() async -> Bool { false }
+}
+
+@MainActor
+private final class NoopWakeRegistration: CodexiOSPushRegistering {
+    func enable() async {}
+    func disable() async {}
+    func didRegister(deviceToken: Data) async {}
+}
+
+@MainActor
+final class CodexiOSQuotaNotificationTests: XCTestCase {
+    private let now = Date(timeIntervalSince1970: 1_800_000_000)
+    private var temporaryURLs: [URL] = []
+
+    override func tearDown() {
+        temporaryURLs.forEach { try? FileManager.default.removeItem(at: $0) }
+        temporaryURLs = []
+        super.tearDown()
+    }
+
+    private var pressureID: String {
+        CodexiOSQuotaNotificationIdentifier.identifier(for: .fiveHourPressure)
+    }
+
+    private var resetSoonID: String {
+        CodexiOSQuotaNotificationIdentifier.identifier(for: .fiveHourResetSoon)
+    }
+
+    func testSchedulesPressureNowAndResetReminderAheadAfterRefresh() async {
+        let center = RecordingNotificationCenter()
+        let (model, _) = makeModel(
+            center: center,
+            enabled: true,
+            snapshot: makeSnapshot(fiveHourUsed: 92, resetOffset: 2 * 60 * 60)
+        )
+
+        await model.refresh()
+
+        XCTAssertEqual(Set(center.added.map(\.identifier)), [pressureID, resetSoonID])
+        XCTAssertEqual(center.added.first { $0.identifier == pressureID }?.title, "Codex 5H near limit")
+        XCTAssertNil(center.added.first { $0.identifier == pressureID }?.fireDate)
+        XCTAssertEqual(center.added.first { $0.identifier == resetSoonID }?.title, "Codex 5H resets soon")
+    }
+
+    func testResetReminderTriggersAtResetMinusLeadTime() async {
+        let center = RecordingNotificationCenter()
+        let resetOffset: TimeInterval = 2 * 60 * 60
+        let (model, _) = makeModel(
+            center: center,
+            enabled: true,
+            snapshot: makeSnapshot(fiveHourUsed: 80, resetOffset: resetOffset)
+        )
+
+        await model.refresh()
+
+        let request = center.pending[resetSoonID]
+        XCTAssertEqual(request?.fireDate, now.addingTimeInterval(resetOffset - 15 * 60))
+        XCTAssertEqual(request?.body, "80% used, resets in 15m.")
+        XCTAssertNil(center.pending[pressureID])
+    }
+
+    func testRefreshReplacesPendingRequestInsteadOfStacking() async {
+        let center = RecordingNotificationCenter()
+        let (model, service) = makeModel(
+            center: center,
+            enabled: true,
+            snapshot: makeSnapshot(fiveHourUsed: 92, resetOffset: 2 * 60 * 60)
+        )
+
+        await model.refresh()
+        await model.refresh()
+        await service.setSnapshot(makeSnapshot(fiveHourUsed: 93, resetOffset: 3 * 60 * 60))
+        await model.refresh()
+
+        XCTAssertEqual(center.pending.count, 1)
+        XCTAssertEqual(center.pending[resetSoonID]?.fireDate, now.addingTimeInterval(3 * 60 * 60 - 15 * 60))
+        XCTAssertEqual(center.added.filter { $0.identifier == resetSoonID }.count, 3)
+        // Pressure for the first window is announced once; the next window is a new announcement.
+        XCTAssertEqual(center.added.filter { $0.identifier == pressureID }.count, 2)
+        XCTAssertEqual(center.delivered.count, 1)
+    }
+
+    func testRefreshWithoutReminderRemovesStalePendingRequest() async {
+        let center = RecordingNotificationCenter()
+        let (model, service) = makeModel(
+            center: center,
+            enabled: true,
+            snapshot: makeSnapshot(fiveHourUsed: 80, resetOffset: 2 * 60 * 60)
+        )
+        await model.refresh()
+        XCTAssertNotNil(center.pending[resetSoonID])
+
+        await service.setSnapshot(makeSnapshot(fiveHourUsed: 20, resetOffset: 4 * 60 * 60))
+        await model.refresh()
+
+        XCTAssertNil(center.pending[resetSoonID])
+    }
+
+    func testWindowInsideLeadTimeNotifiesOnceWithoutBackgroundSchedule() async {
+        let center = RecordingNotificationCenter()
+        let (model, _) = makeModel(
+            center: center,
+            enabled: true,
+            snapshot: makeSnapshot(fiveHourUsed: 76, resetOffset: 10 * 60)
+        )
+
+        await model.refresh()
+        await model.refresh()
+
+        XCTAssertEqual(center.added.map(\.identifier), [resetSoonID])
+        XCTAssertNil(center.added.first?.fireDate)
+    }
+
+    func testSignOutRemovesPendingAndDeliveredRequests() async {
+        let center = RecordingNotificationCenter()
+        let (model, _) = makeModel(
+            center: center,
+            enabled: true,
+            snapshot: makeSnapshot(fiveHourUsed: 92, resetOffset: 2 * 60 * 60)
+        )
+        await model.refresh()
+        XCTAssertFalse(center.pending.isEmpty)
+        XCTAssertFalse(center.delivered.isEmpty)
+
+        await model.signOut()
+
+        XCTAssertTrue(center.pending.isEmpty)
+        XCTAssertTrue(center.delivered.isEmpty)
+        XCTAssertEqual(Set(center.removedPending), Set(CodexiOSQuotaNotificationIdentifier.all))
+        XCTAssertEqual(Set(center.removedDelivered), Set(CodexiOSQuotaNotificationIdentifier.all))
+    }
+
+    func testResetAppRemovesRequestsAndTurnsPreferenceOff() async {
+        let center = RecordingNotificationCenter()
+        let (model, _, defaults) = makeModelWithDefaults(
+            center: center,
+            enabled: true,
+            snapshot: makeSnapshot(fiveHourUsed: 92, resetOffset: 2 * 60 * 60)
+        )
+        await model.refresh()
+
+        await model.resetApp()
+
+        XCTAssertTrue(center.pending.isEmpty)
+        XCTAssertTrue(center.delivered.isEmpty)
+        XCTAssertFalse(model.quotaNotificationsEnabled)
+        XCTAssertNil(defaults.object(forKey: CodexiOSSettingsKeys.quotaNotificationsEnabled))
+        XCTAssertNil(defaults.object(forKey: CodexiOSSettingsKeys.quotaNotificationFingerprints))
+    }
+
+    func testAppResetterClearsNotifications() throws {
+        var cleared = false
+        try CodexiOSAppResetter.resetLocalData(
+            defaults: UserDefaults(suiteName: "CodexiOSQuotaNotificationTests.\(UUID().uuidString)")!,
+            clearTokens: {},
+            clearPendingAuth: {},
+            clearHistory: {},
+            clearAPIKey: {},
+            clearNotifications: { cleared = true }
+        )
+        XCTAssertTrue(cleared)
+    }
+
+    func testPreviewModeNeverSchedules() async {
+        let center = RecordingNotificationCenter()
+        let (model, _, defaults) = makeModelWithDefaults(
+            center: center,
+            enabled: true,
+            snapshot: makeSnapshot(fiveHourUsed: 92, resetOffset: 2 * 60 * 60)
+        )
+        defaults.set(true, forKey: CodexiOSSettingsKeys.previewModeEnabled)
+        let realSnapshot = makeSnapshot(fiveHourUsed: 95, resetOffset: 3_600)
+        let preview = CodexiOSModel(
+            service: StubCodexiOSService(outcomeHandler: { .loaded(realSnapshot) }),
+            defaults: defaults,
+            historyStore: model.historyStore,
+            liveActivityManager: StubCodexiOSLiveActivityManager(state: .init(isAvailable: false, activityID: nil)),
+            backgroundRefreshScheduler: StubBackgroundRefreshScheduler(),
+            pushRegistrationManager: NoopWakeRegistration(),
+            widgetPublisher: NoopWidgetPublisher(),
+            notificationCenter: center,
+            apiMonitor: makeIsolatedMonitor(),
+            openURLAction: { _ in true },
+            copyTextAction: { _ in }
+        )
+        XCTAssertTrue(preview.previewModeEnabled)
+        XCTAssertNotNil(preview.snapshot)
+
+        await preview.refresh()
+        await preview.setQuotaNotificationsEnabled(true)
+
+        XCTAssertTrue(center.added.isEmpty)
+        XCTAssertTrue(center.pending.isEmpty)
+    }
+
+    func testEnablingPreviewModeClearsRealRequests() async {
+        let center = RecordingNotificationCenter()
+        let (model, _) = makeModel(
+            center: center,
+            enabled: true,
+            snapshot: makeSnapshot(fiveHourUsed: 92, resetOffset: 2 * 60 * 60)
+        )
+        await model.refresh()
+
+        model.enablePreviewMode()
+
+        XCTAssertTrue(center.pending.isEmpty)
+        XCTAssertTrue(center.delivered.isEmpty)
+    }
+
+    func testPreferenceOffRequestsNothingAndNeverPrompts() async {
+        let center = RecordingNotificationCenter(state: .notDetermined)
+        let (model, _) = makeModel(
+            center: center,
+            enabled: false,
+            snapshot: makeSnapshot(fiveHourUsed: 95, resetOffset: 2 * 60 * 60)
+        )
+
+        await model.start()
+        await model.refresh()
+
+        XCTAssertTrue(center.added.isEmpty)
+        XCTAssertEqual(center.promptCount, 0)
+        XCTAssertEqual(center.statusChecks, 0)
+    }
+
+    func testPermissionIsRequestedOnlyWhenUserTurnsNotificationsOn() async {
+        let center = RecordingNotificationCenter(state: .notDetermined)
+        let (model, _) = makeModel(
+            center: center,
+            enabled: false,
+            snapshot: makeSnapshot(fiveHourUsed: 92, resetOffset: 2 * 60 * 60)
+        )
+        await model.refresh()
+        await model.refreshQuotaNotificationAuthorization()
+        XCTAssertEqual(center.promptCount, 0)
+        XCTAssertEqual(model.quotaNotificationAuthorizationState, .notDetermined)
+
+        await model.setQuotaNotificationsEnabled(true)
+
+        XCTAssertEqual(center.promptCount, 1)
+        XCTAssertTrue(model.quotaNotificationsEnabled)
+        // Turning it on plans from the reading already on screen.
+        XCTAssertEqual(Set(center.added.map(\.identifier)), [pressureID, resetSoonID])
+    }
+
+    func testDeniedPermissionKeepsPreferenceOffAndExplainsWhy() async {
+        let center = RecordingNotificationCenter(state: .notDetermined)
+        center.stateAfterPrompt = .denied
+        let (model, _) = makeModel(
+            center: center,
+            enabled: false,
+            snapshot: makeSnapshot(fiveHourUsed: 92, resetOffset: 2 * 60 * 60)
+        )
+        await model.refresh()
+
+        await model.setQuotaNotificationsEnabled(true)
+
+        XCTAssertFalse(model.quotaNotificationsEnabled)
+        XCTAssertEqual(model.quotaNotificationAuthorizationState, .denied)
+        XCTAssertEqual(model.quotaNotificationStatusMessage, "Blocked by iOS. Allow notifications in Settings.")
+        XCTAssertTrue(center.added.isEmpty)
+    }
+
+    func testRevokedPermissionTurnsPreferenceOffAndClears() async {
+        let center = RecordingNotificationCenter()
+        let (model, _) = makeModel(
+            center: center,
+            enabled: true,
+            snapshot: makeSnapshot(fiveHourUsed: 80, resetOffset: 2 * 60 * 60)
+        )
+        await model.refresh()
+        XCTAssertFalse(center.pending.isEmpty)
+
+        center.state = .denied
+        await model.refreshQuotaNotificationAuthorization()
+
+        XCTAssertFalse(model.quotaNotificationsEnabled)
+        XCTAssertTrue(center.pending.isEmpty)
+    }
+
+    func testOpenSettingsUsesSystemSettingsURL() async {
+        let center = RecordingNotificationCenter(state: .denied)
+        var opened: URL?
+        let (model, _) = makeModel(
+            center: center,
+            enabled: false,
+            snapshot: makeSnapshot(fiveHourUsed: 10, resetOffset: 3_600),
+            openURLAction: { url in opened = url; return true }
+        )
+
+        await model.openNotificationSettings()
+
+        XCTAssertEqual(opened?.absoluteString, UIApplication.openSettingsURLString)
+    }
+
+    func testBackgroundRefreshRunsForNotificationOnlyUsers() async {
+        let center = RecordingNotificationCenter()
+        let scheduler = StubBackgroundRefreshScheduler()
+        let (model, service) = makeModel(
+            center: center,
+            enabled: true,
+            snapshot: makeSnapshot(fiveHourUsed: 92, resetOffset: 2 * 60 * 60),
+            backgroundScheduler: scheduler
+        )
+
+        let success = await model.refreshLiveActivityInBackground()
+
+        XCTAssertTrue(success)
+        let fetches = await service.fetchCallCount()
+        XCTAssertEqual(fetches, 1)
+        XCTAssertFalse(center.added.isEmpty)
+        XCTAssertFalse(scheduler.scheduledCadences.isEmpty)
+    }
+
+    func testBackgroundRefreshSkippedWhenNothingNeedsIt() async {
+        let center = RecordingNotificationCenter()
+        let (model, service) = makeModel(
+            center: center,
+            enabled: false,
+            snapshot: makeSnapshot(fiveHourUsed: 92, resetOffset: 2 * 60 * 60)
+        )
+
+        _ = await model.refreshLiveActivityInBackground()
+
+        let fetches = await service.fetchCallCount()
+        XCTAssertEqual(fetches, 0)
+        XCTAssertTrue(center.added.isEmpty)
+    }
+
+    // MARK: Helpers
+
+    private func makeModel(
+        center: RecordingNotificationCenter,
+        enabled: Bool,
+        snapshot: CodexSnapshot,
+        backgroundScheduler: StubBackgroundRefreshScheduler = StubBackgroundRefreshScheduler(),
+        openURLAction: @escaping CodexiOSOpenURLAction = { _ in true }
+    ) -> (CodexiOSModel, NotificationStubService) {
+        let result = makeModelWithDefaults(
+            center: center,
+            enabled: enabled,
+            snapshot: snapshot,
+            backgroundScheduler: backgroundScheduler,
+            openURLAction: openURLAction
+        )
+        return (result.0, result.1)
+    }
+
+    private func makeModelWithDefaults(
+        center: RecordingNotificationCenter,
+        enabled: Bool,
+        snapshot: CodexSnapshot,
+        backgroundScheduler: StubBackgroundRefreshScheduler = StubBackgroundRefreshScheduler(),
+        openURLAction: @escaping CodexiOSOpenURLAction = { _ in true }
+    ) -> (CodexiOSModel, NotificationStubService, UserDefaults) {
+        let suiteName = "CodexiOSQuotaNotificationTests.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suiteName)!
+        defaults.removePersistentDomain(forName: suiteName)
+        if enabled {
+            defaults.set(true, forKey: CodexiOSSettingsKeys.quotaNotificationsEnabled)
+        }
+        let historyURL = FileManager.default.temporaryDirectory
+            .appending(path: "codexex-notification-history-\(UUID().uuidString).json")
+        temporaryURLs.append(historyURL)
+        let service = NotificationStubService(snapshot: snapshot)
+        let model = CodexiOSModel(
+            service: service,
+            defaults: defaults,
+            historyStore: CodexUsageHistoryStore(fileURL: historyURL),
+            liveActivityManager: StubCodexiOSLiveActivityManager(state: .init(isAvailable: false, activityID: nil)),
+            backgroundRefreshScheduler: backgroundScheduler,
+            pushRegistrationManager: NoopWakeRegistration(),
+            widgetPublisher: NoopWidgetPublisher(),
+            notificationCenter: center,
+            apiMonitor: makeIsolatedMonitor(),
+            openURLAction: openURLAction,
+            copyTextAction: { _ in }
+        )
+        return (model, service, defaults)
+    }
+
+    private func makeIsolatedMonitor() -> OpenAIMonitorModel {
+        OpenAIMonitorModel(client: OpenAIAPIClient(transport: { _ in
+            XCTFail("Notification tests must not perform provider API requests.")
+            throw OpenAIAPIError.unavailable
+        }), load: { nil }, persist: { _ in }, delete: {},
+            loadConsent: { false }, persistConsent: { _ in })
+    }
+
+    private func makeSnapshot(fiveHourUsed: Double, resetOffset: TimeInterval) -> CodexSnapshot {
+        CodexSnapshot(
+            capturedAt: now,
+            executablePath: "Codexex iOS Tests",
+            account: CodexAccount(authType: "chatgpt", email: nil, planType: "PLUS"),
+            limits: [
+                CodexLimit(
+                    id: "codex",
+                    rawLimitName: "Codex",
+                    bucket: .codex,
+                    primary: CodexQuotaWindow(
+                        usedPercent: fiveHourUsed,
+                        windowDurationMinutes: 300,
+                        resetsAt: now.addingTimeInterval(resetOffset)
+                    ),
+                    secondary: CodexQuotaWindow(
+                        usedPercent: 30,
+                        windowDurationMinutes: 10_080,
+                        resetsAt: now.addingTimeInterval(4 * 24 * 60 * 60)
+                    )
+                )
+            ]
+        )
+    }
+}
+
+private actor NotificationStubService: CodexiOSServiceProtocol {
+    private var snapshot: CodexSnapshot
+    private var fetches = 0
+
+    init(snapshot: CodexSnapshot) {
+        self.snapshot = snapshot
+    }
+
+    func setSnapshot(_ snapshot: CodexSnapshot) { self.snapshot = snapshot }
+    func fetchCallCount() -> Int { fetches }
+
+    func fetchSnapshot() async throws -> CodexiOSSnapshotOutcome {
+        fetches += 1
+        return .loaded(snapshot)
+    }
+
+    func recoverPendingSignIn() async throws -> CodexiOSDeviceAuthStart? { nil }
+
+    func beginSignIn() async throws -> CodexiOSDeviceAuthStart {
+        CodexiOSDeviceAuthStart(
+            flowID: "flow",
+            verificationURL: URL(string: "https://auth.openai.com/codex/device")!,
+            userCode: "CODE-0000"
+        )
+    }
+
+    func pollSignIn(flowID: String) async throws -> CodexiOSPollResult { .pending("Waiting.") }
+    func cancelSignIn() async throws {}
+    func signOut() async throws {}
+}

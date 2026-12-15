@@ -15,6 +15,8 @@ enum CodexiOSSettingsKeys {
     static let matrixThemeEnabled = "ios.matrixThemeEnabled"
     static let summarySnoozeFingerprint = "ios.summarySnoozeFingerprint"
     static let summarySnoozeExpiresAt = "ios.summarySnoozeExpiresAt"
+    static let quotaNotificationsEnabled = "ios.quotaNotificationsEnabled"
+    static let quotaNotificationFingerprints = "ios.quotaNotificationFingerprints"
 
     static let all = [
         autoCheckSignInOnReturn,
@@ -30,7 +32,9 @@ enum CodexiOSSettingsKeys {
         showUsedQuota,
         matrixThemeEnabled,
         summarySnoozeFingerprint,
-        summarySnoozeExpiresAt
+        summarySnoozeExpiresAt,
+        quotaNotificationsEnabled,
+        quotaNotificationFingerprints
     ]
 }
 
@@ -144,6 +148,17 @@ struct CodexiOSSettingsView: View {
                 Toggle("Matrix theme", isOn: $matrixThemeEnabled)
                     .accessibilityIdentifier("ios.settings.matrixTheme")
             }
+            Section {
+                Toggle("Quota notifications", isOn: quotaNotificationsBinding)
+                    .disabled(model.isUpdatingQuotaNotifications)
+                    .accessibilityIdentifier("ios.settings.quotaNotifications")
+                if model.quotaNotificationAuthorizationState == .denied {
+                    Button("Open Settings") { Task { await model.openNotificationSettings() } }
+                        .accessibilityIdentifier("ios.settings.notificationSettings")
+                }
+            } header: { Text("Notifications") } footer: {
+                Text(model.quotaNotificationStatusMessage ?? "Alerts for 5-hour pressure, reset, and weekly risk. Calculated on this device.")
+            }
             if model.isSignedIn || model.previewModeEnabled || model.isLiveActivityRunning {
                 Section {
                     Button {
@@ -183,6 +198,7 @@ struct CodexiOSSettingsView: View {
         .navigationBarTitleDisplayMode(.inline)
         .tint(CodexiOSTheme.actionTint)
         .preferredColorScheme(CodexiOSAppearanceMode(rawValue: appearanceMode)?.colorScheme)
+        .task { await model.refreshQuotaNotificationAuthorization() }
         .onChange(of: showUsedQuota) { _, enabled in
             Task { await model.updateLiveActivityPresentation(showFiveHour: model.snapshot?.showsFiveHourLimit ?? false, showUsedQuota: enabled) }
         }
@@ -221,6 +237,13 @@ struct CodexiOSSettingsView: View {
             return "Live Activities are unavailable. Check iOS Settings."
         }
         return "Quota on the Lock Screen and Dynamic Island. iOS controls refresh timing."
+    }
+
+    private var quotaNotificationsBinding: Binding<Bool> {
+        Binding(
+            get: { model.quotaNotificationsEnabled },
+            set: { enabled in Task { await model.setQuotaNotificationsEnabled(enabled) } }
+        )
     }
 
     private var previewModeBinding: Binding<Bool> {

@@ -1,0 +1,189 @@
+import Foundation
+import UserNotifications
+import CodexMeterCore
+
+/// A local notification request in terms the app owns, so scheduling can be
+/// tested without `UNUserNotificationCenter`. A nil `fireDate` means "now".
+struct CodexiOSNotificationRequest: Equatable, Sendable {
+    let identifier: String
+    let title: String
+    let body: String
+    let fireDate: Date?
+}
+
+@MainActor
+protocol CodexiOSNotificationCenter {
+    func authorizationState(requestIfNeeded: Bool) async -> CodexNotificationAuthorizationState
+    func add(_ request: CodexiOSNotificationRequest) async -> Bool
+    func removePending(identifiers: [String])
+    func removeDelivered(identifiers: [String])
+}
+
+enum CodexiOSQuotaNotificationIdentifier {
+    /// One stable identifier per kind: adding a request replaces any pending or
+    /// delivered one, so a refresh never stacks duplicates.
+    static func identifier(for kind: CodexQuotaNotificationKind) -> String {
+        "com.magrathean.CodexexApp.quota.\(kind.rawValue)"
+    }
+
+    static let all = CodexQuotaNotificationKind.allCases.map(identifier(for:))
+
+    /// Synchronous so the app resetter can use it without a model.
+    static func removeAllFromSystemCenter() {
+        let center = UNUserNotificationCenter.current()
+        center.removePendingNotificationRequests(withIdentifiers: all)
+        center.removeDeliveredNotifications(withIdentifiers: all)
+    }
+}
+
+struct CodexiOSSystemNotificationCenter: CodexiOSNotificationCenter {
+    func authorizationState(requestIfNeeded: Bool) async -> CodexNotificationAuthorizationState {
+        let center = UNUserNotificationCenter.current()
+        switch await center.notificationSettings().authorizationStatus {
+        case .authorized, .provisional, .ephemeral:
+            return .authorized
+        case .denied:
+            return .denied
+        case .notDetermined:
+            guard requestIfNeeded else { return .notDetermined }
+            let granted = (try? await center.requestAuthorization(options: [.alert, .sound])) ?? false
+            return granted ? .authorized : .denied
+        @unknown default:
+            return .unknown
+        }
+    }
+
+    func add(_ request: CodexiOSNotificationRequest) async -> Bool {
+        let content = UNMutableNotificationContent()
+        content.title = request.title
+        content.body = request.body
+        content.sound = .default
+        let trigger = request.fireDate.map {
+            UNTimeIntervalNotificationTrigger(
+                timeInterval: max(1, $0.timeIntervalSinceNow),
+                repeats: false
+            )
+        }
+        do {
+            try await UNUserNotificationCenter.current().add(
+                UNNotificationRequest(identifier: request.identifier, content: content, trigger: trigger)
+            )
+            return true
+        } catch {
+            return false
+        }
+    }
+
+    func removePending(identifiers: [String]) {
+        UNUserNotificationCenter.current().removePendingNotificationRequests(withIdentifiers: identifiers)
+    }
+
+    func removeDelivered(identifiers: [String]) {
+        UNUserNotificationCenter.current().removeDeliveredNotifications(withIdentifiers: identifiers)
+    }
+}
+
+/// Plans quota notifications after a refresh and hands them to the notification
+/// centre. All computation is local; nothing leaves the device.
+@MainActor
+final class CodexiOSQuotaNotificationScheduler {
+    private let center: any CodexiOSNotificationCenter
+    private let defaults: UserDefaults
+    /// Bumped by `clear()` so an update that was suspended mid-flight cannot
+    /// add requests after a sign-out or reset.
+    private var epoch = 0
+
+    init(center: any CodexiOSNotificationCenter, defaults: UserDefaults) {
+        self.center = center
+        self.defaults = defaults
+    }
+
+    var isEnabled: Bool {
+        get { defaults.bool(forKey: CodexiOSSettingsKeys.quotaNotificationsEnabled) }
+        set { defaults.set(newValue, forKey: CodexiOSSettingsKeys.quotaNotificationsEnabled) }
+    }
+
+    private var receipts: CodexQuotaNotificationReceipts {
+        get {
+            let raw = defaults.dictionary(forKey: CodexiOSSettingsKeys.quotaNotificationFingerprints)?
+                .compactMapValues { $0 as? String } ?? [:]
+            return CodexQuotaNotificationReceipts(rawFingerprints: raw)
+        }
+        set {
+            if newValue.deliveredFingerprints.isEmpty {
+                defaults.removeObject(forKey: CodexiOSSettingsKeys.quotaNotificationFingerprints)
+            } else {
+                defaults.set(newValue.rawFingerprints, forKey: CodexiOSSettingsKeys.quotaNotificationFingerprints)
+            }
+        }
+    }
+
+    func authorizationState(requestIfNeeded: Bool) async -> CodexNotificationAuthorizationState {
+        await center.authorizationState(requestIfNeeded: requestIfNeeded)
+    }
+
+    /// Re-plans from a fresh reading. Does nothing when the preference is off
+    /// or the system has not granted permission.
+    func update(snapshot: CodexSnapshot, insights: CodexUsageInsights?, now: Date) async {
+        guard isEnabled else { return }
+        let startEpoch = epoch
+        guard await center.authorizationState(requestIfNeeded: false) == .authorized,
+              startEpoch == epoch else {
+            return
+        }
+
+        let preferences = CodexQuotaNotificationPreferences.enabled
+        let plan = CodexQuotaNotificationPlanner.plan(
+            snapshot: snapshot,
+            insights: insights,
+            preferences: preferences,
+            receipts: receipts,
+            now: now
+        )
+        let scheduled = CodexQuotaNotificationPlanner.scheduledResetSoon(
+            snapshot: snapshot,
+            preferences: preferences,
+            now: now
+        )
+
+        var updated = receipts
+        for notification in plan.notifications {
+            guard startEpoch == epoch else { return }
+            if await center.add(request(for: notification, fireDate: nil)) {
+                updated = updated.recording(notification)
+            }
+        }
+        guard startEpoch == epoch else { return }
+        if let scheduled {
+            // Recorded at scheduling time so the in-window plan after delivery
+            // does not announce the same reset a second time.
+            if await center.add(request(for: scheduled.notification, fireDate: scheduled.fireDate)) {
+                updated = updated.recording(scheduled.notification)
+            }
+        } else {
+            center.removePending(
+                identifiers: [CodexiOSQuotaNotificationIdentifier.identifier(for: .fiveHourResetSoon)]
+            )
+        }
+        guard startEpoch == epoch else { return }
+        receipts = updated
+    }
+
+    /// Removes every pending and delivered Codexex quota notification and
+    /// forgets what was announced.
+    func clear() {
+        epoch += 1
+        center.removePending(identifiers: CodexiOSQuotaNotificationIdentifier.all)
+        center.removeDelivered(identifiers: CodexiOSQuotaNotificationIdentifier.all)
+        defaults.removeObject(forKey: CodexiOSSettingsKeys.quotaNotificationFingerprints)
+    }
+
+    private func request(for notification: CodexQuotaNotification, fireDate: Date?) -> CodexiOSNotificationRequest {
+        CodexiOSNotificationRequest(
+            identifier: CodexiOSQuotaNotificationIdentifier.identifier(for: notification.kind),
+            title: notification.title,
+            body: notification.body,
+            fireDate: fireDate
+        )
+    }
+}

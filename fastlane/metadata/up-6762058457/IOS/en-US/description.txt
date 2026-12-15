@@ -6,6 +6,8 @@ Connect a standard OpenAI API key to verify API access, or an organization Admin
 
 Add quota and API balance widgets to your Home Screen. Start a Live Activity for subscription quota on your Lock Screen and Dynamic Island. Readings come from app refreshes; iOS decides when background updates run. Widgets show the last observation and mark older data as stale.
 
+Turn on quota notifications in Settings for alerts about 5-hour pressure, upcoming resets and weekly risk. They are scheduled on your device and are off until you enable them.
+
 Native onboarding, clear account settings, light and dark appearances, larger text support, preview data and local usage history make it easy to get started.
 
 Saved API keys and subscription tokens use this device's Keychain. Provider requests run on your device. The optional background wake service receives delivery details, not your OpenAI credentials or quota values. Codexex monitors usage without generating content.

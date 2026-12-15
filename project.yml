@@ -100,6 +100,7 @@ targets:
       - path: Sources/CodexMeteriOS
       - path: Sources/CodexDesign
       - path: Sources/CodexMeterApp/Assets.xcassets
+      - path: Sources/CodexMeterApp/Support/CodexQuotaNotificationPlanner.swift
       - path: Sources/CodexMeterApp/Support/CodexSummarySnooze.swift
       - path: Sources/CodexMeterApp/Support/CodexUsageHistoryAnalytics.swift
       - path: Sources/CodexMeterApp/Support/CodexUsageHistoryStore.swift

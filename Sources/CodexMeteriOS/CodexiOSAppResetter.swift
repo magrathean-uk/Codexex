@@ -11,7 +11,8 @@ enum CodexiOSAppResetter {
             try CodexiOSPendingAuthStore().clear()
         },
         clearHistory: () throws -> Void = {},
-        clearAPIKey: () throws -> Void = { try OpenAIAPICredentialStore().delete() }
+        clearAPIKey: () throws -> Void = { try OpenAIAPICredentialStore().delete() },
+        clearNotifications: () -> Void = { CodexiOSQuotaNotificationIdentifier.removeAllFromSystemCenter() }
     ) throws {
         var failures: [String] = []
         defaults.removeObject(forKey: "codexex.unofficialOpenAIBalanceConsent.v1")
@@ -20,6 +21,7 @@ enum CodexiOSAppResetter {
         do { try clearTokens() } catch { failures.append(error.localizedDescription) }
         do { try clearPendingAuth() } catch { failures.append(error.localizedDescription) }
         do { try clearHistory() } catch { failures.append(error.localizedDescription) }
+        clearNotifications()
 
         if let bundleIdentifier = Bundle.main.bundleIdentifier {
             defaults.removePersistentDomain(forName: bundleIdentifier)
