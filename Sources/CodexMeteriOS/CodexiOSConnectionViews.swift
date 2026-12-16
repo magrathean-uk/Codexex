@@ -26,7 +26,7 @@ struct CodexiOSSubscriptionConnectionView: View {
             if model.previewModeEnabled {
                 Section { Text("Turn off Preview mode in Settings to connect an account.").foregroundStyle(.secondary) }
             } else if model.isSigningIn || model.isCheckingSavedAccount {
-                Section { ProgressView(model.hasPendingSignIn ? "Checking approval…" : "Connecting…").frame(minHeight: 44) }
+                Section { ProgressView(model.hasPendingSignIn ? "Checking approval…" : "Connecting…") }
                     .transition(.opacity)
             } else if model.hasPendingSignIn {
                 Section {
@@ -36,7 +36,7 @@ struct CodexiOSSubscriptionConnectionView: View {
                             Text(code).font(.title2.monospaced().bold()).textSelection(.enabled)
                                 .accessibilityIdentifier("ios.signIn.deviceCode")
                             Button("Copy code", systemImage: "doc.on.doc") { model.copyCode() }
-                                .frame(minHeight: 44).accessibilityIdentifier("ios.signIn.copyCode")
+                                .buttonStyle(.bordered).accessibilityIdentifier("ios.signIn.copyCode")
                         }.padding(.vertical, 8)
                     }
                 } footer: { Text("Enter this code in Safari, then return here.") }
@@ -45,12 +45,12 @@ struct CodexiOSSubscriptionConnectionView: View {
                     Button(returnedFromSafari ? "Check status" : "Open Safari") {
                         Task { if returnedFromSafari { await model.checkSignIn() } else { await model.openSignInPage() } }
                     }
-                    .buttonStyle(.borderedProminent).frame(maxWidth: .infinity, minHeight: 44)
-                    .tint(CodexiOSTheme.prominentTint).foregroundStyle(.white)
+                    .buttonStyle(.borderedProminent).controlSize(.large).buttonSizing(.flexible)
+                    .tint(CodexiOSTheme.prominentTint)
                     .accessibilityIdentifier("ios.signIn.primaryAction")
                     Button(returnedFromSafari ? "Open Safari again" : "Check status") {
                         Task { if returnedFromSafari { await model.openSignInPage() } else { await model.checkSignIn() } }
-                    }.frame(minHeight: 44)
+                    }
                     Button("Start over") { Task { await model.restartSignIn() } }
                     Button("Cancel sign-in", role: .destructive) { Task { await model.cancelSignIn() } }
                 }
@@ -64,8 +64,8 @@ struct CodexiOSSubscriptionConnectionView: View {
                     Button(model.liveAccountState == .unavailable ? "Try again" : "Sign in with ChatGPT") {
                         Task { if model.liveAccountState == .unavailable { await model.refresh() } else { await model.beginSignIn() } }
                     }
-                    .buttonStyle(.borderedProminent).frame(maxWidth: .infinity, minHeight: 44)
-                    .tint(CodexiOSTheme.prominentTint).foregroundStyle(.white)
+                    .buttonStyle(.borderedProminent).controlSize(.large).buttonSizing(.flexible)
+                    .tint(CodexiOSTheme.prominentTint)
                     .accessibilityIdentifier("ios.signIn.primaryAction")
                     if model.liveAccountState == .unavailable {
                         Button("Sign out", role: .destructive) { Task { await model.signOut() } }
@@ -172,9 +172,8 @@ private struct CodexiOSAPIKeySetupView: View {
                     .disabled(preview || monitor.isRefreshing)
                     .privacySensitive().accessibilityIdentifier("ios.api.key")
                 Button("Save and verify", action: saveKey)
-                    .buttonStyle(.borderedProminent).frame(maxWidth: .infinity, minHeight: 44)
+                    .buttonStyle(.borderedProminent).controlSize(.large).buttonSizing(.flexible)
                     .tint(CodexiOSTheme.prominentTint)
-                    .foregroundStyle(canSaveKey ? Color.white : Color.secondary)
                     .disabled(!canSaveKey)
                     .accessibilityIdentifier("ios.api.saveKey")
                 if monitor.isRefreshing { ProgressView("Verifying…") }
@@ -240,8 +239,8 @@ private struct CodexiOSPrepaidBalanceView: View {
                     if monitor.unofficialBalanceEnabled { showingLogin = true }
                     else { showingWarning = true }
                 }
-                .buttonStyle(.borderedProminent).frame(maxWidth: .infinity, minHeight: 44).disabled(preview)
-                .tint(CodexiOSTheme.prominentTint).foregroundStyle(.white)
+                .buttonStyle(.borderedProminent).controlSize(.large).buttonSizing(.flexible).disabled(preview)
+                .tint(CodexiOSTheme.prominentTint)
                 .accessibilityIdentifier("ios.api.billingSignIn")
                 if monitor.unofficialBalanceEnabled {
                     Button("Refresh balance") { monitor.refresh() }.disabled(monitor.isRefreshing || preview)

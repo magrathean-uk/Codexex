@@ -625,6 +625,7 @@ private func renderedBitmap<Content: View>(
     height: CGFloat
 ) throws -> NSBitmapImageRep {
     let renderedView = view.frame(width: width, height: height)
+        .background(Color(nsColor: .windowBackgroundColor))
     let renderer = ImageRenderer(content: renderedView)
     renderer.proposedSize = ProposedViewSize(width: width, height: height)
     renderer.scale = 2
@@ -639,7 +640,9 @@ private func windowRenderedBitmap<Content: View>(
     width: CGFloat,
     height: CGFloat
 ) throws -> NSBitmapImageRep {
-    let hostingView = NSHostingView(rootView: view.frame(width: width, height: height))
+    let hostingView = NSHostingView(
+        rootView: view.frame(width: width, height: height).background(Color(nsColor: .windowBackgroundColor))
+    )
     hostingView.frame = NSRect(x: 0, y: 0, width: width, height: height)
 
     let panel = NSPanel(
@@ -676,7 +679,9 @@ private func hostedButtonSnapshots<Content: View>(
     width: CGFloat,
     height: CGFloat
 ) -> [HostedButtonSnapshot] {
-    let hostingView = NSHostingView(rootView: view.frame(width: width, height: height))
+    let hostingView = NSHostingView(
+        rootView: view.frame(width: width, height: height).background(Color(nsColor: .windowBackgroundColor))
+    )
     hostingView.frame = NSRect(x: 0, y: 0, width: width, height: height)
 
     let panel = NSPanel(

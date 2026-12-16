@@ -87,7 +87,8 @@ final class CodexiOSDesignRenderTests: XCTestCase {
             ("dashboard-two-window-fresh", AnyView(CodexiOSRootView(model: fresh))),
             ("dashboard-two-window-stale", AnyView(CodexiOSRootView(model: stale))),
             ("dashboard-plus", AnyView(CodexiOSRootView(model: plus))),
-            ("dashboard-weekly-only", AnyView(CodexiOSRootView(model: weekly)))
+            ("dashboard-weekly-only", AnyView(CodexiOSRootView(model: weekly))),
+            ("dashboard-signed-out", AnyView(CodexiOSRootView(model: disconnected)))
         ]
         XCTAssertEqual(Set(fixtures.map(\.0)).count, fixtures.count, "Fixture IDs must identify distinct captures.")
         XCTAssertTrue(fixtures.contains { $0.0 == "dashboard-two-window-fresh" })

@@ -26,7 +26,7 @@ struct CodexiOSOnboardingView: View {
                 }
                 Section {
                     Button("Try preview") { model.enablePreviewMode() }
-                        .frame(minHeight: 44).accessibilityIdentifier("ios.onboarding.preview")
+                        .accessibilityIdentifier("ios.onboarding.preview")
                 } footer: { Text("Explore with sample data.") }
             }
             .listStyle(.insetGrouped)
@@ -48,13 +48,14 @@ struct CodexiOSOnboardingView: View {
     }
 
     private func choice(_ title: String, detail: String, icon: String) -> some View {
-        HStack(spacing: 12) {
-            Image(systemName: icon).font(.title2).frame(width: 28).foregroundStyle(.secondary)
-            VStack(alignment: .leading, spacing: 4) {
+        Label {
+            VStack(alignment: .leading, spacing: 2) {
                 Text(title).font(.headline)
                 Text(detail).font(.subheadline).foregroundStyle(.secondary)
             }
-        }.padding(.vertical, 8).frame(minHeight: 44)
+        } icon: {
+            Image(systemName: icon)
+        }
     }
 }
 

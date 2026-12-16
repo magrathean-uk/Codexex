@@ -16,14 +16,14 @@ final class OnboardingWindowController: NSWindowController {
             )
         )
 
+        // SwiftUI's navigation title, back button and toolbar drive the window's own title bar.
+        hosting.sceneBridgingOptions = [.title, .toolbars]
         let window = NSWindow(contentViewController: hosting)
-        window.styleMask = [.titled, .closable]
+        window.styleMask = [.titled, .closable, .fullSizeContentView]
         window.title = "Welcome"
         window.setContentSize(NSSize(width: 560, height: 520))
         window.center()
         window.isReleasedWhenClosed = false
-        window.titleVisibility = .hidden
-        window.titlebarAppearsTransparent = true
 
         super.init(window: window)
 

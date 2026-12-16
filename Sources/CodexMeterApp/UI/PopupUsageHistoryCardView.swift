@@ -63,26 +63,26 @@ struct UsageHistoryCardView: View {
     }
 
     private var weeklySeriesColor: Color {
-        Color(red: 0.35, green: 0.77, blue: 0.47).opacity(0.86)
+        Color.green
     }
 
     private var forecastSummary: some View {
         VStack(alignment: .leading, spacing: 4) {
             HStack(alignment: .firstTextBaseline, spacing: 8) {
                 Text("Pace")
-                    .font(.system(size: GlassTokens.popupMetaFontSize - 1, weight: .medium))
-                    .foregroundStyle(CodexTheme.dim)
+                    .font(.caption.weight(.medium))
+                    .foregroundStyle(Color.secondary)
                     .textCase(.uppercase)
 
                 Text(forecastHeadline(for: weeklyForecast))
-                    .font(.system(size: GlassTokens.popupMetaFontSize, weight: .semibold))
+                    .font(.subheadline.weight(.semibold))
                     .foregroundStyle(forecastMessageColor)
                     .lineLimit(1)
 
                 if let context = compactForecastContext(for: weeklyForecast) {
                     Text(context)
-                        .font(.system(size: GlassTokens.popupMetaFontSize - 1, weight: .medium))
-                        .foregroundStyle(CodexTheme.dim)
+                        .font(.caption.weight(.medium))
+                        .foregroundStyle(Color.secondary)
                         .lineLimit(1)
                         .minimumScaleFactor(0.78)
                 }
@@ -106,8 +106,8 @@ struct UsageHistoryCardView: View {
                 )
 
                 Text("\(Int(current.rounded()))% now · \(Int(projected.rounded()))% reset")
-                    .font(.system(size: GlassTokens.popupMetaFontSize - 1, weight: .medium))
-                    .foregroundStyle(CodexTheme.dim)
+                    .font(.caption.weight(.medium))
+                    .foregroundStyle(Color.secondary)
                     .lineLimit(1)
             }
         }
@@ -116,11 +116,11 @@ struct UsageHistoryCardView: View {
     private var forecastMessageColor: Color {
         switch weeklyForecast.confidence {
         case .tooEarly, .learning, .estimatedFromHistory:
-            return CodexTheme.text.opacity(0.84)
+            return Color.primary.opacity(0.84)
         case .patternMatched, .machineLearned, .stable:
             return weeklyForecast.tone.color.opacity(0.95)
         case .volatile:
-            return CodexTheme.amber
+            return Color.orange
         }
     }
 
@@ -285,13 +285,13 @@ struct UsageHistoryCardView: View {
                 .frame(width: 5, height: 5)
 
             Text(label)
-                .font(.system(size: GlassTokens.popupMetaFontSize - 1, weight: .medium))
-                .foregroundStyle(CodexTheme.muted)
+                .font(.caption.weight(.medium))
+                .foregroundStyle(Color.secondary)
                 .lineLimit(1)
 
             Text(value)
-                .font(.system(size: GlassTokens.popupMetaFontSize - 1, weight: .medium))
-                .foregroundStyle(CodexTheme.dim)
+                .font(.caption.weight(.medium))
+                .foregroundStyle(Color.secondary)
                 .lineLimit(1)
                 .minimumScaleFactor(0.82)
         }
@@ -301,15 +301,15 @@ struct UsageHistoryCardView: View {
     private func cycleChip(label: String, value: String) -> some View {
         HStack(spacing: 3) {
             Text(label.uppercased())
-                .font(.system(size: GlassTokens.popupMetaFontSize - 2, weight: .semibold))
-                .foregroundStyle(CodexTheme.dim)
+                .font(.caption2.weight(.semibold))
+                .foregroundStyle(Color.secondary)
                 .lineLimit(1)
                 .minimumScaleFactor(0.7)
                 .allowsTightening(true)
 
             Text(value)
-                .font(.system(size: GlassTokens.popupMetaFontSize - 1, weight: .medium))
-                .foregroundStyle(CodexTheme.muted)
+                .font(.caption.weight(.medium))
+                .foregroundStyle(Color.secondary)
                 .lineLimit(1)
                 .minimumScaleFactor(0.8)
                 .allowsTightening(true)
@@ -347,33 +347,12 @@ struct PopupHistoryModeSelector: View {
                 .accessibilityValue(mode == historyMode ? "Selected" : "")
             }
         } label: {
-            HStack(spacing: 5) {
-                Text("View:")
-                    .font(.system(size: GlassTokens.popupMetaFontSize - 1, weight: .medium))
-                    .foregroundStyle(CodexTheme.dim)
-
-                Text(historyMode.popupCompactTitle)
-                    .font(.system(size: GlassTokens.popupMetaFontSize, weight: .semibold))
-                    .foregroundStyle(CodexTheme.accent)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.82)
-
-                Image(systemName: "chevron.down")
-                    .font(.system(size: 8, weight: .semibold))
-                    .foregroundStyle(CodexTheme.muted)
-            }
-            .padding(.horizontal, 8)
-            .frame(height: 24)
-            .background {
-                RoundedRectangle(cornerRadius: GlassTokens.pillRadius, style: .continuous)
-                    .fill(CodexTheme.control.opacity(0.52))
-            }
-            .overlay {
-                RoundedRectangle(cornerRadius: GlassTokens.pillRadius, style: .continuous)
-                    .stroke(CodexTheme.accent.opacity(0.32), lineWidth: 1)
-            }
+            Text("View: \(historyMode.popupCompactTitle)")
         }
-        .buttonStyle(.plain)
+        .menuStyle(.button)
+        .buttonStyle(.bordered)
+        .controlSize(.small)
+        .tint(CodexTheme.actionTint)
         .fixedSize(horizontal: true, vertical: true)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("History mode")
@@ -419,8 +398,8 @@ private struct MiniUsageHistoryGraph: View {
                 Spacer()
                 Text(axisEndLabel)
             }
-            .font(.system(size: GlassTokens.popupMetaFontSize - 2, weight: .medium))
-            .foregroundStyle(CodexTheme.dim)
+            .font(.caption2.weight(.medium))
+            .foregroundStyle(Color.secondary)
         }
         .frame(height: GlassTokens.historyGraphHeight)
         .accessibilityElement(children: .ignore)
@@ -562,44 +541,21 @@ private struct ForecastUsageBar: View {
     let projectedPercent: Double
 
     var body: some View {
-        GeometryReader { proxy in
-            let width = proxy.size.width
-            let currentX = width * (currentPercent / 100).clamped(to: 0...1)
-            let projectedX = width * (projectedPercent / 100).clamped(to: 0...1)
-
-            ZStack(alignment: .leading) {
-                RoundedRectangle(cornerRadius: 4, style: .continuous)
-                    .fill(CodexTheme.control.opacity(0.72))
-
-                RoundedRectangle(cornerRadius: 4, style: .continuous)
-                    .fill(
-                        LinearGradient(
-                            colors: limitGradient(for: .codex),
-                            startPoint: .leading,
-                            endPoint: .trailing
-                        )
-                    )
-                    .frame(width: max(10, currentX))
-
-                RoundedRectangle(cornerRadius: 4, style: .continuous)
-                    .fill(CodexTheme.window)
-                    .frame(width: 12, height: 12)
-                    .overlay {
-                        RoundedRectangle(cornerRadius: 4, style: .continuous)
-                            .stroke(CodexTheme.accent, lineWidth: 2)
-                    }
-                    .offset(x: max(0, currentX - 6))
-
-                RoundedRectangle(cornerRadius: 1)
-                    .fill(CodexTheme.amber)
-                    .frame(width: 2, height: 12)
-                    .offset(x: max(0, projectedX - 1))
+        ProgressView(value: (currentPercent / 100).clamped(to: 0...1), total: 1)
+            .progressViewStyle(.linear)
+            .tint(limitAccentColor(for: .codex))
+            .overlay {
+                GeometryReader { proxy in
+                    let projectedX = proxy.size.width * (projectedPercent / 100).clamped(to: 0...1)
+                    Rectangle()
+                        .fill(Color.orange)
+                        .frame(width: 2, height: 10)
+                        .position(x: min(max(projectedX, 1), proxy.size.width - 1), y: proxy.size.height / 2)
+                }
             }
-        }
-        .frame(height: 8)
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel("Projected usage by reset")
-        .accessibilityValue("\(Int(currentPercent.rounded()))% used, projected \(Int(projectedPercent.rounded()))% by reset")
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel("Projected usage by reset")
+            .accessibilityValue("\(Int(currentPercent.rounded()))% used, projected \(Int(projectedPercent.rounded()))% by reset")
     }
 }
 

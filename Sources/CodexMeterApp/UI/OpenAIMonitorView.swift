@@ -16,7 +16,7 @@ struct OpenAIMonitorView: View {
             if configuration { expandedContent }
             else { compactContent }
         }
-        .buttonStyle(OpenAIActionButtonStyle())
+        .buttonStyle(.bordered)
         .onAppear { if !preview { kind = monitor.keyKind == .billingSession && !monitor.unofficialBalanceEnabled ? .regular : monitor.keyKind; monitor.refresh() } }
         .onChange(of: monitor.unofficialBalanceEnabled) { _, enabled in
             if !enabled { showingBillingLogin = false; if kind == .billingSession { kind = .regular } }
@@ -46,7 +46,7 @@ struct OpenAIMonitorView: View {
 
     private var expandedContent: some View {
         VStack(alignment: .leading, spacing: 14) {
-            Label("OpenAI API", systemImage: "chart.bar.xaxis").font(.system(size: 16, weight: .semibold))
+            Label("OpenAI API", systemImage: "chart.bar.xaxis").font(.headline)
             Text("API billing is separate from your ChatGPT / Codex subscription. Monitoring sends read-only requests and never generates content.")
                 .font(.caption).foregroundStyle(.secondary)
             if preview {
@@ -56,12 +56,12 @@ struct OpenAIMonitorView: View {
                     VStack(alignment: .leading, spacing: 4) {
                         if let balance = monitor.balance {
                             Text(balance.remainingUSD.formatted(.currency(code: "USD").locale(Locale(identifier: "en_US"))))
-                                .font(.system(size: 32, weight: .semibold, design: .rounded)).monospacedDigit()
+                                .font(.system(.largeTitle, design: .rounded, weight: .semibold)).monospacedDigit()
                             Text("remaining · unofficial balance source").font(.subheadline).foregroundStyle(.secondary)
                             Text("Checked \(balance.fetchedAt.formatted(date: .abbreviated, time: .shortened))").font(.caption).foregroundStyle(.secondary)
                             Text(monitor.organizationID.map { "Organization: \($0)" } ?? "Default billing organization").font(.caption).foregroundStyle(.secondary)
                         } else {
-                            Text("$ —").font(.system(size: 32, weight: .semibold, design: .rounded))
+                            Text("$ —").font(.system(.largeTitle, design: .rounded, weight: .semibold))
                             Text("remaining · balance unavailable").font(.subheadline).foregroundStyle(.secondary)
                         }
                     }
@@ -117,7 +117,11 @@ struct OpenAIMonitorView: View {
                         if monitor.unofficialBalanceEnabled { Text("Billing session token").tag(OpenAIAPIKeyKind.billingSession) }
                     }
                     Text(kind == .billingSession ? "Use your OpenAI billing session token (sess-). It grants account access, stays in this device’s Keychain, and may expire. This balance route is unofficial." : "Standard keys verify Models access. Select Admin only for an organization Admin API key with reporting permission. Balance requests run only after explicit consent to unofficial access.").font(.caption).foregroundStyle(.secondary)
-                    SecureField(kind == .billingSession ? "Billing session token" : "API key", text: $key)
+                    let keyFieldTitle = kind == .billingSession ? "Billing session token" : "API key"
+                    // A hidden label lets the field span its row inside a grouped settings form.
+                    SecureField(keyFieldTitle, text: $key, prompt: Text(keyFieldTitle))
+                        .labelsHidden()
+                        .textFieldStyle(.roundedBorder)
                     HStack {
                         Button("Save and verify") { monitor.saveKey(key, kind: kind); key = "" }.disabled(key.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                         if monitor.hasKey || monitor.deletionPending { Button(monitor.deletionPending ? "Retry key removal" : "Disconnect", role: .destructive) {
@@ -138,18 +142,18 @@ struct OpenAIMonitorView: View {
                 }
             }
             Link("Open API usage dashboard", destination: URL(string: "https://platform.openai.com/usage")!)
-                .font(.caption).buttonStyle(.plain)
+                .font(.caption).buttonStyle(.borderless)
             Link("Open API billing", destination: URL(string: "https://platform.openai.com/settings/organization/billing/overview")!)
-                .font(.caption).buttonStyle(.plain)
+                .font(.caption).buttonStyle(.borderless)
         }
     }
 
     private var compactContent: some View {
         VStack(alignment: .leading, spacing: 8) {
             Label("OpenAI API", systemImage: "chart.bar.xaxis")
-                .font(.system(size: 16, weight: .semibold))
+                .font(.headline)
             Text(monitor.balance.map { $0.remainingUSD.formatted(.currency(code: "USD").locale(Locale(identifier: "en_US"))) + " remaining" } ?? "Balance unavailable")
-                .font(.system(size: 28, weight: .semibold)).monospacedDigit()
+                .font(.title.weight(.semibold)).monospacedDigit()
                 .lineLimit(1).minimumScaleFactor(0.8)
             Text(compactStatus).font(.caption).foregroundStyle(.secondary).lineLimit(1)
         }
@@ -164,23 +168,5 @@ struct OpenAIMonitorView: View {
             return "Updated " + date.formatted(date: .omitted, time: .shortened) + source
         }
         return "Connection details in Settings" + source
-    }
-}
-
-private struct OpenAIActionButtonStyle: ButtonStyle {
-    @Environment(\.isEnabled) private var isEnabled
-
-    func makeBody(configuration: Configuration) -> some View {
-        configuration.label
-            .font(.callout.weight(.medium))
-            .foregroundStyle(isEnabled ? Color.primary : Color.secondary)
-            .padding(.horizontal, 12)
-            #if os(macOS)
-            .frame(minHeight: 30)
-            #else
-            .frame(minHeight: 44)
-            #endif
-            .background(Color.primary.opacity(configuration.isPressed ? 0.12 : 0.055), in: RoundedRectangle(cornerRadius: 4))
-            .contentShape(Rectangle())
     }
 }

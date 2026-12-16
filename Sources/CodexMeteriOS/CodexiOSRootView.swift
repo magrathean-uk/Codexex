@@ -3,12 +3,9 @@ import UIKit
 import CodexMeterCore
 
 struct CodexiOSRootView: View {
-    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @AppStorage(CodexiOSSettingsKeys.showHistory) private var showHistory = true
-    @AppStorage(CodexiOSSettingsKeys.resetDisplayStyle) private var resetDisplayStyle = CodexiOSResetDisplayStyle.relative.rawValue
     @AppStorage(CodexiOSSettingsKeys.appearanceMode) private var appearanceMode = CodexiOSAppearanceMode.system.rawValue
     @AppStorage(CodexiOSSettingsKeys.defaultHistoryMode) private var defaultHistoryMode = CodexiOSHistoryMode.dailyPeaks.rawValue
-    @AppStorage(CodexiOSSettingsKeys.showUsedQuota) private var showUsedQuota = false
     @AppStorage(CodexiOSSettingsKeys.matrixThemeEnabled) private var matrixThemeEnabled = false
     @Bindable var model: CodexiOSModel
     @State private var isShowingMatrixQuota = false
@@ -18,74 +15,27 @@ struct CodexiOSRootView: View {
         model.snapshot?.showsFiveHourLimit ?? false
     }
 
+    private var showsAPIMonitor: Bool {
+        model.apiMonitor.hasKey && !model.previewModeEnabled
+    }
+
+    private var showsAccountSections: Bool {
+        !model.apiMonitor.hasKey || model.previewModeEnabled || model.liveAccountState == .unavailable
+    }
+
     var body: some View {
         NavigationStack {
-            ScrollView {
-                VStack(alignment: .leading, spacing: 16) {
-                    if model.apiMonitor.hasKey && !model.previewModeEnabled {
-                        VStack(alignment: .leading, spacing: 16) {
-                            OpenAIMonitorView(monitor: model.apiMonitor, configuration: false)
-                            if model.snapshot == nil {
-                                HStack(spacing: 10) {
-                                    if model.liveAccountState != .unavailable {
-                                        settingsActionButton
-                                    }
-                                    Button {
-                                        model.apiMonitor.refresh()
-                                    } label: {
-                                        Label("Refresh API", systemImage: "arrow.clockwise")
-                                    }
-                                    .buttonStyle(CodexiOSTopButtonStyle())
-                                    .disabled(model.apiMonitor.isRefreshing)
-                                    .accessibilityIdentifier("ios.dashboard.refresh")
-                                }
-                            }
-                        }
-                            .padding(.horizontal, 20)
-                            .padding(.vertical, 16)
-                            .frame(maxWidth: 760, alignment: .leading)
-                            .frame(maxWidth: .infinity)
-                    }
-
+            Group {
                 if let snapshot = model.snapshot {
-                    CodexiOSResetDashboardView(
-                        model: model,
-                        snapshot: snapshot,
-                        onMatrixThemeEnabled: { isShowingMatrixQuota = true }
-                    )
-                    if showHistory {
-                        NavigationLink {
-                            CodexiOSHistoryScreen(model: model)
-                        } label: {
-                            HStack {
-                                Label("Usage history", systemImage: "chart.xyaxis.line")
-                                Spacer(minLength: 8)
-                                Image(systemName: "chevron.right").foregroundStyle(.secondary)
-                            }
-                            .frame(minHeight: 44)
-                        }
-                        .accessibilityIdentifier("ios.dashboard.history")
-                        .padding(.horizontal, 24)
-                        .frame(maxWidth: 620)
-                        .frame(maxWidth: .infinity)
-                        .padding(.bottom, 24)
-                    }
-                } else if !model.apiMonitor.hasKey || model.previewModeEnabled || model.liveAccountState == .unavailable {
-                    if #available(iOS 26.0, *) {
-                        GlassEffectContainer(spacing: 12) {
-                            responsiveLayout
-                        }
-                    } else {
-                        responsiveLayout
-                    }
+                    signedInContent(snapshot)
+                } else {
+                    noSnapshotList
                 }
             }
-            }
-            .background {
-                if model.snapshot != nil {
-                    CodexiOSResetDashboardView.background.ignoresSafeArea()
-                } else {
-                    CodexiOSTheme.background.ignoresSafeArea()
+            .navigationTitle("Codexex")
+            .toolbar {
+                if model.snapshot == nil {
+                    ToolbarItem(placement: .topBarTrailing) { settingsActionButton }
                 }
             }
         }
@@ -117,51 +67,96 @@ struct CodexiOSRootView: View {
         }
     }
 
-    private var narrowLayout: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            if shouldShowStatusCard {
-                statusCard
-            }
-            mainQuotaCards
-            if showHistory {
-                historyCard
+    private func signedInContent(_ snapshot: CodexSnapshot) -> some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 16) {
+                if showsAPIMonitor {
+                    OpenAIMonitorView(monitor: model.apiMonitor, configuration: false)
+                        .padding(.horizontal, 20)
+                        .padding(.vertical, 16)
+                        .frame(maxWidth: 760, alignment: .leading)
+                        .frame(maxWidth: .infinity)
+                }
+                CodexiOSResetDashboardView(
+                    model: model,
+                    snapshot: snapshot,
+                    onMatrixThemeEnabled: { isShowingMatrixQuota = true }
+                )
+                if showHistory {
+                    NavigationLink {
+                        CodexiOSHistoryScreen(model: model)
+                    } label: {
+                        Label("Usage history", systemImage: "chart.xyaxis.line")
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.large)
+                    .buttonSizing(.flexible)
+                    .accessibilityIdentifier("ios.dashboard.history")
+                    .padding(.horizontal, 24)
+                    .frame(maxWidth: 620)
+                    .frame(maxWidth: .infinity)
+                    .padding(.bottom, 24)
+                }
             }
         }
-        .frame(maxWidth: 760, alignment: .topLeading)
     }
 
-    private var wideLayout: some View {
-        HStack(alignment: .top, spacing: 12) {
-            VStack(alignment: .leading, spacing: 12) {
+    private var noSnapshotList: some View {
+        List {
+            if showsAPIMonitor {
+                Section {
+                    OpenAIMonitorView(monitor: model.apiMonitor, configuration: false)
+                    Button {
+                        model.apiMonitor.refresh()
+                    } label: {
+                        Label("Refresh API", systemImage: "arrow.clockwise")
+                    }
+                    .disabled(model.apiMonitor.isRefreshing)
+                    .accessibilityIdentifier("ios.dashboard.refresh")
+                }
+            }
+            if showsAccountSections {
                 if shouldShowStatusCard {
-                    statusCard
+                    statusSection
+                }
+                if model.isCheckingSavedAccount {
+                    Section {
+                        VStack(alignment: .leading, spacing: 8) {
+                            ProgressView("Loading quota")
+                            Text("Checking the saved ChatGPT session before showing account actions.")
+                                .font(.callout)
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                } else if model.liveAccountState != .unavailable {
+                    Section {
+                        Label {
+                            VStack(alignment: .leading, spacing: 4) {
+                                Text("Private by default")
+                                    .font(.headline)
+                                Text("No account or quota relay, no Mac bridge, and no browser cookies. Sign in happens on-device and tokens stay in Keychain.")
+                                    .font(.callout)
+                                    .foregroundStyle(.secondary)
+                            }
+                        } icon: {
+                            Image(systemName: "lock.shield")
+                        }
+                        .padding(.vertical, 4)
+                    }
                 }
                 if showHistory {
-                    historyCard
+                    Section("Usage history") {
+                        CodexiOSHistoryCard(
+                            samples: model.usageHistory,
+                            mode: selectedHistoryMode,
+                            showFiveHour: showFiveHourPresentation,
+                            showsTitle: false,
+                            onModeChange: { defaultHistoryMode = $0.rawValue }
+                        )
+                        .padding(.vertical, 6)
+                    }
                 }
-            }
-            .frame(minWidth: 340, maxWidth: 430, alignment: .topLeading)
-
-            mainQuotaCards
-                .frame(minWidth: 340, maxWidth: 520, alignment: .topLeading)
-        }
-    }
-
-    private var largeLayout: some View {
-        HStack(alignment: .top, spacing: 12) {
-            VStack(alignment: .leading, spacing: 12) {
-                if shouldShowStatusCard {
-                    statusCard
-                }
-            }
-            .frame(minWidth: 300, maxWidth: 380, alignment: .topLeading)
-
-            mainQuotaCards
-                .frame(minWidth: 340, maxWidth: 520, alignment: .topLeading)
-
-            if showHistory {
-                historyCard
-                    .frame(minWidth: 320, maxWidth: 430, alignment: .topLeading)
+                actionsSection
             }
         }
     }
@@ -170,88 +165,40 @@ struct CodexiOSRootView: View {
         model.snapshot == nil || model.hasPendingSignIn || model.errorMessage != nil
     }
 
-    private var statusCard: some View {
-        iOSCard {
-            VStack(alignment: .leading, spacing: 10) {
-                Text(statusCardTitle)
-                    .font(.headline.weight(.semibold))
+    private var statusSection: some View {
+        Section {
+            Text(model.statusMessage)
+                .foregroundStyle(.secondary)
 
-                Text(model.statusMessage)
-                    .font(.callout)
-                    .foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
+            if let lastUpdatedAt = model.lastUpdatedAt,
+               model.liveAccountState == .unavailable {
+                LabeledContent("Last updated", value: lastUpdatedAt.formatted(date: .abbreviated, time: .shortened))
+                    .font(.footnote)
+            }
 
-                if let lastUpdatedAt = model.lastUpdatedAt,
-                   model.liveAccountState == .unavailable {
-                    Text("Last updated \(lastUpdatedAt.formatted(date: .abbreviated, time: .shortened))")
-                        .font(.caption)
+            if let error = model.errorMessage, error != model.statusMessage {
+                Label(error, systemImage: "exclamationmark.circle")
+            }
+
+            if let code = model.deviceCode {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("Device code")
+                        .font(.caption.weight(.semibold))
                         .foregroundStyle(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
+                    Text(code)
+                        .font(.system(.title2, design: .monospaced, weight: .bold))
+                        .textSelection(.enabled)
                 }
-
-                if let error = model.errorMessage, error != model.statusMessage {
-                    Text(error)
-                        .font(.callout)
-                        .foregroundStyle(.primary)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-
-                if let code = model.deviceCode {
-                    VStack(alignment: .leading, spacing: 8) {
-                        Text("Device code")
-                            .font(.caption.weight(.semibold))
-                            .foregroundStyle(.secondary)
-                        Text(code)
-                            .font(.system(.title2, design: .monospaced, weight: .bold))
-                            .textSelection(.enabled)
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
-                    .padding(12)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .background(CodexiOSTheme.inset, in: RoundedRectangle(cornerRadius: 4, style: .continuous))
-                }
-
-                authButtons
             }
+
+            authButtons
+        } header: {
+            Text(statusCardTitle)
         }
     }
 
-    private var responsiveLayout: some View {
-        VStack(alignment: .leading, spacing: 16) {
-            contentHeader
-
-            ViewThatFits(in: .horizontal) {
-                largeLayout
-                wideLayout
-                narrowLayout
-            }
-
-            bottomActionBar
-        }
-        .padding(.horizontal, 18)
-        .padding(.vertical, 16)
-        .frame(maxWidth: .infinity, alignment: .topLeading)
-    }
-
-    private var contentHeader: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            Text("Codexex")
-                .font(.system(size: 38, weight: .bold))
-                .lineLimit(1)
-
-            if model.isSignedIn,
-               let plan = model.snapshot?.account.displayPlan {
-                Text(plan)
-                    .font(.caption.weight(.bold))
-                    .foregroundStyle(.secondary)
-                    .accessibilityLabel("Plan \(plan)")
-            }
-        }
-    }
-
-    private var bottomActionBar: some View {
-        FlowLayout(spacing: 10) {
-            settingsActionButton
+    private var actionsSection: some View {
+        Section {
             refreshActionButton
             liveActivityActionButton
         }
@@ -265,7 +212,6 @@ struct CodexiOSRootView: View {
         } label: {
             Label("Settings", systemImage: "gearshape")
         }
-        .buttonStyle(CodexiOSTopButtonStyle())
         .accessibilityIdentifier("ios.dashboard.settings")
     }
 
@@ -279,13 +225,12 @@ struct CodexiOSRootView: View {
                     Label {
                         Text("Refreshing")
                     } icon: {
-                        CodexiOSRefreshingIcon()
+                        ProgressView()
                     }
                 } else {
                     Label("Refresh", systemImage: "arrow.clockwise")
                 }
             }
-            .buttonStyle(CodexiOSTopButtonStyle())
             .disabled(model.isRefreshing)
             .accessibilityIdentifier("ios.dashboard.refresh")
         }
@@ -306,7 +251,6 @@ struct CodexiOSRootView: View {
                     systemImage: model.isLiveActivityRunning ? "stop.circle" : "waveform"
                 )
             }
-            .buttonStyle(CodexiOSTopButtonStyle())
             .disabled(
                 model.isLiveActivityTransitioning
                     || (model.isLiveActivityRunning == false
@@ -327,44 +271,46 @@ struct CodexiOSRootView: View {
             Label {
                 Text("Loading quota")
             } icon: {
-                CodexiOSRefreshingIcon()
+                ProgressView()
             }
-            .font(.callout.weight(.semibold))
             .foregroundStyle(.secondary)
         } else if model.hasPendingSignIn {
-            FlowLayout(spacing: 10) {
+            Group {
                 Button("Open Safari") { Task { await model.openSignInPage() } }
-                    .buttonStyle(CodexiOSPrimaryButtonStyle())
+                    .buttonStyle(.borderedProminent)
+                    .tint(CodexiOSTheme.prominentTint)
+                    .controlSize(.large)
+                    .buttonSizing(.flexible)
                 Button("Copy Code") { model.copyCode() }
-                    .buttonStyle(CodexiOSSecondaryButtonStyle())
                 Button("Check Status") { Task { await model.checkSignIn() } }
-                    .buttonStyle(CodexiOSSecondaryButtonStyle())
                 Button("Start Over") { Task { await model.restartSignIn() } }
-                    .buttonStyle(CodexiOSSecondaryButtonStyle())
                 Button("Cancel") { Task { await model.cancelSignIn() } }
-                    .buttonStyle(CodexiOSSecondaryButtonStyle())
             }
         } else if model.isSignedIn {
-            FlowLayout(spacing: 10) {
+            Group {
                 Button("Refresh quota") { Task { await model.refresh() } }
-                    .buttonStyle(CodexiOSPrimaryButtonStyle())
-                Button("Sign out") { Task { await model.signOut() } }
-                    .buttonStyle(CodexiOSSecondaryButtonStyle())
+                    .buttonStyle(.borderedProminent)
+                    .tint(CodexiOSTheme.prominentTint)
+                    .controlSize(.large)
+                    .buttonSizing(.flexible)
+                Button("Sign out", role: .destructive) { Task { await model.signOut() } }
             }
         } else if model.liveAccountState == .unavailable {
-            FlowLayout(spacing: 10) {
+            Group {
                 Button {
                     Task { await model.refresh() }
                 } label: {
                     Text(model.isRefreshing ? "Retrying subscription" : "Retry subscription")
                 }
-                .buttonStyle(CodexiOSPrimaryButtonStyle())
+                .buttonStyle(.borderedProminent)
+                .tint(CodexiOSTheme.prominentTint)
+                .controlSize(.large)
+                .buttonSizing(.flexible)
                 .disabled(model.isRefreshing)
 
                 Button("Sign Out", role: .destructive) {
                     Task { await model.signOut() }
                 }
-                .buttonStyle(CodexiOSSecondaryButtonStyle())
             }
         } else {
             Button {
@@ -372,218 +318,14 @@ struct CodexiOSRootView: View {
             } label: {
                 Text(model.isSigningIn ? "Starting sign-in" : "Sign in with ChatGPT")
             }
-            .buttonStyle(CodexiOSPrimaryButtonStyle())
+            .buttonStyle(.borderedProminent)
+            .tint(CodexiOSTheme.prominentTint)
+            .controlSize(.large)
+            .buttonSizing(.flexible)
             .disabled(model.isSigningIn)
         }
     }
 
-    private var mainQuotaCards: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            if model.isCheckingSavedAccount {
-                loadingQuotaCard
-            } else if let snapshot = model.snapshot {
-                ForEach(CodexQuotaPresentationRules.orderedLimits(snapshot.limits)) { limit in
-                    if shouldShow(limit) {
-                        quotaCard(limit)
-                    }
-                }
-            } else if model.liveAccountState != .unavailable {
-                emptyCard
-            }
-        }
-    }
-
-    private func shouldShow(_ limit: CodexLimit) -> Bool {
-        true
-    }
-
-    private func quotaCard(_ limit: CodexLimit) -> some View {
-        let headline = CodexiOSQuotaPresentation.headline(
-            for: limit,
-            showFiveHour: showFiveHourPresentation
-        )
-        return iOSCard {
-            VStack(alignment: .leading, spacing: 12) {
-                quotaHeader(limit: limit, headline: headline)
-
-                if showFiveHourPresentation,
-                   let fiveHour = CodexiOSQuotaPresentation.fiveHourWindow(for: limit) {
-                    quotaRow(
-                        title: "5H",
-                        window: fiveHour,
-                        tint: tint(for: limit.bucket),
-                        identifier: quotaIdentifier(for: limit, suffix: "fiveHour"),
-                        showsPercentage: CodexiOSQuotaPresentation.shouldShowRowPercentage(
-                            for: fiveHour,
-                            headline: headline
-                        )
-                    )
-                }
-                if let weekly = CodexiOSQuotaPresentation.weeklyWindow(for: limit),
-                   showFiveHourPresentation == false
-                       || weekly != CodexiOSQuotaPresentation.fiveHourWindow(for: limit) {
-                    quotaRow(
-                        title: "Weekly",
-                        window: weekly,
-                        tint: tint(for: limit.bucket),
-                        identifier: quotaIdentifier(for: limit, suffix: "weekly"),
-                        showsPercentage: CodexiOSQuotaPresentation.shouldShowRowPercentage(
-                            for: weekly,
-                            headline: headline
-                        )
-                    )
-                }
-                if let credits = CodexQuotaPresentationRules.visibleCredits(limit.credits) {
-                    Text("Credits: \(credits.displayText)")
-                        .font(.callout.weight(.semibold))
-                        .foregroundStyle(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-            }
-        }
-    }
-
-    @ViewBuilder
-    private func quotaHeader(limit: CodexLimit, headline: CodexiOSQuotaHeadline?) -> some View {
-        if dynamicTypeSize.isAccessibilitySize {
-            VStack(alignment: .leading, spacing: 8) {
-                quotaName(limit)
-                quotaHeadline(limit: limit, headline: headline)
-            }
-        } else {
-            HStack(alignment: .firstTextBaseline, spacing: 12) {
-                quotaName(limit)
-                Spacer(minLength: 12)
-                quotaHeadline(limit: limit, headline: headline)
-            }
-        }
-    }
-
-    private func quotaName(_ limit: CodexLimit) -> some View {
-        Text(limit.displayName)
-            .font(.headline.weight(.semibold))
-            .fixedSize(horizontal: false, vertical: true)
-    }
-
-    @ViewBuilder
-    private func quotaHeadline(limit: CodexLimit, headline: CodexiOSQuotaHeadline?) -> some View {
-        if let headline {
-            let percent = CodexiOSQuotaDisplay.percentText(for: headline.window, showUsedQuota: showUsedQuota)
-            let label = CodexiOSQuotaDisplay.label(showUsedQuota: showUsedQuota)
-            Group {
-                if dynamicTypeSize.isAccessibilitySize {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(headline.title)
-                        Text("\(percent) \(label)")
-                    }
-                } else {
-                    Text("\(headline.title) · \(percent) \(label)")
-                }
-            }
-                .font(.title.weight(.semibold).monospacedDigit())
-                .fixedSize(horizontal: false, vertical: true)
-                .accessibilityLabel("Codex quota")
-                .accessibilityValue("\(headline.title), \(CodexiOSQuotaDisplay.accessibilityValue(for: headline.window, showUsedQuota: showUsedQuota))")
-                .accessibilityIdentifier(quotaIdentifier(for: limit, suffix: "headline"))
-        } else {
-            Text("Weekly unavailable")
-                .font(.subheadline.weight(.semibold))
-                .foregroundStyle(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
-                .accessibilityLabel("Weekly quota unavailable")
-                .accessibilityIdentifier(quotaIdentifier(for: limit, suffix: "headline"))
-        }
-    }
-
-    private func quotaRow(
-        title: String,
-        window: CodexQuotaWindow,
-        tint: Color,
-        identifier: String,
-        showsPercentage: Bool
-    ) -> some View {
-        let reset = resetText(for: window)
-        return VStack(alignment: .leading, spacing: 6) {
-            if dynamicTypeSize.isAccessibilitySize {
-                VStack(alignment: .leading, spacing: 4) {
-                    HStack(alignment: .firstTextBaseline, spacing: 10) {
-                        quotaRowTitle(title)
-                        Spacer(minLength: 10)
-                        if showsPercentage { quotaRowPercentage(window) }
-                    }
-                    quotaResetText(reset)
-                }
-            } else {
-                HStack(alignment: .firstTextBaseline, spacing: 10) {
-                    quotaRowTitle(title)
-                    Spacer(minLength: 10)
-                    if showsPercentage { quotaRowPercentage(window) }
-                    quotaResetText(reset)
-                }
-            }
-            CodexiOSQuotaBar(
-                progress: CodexiOSQuotaDisplay.percent(for: window, showUsedQuota: showUsedQuota) / 100,
-                tint: tint
-            )
-                .accessibilityHidden(true)
-        }
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel("\(title) quota")
-        .accessibilityValue(
-            showsPercentage
-                ? "\(CodexiOSQuotaDisplay.accessibilityValue(for: window, showUsedQuota: showUsedQuota)), \(reset)"
-                : reset
-        )
-        .accessibilityIdentifier(identifier)
-    }
-
-    private func quotaRowTitle(_ title: String) -> some View {
-        Text(title)
-            .font(.subheadline.weight(.medium))
-            .foregroundStyle(.secondary)
-            .fixedSize(horizontal: false, vertical: true)
-    }
-
-    private func quotaRowPercentage(_ window: CodexQuotaWindow) -> some View {
-        Text(CodexiOSQuotaDisplay.percentText(for: window, showUsedQuota: showUsedQuota))
-            .font(.subheadline.weight(.semibold).monospacedDigit())
-            .fixedSize(horizontal: true, vertical: true)
-    }
-
-    private func quotaResetText(_ reset: String) -> some View {
-        Text(reset)
-            .font(.subheadline)
-            .foregroundStyle(.secondary)
-            .fixedSize(horizontal: false, vertical: true)
-    }
-
-    private func resetText(for window: CodexQuotaWindow) -> String {
-        guard CodexiOSResetDisplayStyle(rawValue: resetDisplayStyle) == .absolute,
-              let resetsAt = window.resetsAt else {
-            return CodexQuotaPresentationRules.resetText(style: .relative, now: .init(), resetAt: window.resetsAt)
-        }
-        return CodexQuotaPresentationRules.resetText(
-            style: .absolute(prefix: "resets at"),
-            now: .init(),
-            resetAt: resetsAt
-        )
-    }
-
-    private var historyCard: some View {
-        iOSCard {
-            CodexiOSHistoryCard(
-                samples: model.usageHistory,
-                mode: selectedHistoryMode,
-                showFiveHour: showFiveHourPresentation,
-                onModeChange: { defaultHistoryMode = $0.rawValue }
-            )
-        }
-    }
-
-    private func quotaIdentifier(for limit: CodexLimit, suffix: String) -> String {
-        let bucket = limit.bucket == .codex ? "codex" : limit.id
-        return "ios.dashboard.\(bucket).\(suffix)"
-    }
 
     private var selectedHistoryMode: CodexiOSHistoryMode {
         CodexiOSHistoryMode(rawValue: defaultHistoryMode) ?? .dailyPeaks
@@ -592,37 +334,6 @@ struct CodexiOSRootView: View {
     private func normalizeHistoryMode() {
         guard CodexiOSHistoryMode(rawValue: defaultHistoryMode) == nil else { return }
         defaultHistoryMode = CodexiOSHistoryMode.dailyPeaks.rawValue
-    }
-
-    private var emptyCard: some View {
-        iOSCard {
-            VStack(alignment: .leading, spacing: 12) {
-                Text("Private by default")
-                    .font(.headline.weight(.semibold))
-                Text("No account or quota relay, no Mac bridge, and no browser cookies. Sign in happens on-device and tokens stay in Keychain.")
-                    .font(.callout)
-                    .foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-        }
-    }
-
-    private var loadingQuotaCard: some View {
-        iOSCard {
-            VStack(alignment: .leading, spacing: 12) {
-                Text("Loading quota")
-                    .font(.headline.weight(.semibold))
-                Text("Checking the saved ChatGPT session before showing account actions.")
-                    .font(.callout)
-                    .foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
-                CodexiOSLoadingBar(tint: CodexiOSTheme.secondary)
-            }
-        }
-    }
-
-    private func tint(for bucket: CodexLimitBucket) -> Color {
-        CodexiOSTheme.secondary
     }
 
     private var statusCardTitle: String {
@@ -640,11 +351,6 @@ struct CodexiOSRootView: View {
         case .signedIn:
             return model.errorMessage == nil ? "Signed in" : "Quota unavailable"
         }
-    }
-
-    private func iOSCard<Content: View>(@ViewBuilder content: () -> Content) -> some View {
-        content()
-            .codexiOSGlassCard()
     }
 }
 
@@ -728,20 +434,18 @@ struct CodexiOSHistoryScreen: View {
     @Bindable var model: CodexiOSModel
 
     var body: some View {
-        ScrollView {
-            CodexiOSHistoryCard(
-                samples: model.usageHistory,
-                mode: CodexiOSHistoryMode(rawValue: mode) ?? .dailyPeaks,
-                showFiveHour: model.snapshot?.showsFiveHourLimit ?? false,
-                onModeChange: { mode = $0.rawValue }
-            )
-            .padding(16)
-            .background(Color(uiColor: .secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 4))
-            .padding(24)
-            .frame(maxWidth: 760)
-            .frame(maxWidth: .infinity)
+        Form {
+            Section {
+                CodexiOSHistoryCard(
+                    samples: model.usageHistory,
+                    mode: CodexiOSHistoryMode(rawValue: mode) ?? .dailyPeaks,
+                    showFiveHour: model.snapshot?.showsFiveHourLimit ?? false,
+                    showsTitle: false,
+                    onModeChange: { mode = $0.rawValue }
+                )
+                .padding(.vertical, 6)
+            }
         }
-        .background(Color(uiColor: .systemGroupedBackground))
         .navigationTitle("Usage history")
         .navigationBarTitleDisplayMode(.inline)
     }
@@ -769,6 +473,7 @@ private struct CodexiOSHistoryCard: View {
     let samples: [CodexUsageHistorySample]
     let mode: CodexiOSHistoryMode
     let showFiveHour: Bool
+    var showsTitle = true
     let onModeChange: (CodexiOSHistoryMode) -> Void
 
     private var fiveHourPoints: [CodexUsageHistoryPoint] {
@@ -788,14 +493,19 @@ private struct CodexiOSHistoryCard: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack(alignment: .firstTextBaseline) {
+        VStack(alignment: .leading, spacing: 12) {
+            if showsTitle {
                 Text("Usage history")
-                    .font(.headline.weight(.semibold))
-                Spacer()
+                    .font(.headline)
             }
 
-            CodexiOSModeTabs(selection: mode, onChange: onModeChange)
+            Picker("History", selection: Binding(get: { mode }, set: onModeChange)) {
+                ForEach(CodexiOSHistoryMode.allCases) { mode in
+                    Text(mode.title).tag(mode)
+                }
+            }
+            .pickerStyle(.segmented)
+            .labelsHidden()
 
             historyContent
         }
@@ -813,7 +523,7 @@ private struct CodexiOSHistoryCard: View {
             switch mode {
             case .dailyPeaks:
                 CodexiOSHistoryGraph(fiveHourPoints: fiveHourPoints, weeklyPoints: weeklyPoints)
-                FlowLayout(spacing: 8) {
+                VStack(alignment: .leading, spacing: 4) {
                     if showFiveHour {
                         chip("5H", PopupPresentation.historyLegendValue(for: fiveHourForecast))
                     }
@@ -821,7 +531,7 @@ private struct CodexiOSHistoryCard: View {
                 }
             case .monthly:
                 CodexiOSHistoryGraph(fiveHourPoints: [], weeklyPoints: weeklyPoints)
-                FlowLayout(spacing: 8) {
+                VStack(alignment: .leading, spacing: 4) {
                     if let month = CodexUsageHistoryAnalytics.monthlyHistory(from: samples, series: .weekly) {
                         chip("Peak", "\(Int(month.peakPercent.rounded()))%")
                         chip("Average", "\(Int(month.averageDailyPeakPercent.rounded()))%")
@@ -839,65 +549,8 @@ private struct CodexiOSHistoryCard: View {
     }
 
     private func chip(_ label: String, _ value: String) -> some View {
-        VStack(alignment: .leading, spacing: 2) {
-            Text(label)
-                .font(.caption2.weight(.semibold))
-                .foregroundStyle(.secondary)
-                .textCase(.uppercase)
-            Text(value)
-                .font(.caption.weight(.semibold))
-                .lineLimit(1)
-                .minimumScaleFactor(0.78)
-        }
-        .padding(.horizontal, 10)
-        .padding(.vertical, 7)
-        .background(CodexiOSTheme.inset, in: RoundedRectangle(cornerRadius: 4, style: .continuous))
-    }
-}
-
-private struct CodexiOSQuotaBar: View {
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var displayedProgress = 0.0
-    let progress: Double
-    let tint: Color
-
-    var body: some View {
-        GeometryReader { proxy in
-            ZStack(alignment: .leading) {
-                RoundedRectangle(cornerRadius: 4, style: .continuous)
-                    .fill(CodexiOSTheme.inset)
-                RoundedRectangle(cornerRadius: 4, style: .continuous)
-                    .fill(tint)
-                    .frame(width: max(8, proxy.size.width * visibleProgress))
-            }
-        }
-        .frame(height: 8)
-        .onAppear {
-            syncProgress(animated: true)
-        }
-        .onChange(of: progress) { _, _ in
-            syncProgress(animated: true)
-        }
-    }
-
-    private var clampedProgress: Double {
-        min(max(progress, 0), 1)
-    }
-
-    private var visibleProgress: Double {
-        reduceMotion ? clampedProgress : displayedProgress
-    }
-
-    private func syncProgress(animated: Bool) {
-        let target = clampedProgress
-        guard reduceMotion == false, animated else {
-            displayedProgress = target
-            return
-        }
-
-        withAnimation(.easeOut(duration: 0.42)) {
-            displayedProgress = target
-        }
+        LabeledContent(label, value: value)
+            .font(.subheadline)
     }
 }
 
@@ -972,16 +625,15 @@ private struct CodexiOSHistoryGraph: View {
 }
 
 enum CodexiOSTheme {
-    // Shared presentation roles for the quota dashboard; the product's adaptive green stays local to it.
-    static let dashboardText = MagraColor.text
-    static let dashboardSecondaryText = MagraColor.text2
+    // Brand tints and the chart colours; everything else uses system materials and semantic colours.
+    static let dashboardText = Color.primary
+    static let dashboardSecondaryText = Color.secondary
     static let dashboardTitle = MagraType.pageTitle
     static let dashboardMetric = MagraType.heroMetric
     static let dashboardBody = MagraType.body
     static let dashboardCaption = MagraType.caption
     static let dashboardSpacing = MagraSpace.l
     static let dashboardSectionSpacing = MagraSpace.heroSpacing
-    static let dashboardMinimumTapTarget = MagraLayout.minimumTapTarget
 
     static let prominentTint = Color(red: 0.05, green: 0.35, blue: 0.72)
     static let actionTint = Color(uiColor: UIColor { traits in
@@ -991,219 +643,4 @@ enum CodexiOSTheme {
     })
     static let primary = Color(red: 0.10, green: 0.15, blue: 1.00)
     static let secondary = Color(red: 0.13, green: 0.84, blue: 0.91)
-    static let tertiary = Color(red: 0.42, green: 0.85, blue: 1.00)
-    static let page = Color(uiColor: UIColor { traits in
-        traits.userInterfaceStyle == .dark
-            ? UIColor(red: 0.02, green: 0.04, blue: 0.08, alpha: 1)
-            : UIColor(red: 0.95, green: 0.97, blue: 1.00, alpha: 1)
-    })
-    static let surface = Color(uiColor: UIColor { traits in
-        traits.userInterfaceStyle == .dark
-            ? UIColor(red: 0.03, green: 0.06, blue: 0.13, alpha: 1)
-            : UIColor(red: 1.00, green: 1.00, blue: 1.00, alpha: 1)
-    })
-    static let surfaceStrong = Color(uiColor: UIColor { traits in
-        traits.userInterfaceStyle == .dark
-            ? UIColor(red: 0.04, green: 0.08, blue: 0.15, alpha: 1)
-            : UIColor(red: 0.90, green: 0.95, blue: 1.00, alpha: 1)
-    })
-    static let border = Color(red: 0.37, green: 0.67, blue: 1.00).opacity(0.20)
-    static let background = LinearGradient(
-        colors: [
-            page,
-            surface,
-            surfaceStrong
-        ],
-        startPoint: .topLeading,
-        endPoint: .bottomTrailing
-    )
-    static let card = surface
-    static let inset = Color(uiColor: UIColor { traits in
-        traits.userInterfaceStyle == .dark
-            ? UIColor.white.withAlphaComponent(0.07)
-            : UIColor.black.withAlphaComponent(0.055)
-    })
-    static let primaryGradient = LinearGradient(
-        colors: [primary, secondary, tertiary],
-        startPoint: .leading,
-        endPoint: .trailing
-    )
-}
-
-private struct CodexiOSGlassCardModifier: ViewModifier {
-    func body(content: Content) -> some View {
-        let shape = RoundedRectangle(cornerRadius: 8, style: .continuous)
-
-        if #available(iOS 26.0, *) {
-            content
-                .padding(14)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .background(CodexiOSTheme.card, in: shape)
-                .overlay {
-                    shape.strokeBorder(CodexiOSTheme.border, lineWidth: 1)
-                }
-        } else {
-            content
-                .padding(14)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .background(CodexiOSTheme.card, in: shape)
-                .overlay {
-                    shape.strokeBorder(CodexiOSTheme.border, lineWidth: 1)
-                }
-        }
-    }
-}
-
-private extension View {
-    func codexiOSGlassCard() -> some View {
-        modifier(CodexiOSGlassCardModifier())
-    }
-}
-
-struct CodexiOSTopButtonStyle: ButtonStyle {
-    @Environment(\.isEnabled) private var isEnabled
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-
-    func makeBody(configuration: Configuration) -> some View {
-        configuration.label
-            .font(.subheadline.weight(.semibold))
-            .foregroundStyle(isEnabled ? Color.primary : Color.secondary)
-            .padding(.horizontal, 13)
-            .frame(minHeight: 44)
-            .scaleEffect(configuration.isPressed && reduceMotion == false ? 0.98 : 1)
-            .background(CodexiOSTheme.card.opacity(configuration.isPressed ? 0.72 : 1), in: RoundedRectangle(cornerRadius: 4, style: .continuous))
-            .overlay {
-                RoundedRectangle(cornerRadius: 4, style: .continuous)
-                    .strokeBorder(CodexiOSTheme.border, lineWidth: 1)
-            }
-            .contentShape(Rectangle())
-            .animation(.spring(response: 0.20, dampingFraction: 0.85), value: configuration.isPressed)
-    }
-}
-
-private struct CodexiOSModeTabs: View {
-    let selection: CodexiOSHistoryMode
-    let onChange: (CodexiOSHistoryMode) -> Void
-
-    var body: some View {
-        HStack(spacing: 4) {
-            ForEach(CodexiOSHistoryMode.allCases) { mode in
-                CodexiOSModeTabButton(
-                    mode: mode,
-                    isSelected: selection == mode,
-                    onSelect: { onChange(mode) }
-                )
-            }
-        }
-        .padding(3)
-        .background(CodexiOSTheme.inset, in: RoundedRectangle(cornerRadius: 4, style: .continuous))
-        .overlay {
-            RoundedRectangle(cornerRadius: 4, style: .continuous)
-                .strokeBorder(CodexiOSTheme.border.opacity(0.9), lineWidth: 1)
-        }
-    }
-}
-
-private struct CodexiOSModeTabButton: View {
-    let mode: CodexiOSHistoryMode
-    let isSelected: Bool
-    let onSelect: () -> Void
-
-    var body: some View {
-        Button(action: onSelect) {
-            Text(mode.title)
-                .font(.subheadline.weight(isSelected ? .semibold : .medium))
-                .foregroundStyle(isSelected ? Color.primary : Color.secondary)
-                .frame(maxWidth: .infinity)
-                .frame(minHeight: 44)
-        }
-        .buttonStyle(.plain)
-        .background(selectionBackground)
-    }
-
-    private var selectionBackground: some View {
-        RoundedRectangle(cornerRadius: 8, style: .continuous)
-            .fill(isSelected ? CodexiOSTheme.card : Color.clear)
-    }
-}
-
-struct CodexiOSPrimaryButtonStyle: ButtonStyle {
-    @Environment(\.isEnabled) private var isEnabled
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-
-    func makeBody(configuration: Configuration) -> some View {
-        configuration.label
-            .font(.headline.weight(.semibold))
-            .foregroundStyle(Color(uiColor: .systemBackground))
-            .padding(.horizontal, 16)
-            .frame(minHeight: 44)
-            .scaleEffect(configuration.isPressed && reduceMotion == false ? 0.97 : 1)
-            .background(
-                Color.primary.opacity(isEnabled ? (configuration.isPressed ? 0.78 : 1) : 0.42),
-                in: RoundedRectangle(cornerRadius: 4, style: .continuous)
-            )
-            .contentShape(Rectangle())
-            .animation(.spring(response: 0.22, dampingFraction: 0.78), value: configuration.isPressed)
-    }
-}
-
-struct CodexiOSSecondaryButtonStyle: ButtonStyle {
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-
-    func makeBody(configuration: Configuration) -> some View {
-        configuration.label
-            .font(.headline.weight(.semibold))
-            .padding(.horizontal, 16)
-            .frame(minHeight: 44)
-            .scaleEffect(configuration.isPressed && reduceMotion == false ? 0.97 : 1)
-            .background(CodexiOSTheme.inset.opacity(configuration.isPressed ? 0.70 : 1), in: RoundedRectangle(cornerRadius: 4, style: .continuous))
-            .overlay {
-                RoundedRectangle(cornerRadius: 4, style: .continuous)
-                    .strokeBorder(CodexiOSTheme.border, lineWidth: 1)
-            }
-            .contentShape(Rectangle())
-            .animation(.spring(response: 0.22, dampingFraction: 0.78), value: configuration.isPressed)
-    }
-}
-
-struct FlowLayout: Layout {
-    var spacing: CGFloat = 8
-
-    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
-        let width = proposal.width ?? 320
-        var lineWidth: CGFloat = 0
-        var totalHeight: CGFloat = 0
-        var lineHeight: CGFloat = 0
-
-        for subview in subviews {
-            let size = subview.sizeThatFits(.unspecified)
-            if lineWidth > 0, lineWidth + size.width + spacing > width {
-                totalHeight += lineHeight + spacing
-                lineWidth = 0
-                lineHeight = 0
-            }
-            lineWidth += (lineWidth == 0 ? 0 : spacing) + size.width
-            lineHeight = max(lineHeight, size.height)
-        }
-
-        return CGSize(width: width, height: totalHeight + lineHeight)
-    }
-
-    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
-        var x = bounds.minX
-        var y = bounds.minY
-        var lineHeight: CGFloat = 0
-
-        for subview in subviews {
-            let size = subview.sizeThatFits(.unspecified)
-            if x > bounds.minX, x + size.width > bounds.maxX {
-                x = bounds.minX
-                y += lineHeight + spacing
-                lineHeight = 0
-            }
-            subview.place(at: CGPoint(x: x, y: y), proposal: ProposedViewSize(size))
-            x += size.width + spacing
-            lineHeight = max(lineHeight, size.height)
-        }
-    }
 }

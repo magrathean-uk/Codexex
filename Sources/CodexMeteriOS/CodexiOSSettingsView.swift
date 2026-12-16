@@ -225,7 +225,6 @@ struct CodexiOSSettingsView: View {
             Text(status).foregroundStyle(.secondary).font(.subheadline)
                 .fixedSize(horizontal: false, vertical: true)
         }
-        .frame(minHeight: 44)
         .accessibilityElement(children: .combine)
     }
 
