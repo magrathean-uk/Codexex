@@ -1,0 +1,28 @@
+{
+  "en-US": {
+    "title": "Codexex",
+    "subtitle": "Quota and reset times",
+    "scenes": {
+      "mac/01-quota.png": {
+        "title": "Know your next reset",
+        "subtitle": "Quota and credits from the menu bar."
+      },
+      "mac/02-weekly.png": {
+        "title": "Your week at a glance",
+        "subtitle": "Weekly allowance and reset times."
+      },
+      "mac/03-onboarding.png": {
+        "title": "Start with what you need",
+        "subtitle": "Choose subscription or API monitoring."
+      },
+      "mac/04-sign-in.png": {
+        "title": "Connect in a few steps",
+        "subtitle": "Approve access in your browser."
+      },
+      "mac/05-api-setup.png": {
+        "title": "Connect your API",
+        "subtitle": "Check access, usage and costs."
+      }
+    }
+  }
+}
