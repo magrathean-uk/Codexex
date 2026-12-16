@@ -1,0 +1,61 @@
+# Usage and data handling
+
+Codexex is independent from OpenAI, Anthropic, and Apple. Quota and forecast values are
+informational: they can be delayed, incomplete, rounded, unavailable, or different from
+the source of truth in your OpenAI account dashboard or invoices.
+
+## What the apps show
+
+- On macOS, the menu bar shows the reported 5-hour quota value, or the weekly
+  value when the 5-hour window is unavailable. The connected popup shows quota
+  and reset timing, reported credits, the last check and refresh controls.
+  Settings includes notifications, appearance and launch-at-login controls.
+- The apps show the reported 5-hour quota window when one is available, with weekly
+  allowance and reset timing alongside it, and fall back to weekly allowance and
+  progress when an account reports no 5-hour window.
+- Native iPhone and iPad quota views, Preview Mode, settings, and an optional Live
+  Activity for the Lock Screen and Dynamic Island.
+- Codex extra-usage credits alongside subscription quota on Mac and iOS, refreshed
+  from the same signed-in response when a credit balance is reported.
+- On iPhone and iPad, an on-device Usage history view shows quota history and forecasts.
+- On macOS, Settings → Data → Local activity shows access to the Codex sessions
+  folder. The local reader can analyse token burn, project and model activity,
+  cache-read pressure, tool-loop signals and context-window pressure when the
+  relevant data is present. Local details can appear in the popup when no quota
+  snapshot is displayed.
+
+## Sign-in modes
+
+- First-use choice of ChatGPT subscription sign-in or OpenAI API access. Public API mode
+  checks model access and organization Admin usage/cost reports.
+- ChatGPT sign-in uses an OAuth device-code flow; the macOS app uses a bundled Rust
+  helper behind a sandboxed XPC service.
+- An optional unofficial credit-balance reader is disabled until the user accepts a
+  warning about account restriction, suspension or ban risk. It is not an official or
+  provider-approved method. Validated credentials stay in device-only Keychain storage;
+  monitoring never generates content.
+
+## Data handling
+
+Sign-in, token storage, quota requests, quota history, and local session analysis run on
+the device. Public API monitoring does not capture website sessions or import browser
+cookies. After explicit consent, optional unofficial billing sign-in uses its own persistent
+web view to observe the billing page's session authorization; it does not import an existing
+browser's cookies or inspect password fields. Codexex does not send
+OpenAI credentials, account identity, quota values, or usage history to a Magrathean
+account service. See the [privacy notice](https://magrathean.uk/solutions/codexex/privacy/)
+and [PRIVACY.md](../PRIVACY.md) for the full picture, including the optional iOS Live
+Activity wake path. The runbook records
+the [13 October 2026 background refresh receipt](development/runbook.md#ios-live-activity)
+and its locked-device limitation.
+
+## Optional local companions
+
+The status script inspects local Codex session data. The optional installer writes lifecycle hooks at the user level:
+
+```bash
+Scripts/codexex-status.sh
+Scripts/install-codexex-companions.sh
+```
+
+The installer backs up an existing hooks file and backs up the user configuration when it needs to enable Codex hooks. It replaces entries for the four named lifecycle events it manages. Review the resulting user-level configuration before relying on the hooks; the [runbook](development/runbook.md#companion-commands) describes the changes. Hook metadata can still contain private paths and identifiers.
