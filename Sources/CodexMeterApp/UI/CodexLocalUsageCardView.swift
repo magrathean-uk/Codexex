@@ -48,20 +48,20 @@ struct CodexLocalUsageCardView: View {
         HStack(alignment: .firstTextBaseline, spacing: 10) {
             VStack(alignment: .leading, spacing: 4) {
                 Text(summary.coverage.isComplete ? "All indexed sessions" : "Recent indexed sessions")
-                    .font(.system(size: 16, weight: .semibold))
+                    .font(.headline)
 
                 Text(CodexLocalUsageText.headerSummary(
                     sessions: summary.sessions.count,
                     projects: summary.projects.count,
                     users: inferredUserCount
                 ))
-                .font(.system(size: 13))
-                    .foregroundStyle(CodexTheme.muted)
+                .font(.subheadline)
+                    .foregroundStyle(.secondary)
                     .lineLimit(1)
 
                 Text(summary.coverage.label)
-                    .font(.system(size: 11.5))
-                    .foregroundStyle(CodexTheme.dim)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
                     .lineLimit(1)
             }
 
@@ -127,102 +127,62 @@ struct CodexLocalUsageCardView: View {
         case .partial:
             return .orange
         case .unknown:
-            return CodexTheme.dim
+            return .secondary
         }
     }
 
     private var contextColor: Color {
-        guard let context = summary.contextWindowPercent else { return CodexTheme.dim }
-        return context >= 80 ? .red : context >= 60 ? .orange : CodexTheme.dim
+        guard let context = summary.contextWindowPercent else { return .secondary }
+        return context >= 80 ? .red : context >= 60 ? .orange : .secondary
     }
 
     private func metric(_ title: String, value: String, systemImage: String) -> some View {
         VStack(alignment: .leading, spacing: 4) {
             Image(systemName: systemImage)
-                .font(.system(size: 15, weight: .semibold))
-                .foregroundStyle(CodexTheme.accent)
+                .font(.callout.weight(.semibold))
+                .foregroundStyle(.tint)
 
             Text(value)
-                .font(.system(size: 18, weight: .semibold))
+                .font(.title3.weight(.semibold))
                 .contentTransition(.numericText())
 
             Text(title)
-                .font(.system(size: 12, weight: .medium))
-                .foregroundStyle(CodexTheme.dim)
+                .font(.caption)
+                .foregroundStyle(.secondary)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(10)
-        .frame(minHeight: GlassTokens.infoChipHeight, alignment: .leading)
-        .background(CodexTheme.surfaceRaised.opacity(0.58), in: RoundedRectangle(cornerRadius: GlassTokens.pillRadius, style: .continuous))
-        .overlay {
-            RoundedRectangle(cornerRadius: GlassTokens.pillRadius, style: .continuous)
-                .strokeBorder(CodexTheme.hairlineStrong, lineWidth: 1)
-        }
     }
 
     private func headerPill(_ text: String, color: Color, showsHelp: Bool) -> some View {
-        HStack(spacing: 6) {
+        HStack(spacing: 4) {
             Text(text)
-
             if showsHelp {
                 Image(systemName: "questionmark.circle")
-                    .font(.system(size: 12, weight: .semibold))
-                    .foregroundStyle(CodexTheme.dim)
             }
         }
-        .font(.system(size: 13, weight: .semibold))
+        .font(.subheadline.weight(.semibold))
         .foregroundStyle(color)
-        .padding(.horizontal, 11)
-        .padding(.vertical, 6)
-        .background(CodexTheme.control.opacity(0.86), in: RoundedRectangle(cornerRadius: GlassTokens.pillRadius, style: .continuous))
-        .overlay {
-            RoundedRectangle(cornerRadius: GlassTokens.pillRadius, style: .continuous)
-                .strokeBorder(CodexTheme.hairlineStrong, lineWidth: 1)
-        }
     }
 
     private func emptyState(_ issue: CodexLocalConfigIssue) -> some View {
-        HStack(alignment: .center, spacing: 12) {
-            Image(systemName: "doc.text")
-                .font(.system(size: 22, weight: .regular))
-                .foregroundStyle(CodexTheme.dim)
-                .frame(width: 36, height: 36)
-                .background(CodexTheme.control.opacity(0.76), in: RoundedRectangle(cornerRadius: GlassTokens.pillRadius, style: .continuous))
-
-            VStack(alignment: .leading, spacing: 4) {
-                Text(issue.title)
-                    .font(.system(size: 14, weight: .semibold))
-                    .foregroundStyle(CodexTheme.text)
-
-                Text(issue.detail)
-                    .font(.system(size: 12.5))
-                    .foregroundStyle(CodexTheme.muted)
-                    .lineLimit(2)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-
-            Spacer(minLength: 0)
+        ContentUnavailableView {
+            Label(issue.title, systemImage: "doc.text")
+        } description: {
+            Text(issue.detail)
         }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 8)
-        .frame(maxWidth: .infinity, minHeight: GlassTokens.emptyStateHeight, alignment: .leading)
-        .background(CodexTheme.surfaceRaised.opacity(0.50), in: RoundedRectangle(cornerRadius: GlassTokens.pillRadius, style: .continuous))
-        .overlay {
-            RoundedRectangle(cornerRadius: GlassTokens.pillRadius, style: .continuous)
-                .strokeBorder(CodexTheme.hairlineStrong, lineWidth: 1)
-        }
+        .frame(maxWidth: .infinity)
     }
 
     private func infoRow(_ title: String, value: String) -> some View {
         HStack(alignment: .firstTextBaseline, spacing: 8) {
             Text(title)
-                .font(.system(size: 11, weight: .semibold))
-                .foregroundStyle(CodexTheme.dim)
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(.secondary)
                 .frame(width: 74, alignment: .leading)
 
             Text(value)
-                .font(.system(size: 11.5))
-                .foregroundStyle(CodexTheme.text)
+                .font(.caption)
+                .foregroundStyle(.primary)
                 .lineLimit(2)
                 .fixedSize(horizontal: false, vertical: true)
 

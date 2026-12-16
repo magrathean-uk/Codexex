@@ -9,17 +9,6 @@ struct PopupResetDashboardView: View {
     let snapshot: CodexSnapshot
     let onOpenSettings: () -> Void
 
-    static func backgroundNSColor(for appearance: NSAppearance) -> NSColor {
-        let isDark = appearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
-        return isDark
-            ? NSColor(red: 0.10, green: 0.11, blue: 0.11, alpha: 1)
-            : NSColor(red: 0.97, green: 0.98, blue: 0.97, alpha: 1)
-    }
-
-    static let background = Color(nsColor: NSColor(name: nil) { appearance in
-        backgroundNSColor(for: appearance)
-    })
-
     private var accent: Color {
         colorScheme == .dark
             ? Color(red: 0.55, green: 0.96, blue: 0.68)
@@ -49,7 +38,7 @@ struct PopupResetDashboardView: View {
                         .padding(.bottom, 24)
 
                     Text(activeFiveHourWindow == nil && weeklyWindow != nil ? "Weekly allowance" : "Your next reset")
-                        .font(.system(size: 27, weight: .bold))
+                        .font(.largeTitle.bold())
                         .accessibilityAddTraits(.isHeader)
                         .padding(.bottom, 15)
 
@@ -59,7 +48,7 @@ struct PopupResetDashboardView: View {
                         weeklyAllowanceHero(weeklyWindow)
                     } else {
                         Text("Reset time unavailable")
-                            .font(.system(size: 20, weight: .semibold))
+                            .font(.title2.weight(.semibold))
                     }
 
                     if let weeklyWindow {
@@ -81,15 +70,15 @@ struct PopupResetDashboardView: View {
                                 .monospacedDigit()
                                 .foregroundStyle(credits.isNegativeBalance ? Color.red : .primary)
                         }
-                        .font(.system(size: 13))
+                        .font(.body)
                         .accessibilityElement(children: .combine)
                         .accessibilityIdentifier("mac.popup.codexCredits")
                         .padding(.top, 16)
                     }
 
                     if model.lastError != nil {
-                        Text("Could not refresh. Showing the last check.")
-                            .font(.system(size: 12))
+                        Label("Could not refresh. Showing the last check.", systemImage: "exclamationmark.triangle")
+                            .font(.callout)
                             .foregroundStyle(.orange)
                             .padding(.top, 22)
                     }
@@ -107,13 +96,12 @@ struct PopupResetDashboardView: View {
             .frame(maxHeight: GlassTokens.popupMaxHeight)
         }
         .foregroundStyle(.primary)
-        .background(Self.background)
     }
 
     private var header: some View {
         HStack(spacing: 10) {
             Text("Codexex")
-                .font(.system(size: 19, weight: .semibold))
+                .font(.title2.weight(.semibold))
                 .accessibilityAddTraits(.isHeader)
 
             Spacer(minLength: 8)
@@ -128,8 +116,8 @@ struct PopupResetDashboardView: View {
             .accessibilityIdentifier("mac.popup.refresh")
         }
         .labelStyle(.iconOnly)
-        .buttonStyle(.plain)
-        .font(.system(size: 16, weight: .medium))
+        .buttonStyle(.borderless)
+        .controlSize(.large)
     }
 
     private func fiveHourHero(_ window: CodexQuotaWindow, now: Date) -> some View {
@@ -143,7 +131,7 @@ struct PopupResetDashboardView: View {
                     .minimumScaleFactor(0.7)
 
                 Text("\(dayLabel(for: resetsAt, now: now)) · 5-hour window")
-                    .font(.system(size: 14))
+                    .font(.body)
                     .foregroundStyle(.secondary)
                     .padding(.top, 1)
 
@@ -153,7 +141,7 @@ struct PopupResetDashboardView: View {
             }
 
             Text(availabilityText(for: window, name: "5-hour"))
-                .font(.system(size: 13, weight: .medium))
+                .font(.body.weight(.medium))
                 .foregroundStyle(accent)
                 .fixedSize(horizontal: false, vertical: true)
                 .padding(.top, 13)
@@ -169,16 +157,8 @@ struct PopupResetDashboardView: View {
                 .lineLimit(1)
                 .minimumScaleFactor(0.6)
 
-            GeometryReader { geometry in
-                Capsule()
-                    .fill(Color.primary.opacity(0.12))
-                    .overlay(alignment: .leading) {
-                        Capsule()
-                            .fill(accent)
-                            .frame(width: geometry.size.width * displayedPercent(for: window) / 100)
-                    }
-            }
-                .frame(height: 7)
+            ProgressView(value: displayedPercent(for: window), total: 100)
+                .tint(accent)
                 .accessibilityHidden(true)
                 .padding(.top, 19)
         }
@@ -191,34 +171,34 @@ struct PopupResetDashboardView: View {
     ) -> some View {
         VStack(alignment: .leading, spacing: 17) {
             Text("Weekly reset")
-                .font(.system(size: 21, weight: .semibold))
+                .font(.title.weight(.semibold))
                 .accessibilityAddTraits(.isHeader)
 
             if let resetsAt = window.resetsAt {
                 VStack(alignment: .leading, spacing: 3) {
                     Text("\(resetsAt.formatted(.dateTime.weekday(.wide))) \(resetsAt.formatted(.dateTime.day().month(.wide)))")
-                        .font(.system(size: 17, weight: .medium))
+                        .font(.title2.weight(.medium))
                         .lineLimit(1)
                         .minimumScaleFactor(0.8)
                     Text("\(resetsAt.formatted(date: .omitted, time: .shortened)) · \(relativeReset(resetsAt, now: now))")
-                        .font(.system(size: 13))
+                        .font(.body)
                         .foregroundStyle(.secondary)
                 }
                 .accessibilityElement(children: .combine)
             } else {
                 Text("Reset time unavailable")
-                    .font(.system(size: 13))
+                    .font(.body)
                     .foregroundStyle(.secondary)
             }
 
             if showsAllowance {
                 HStack(alignment: .firstTextBaseline, spacing: 8) {
                     Text("Weekly allowance")
-                        .font(.system(size: 13))
+                        .font(.body)
                         .foregroundStyle(.secondary)
                     Spacer(minLength: 4)
                     Text(percentageText(for: window))
-                        .font(.system(size: 24, weight: .semibold))
+                        .font(.title.weight(.semibold))
                         .monospacedDigit()
                         .foregroundStyle(accent)
                         .lineLimit(1)
@@ -243,11 +223,12 @@ struct PopupResetDashboardView: View {
             Spacer(minLength: 8)
 
             Button("Refresh") { refresh() }
+                .buttonStyle(.bordered)
                 .foregroundStyle(accent)
                 .disabled(model.isRefreshing)
                 .accessibilityIdentifier("mac.popup.refreshFooter")
         }
-        .font(.system(size: 12))
+        .font(.callout)
     }
 
     private func refresh() {

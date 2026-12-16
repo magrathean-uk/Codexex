@@ -114,18 +114,12 @@ struct CodexiOSMatrixQuotaView: View {
 
                 VStack(spacing: 0) {
                     HStack {
-                        Button {
+                        Button(role: .close) {
                             onClose()
-                        } label: {
-                            Image(systemName: "xmark")
-                                .font(.system(size: 17, weight: .semibold))
-                                .frame(width: 44, height: 44)
-                                .background(.black.opacity(0.48), in: Circle())
-                                .overlay {
-                                    Circle().stroke(Color.white.opacity(0.45), lineWidth: 1)
-                                }
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(.glass)
+                        .buttonBorderShape(.circle)
+                        .controlSize(.large)
                         .accessibilityLabel("Close Matrix theme")
 
                         Spacer()
@@ -133,16 +127,12 @@ struct CodexiOSMatrixQuotaView: View {
                         Button {
                             onOpenSettings()
                         } label: {
-                            Image(systemName: "gearshape")
-                                .font(.system(size: 17, weight: .medium))
-                                .frame(width: 44, height: 44)
-                                .background(.black.opacity(0.48), in: Circle())
-                                .overlay {
-                                    Circle().stroke(Color.green.opacity(0.55), lineWidth: 1)
-                                }
+                            Label("Matrix theme settings", systemImage: "gearshape")
+                                .labelStyle(.iconOnly)
                         }
-                        .buttonStyle(.plain)
-                        .accessibilityLabel("Matrix theme settings")
+                        .buttonStyle(.glass)
+                        .buttonBorderShape(.circle)
+                        .controlSize(.large)
 
                     }
                     .padding(.horizontal, 18)
@@ -159,16 +149,6 @@ struct CodexiOSMatrixQuotaView: View {
                             .font(.system(size: min(proxy.size.width * 0.15, 88), weight: .thin, design: .rounded))
                             .foregroundStyle(Color(red: 0.64, green: 1, blue: 0.68))
                             .shadow(color: .green.opacity(0.85), radius: 18)
-                    }
-                    .background {
-                        Capsule(style: .continuous)
-                            .fill(.ultraThinMaterial.opacity(0.15))
-                            .overlay {
-                                Capsule(style: .continuous)
-                                    .stroke(Color.white.opacity(0.08), lineWidth: 0.5)
-                            }
-                            .padding(.horizontal, -18)
-                            .padding(.vertical, -10)
                     }
                     .accessibilityElement(children: .combine)
                     .accessibilityLabel(

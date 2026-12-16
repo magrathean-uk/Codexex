@@ -47,7 +47,6 @@ struct PopupRootView: View {
             }
         }
             .frame(width: GlassTokens.popupWidth, alignment: .topLeading)
-            .background(presentedSnapshot == nil ? CodexTheme.window : PopupResetDashboardView.background)
             .preferredColorScheme(model.appearanceMode.colorScheme)
             .onAppear {
                 model.setReduceMotionEnabled(reduceMotionEnabled)
@@ -121,7 +120,6 @@ struct PopupRootView: View {
         footer
             .padding(.horizontal, GlassTokens.pagePadding)
             .padding(.bottom, GlassTokens.pagePadding)
-            .background(CodexTheme.window)
     }
 
     private var mainContent: some View {
@@ -171,37 +169,19 @@ struct PopupRootView: View {
     }
 
     private var localUsageSection: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Button {
-                showsLocalUsageDetails.toggle()
-            } label: {
-                HStack(spacing: 8) {
-                    Image(systemName: showsLocalUsageDetails ? "chevron.down" : "chevron.right")
-                    Text("Local usage")
-                        .font(.system(size: GlassTokens.popupBodyFontSize, weight: .semibold))
-                    Spacer(minLength: 0)
-                    Text(localUsageScopeText)
-                        .font(.system(size: GlassTokens.popupMetaFontSize))
-                        .foregroundStyle(CodexTheme.dim)
-                        .lineLimit(1)
-                }
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .accessibilityValue(showsLocalUsageDetails ? "Expanded" : "Collapsed")
-
-            if showsLocalUsageDetails {
+        DisclosureGroup(isExpanded: $showsLocalUsageDetails) {
+            VStack(alignment: .leading, spacing: 8) {
                 if let message = localUsageUnavailableMessage {
                     PopupPlainSection {
                         VStack(alignment: .leading, spacing: 8) {
                             Text(message)
-                                .font(.system(size: GlassTokens.popupBodyFontSize))
-                                .foregroundStyle(CodexTheme.muted)
+                                .font(.callout)
+                                .foregroundStyle(.secondary)
                                 .fixedSize(horizontal: false, vertical: true)
                             Button("Choose Sessions Folder") {
                                 model.chooseCodexSessionsFolder()
                             }
-                            .buttonStyle(CodexGhostButtonStyle())
+                            .buttonStyle(.bordered)
                         }
                     }
                 }
@@ -213,17 +193,30 @@ struct PopupRootView: View {
                     PopupPlainSection {
                         VStack(alignment: .leading, spacing: 8) {
                             Text(model.localUsageLoadState.statusText)
-                                .font(.system(size: GlassTokens.popupBodyFontSize))
-                                .foregroundStyle(CodexTheme.muted)
+                                .font(.callout)
+                                .foregroundStyle(.secondary)
                                 .fixedSize(horizontal: false, vertical: true)
                             Button("Choose Sessions Folder") {
                                 model.chooseCodexSessionsFolder()
                             }
-                            .buttonStyle(CodexGhostButtonStyle())
+                            .buttonStyle(.bordered)
                         }
                     }
                 }
             }
+            .padding(.top, 8)
+        } label: {
+            HStack(spacing: 8) {
+                Text("Local usage")
+                    .font(.callout.weight(.semibold))
+                Spacer(minLength: 0)
+                Text(localUsageScopeText)
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+            }
+            .contentShape(.rect)
+            .onTapGesture { showsLocalUsageDetails.toggle() }
         }
     }
 
@@ -249,8 +242,8 @@ struct PopupRootView: View {
         VStack(alignment: .trailing, spacing: 6) {
             if let lastUpdatedAt = presentedLastUpdatedAt {
                 Text(updatedText(for: lastUpdatedAt))
-                    .font(.system(size: GlassTokens.popupMetaFontSize))
-                    .foregroundStyle(CodexTheme.dim)
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
                     .lineLimit(1)
                     .frame(maxWidth: .infinity, alignment: .trailing)
                     .allowsHitTesting(false)
@@ -421,9 +414,7 @@ struct PopupRootView: View {
 
 private struct PopupQuotaDivider: View {
     var body: some View {
-        Rectangle()
-            .fill(CodexTheme.hairline)
-            .frame(height: 1)
+        Divider()
             .padding(.vertical, 8)
     }
 }
@@ -456,51 +447,12 @@ private struct PopupFooterControl: View {
 }
 
 struct PopupLoadingBar: View {
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var isActive = false
     var monochrome = false
 
     var body: some View {
-        GeometryReader { proxy in
-            let width = max(proxy.size.width, 1)
-            let segmentWidth = max(46, width * 0.30)
-
-            ZStack(alignment: .leading) {
-                RoundedRectangle(cornerRadius: 3, style: .continuous)
-                    .fill(
-                        monochrome
-                            ? Color.primary.opacity(0.12)
-                            : CodexTheme.control.opacity(0.82)
-                    )
-
-                RoundedRectangle(cornerRadius: 3, style: .continuous)
-                    .fill(
-                        LinearGradient(
-                            colors: monochrome
-                                ? [Color.primary.opacity(0.82), Color.secondary]
-                                : [CodexTheme.accent, CodexTheme.accent2],
-                            startPoint: .leading,
-                            endPoint: .trailing
-                        )
-                    )
-                    .frame(width: segmentWidth)
-                    .offset(x: reduceMotion ? 0 : (isActive ? width - segmentWidth : 0))
-                    .opacity(reduceMotion ? 0.78 : 1)
-            }
-            .clipShape(RoundedRectangle(cornerRadius: 3, style: .continuous))
-        }
-        .frame(height: 6)
-        .onAppear {
-            guard reduceMotion == false else { return }
-            isActive = true
-        }
-        .animation(
-            reduceMotion ? nil : .easeInOut(duration: 1.05).repeatForever(autoreverses: true),
-            value: isActive
-        )
-        .transaction { transaction in
-            transaction.disablesAnimations = false
-        }
+        ProgressView()
+            .progressViewStyle(.linear)
+            .tint(monochrome ? Color.secondary : CodexTheme.accent)
     }
 }
 
