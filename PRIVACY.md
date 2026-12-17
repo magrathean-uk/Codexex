@@ -38,6 +38,8 @@ On iOS, optional quota notifications are local notifications. Codexex decides on
 
 Local iOS background diagnostics contain timestamps, registration and refresh outcomes, HTTP status codes, app state, background-refresh availability, protected-data availability and low-power status. They contain no provider credentials, installation secrets, account identifiers, quota values or usage history, and are not uploaded automatically.
 
+On a later launch the operating system can give Codexex reports of its own crashes, hangs and abnormal exits (MetricKit). Codexex keeps the most recent 20 on the device, with host names, user names, email addresses, file paths, network addresses and tokens removed. They are not uploaded automatically: they leave the device only when you choose Send diagnostics in Settings, which opens an email to support (or the share sheet) with the reports attached as one JSON file. Clear in the same place deletes them.
+
 ## Data we do not collect from the app
 
 Magrathean does not collect Codexex analytics, behavioural tracking, advertising identifiers, third-party ad data, cross-app tracking data, or quota history from the app.

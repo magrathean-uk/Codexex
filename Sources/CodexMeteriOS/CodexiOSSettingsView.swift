@@ -192,6 +192,7 @@ struct CodexiOSSettingsView: View {
                 Link("Terms of Service", destination: CodexiOSLegalLinks.termsOfService)
                     .accessibilityIdentifier("ios.settings.termsOfService")
             }
+            CrashDiagnosticsSection(store: .shared)
         }
         .listStyle(.insetGrouped)
         .navigationTitle("Settings")

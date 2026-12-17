@@ -108,6 +108,7 @@ targets:
       - path: Sources/CodexMeterApp/Support/OpenAIMonitorModel.swift
       - path: Sources/CodexMeterApp/UI/OpenAIMonitorView.swift
       - path: Sources/CodexMeterApp/UI/OpenAIBillingLoginView.swift
+      - path: Sources/CodexMeterApp/UI/CrashDiagnosticsSection.swift
     dependencies:
       - target: CodexMeterCoreiOS
       - target: CodexMeterWidgets

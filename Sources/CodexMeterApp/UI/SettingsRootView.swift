@@ -444,6 +444,7 @@ struct SettingsRootView: View {
                     SettingsRowLabel("Privacy Policy", systemImage: "hand.raised")
                 }
             }
+            CrashDiagnosticsSection(store: .shared)
         }
     }
 }

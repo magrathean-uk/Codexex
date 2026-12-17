@@ -1,3 +1,4 @@
+import CodexMeterCore
 import SwiftUI
 import UIKit
 import OSLog
@@ -210,6 +211,7 @@ struct CodexexiOSApp: App {
     @State private var model: CodexiOSModel?
 
     init() {
+        CrashDiagnosticsStore.shared.start()
         #if DEBUG
         // Hosted tests inject their own models and never start the saved account.
         if ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil
