@@ -33,6 +33,7 @@ struct CodexiOSRootView: View {
                 }
             }
             .navigationTitle("Codexex")
+            .toolbarTitleDisplayMode(.inlineLarge)
             .toolbar {
                 if model.snapshot == nil {
                     ToolbarItem(placement: .topBarTrailing) { settingsActionButton }
@@ -628,7 +629,6 @@ enum CodexiOSTheme {
     // Brand tints and the chart colours; everything else uses system materials and semantic colours.
     static let dashboardText = Color.primary
     static let dashboardSecondaryText = Color.secondary
-    static let dashboardTitle = MagraType.pageTitle
     static let dashboardMetric = MagraType.heroMetric
     static let dashboardBody = MagraType.body
     static let dashboardCaption = MagraType.caption

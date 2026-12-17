@@ -47,12 +47,6 @@ struct CodexiOSResetDashboardView: View {
             let staleMessage = Self.staleMessage(capturedAt: snapshot.capturedAt, weeklyReset: weeklyWindow?.resetsAt, error: model.errorMessage, retryAvailableAt: model.retryAvailableAt, now: context.date)
 
             VStack(alignment: .leading, spacing: 0) {
-                Text("Your allowance")
-                    .font(CodexiOSTheme.dashboardTitle)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .accessibilityAddTraits(.isHeader)
-                    .padding(.bottom, CodexiOSTheme.dashboardSectionSpacing)
-
                 if let staleMessage {
                     Label(dynamicTypeSize.isAccessibilitySize ? Self.staleSummary(capturedAt: snapshot.capturedAt) : staleMessage, systemImage: "exclamationmark.circle")
                         .font(CodexiOSTheme.dashboardBody)
@@ -95,7 +89,8 @@ struct CodexiOSResetDashboardView: View {
         }
         .foregroundStyle(CodexiOSTheme.dashboardText)
         .navigationTitle("Codexex")
-        .navigationBarTitleDisplayMode(.inline)
+        .navigationSubtitle("Your allowance")
+        .toolbarTitleDisplayMode(.inlineLarge)
     }
 
     private func creditsRow(_ credits: CodexCredits) -> some View {
