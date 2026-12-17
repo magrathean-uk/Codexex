@@ -482,6 +482,7 @@
 		663EB7F700A461322CFB2123 /* CodexAuthFlow.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CodexAuthFlow.swift; sourceTree = "<group>"; };
 		67971912B9EC671915157EBB /* CodexiOSLiveActivity.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CodexiOSLiveActivity.swift; sourceTree = "<group>"; };
 		67C9F733631C82380A528E06 /* CodexDesignToneAdditions.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CodexDesignToneAdditions.swift; sourceTree = "<group>"; };
+		681021CF85A0E90CDEF59F7C /* magrathean-telemetry */ = {isa = PBXFileReference; lastKnownFileType = folder; name = "magrathean-telemetry"; path = "Packages/magrathean-telemetry"; sourceTree = SOURCE_ROOT; };
 		68141175DF080F1F7BF92C37 /* CodexQuotaNotificationPlannerTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CodexQuotaNotificationPlannerTests.swift; sourceTree = "<group>"; };
 		6869618B2897346A3AB60D26 /* CodexMeterCore.framework */ = {isa = PBXFileReference; explicitFileType = wrapper.framework; includeInIndex = 0; path = CodexMeterCore.framework; sourceTree = BUILT_PRODUCTS_DIR; };
 		6D722F5F0365F7196E20D6F0 /* CodexMeterWidgets.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CodexMeterWidgets.swift; sourceTree = "<group>"; };
@@ -829,6 +830,14 @@
 			path = Tests/CodexMeterCoreTests;
 			sourceTree = "<group>";
 		};
+		682F19F21E192965C1A414BB /* Packages */ = {
+			isa = PBXGroup;
+			children = (
+				681021CF85A0E90CDEF59F7C /* magrathean-telemetry */,
+			);
+			path = Packages;
+			sourceTree = "<group>";
+		};
 		6CD4B717738ED5A5FDE631A8 /* CodexexXPCService */ = {
 			isa = PBXGroup;
 			children = (
@@ -956,6 +965,7 @@
 				5ACA3B32C0FD7E8E1183EC8A /* CodexMeteriOS */,
 				D0C67F707AEA286BBCDC6643 /* CodexMeteriOSTests */,
 				1F89584289113A784F4440C9 /* CodexMeterWidgets */,
+				682F19F21E192965C1A414BB /* Packages */,
 				818C0D10E47D92C62E20625D /* Products */,
 			);
 			sourceTree = "<group>";
@@ -1231,7 +1241,7 @@
 			mainGroup = F85EB746FCE29E8A39E0A655;
 			minimizedProjectReferenceProxies = 1;
 			packageReferences = (
-				0EBFA3039F294EF07566D820 /* XCRemoteSwiftPackageReference "magrathean-telemetry" */,
+				A6B7FE8D9207B2160E363291 /* XCLocalSwiftPackageReference "Packages/magrathean-telemetry" */,
 			);
 			preferredProjectObjectVersion = 77;
 			productRefGroup = 818C0D10E47D92C62E20625D /* Products */;
@@ -2358,26 +2368,20 @@
 		};
 /* End XCConfigurationList section */
 
-/* Begin XCRemoteSwiftPackageReference section */
-		0EBFA3039F294EF07566D820 /* XCRemoteSwiftPackageReference "magrathean-telemetry" */ = {
-			isa = XCRemoteSwiftPackageReference;
-			repositoryURL = "https://github.com/magrathean-uk/magrathean-telemetry.git";
-			requirement = {
-				kind = upToNextMajorVersion;
-				minimumVersion = 0.2.2;
-			};
+/* Begin XCLocalSwiftPackageReference section */
+		A6B7FE8D9207B2160E363291 /* XCLocalSwiftPackageReference "Packages/magrathean-telemetry" */ = {
+			isa = XCLocalSwiftPackageReference;
+			relativePath = "Packages/magrathean-telemetry";
 		};
-/* End XCRemoteSwiftPackageReference section */
+/* End XCLocalSwiftPackageReference section */
 
 /* Begin XCSwiftPackageProductDependency section */
 		095BFDF459369EA4633C32B4 /* MagratheanTelemetry */ = {
 			isa = XCSwiftPackageProductDependency;
-			package = 0EBFA3039F294EF07566D820 /* XCRemoteSwiftPackageReference "magrathean-telemetry" */;
 			productName = MagratheanTelemetry;
 		};
 		1065BEC058D18BEC012D33A6 /* MagratheanTelemetry */ = {
 			isa = XCSwiftPackageProductDependency;
-			package = 0EBFA3039F294EF07566D820 /* XCRemoteSwiftPackageReference "magrathean-telemetry" */;
 			productName = MagratheanTelemetry;
 		};
 /* End XCSwiftPackageProductDependency section */

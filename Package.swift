@@ -11,7 +11,7 @@ let package = Package(
         .executable(name: "CodexMeterApp", targets: ["CodexMeterApp"])
     ],
     dependencies: [
-        .package(url: "https://github.com/magrathean-uk/magrathean-telemetry.git", from: "0.2.2")
+        .package(path: "Packages/magrathean-telemetry")
     ],
     targets: [
         .target(

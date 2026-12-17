@@ -8,8 +8,7 @@ options:
 
 packages:
   MagratheanTelemetry:
-    url: https://github.com/magrathean-uk/magrathean-telemetry.git
-    from: 0.2.2
+    path: Packages/magrathean-telemetry
 
 settings:
   base:
