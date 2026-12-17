@@ -6,8 +6,8 @@
       "kind" : "remoteSourceControl",
       "location" : "https://github.com/magrathean-uk/magrathean-telemetry.git",
       "state" : {
-        "revision" : "1d87a71c2d4e682597d8c84ad558034199a8fd2b",
-        "version" : "0.2.1"
+        "revision" : "a96e5bd68724d5d3a306dad0ffccf9ea2d235fdc",
+        "version" : "0.2.2"
       }
     },
     {

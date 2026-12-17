@@ -9,7 +9,7 @@ options:
 packages:
   MagratheanTelemetry:
     url: https://github.com/magrathean-uk/magrathean-telemetry.git
-    from: 0.2.1
+    from: 0.2.2
 
 settings:
   base:
