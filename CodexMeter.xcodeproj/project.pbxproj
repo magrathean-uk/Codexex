@@ -63,7 +63,6 @@
 		3786BEC1F2DCDE7529BEF3A5 /* MonitoringWidgetTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3EE58D5660234BD1D3C9A645 /* MonitoringWidgetTests.swift */; };
 		37DFC407356074296938AAC4 /* CodexHelperSession.swift in Sources */ = {isa = PBXBuildFile; fileRef = C9B6AEA0C51A476054836FAF /* CodexHelperSession.swift */; };
 		389005E5E19EE8E4C4AB2CBF /* CodexHelperProcess.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2F11D4461703FF707B59579E /* CodexHelperProcess.swift */; };
-		39B8C6F9055F2B50F4EF066D /* CrashDiagnosticsStoreTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7D96DC4B4B3D6E8623680A67 /* CrashDiagnosticsStoreTests.swift */; };
 		3BF14FF505CC670D0B0C1E1B /* CodexAccountTierTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = CC09961F979574DBE8ACB85B /* CodexAccountTierTests.swift */; };
 		3CAB9D5219BA0D3F215CF15B /* CodexXPCClientIdentityRequirement.swift in Sources */ = {isa = PBXBuildFile; fileRef = 86EB3FCD60DEA0CD7A63464A /* CodexXPCClientIdentityRequirement.swift */; };
 		3E4271A0C7BEE3807FDACFC4 /* GlassTokens.swift in Sources */ = {isa = PBXBuildFile; fileRef = 76C70A444F90564AD40EA87B /* GlassTokens.swift */; };
@@ -77,7 +76,6 @@
 		4DBB1B07B795DDAEED280F65 /* CodexMeterCore.framework in Embed Frameworks */ = {isa = PBXBuildFile; fileRef = 6869618B2897346A3AB60D26 /* CodexMeterCore.framework */; settings = {ATTRIBUTES = (CodeSignOnCopy, RemoveHeadersOnCopy, ); }; };
 		50CCD479DA8D7A82B6CA8671 /* CodexiOSWidgetTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 27CA138032EA0256123468A0 /* CodexiOSWidgetTests.swift */; };
 		5115A56D64D42E321C837EC7 /* OpenAIMonitorModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = B9857579CEAC5FEDB2692441 /* OpenAIMonitorModel.swift */; };
-		52564A57B1428E3C0CA861F7 /* CrashDiagnosticsSection.swift in Sources */ = {isa = PBXBuildFile; fileRef = 98789BD65ECFB9F762F68D22 /* CrashDiagnosticsSection.swift */; };
 		567252550890F36C036B171D /* CodexWidgetDesignRenderTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = AD72BA1D616DD86CD01B0A76 /* CodexWidgetDesignRenderTests.swift */; };
 		56C8905D73B2CC46E5960B35 /* CodexXPCRequestGuards.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0F4A03C91A093F6B25E2FE65 /* CodexXPCRequestGuards.swift */; };
 		589F77FEADA1044E87EFEAC6 /* CodexServiceContractsTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = B1861D53A1F57EB01F26800B /* CodexServiceContractsTests.swift */; };
@@ -85,7 +83,6 @@
 		5BAE4B5C186FFE637C10305F /* CodexLocalUsageModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3DCB68BA3D1440CD077F896F /* CodexLocalUsageModels.swift */; };
 		5C28AABE7C11287A2046DE55 /* OpenAIAPIClient.swift in Sources */ = {isa = PBXBuildFile; fileRef = 65448BC129FBAD0E56312EAC /* OpenAIAPIClient.swift */; };
 		5D66AAF61CB0544A6778A318 /* CodexAuthFlow.swift in Sources */ = {isa = PBXBuildFile; fileRef = 663EB7F700A461322CFB2123 /* CodexAuthFlow.swift */; };
-		5F7DD4E8075E0806C9FD5C54 /* CrashDiagnosticsStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6DF6874AD1E64E8D78141B86 /* CrashDiagnosticsStore.swift */; };
 		5F9ED3276DA3A9E4E04F2EBD /* CodexiOSWidgetPublisher.swift in Sources */ = {isa = PBXBuildFile; fileRef = 295D954EC0543BF657520000 /* CodexiOSWidgetPublisher.swift */; };
 		6033EEC6BFF316AA629BF8B0 /* CodexLocalConfigDoctor.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7C93F9E8D666046B633329ED /* CodexLocalConfigDoctor.swift */; };
 		60668C2C9AFF17B52B25AF43 /* LaunchScreen.storyboard in Resources */ = {isa = PBXBuildFile; fileRef = B4B18F174DC46CE37BD5F200 /* LaunchScreen.storyboard */; };
@@ -112,13 +109,13 @@
 		730F3BE8815401FF450C0155 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 9AADE08E274111411DA1BFE4 /* Assets.xcassets */; };
 		7340F5E13BD54E00F55F4A20 /* PopupAppKitButton.swift in Sources */ = {isa = PBXBuildFile; fileRef = D85320EC804D1E5A66FA96B1 /* PopupAppKitButton.swift */; };
 		7449C60C9161BC32E0F0F068 /* CodexModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0F5C3585137CA0195CDC7B3A /* CodexModels.swift */; };
+		79A53B4EA2723F0F76495C51 /* CodexexTelemetry.swift in Sources */ = {isa = PBXBuildFile; fileRef = 389B376246C204429BD98AFE /* CodexexTelemetry.swift */; };
 		7A7C899833C29B9C8EB98E4F /* CodexLocalUsageTranscriptParser.swift in Sources */ = {isa = PBXBuildFile; fileRef = FA3F90D7B2C969E9A9289D91 /* CodexLocalUsageTranscriptParser.swift */; };
 		7B813088603AB056A1051C0C /* icon-1024.png in Resources */ = {isa = PBXBuildFile; fileRef = 860CE9F28C35128F6FCA40E9 /* icon-1024.png */; };
 		7CBC557D3EBEE8CA7F57E6D4 /* SettingsWindowController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5B85225D5F3B2A1899DCF5C6 /* SettingsWindowController.swift */; };
 		7CD6D1020EA328DC2FB91341 /* CodexMenuBarModel+UI.swift in Sources */ = {isa = PBXBuildFile; fileRef = C7B21E431498D1F93FE20578 /* CodexMenuBarModel+UI.swift */; };
 		7F89E5F27D60DD0CEFA9CDBB /* PopupUsageHistoryCardView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2D4239A5022878524982EB35 /* PopupUsageHistoryCardView.swift */; };
 		80AE43E969DBD926ECC503FC /* CodexHomeWidgets.swift in Sources */ = {isa = PBXBuildFile; fileRef = 323FD52461A0170A01970802 /* CodexHomeWidgets.swift */; };
-		8113130513FAFD5538498252 /* CrashDiagnosticsStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6DF6874AD1E64E8D78141B86 /* CrashDiagnosticsStore.swift */; };
 		8168516B5800CD2F431D0F96 /* OpenAIMonitorView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2F0AE4487635A4E64CD34285 /* OpenAIMonitorView.swift */; };
 		831CF45C2BBFB9E33426D4F7 /* CodexRateLimitPayloadMapper.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4F296DCDAEEC79A9BB221618 /* CodexRateLimitPayloadMapper.swift */; };
 		8402ACA7B5FD9E63B3747C88 /* CodexXPCService.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2FFF781EDCCE50F5B04750C6 /* CodexXPCService.swift */; };
@@ -197,9 +194,10 @@
 		DDF2D9EEC5835B3D9340B95E /* CodexMeterCoreiOS.framework in Embed Frameworks */ = {isa = PBXBuildFile; fileRef = 64A4FA0C1E3AFD300012B57A /* CodexMeterCoreiOS.framework */; settings = {ATTRIBUTES = (CodeSignOnCopy, RemoveHeadersOnCopy, ); }; };
 		E13A3A3EF9689C3605DEB0AF /* CodexMeterCore.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 6869618B2897346A3AB60D26 /* CodexMeterCore.framework */; };
 		E14293E85F83B607A3332C25 /* MagraTypeAndMotion.swift in Sources */ = {isa = PBXBuildFile; fileRef = 904E031E0FDECFCB912D634A /* MagraTypeAndMotion.swift */; };
+		E41B442327ED8923ADC8F647 /* CodexexTelemetry.swift in Sources */ = {isa = PBXBuildFile; fileRef = 389B376246C204429BD98AFE /* CodexexTelemetry.swift */; };
 		E510502375D830FF2444E505 /* CodexAuthFlowTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4210E40BC9A4833AE97FD5A9 /* CodexAuthFlowTests.swift */; };
+		E803119B1675A51782C88BF8 /* MagratheanTelemetry in Frameworks */ = {isa = PBXBuildFile; productRef = 095BFDF459369EA4633C32B4 /* MagratheanTelemetry */; };
 		E89A3AEC81CD97A517303EA6 /* CodexiOSShellView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 30FA00E5AFF9B1C21950BAC4 /* CodexiOSShellView.swift */; };
-		E8E46E5A7247FC143C52EA10 /* CrashDiagnosticsSection.swift in Sources */ = {isa = PBXBuildFile; fileRef = 98789BD65ECFB9F762F68D22 /* CrashDiagnosticsSection.swift */; };
 		E8F5016AC60762C59DD97921 /* CodexLocalUsageCoreTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 231B176B0CB7C478BD570492 /* CodexLocalUsageCoreTests.swift */; };
 		E906DEEB74DBB7C138F0283E /* PopupPresentationTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 45ECD99179170D7137CE6A6B /* PopupPresentationTests.swift */; };
 		EA57C43DAEA8F80A1FD9A21A /* CodexMeterCore.framework in Embed Frameworks */ = {isa = PBXBuildFile; fileRef = 6869618B2897346A3AB60D26 /* CodexMeterCore.framework */; settings = {ATTRIBUTES = (CodeSignOnCopy, RemoveHeadersOnCopy, ); }; };
@@ -215,6 +213,7 @@
 		F2BAD453253C24E27116E93A /* CodexUsageHistoryAnalytics.swift in Sources */ = {isa = PBXBuildFile; fileRef = A52CF560D83450EF83AB67DA /* CodexUsageHistoryAnalytics.swift */; };
 		F38D9E4617D04F5580AB3F95 /* CodexXPCClientIdentityRequirement.swift in Sources */ = {isa = PBXBuildFile; fileRef = 86EB3FCD60DEA0CD7A63464A /* CodexXPCClientIdentityRequirement.swift */; };
 		F474E814E2D82839CEFAFD11 /* CodexChatGPTAuthParsing.swift in Sources */ = {isa = PBXBuildFile; fileRef = F33BB53B6CA6F1CD3C0A9498 /* CodexChatGPTAuthParsing.swift */; };
+		F4F8F81DA23501208CF9F8AF /* MagratheanTelemetry in Frameworks */ = {isa = PBXBuildFile; productRef = 1065BEC058D18BEC012D33A6 /* MagratheanTelemetry */; };
 		F55AFF29F54237991EFDB250 /* SettingsRootView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4A0EFEAE8F340B06D8800306 /* SettingsRootView.swift */; };
 		F60BD595D3757C5CE0B9B60E /* CodexiOSPushRegistration.swift in Sources */ = {isa = PBXBuildFile; fileRef = 49B21E98C2748DA017127EBB /* CodexiOSPushRegistration.swift */; };
 		F6A7ADCC4643141531C0DC88 /* CodexRateLimitPayloadMapper.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4F296DCDAEEC79A9BB221618 /* CodexRateLimitPayloadMapper.swift */; };
@@ -447,6 +446,7 @@
 		3469C8A35F6C28E5EE7E6A5A /* CodexAllowedHosts.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CodexAllowedHosts.swift; sourceTree = "<group>"; };
 		34DC6953FD3D0C03A7CE70C3 /* OpenAIMonitorModelTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OpenAIMonitorModelTests.swift; sourceTree = "<group>"; };
 		35CBA154C102DFED745F319D /* CodexAuthSessionTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CodexAuthSessionTests.swift; sourceTree = "<group>"; };
+		389B376246C204429BD98AFE /* CodexexTelemetry.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CodexexTelemetry.swift; sourceTree = "<group>"; };
 		39EDD9819BF6B9A3204E3F0F /* OnboardingRootView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OnboardingRootView.swift; sourceTree = "<group>"; };
 		3A7C55E1352DA60FB7CCDD77 /* CodexHelperLineReaderTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CodexHelperLineReaderTests.swift; sourceTree = "<group>"; };
 		3B0FE703A7C9226E39929552 /* CodexRateLimitPayloadMapperTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CodexRateLimitPayloadMapperTests.swift; sourceTree = "<group>"; };
@@ -485,10 +485,8 @@
 		68141175DF080F1F7BF92C37 /* CodexQuotaNotificationPlannerTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CodexQuotaNotificationPlannerTests.swift; sourceTree = "<group>"; };
 		6869618B2897346A3AB60D26 /* CodexMeterCore.framework */ = {isa = PBXFileReference; explicitFileType = wrapper.framework; includeInIndex = 0; path = CodexMeterCore.framework; sourceTree = BUILT_PRODUCTS_DIR; };
 		6D722F5F0365F7196E20D6F0 /* CodexMeterWidgets.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CodexMeterWidgets.swift; sourceTree = "<group>"; };
-		6DF6874AD1E64E8D78141B86 /* CrashDiagnosticsStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CrashDiagnosticsStore.swift; sourceTree = "<group>"; };
 		76C70A444F90564AD40EA87B /* GlassTokens.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GlassTokens.swift; sourceTree = "<group>"; };
 		7C93F9E8D666046B633329ED /* CodexLocalConfigDoctor.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CodexLocalConfigDoctor.swift; sourceTree = "<group>"; };
-		7D96DC4B4B3D6E8623680A67 /* CrashDiagnosticsStoreTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CrashDiagnosticsStoreTests.swift; sourceTree = "<group>"; };
 		7DA0618BDAD0B953728E4F91 /* MonitoringWidgetSnapshot.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MonitoringWidgetSnapshot.swift; sourceTree = "<group>"; };
 		7DA33B4078836DE67FB6AA58 /* CodexSnapshotParityTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CodexSnapshotParityTests.swift; sourceTree = "<group>"; };
 		7F3F31CED833BA2E0467F62C /* OpenAIAPIClientTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OpenAIAPIClientTests.swift; sourceTree = "<group>"; };
@@ -498,7 +496,6 @@
 		8E6C164A4C2C1BB0E5FC686D /* CodexLocalUsageCardPolicyTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CodexLocalUsageCardPolicyTests.swift; sourceTree = "<group>"; };
 		8E944DBB615061BEA8E462D9 /* PopupLimitCardViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PopupLimitCardViews.swift; sourceTree = "<group>"; };
 		904E031E0FDECFCB912D634A /* MagraTypeAndMotion.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MagraTypeAndMotion.swift; sourceTree = "<group>"; };
-		98789BD65ECFB9F762F68D22 /* CrashDiagnosticsSection.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CrashDiagnosticsSection.swift; sourceTree = "<group>"; };
 		98CDEDA4610A0BA8199A8E61 /* CodexiOSBackgroundRefresh.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CodexiOSBackgroundRefresh.swift; sourceTree = "<group>"; };
 		9AADE08E274111411DA1BFE4 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 		9AD3BAEA3F363027C5D03B46 /* CodexiOSResetDashboardView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CodexiOSResetDashboardView.swift; sourceTree = "<group>"; };
@@ -622,6 +619,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				1C0D0CDDE7501BCAD59D3BC1 /* CodexMeterCoreiOS.framework in Frameworks */,
+				E803119B1675A51782C88BF8 /* MagratheanTelemetry in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -638,6 +636,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				2DD7F4B32FDD59E6D23C78E7 /* CodexMeterCore.framework in Frameworks */,
+				F4F8F81DA23501208CF9F8AF /* MagratheanTelemetry in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -703,7 +702,6 @@
 				C3DBB954773D3757B108C00B /* CodexSensitiveRedactor.swift */,
 				276FBBA17CA2600B367DBC25 /* CodexServiceContracts.swift */,
 				86EB3FCD60DEA0CD7A63464A /* CodexXPCClientIdentityRequirement.swift */,
-				6DF6874AD1E64E8D78141B86 /* CrashDiagnosticsStore.swift */,
 				7DA0618BDAD0B953728E4F91 /* MonitoringWidgetSnapshot.swift */,
 				65448BC129FBAD0E56312EAC /* OpenAIAPIClient.swift */,
 				9D8A9059BD6D7CACA2E15A4C /* OpenAIAPICredentialStore.swift */,
@@ -750,7 +748,6 @@
 				C7B21E431498D1F93FE20578 /* CodexMenuBarModel+UI.swift */,
 				E550924959BE9581E19825FF /* CodexMicroInteractionKit.swift */,
 				A50B5FBA99A3DB9E0E3AF7F0 /* CodexResetTextFormatting.swift */,
-				98789BD65ECFB9F762F68D22 /* CrashDiagnosticsSection.swift */,
 				FE2909B5F3DAB30B7BDCACD5 /* GlassCard.swift */,
 				76C70A444F90564AD40EA87B /* GlassTokens.swift */,
 				39EDD9819BF6B9A3204E3F0F /* OnboardingRootView.swift */,
@@ -825,7 +822,6 @@
 				7DA33B4078836DE67FB6AA58 /* CodexSnapshotParityTests.swift */,
 				B56802AB05B67B2A4F883DA3 /* CodexSnapshotParsingTests.swift */,
 				28B7443C1DFA45611DC9D51A /* CodexXPCClientIdentityRequirementTests.swift */,
-				7D96DC4B4B3D6E8623680A67 /* CrashDiagnosticsStoreTests.swift */,
 				3EE58D5660234BD1D3C9A645 /* MonitoringWidgetTests.swift */,
 				7F3F31CED833BA2E0467F62C /* OpenAIAPIClientTests.swift */,
 			);
@@ -875,6 +871,7 @@
 				D24D957C6CAB61789A1C7AD1 /* CodexAuthSession.swift */,
 				305AAF2B86E0F73329DCBC56 /* CodexDashboardState.swift */,
 				2532C9697CC6730FC45790DE /* CodexDeviceAuthCoordinator.swift */,
+				389B376246C204429BD98AFE /* CodexexTelemetry.swift */,
 				EEF19D5BC8BD43C5743F981C /* CodexHistoryRepository.swift */,
 				F2912FA060561F4B750A662B /* CodexLaunchAtLoginManager.swift */,
 				DE1B97CE70B6F6BA70CD458A /* CodexLocalIntelligence.swift */,
@@ -984,6 +981,7 @@
 			);
 			name = CodexMeteriOS;
 			packageProductDependencies = (
+				095BFDF459369EA4633C32B4 /* MagratheanTelemetry */,
 			);
 			productName = CodexMeteriOS;
 			productReference = 3B7136BEC6127CE9C04C446E /* CodexMeteriOS.app */;
@@ -1089,6 +1087,7 @@
 			);
 			name = CodexMeterApp;
 			packageProductDependencies = (
+				1065BEC058D18BEC012D33A6 /* MagratheanTelemetry */,
 			);
 			productName = CodexMeterApp;
 			productReference = A6006DA1C920A31C12C2BB4E /* CodexMeterApp.app */;
@@ -1231,6 +1230,9 @@
 			);
 			mainGroup = F85EB746FCE29E8A39E0A655;
 			minimizedProjectReferenceProxies = 1;
+			packageReferences = (
+				0EBFA3039F294EF07566D820 /* XCRemoteSwiftPackageReference "magrathean-telemetry" */,
+			);
 			preferredProjectObjectVersion = 77;
 			productRefGroup = 818C0D10E47D92C62E20625D /* Products */;
 			projectDirPath = "";
@@ -1428,7 +1430,7 @@
 				F2BAD453253C24E27116E93A /* CodexUsageHistoryAnalytics.swift in Sources */,
 				6BF3CA164FBA64B561253B53 /* CodexUsageHistoryStore.swift in Sources */,
 				FC55C31870893D02641000D1 /* CodexXPCClient.swift in Sources */,
-				52564A57B1428E3C0CA861F7 /* CrashDiagnosticsSection.swift in Sources */,
+				79A53B4EA2723F0F76495C51 /* CodexexTelemetry.swift in Sources */,
 				2612BDEDDA88004D9176D78D /* GlassCard.swift in Sources */,
 				3E4271A0C7BEE3807FDACFC4 /* GlassTokens.swift in Sources */,
 				0B4C80DD15E0974A1C293062 /* OnboardingRootView.swift in Sources */,
@@ -1509,6 +1511,7 @@
 				01E0115879B26A5A8BB7AD2D /* CodexSummarySnooze.swift in Sources */,
 				229EC58ECE3CFCD8DF564C91 /* CodexUsageHistoryAnalytics.swift in Sources */,
 				63E99B528A8DBD3AC0D72413 /* CodexUsageHistoryStore.swift in Sources */,
+				E41B442327ED8923ADC8F647 /* CodexexTelemetry.swift in Sources */,
 				1DE8CA42D34331DA5D73EB2D /* CodexexiOSApp.swift in Sources */,
 				F9130A4420C79C4986DAE766 /* CodexiOSAppResetter.swift in Sources */,
 				9ADA0C62958EF9E8F0B4A5FD /* CodexiOSBackgroundRefresh.swift in Sources */,
@@ -1527,7 +1530,6 @@
 				C1E2FA3C5A90C0CA6AC14439 /* CodexiOSSettingsView.swift in Sources */,
 				E89A3AEC81CD97A517303EA6 /* CodexiOSShellView.swift in Sources */,
 				5F9ED3276DA3A9E4E04F2EBD /* CodexiOSWidgetPublisher.swift in Sources */,
-				E8E46E5A7247FC143C52EA10 /* CrashDiagnosticsSection.swift in Sources */,
 				9547764C7F5CCEB4125DAC4D /* MagraTokens.swift in Sources */,
 				E14293E85F83B607A3332C25 /* MagraTypeAndMotion.swift in Sources */,
 				6C4A4AF93A49A51262F89558 /* OpenAIBillingLoginView.swift in Sources */,
@@ -1562,7 +1564,6 @@
 				AE1D281C6962CCDCFC059912 /* CodexSensitiveRedactor.swift in Sources */,
 				D70F0751EFCDADB2666D1D63 /* CodexServiceContracts.swift in Sources */,
 				F38D9E4617D04F5580AB3F95 /* CodexXPCClientIdentityRequirement.swift in Sources */,
-				5F7DD4E8075E0806C9FD5C54 /* CrashDiagnosticsStore.swift in Sources */,
 				0C01402B36ECD18B39524CBC /* MonitoringWidgetSnapshot.swift in Sources */,
 				5C28AABE7C11287A2046DE55 /* OpenAIAPIClient.swift in Sources */,
 				8EF101EB366AA9F56B3056B4 /* OpenAIAPICredentialStore.swift in Sources */,
@@ -1607,7 +1608,6 @@
 				C92550BAA1324E910C20E91C /* CodexSensitiveRedactor.swift in Sources */,
 				667546F85A7A45C96A8F0FC4 /* CodexServiceContracts.swift in Sources */,
 				3CAB9D5219BA0D3F215CF15B /* CodexXPCClientIdentityRequirement.swift in Sources */,
-				8113130513FAFD5538498252 /* CrashDiagnosticsStore.swift in Sources */,
 				06DB69123A15F7049D9B0FF3 /* MonitoringWidgetSnapshot.swift in Sources */,
 				28A6E91BB5307C3CF57E315B /* OpenAIAPIClient.swift in Sources */,
 				F054E97182BE41997DA9A368 /* OpenAIAPICredentialStore.swift in Sources */,
@@ -1642,7 +1642,6 @@
 				CD116997DA122E934905992A /* CodexSnapshotParityTests.swift in Sources */,
 				F8ED4E0F636294445478971B /* CodexSnapshotParsingTests.swift in Sources */,
 				A3DC66D7496BE3918B6BD4C1 /* CodexXPCClientIdentityRequirementTests.swift in Sources */,
-				39B8C6F9055F2B50F4EF066D /* CrashDiagnosticsStoreTests.swift in Sources */,
 				3786BEC1F2DCDE7529BEF3A5 /* MonitoringWidgetTests.swift in Sources */,
 				FC07F2E231CE65A49004661F /* OpenAIAPIClientTests.swift in Sources */,
 			);
@@ -2358,6 +2357,30 @@
 			defaultConfigurationName = Debug;
 		};
 /* End XCConfigurationList section */
+
+/* Begin XCRemoteSwiftPackageReference section */
+		0EBFA3039F294EF07566D820 /* XCRemoteSwiftPackageReference "magrathean-telemetry" */ = {
+			isa = XCRemoteSwiftPackageReference;
+			repositoryURL = "https://github.com/magrathean-uk/magrathean-telemetry.git";
+			requirement = {
+				kind = upToNextMajorVersion;
+				minimumVersion = 0.2.1;
+			};
+		};
+/* End XCRemoteSwiftPackageReference section */
+
+/* Begin XCSwiftPackageProductDependency section */
+		095BFDF459369EA4633C32B4 /* MagratheanTelemetry */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = 0EBFA3039F294EF07566D820 /* XCRemoteSwiftPackageReference "magrathean-telemetry" */;
+			productName = MagratheanTelemetry;
+		};
+		1065BEC058D18BEC012D33A6 /* MagratheanTelemetry */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = 0EBFA3039F294EF07566D820 /* XCRemoteSwiftPackageReference "magrathean-telemetry" */;
+			productName = MagratheanTelemetry;
+		};
+/* End XCSwiftPackageProductDependency section */
 	};
 	rootObject = B38BE37301588195707B7CBC /* Project object */;
 }

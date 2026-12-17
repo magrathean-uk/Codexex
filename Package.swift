@@ -10,7 +10,9 @@ let package = Package(
         .library(name: "CodexMeterCore", targets: ["CodexMeterCore"]),
         .executable(name: "CodexMeterApp", targets: ["CodexMeterApp"])
     ],
-    dependencies: [],
+    dependencies: [
+        .package(url: "https://github.com/magrathean-uk/magrathean-telemetry.git", from: "0.2.1")
+    ],
     targets: [
         .target(
             name: "CodexMeterCore"
@@ -18,7 +20,8 @@ let package = Package(
         .executableTarget(
             name: "CodexMeterApp",
             dependencies: [
-                "CodexMeterCore"
+                "CodexMeterCore",
+                .product(name: "MagratheanTelemetry", package: "magrathean-telemetry")
             ],
             exclude: ["AppIcon.icon"],
             resources: [

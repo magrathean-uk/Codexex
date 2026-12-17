@@ -1,7 +1,24 @@
 {
-  "originHash": "7b5e54f81ac1ebaa640945691cb38c371b637198701f04fba811702fc8e7067e",
-  "pins": [
-
+  "originHash" : "332c8f80f05befbf60e784f9918bc6a576b60c6dafecdc68064a9d847712c51b",
+  "pins" : [
+    {
+      "identity" : "magrathean-telemetry",
+      "kind" : "remoteSourceControl",
+      "location" : "https://github.com/magrathean-uk/magrathean-telemetry.git",
+      "state" : {
+        "revision" : "1d87a71c2d4e682597d8c84ad558034199a8fd2b",
+        "version" : "0.2.1"
+      }
+    },
+    {
+      "identity" : "sentry-cocoa",
+      "kind" : "remoteSourceControl",
+      "location" : "https://github.com/getsentry/sentry-cocoa.git",
+      "state" : {
+        "revision" : "4053467f0f37ed29ca8ba8c8e7e00775d10a2966",
+        "version" : "9.37.0"
+      }
+    }
   ],
-  "version": 3
+  "version" : 3
 }

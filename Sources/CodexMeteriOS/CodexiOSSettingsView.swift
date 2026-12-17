@@ -1,3 +1,4 @@
+import MagratheanTelemetry
 import SwiftUI
 
 enum CodexiOSSettingsKeys {
@@ -192,7 +193,7 @@ struct CodexiOSSettingsView: View {
                 Link("Terms of Service", destination: CodexiOSLegalLinks.termsOfService)
                     .accessibilityIdentifier("ios.settings.termsOfService")
             }
-            CrashDiagnosticsSection(store: .shared)
+            TelemetrySettingsSection(appName: "Codexex")
         }
         .listStyle(.insetGrouped)
         .navigationTitle("Settings")

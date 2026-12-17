@@ -1,4 +1,3 @@
-import CodexMeterCore
 import SwiftUI
 import UIKit
 import OSLog
@@ -209,9 +208,10 @@ private final class CodexiOSSilentPushCompletionGate {
 struct CodexexiOSApp: App {
     @UIApplicationDelegateAdaptor(CodexiOSAppDelegate.self) private var appDelegate
     @State private var model: CodexiOSModel?
+    @Environment(\.scenePhase) private var scenePhase
 
     init() {
-        CrashDiagnosticsStore.shared.start()
+        CodexexTelemetry.start()
         #if DEBUG
         // Hosted tests inject their own models and never start the saved account.
         if ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil
@@ -227,6 +227,14 @@ struct CodexexiOSApp: App {
         WindowGroup {
             if let model {
                 CodexiOSShellView(model: model)
+                    .onChange(of: scenePhase, initial: true) { _, phase in
+                        guard phase == .active else { return }
+                        CodexexTelemetry.sceneBecameActive()
+                        CodexexTelemetry.recordSetup(
+                            signedIn: model.isSignedIn, apiKey: model.apiMonitor.hasKey,
+                            liveActivity: model.liveActivityID != nil,
+                            refreshSeconds: UserDefaults.standard.object(forKey: CodexiOSSettingsKeys.refreshIntervalSeconds) as? Int ?? 300)
+                    }
             } else {
                 Color.clear
             }

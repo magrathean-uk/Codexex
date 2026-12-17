@@ -6,6 +6,11 @@ options:
     macOS: 26.0
     iOS: 26.0
 
+packages:
+  MagratheanTelemetry:
+    url: https://github.com/magrathean-uk/magrathean-telemetry.git
+    from: 0.2.1
+
 settings:
   base:
     SWIFT_VERSION: 6.0
@@ -48,6 +53,7 @@ targets:
     dependencies:
       - target: CodexMeterCore
       - target: CodexexXPCService
+      - package: MagratheanTelemetry
     settings:
       base:
         PRODUCT_NAME: Codexex
@@ -108,10 +114,11 @@ targets:
       - path: Sources/CodexMeterApp/Support/OpenAIMonitorModel.swift
       - path: Sources/CodexMeterApp/UI/OpenAIMonitorView.swift
       - path: Sources/CodexMeterApp/UI/OpenAIBillingLoginView.swift
-      - path: Sources/CodexMeterApp/UI/CrashDiagnosticsSection.swift
+      - path: Sources/CodexMeterApp/Support/CodexexTelemetry.swift
     dependencies:
       - target: CodexMeterCoreiOS
       - target: CodexMeterWidgets
+      - package: MagratheanTelemetry
     settings:
       base:
         PRODUCT_NAME: Codexex
