@@ -1,7 +1,6 @@
 #if os(macOS)
 import AppKit
 import Observation
-import MagratheanTelemetry
 import SwiftUI
 
 enum SettingsSection: String, CaseIterable, Identifiable {
@@ -445,7 +444,6 @@ struct SettingsRootView: View {
                     SettingsRowLabel("Privacy Policy", systemImage: "hand.raised")
                 }
             }
-            TelemetrySettingsSection(appName: "Codexex")
         }
     }
 }

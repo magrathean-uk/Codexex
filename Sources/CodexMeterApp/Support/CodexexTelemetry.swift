@@ -1,8 +1,8 @@
 import Foundation
 import MagratheanTelemetry
 
-/// Codexex's crash reports and usage statistics (magrathean-telemetry). Nothing is sent unless "Share anonymous
-/// usage and crash data" is on in Settings and the remote kill switch allows it.
+/// Codexex's crash reports and usage statistics (magrathean-telemetry). Always on and anonymous; the only gate is
+/// Magrathean's remote kill switch (G, 17 December 2026). There is no in-app setting.
 enum CodexexTelemetry {
     /// GlitchTip project `codexex` on crash.magrathean.uk. A DSN is a public client key: it only lets the app submit.
     static let crashDSN = "https://46cb48c92cab4dd49440a0566e910c4e@crash.magrathean.uk/3"
