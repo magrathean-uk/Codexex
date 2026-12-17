@@ -8,16 +8,23 @@ appears. Nothing here has been uploaded; the 2027.1.0 release step uploads `fram
 | --- | --- |
 | `raw/iphone/` | 7 native renders, 1320x2868 (iPhone 6.9"), dark appearance |
 | `raw/ipad/` | 7 native renders, 2064x2752 (iPad 13"), dark appearance |
-| `raw/mac/` | 5 native renders: the menu-bar window (Plus and Pro) and the setup screens |
+| `raw/mac/` | 5 captures of real, frontmost windows: the menu-bar popover (Plus and Pro), Settings (General, Appearance) and setup |
 | `copy/` | Per-family captions (en-US), reused from the October 2026 set without third-party product names |
 | `framed/` | Final opaque PNGs: iPhone 1320x2868, iPad 2064x2752, Mac 2880x1800 |
-| `capture.zsh` | Re-runs the capture (`capture`) and the framing and check (`frame`) |
+| `capture.zsh` | Re-runs the captures (`ios`, `mac`) and the framing and check (`frame`) |
 
 The iPhone and iPad renders come from `CodexiOSStoreRenderTests` (scheme
-`CodexMeteriOSStoreScreens`). The Mac renders come from `SettingsDesignRenderTests` and
-`PopupReferenceRenderTests.testResetDashboardRendersPlusAndPro`. Framing uses `asc-screens`
-with Apple Frames CLI 2.0.4 and asset pack 4.3.3; the Mac set is placed on the MacBook
-desktop layout, which draws no captions. The October 2026 set's separate "Sample data"
-line is not drawn, because `asc-screens` renders a title and subtitle only.
+`CodexMeteriOSStoreScreens`). The Mac captures come from `MacStoreCaptureTests`, run through
+SwiftPM: it opens each scene as a real window on the built-in display, frontmost and active with
+the default blue accent, and `capture.zsh` takes it with `screencapture` (Screen Recording
+permission for the terminal). The popover is captured as its screen region over a plain backdrop,
+because popover windows refuse window capture, and enlarged 1.4x so it reads at store size. All
+quota figures match the iPhone and iPad set: 76% of the 5-hour and 32% of the weekly allowance
+left on Plus, 60% weekly left on Pro, 12.50 credits.
+
+Framing uses `asc-screens` with Apple Frames CLI 2.0.4 and asset pack 4.3.3. The Mac set uses
+the desktop layout without the MacBook bezel, so the app fills more of the frame; that layout
+draws no captions, and its menu-bar clock is set to the capture time. The October 2026 set's
+separate "Sample data" line is not drawn, because `asc-screens` renders a title and subtitle only.
 
 `asc-screens --check` passes for `framed/iphone` (7), `framed/ipad` (7) and `framed/mac` (5).

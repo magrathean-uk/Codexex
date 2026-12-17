@@ -174,6 +174,7 @@
 		C1E2FA3C5A90C0CA6AC14439 /* CodexiOSSettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0E38C10501C5C72133474E3D /* CodexiOSSettingsView.swift */; };
 		C242F26BBDF0AA76CF026103 /* CodexRefreshBackoffTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A4722D98A17612B568ACEA0E /* CodexRefreshBackoffTests.swift */; };
 		C3C3DF9B62B0301D445D4327 /* CodexMeterCore.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 6869618B2897346A3AB60D26 /* CodexMeterCore.framework */; };
+		C405729852C3FAC201B035A6 /* MacStoreCaptureTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 119D30B958A41189A432B05A /* MacStoreCaptureTests.swift */; };
 		C43B02F97D41EF39DB75A23C /* CodexAppSettingsTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = DCB6B7530865AEDFA9D5203D /* CodexAppSettingsTests.swift */; };
 		C53D42FDFE7B397CCFACC811 /* CodexiOSDesignRenderTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = F7AD65D6DEC390846F69F4CA /* CodexiOSDesignRenderTests.swift */; };
 		C76BCA0E924E1B8753F68881 /* CodexHelperProcess.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2F11D4461703FF707B59579E /* CodexHelperProcess.swift */; };
@@ -410,6 +411,7 @@
 		0ED6238B4705D79E0C6562B9 /* CodexLocalUsageDirectoryReader.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CodexLocalUsageDirectoryReader.swift; sourceTree = "<group>"; };
 		0F4A03C91A093F6B25E2FE65 /* CodexXPCRequestGuards.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CodexXPCRequestGuards.swift; sourceTree = "<group>"; };
 		0F5C3585137CA0195CDC7B3A /* CodexModels.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CodexModels.swift; sourceTree = "<group>"; };
+		119D30B958A41189A432B05A /* MacStoreCaptureTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MacStoreCaptureTests.swift; sourceTree = "<group>"; };
 		12859210F9737A253371CADC /* CodexQuotaNotificationPlanner.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CodexQuotaNotificationPlanner.swift; sourceTree = "<group>"; };
 		1A7DC9461D5A89DDD41915EB /* PopupPresentation.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PopupPresentation.swift; sourceTree = "<group>"; };
 		1B0D1E829EFE4D009291F307 /* CodexMeteriOSTests.xctest */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.cfbundle; path = CodexMeteriOSTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
@@ -720,6 +722,7 @@
 				288B30A983334DB695B1EA43 /* CodexSummarySnoozeTests.swift */,
 				B295ADF856E04F34AE48C376 /* CodexUsageHistoryStoreCachedTests.swift */,
 				ED32CC566DD1E354396E4024 /* CodexUsageInsightsTests.swift */,
+				119D30B958A41189A432B05A /* MacStoreCaptureTests.swift */,
 				34DC6953FD3D0C03A7CE70C3 /* OpenAIMonitorModelTests.swift */,
 				45ECD99179170D7137CE6A6B /* PopupPresentationTests.swift */,
 				B5DC009383356D24C83AE015 /* PopupReferenceRenderTests.swift */,
@@ -1455,6 +1458,7 @@
 				ACD2515368196DC9D4DD8111 /* CodexSummarySnoozeTests.swift in Sources */,
 				A9676A237AA1DF125B7DA512 /* CodexUsageHistoryStoreCachedTests.swift in Sources */,
 				99ABB6DAC94055696EE03C1D /* CodexUsageInsightsTests.swift in Sources */,
+				C405729852C3FAC201B035A6 /* MacStoreCaptureTests.swift in Sources */,
 				14E9CEDA2B01842CBDEB72FE /* OpenAIMonitorModelTests.swift in Sources */,
 				E906DEEB74DBB7C138F0283E /* PopupPresentationTests.swift in Sources */,
 				94BECB050814AF28C05E0BF9 /* PopupReferenceRenderTests.swift in Sources */,

@@ -11,17 +11,17 @@
         "title": "Your week at a glance",
         "subtitle": "Weekly allowance and reset times."
       },
-      "mac/03-onboarding.png": {
+      "mac/03-settings.png": {
+        "title": "Make it yours",
+        "subtitle": "Refresh, notifications and startup."
+      },
+      "mac/04-appearance.png": {
+        "title": "Your menu bar, your way",
+        "subtitle": "Show used, left or weekly pace."
+      },
+      "mac/05-onboarding.png": {
         "title": "Start with what you need",
         "subtitle": "Choose subscription or API monitoring."
-      },
-      "mac/04-sign-in.png": {
-        "title": "Connect in a few steps",
-        "subtitle": "Approve access in your browser."
-      },
-      "mac/05-api-setup.png": {
-        "title": "Connect your API",
-        "subtitle": "Check access, usage and costs."
       }
     }
   }
