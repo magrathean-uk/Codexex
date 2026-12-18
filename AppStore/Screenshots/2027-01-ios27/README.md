@@ -1,6 +1,6 @@
 # Codexex App Store screenshots for 2027.1.0 (iOS 27 / macOS 27 design)
 
-Captured on 16 December 2026 from branch `design-ios27`, sample data only: preview snapshots,
+Captured on 16 December 2026 from branch `design-ios27`; the iPhone and iPad sets were retaken on 18 December 2026 from `main` with the compact navigation titles. Sample data only: preview snapshots,
 canned API responses and the macOS preview model. No account, key, endpoint or personal data
 appears. Nothing here has been uploaded; the 2027.1.0 release step uploads `framed/`.
 
