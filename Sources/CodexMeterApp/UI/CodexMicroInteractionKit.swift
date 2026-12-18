@@ -33,12 +33,12 @@ enum CodexStateBadgeKind: Equatable {
 
     var tint: Color {
         switch self {
-        case .live: return CodexTheme.success
-        case .preview: return CodexTheme.accent2
-        case .waiting: return CodexTheme.amber
-        case .signedOut: return CodexTheme.muted
-        case .stale: return CodexTheme.amber
-        case .error: return CodexTheme.danger
+        case .live: return .green
+        case .preview: return .teal
+        case .waiting: return .orange
+        case .signedOut: return .secondary
+        case .stale: return .orange
+        case .error: return .red
         }
     }
 }
@@ -49,38 +49,10 @@ struct CodexStateBadge: View {
 
     var body: some View {
         Label(kind.title, systemImage: kind.systemImage)
-            .font(.system(size: 11, weight: .semibold))
+            .font(.caption.weight(.semibold))
             .labelStyle(.titleAndIcon)
-            .foregroundStyle(tint)
-            .padding(.horizontal, 8)
-            .frame(height: 22)
-            .background(background, in: RoundedRectangle(cornerRadius: GlassTokens.pillRadius, style: .continuous))
-            .overlay {
-                RoundedRectangle(cornerRadius: GlassTokens.pillRadius, style: .continuous)
-                    .strokeBorder(border, lineWidth: 1)
-            }
+            .foregroundStyle(monochrome ? Color.primary : kind.tint)
             .accessibilityLabel(kind.title)
-    }
-
-    private var tint: Color {
-        monochrome ? .primary : kind.tint
-    }
-
-    private var background: Color {
-        monochrome ? Color.primary.opacity(0.12) : kind.tint.opacity(0.12)
-    }
-
-    private var border: Color {
-        monochrome ? Color.primary.opacity(0.22) : kind.tint.opacity(0.22)
-    }
-}
-
-struct CodexPressableScale: ViewModifier {
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    let isPressed: Bool
-
-    func body(content: Content) -> some View {
-        content
     }
 }
 
@@ -95,46 +67,40 @@ struct CodexDeviceCodeCallout: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             Text("Device code")
-                .font(.system(size: 10.5, weight: .semibold))
+                .font(.caption.weight(.semibold))
                 .textCase(.uppercase)
-                .tracking(1.2)
-                .foregroundStyle(CodexTheme.dim)
+                .foregroundStyle(.secondary)
 
-            Text(code)
-                .font(.system(size: 28, weight: .bold, design: .monospaced))
-                .minimumScaleFactor(0.78)
-                .lineLimit(1)
-                .textSelection(.enabled)
-                .foregroundStyle(CodexTheme.text)
-                .padding(.horizontal, 12)
-                .padding(.vertical, 9)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .background(CodexTheme.window, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
-                .overlay {
-                    RoundedRectangle(cornerRadius: 6, style: .continuous)
-                        .strokeBorder(CodexTheme.hairline, lineWidth: 1)
-                }
+            GroupBox {
+                Text(code)
+                    .font(.system(.title, design: .monospaced).weight(.bold))
+                    .minimumScaleFactor(0.78)
+                    .lineLimit(1)
+                    .textSelection(.enabled)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
 
             if let message, message.isEmpty == false {
                 Text(message)
-                    .font(.system(size: GlassTokens.popupMetaFontSize))
-                    .foregroundStyle(CodexTheme.muted)
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
 
             HStack(spacing: 8) {
                 Button("Open", action: openSafari)
-                    .buttonStyle(CodexPrimaryButtonStyle())
+                    .buttonStyle(.borderedProminent)
+                    .tint(CodexTheme.prominentTint)
                     .keyboardShortcut(.defaultAction)
                     .disabled(isCancelling)
                 Button("Copy", action: copyCode)
-                    .buttonStyle(CodexGhostButtonStyle())
+                    .buttonStyle(.bordered)
                     .disabled(isCancelling)
 
                 Spacer(minLength: 0)
 
                 Button(isCancelling ? "Cancelling…" : "Cancel", action: cancel)
-                    .buttonStyle(CodexGhostButtonStyle())
+                    .buttonStyle(.bordered)
                     .disabled(isCancelling)
             }
         }

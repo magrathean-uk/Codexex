@@ -10,12 +10,27 @@ private var sharedStatusItemController: CodexStatusItemController?
 DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) {
     Task { @MainActor in
         await sharedModel.start()
+        recordCodexexMacSetup()
     }
+}
+
+/// The day's `active` and the setup (mode, refresh, macOS); never the account or usage numbers.
+@MainActor
+private func recordCodexexMacSetup() {
+    CodexexTelemetry.sceneBecameActive()
+    CodexexTelemetry.recordSetup(
+        signedIn: sharedModel.isSignedIn, apiKey: sharedModel.apiMonitor.hasKey,
+        liveActivity: nil, refreshSeconds: sharedModel.refreshIntervalSeconds)
 }
 
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate {
+    func applicationDidBecomeActive(_ notification: Notification) {
+        recordCodexexMacSetup()
+    }
+
     func applicationDidFinishLaunching(_ notification: Notification) {        NSApp.setActivationPolicy(.accessory)
+        CodexexTelemetry.start()
         let appIcon = NSWorkspace.shared.icon(forFile: Bundle.main.bundlePath)
         appIcon.isTemplate = false
         NSApp.applicationIconImage = appIcon

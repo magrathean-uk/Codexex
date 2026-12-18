@@ -28,12 +28,12 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
         }
 
         let hostingController = NSHostingController(rootView: SettingsRootView(model: model))
+        // SwiftUI's navigation title and toolbar drive the window's own title bar.
+        hostingController.sceneBridgingOptions = [.title, .toolbars]
         let window = NSWindow(contentViewController: hostingController)
 
         window.title = "Settings"
         window.styleMask = [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView]
-        window.titleVisibility = .hidden
-        window.titlebarAppearsTransparent = true
         window.setContentSize(NSSize(width: GlassTokens.settingsWidth, height: GlassTokens.settingsHeight))
         window.contentMinSize = NSSize(width: 760, height: 540)
         window.isReleasedWhenClosed = false

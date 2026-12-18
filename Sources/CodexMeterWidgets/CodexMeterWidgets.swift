@@ -23,7 +23,6 @@ struct CodexQuotaLiveActivity: Widget {
                 contentStateIsStale: context.state.isStale
             )
             QuotaUsageView(state: context.state, isStale: isStale)
-                .activityBackgroundTint(QuotaUsageView.backgroundColor)
                 .widgetURL(URL(string: "codexex://refresh"))
         } dynamicIsland: { context in
             let isStale = CodexLiveActivityPresentation.resolvedStaleness(
@@ -71,8 +70,13 @@ private struct QuotaUsageView: View {
     let state: CodexLiveActivityAttributes.ContentState
     let isStale: Bool
 
-    static let backgroundColor = Color(red: 0.12, green: 0.12, blue: 0.13)
-    static let accentColor = Color(red: 0.32, green: 0.89, blue: 0.60)
+    static let backgroundColor = Color(uiColor: .secondarySystemBackground)
+    /// Codexex green, adapted so it stays legible on the system's light and dark Live Activity backgrounds.
+    static let accentColor = Color(uiColor: UIColor { traits in
+        traits.userInterfaceStyle == .dark
+            ? UIColor(red: 0.32, green: 0.89, blue: 0.60, alpha: 1)
+            : UIColor(red: 0.04, green: 0.43, blue: 0.21, alpha: 1)
+    })
     private var compactText: Bool { dynamicTypeSize.isAccessibilitySize }
 
     var body: some View {
@@ -101,20 +105,14 @@ private struct QuotaUsageView: View {
                     }
                 }
                 .font(.caption)
-                .foregroundStyle(.white.opacity(0.72))
+                .foregroundStyle(.secondary)
                 .padding(.top, 1)
                 .padding(.bottom, 10)
             }
 
-            GeometryReader { geometry in
-                ZStack(alignment: .leading) {
-                    Capsule().fill(.white.opacity(0.2))
-                    Capsule().fill(Self.accentColor)
-                        .frame(width: geometry.size.width * state.displayedWeeklyFraction)
-                }
-            }
-            .frame(height: 5)
-            .accessibilityHidden(true)
+            ProgressView(value: min(max(state.displayedWeeklyFraction, 0), 1))
+                .tint(Self.accentColor)
+                .accessibilityHidden(true)
 
             if let fiveHourPercent = state.displayedFiveHourPercent {
                 ViewThatFits(in: .horizontal) {
@@ -133,11 +131,11 @@ private struct QuotaUsageView: View {
                     }
                 }
                 .font(compactText ? .caption2 : .caption)
-                .foregroundStyle(.white.opacity(0.78))
+                .foregroundStyle(.secondary)
                 .padding(.top, 9)
             }
         }
-        .foregroundStyle(.white)
+        .foregroundStyle(.primary)
         .padding(.horizontal, 18)
         .padding(.vertical, 13)
         .accessibilityElement(children: .ignore)
@@ -161,10 +159,10 @@ private struct QuotaUsageView: View {
                     .lineLimit(1)
             } else if let lastUpdatedAt = state.lastUpdatedAt {
                 if compactText {
-                    Text("Updated").font(.caption2).foregroundStyle(.white.opacity(0.72))
+                    Text("Updated").font(.caption2).foregroundStyle(.secondary)
                 } else {
                     Text("Updated \(lastUpdatedAt, style: .time)")
-                        .font(.caption2).foregroundStyle(.white.opacity(0.72))
+                        .font(.caption2).foregroundStyle(.secondary)
                         .monospacedDigit().lineLimit(1)
                 }
             }
@@ -185,7 +183,7 @@ private struct QuotaUsageView: View {
     @ViewBuilder private var compactWeeklyReset: some View {
         if let resetAt = state.weeklyResetAt {
             resetText(resetAt, weekly: true)
-                .font(.caption2).foregroundStyle(.white.opacity(0.78))
+                .font(.caption2).foregroundStyle(.secondary)
         }
     }
 
@@ -321,5 +319,5 @@ private let previewStale = CodexLiveActivityAttributes.ContentState(
 #Preview("System stale layout") {
     QuotaUsageView(state: previewNormal, isStale: true)
         .padding()
-        .background(QuotaUsageView.backgroundColor, in: RoundedRectangle(cornerRadius: 20))
+        .background(.fill.tertiary)
 }

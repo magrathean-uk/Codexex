@@ -151,20 +151,7 @@ final class CodexStatusItemController: NSObject {
         window.appearance = appearance
         window.contentView?.appearance = appearance
         hostingController?.view.appearance = appearance
-
-        let resolvedAppearance = appearance ?? window.effectiveAppearance
-        let resolvedBackground = if model.snapshot != nil || model.previewModeEnabled {
-            PopupResetDashboardView.backgroundNSColor(for: resolvedAppearance)
-        } else {
-            CodexTheme.windowNSColor(for: resolvedAppearance)
-        }
-        window.isOpaque = true
-        window.backgroundColor = resolvedBackground
-
-        if let contentView = window.contentView {
-            let rootView = contentView.superview ?? contentView
-            applyPopoverBackground(resolvedBackground, to: rootView)
-        }
+        // NSPopover draws its own system material; only the chosen appearance is applied here.
     }
 
     private var popoverAppearance: NSAppearance? {
@@ -178,20 +165,6 @@ final class CodexStatusItemController: NSObject {
         }
     }
 
-    private func applyPopoverBackground(_ color: NSColor, to view: NSView) {
-        view.wantsLayer = true
-        view.layer?.backgroundColor = color.cgColor
-
-        if let visualEffectView = view as? NSVisualEffectView {
-            visualEffectView.material = .windowBackground
-            visualEffectView.blendingMode = .withinWindow
-            visualEffectView.state = .active
-        }
-
-        for subview in view.subviews {
-            applyPopoverBackground(color, to: subview)
-        }
-    }
 
     private func startEventMonitor() {
         stopEventMonitor()

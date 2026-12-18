@@ -38,9 +38,13 @@ On iOS, optional quota notifications are local notifications. Codexex decides on
 
 Local iOS background diagnostics contain timestamps, registration and refresh outcomes, HTTP status codes, app state, background-refresh availability, protected-data availability and low-power status. They contain no provider credentials, installation secrets, account identifiers, quota values or usage history, and are not uploaded automatically.
 
+When Codexex crashes, hangs or is stopped for using too much memory, it sends a report to Magrathean's own crash server (the open-source sentry-cocoa SDK sending to a self-hosted GlitchTip): the stack trace, app and OS version and device model. Reports hold no provider credentials, account details, usage numbers, user or install ID, device hash or IP address, and are kept for 90 days. There is no setting for this; only Magrathean can stop all uploads, remotely.
+
+Once a day, after the day ends, Codexex also sends anonymous usage counts to Magrathean's own statistics server (Umami): that it was opened that day (with the app and OS version, device class, and the language and region set on the device) and how it is set up (subscription, API key or both, Live Activity on or off, refresh interval, iOS or macOS). There is no identifier of any kind and no account, usage number or balance. There is no setting for this either; only Magrathean can stop all uploads, remotely.
+
 ## Data we do not collect from the app
 
-Magrathean does not collect Codexex analytics, behavioural tracking, advertising identifiers, third-party ad data, cross-app tracking data, or quota history from the app.
+Apart from the anonymous crash reports and usage counts above, Magrathean does not collect Codexex analytics, behavioural tracking, advertising identifiers, third-party ad data, cross-app tracking data, or quota history from the app.
 
 Codexex does not send your OpenAI password to Magrathean. The app does not operate a relay for your OpenAI account or quota data. We do not sell personal data.
 

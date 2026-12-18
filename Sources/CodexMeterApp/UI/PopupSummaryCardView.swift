@@ -11,14 +11,14 @@ struct PopupSummaryCardView: View {
             VStack(alignment: .leading, spacing: 3) {
                 HStack(alignment: .firstTextBaseline, spacing: 8) {
                     Text(summary.title)
-                        .font(.system(size: GlassTokens.popupHeadlineFontSize, weight: .semibold))
+                        .font(.headline)
                         .foregroundStyle(summaryColor)
                         .lineLimit(1)
                         .minimumScaleFactor(0.82)
 
                     Text(primaryMessage)
-                        .font(.system(size: GlassTokens.popupBodyFontSize, weight: .medium))
-                        .foregroundStyle(CodexTheme.muted)
+                        .font(.callout.weight(.medium))
+                        .foregroundStyle(.secondary)
                         .lineLimit(1)
                         .minimumScaleFactor(0.76)
                         .allowsTightening(true)
@@ -26,8 +26,8 @@ struct PopupSummaryCardView: View {
 
                 if secondaryLine.isEmpty == false {
                     Text(secondaryLine)
-                        .font(.system(size: GlassTokens.popupMetaFontSize, weight: .medium))
-                        .foregroundStyle(CodexTheme.dim)
+                        .font(.subheadline.weight(.medium))
+                        .foregroundStyle(.secondary)
                         .lineLimit(1)
                         .minimumScaleFactor(0.74)
                         .allowsTightening(true)
@@ -41,12 +41,14 @@ struct PopupSummaryCardView: View {
                     Button(action.title) {
                         performAction(action)
                     }
-                    .buttonStyle(CodexGhostButtonStyle())
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
                 }
 
                 if canSnooze, let onSnooze {
                     Button("Snooze", action: onSnooze)
-                        .buttonStyle(CodexGhostButtonStyle())
+                        .buttonStyle(.bordered)
+                    .controlSize(.small)
                 }
             }
         }
@@ -60,13 +62,13 @@ struct PopupSummaryCardView: View {
     private var summaryColor: Color {
         switch summary.severity {
         case .tooEarly:
-            return CodexTheme.dim
+            return .secondary
         case .safe:
-            return CodexTheme.success
+            return .green
         case .watch:
-            return CodexTheme.amber
+            return .orange
         case .risk:
-            return CodexTheme.danger
+            return .red
         }
     }
 
@@ -121,24 +123,6 @@ extension PopupSummaryPresentation {
         let first = String(message[..<range.upperBound]).trimmingCharacters(in: .whitespacesAndNewlines)
         let rest = String(message[range.upperBound...]).trimmingCharacters(in: .whitespacesAndNewlines)
         return (first, rest)
-    }
-}
-
-struct CodexGhostButtonStyle: ButtonStyle {
-    func makeBody(configuration: Configuration) -> some View {
-        configuration.label
-            .font(.system(size: GlassTokens.popupMetaFontSize, weight: .medium))
-            .foregroundStyle(CodexTheme.text)
-            .padding(.horizontal, 10)
-            .frame(minWidth: 74, minHeight: GlassTokens.pillHeight)
-            .background(
-                configuration.isPressed ? CodexTheme.control.opacity(0.82) : CodexTheme.control,
-                in: RoundedRectangle(cornerRadius: GlassTokens.pillRadius, style: .continuous)
-            )
-            .overlay {
-                RoundedRectangle(cornerRadius: GlassTokens.pillRadius, style: .continuous)
-                    .strokeBorder(CodexTheme.hairlineStrong, lineWidth: 1)
-            }
     }
 }
 #endif

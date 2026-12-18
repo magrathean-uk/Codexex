@@ -24,12 +24,6 @@ struct CodexiOSResetDashboardView: View {
     let snapshot: CodexSnapshot
     let onMatrixThemeEnabled: () -> Void
 
-    static let background = Color(uiColor: UIColor { traits in
-        traits.userInterfaceStyle == .dark
-            ? UIColor(red: 0.10, green: 0.11, blue: 0.11, alpha: 1)
-            : UIColor(red: 0.97, green: 0.98, blue: 0.97, alpha: 1)
-    })
-
     private var accent: Color {
         colorScheme == .dark
             ? Color(red: 0.55, green: 0.96, blue: 0.68)
@@ -53,12 +47,6 @@ struct CodexiOSResetDashboardView: View {
             let staleMessage = Self.staleMessage(capturedAt: snapshot.capturedAt, weeklyReset: weeklyWindow?.resetsAt, error: model.errorMessage, retryAvailableAt: model.retryAvailableAt, now: context.date)
 
             VStack(alignment: .leading, spacing: 0) {
-                Text("Your allowance")
-                    .font(CodexiOSTheme.dashboardTitle)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .accessibilityAddTraits(.isHeader)
-                    .padding(.bottom, CodexiOSTheme.dashboardSectionSpacing)
-
                 if let staleMessage {
                     Label(dynamicTypeSize.isAccessibilitySize ? Self.staleSummary(capturedAt: snapshot.capturedAt) : staleMessage, systemImage: "exclamationmark.circle")
                         .font(CodexiOSTheme.dashboardBody)
@@ -101,25 +89,15 @@ struct CodexiOSResetDashboardView: View {
         }
         .foregroundStyle(CodexiOSTheme.dashboardText)
         .navigationTitle("Codexex")
-        .navigationBarTitleDisplayMode(.inline)
+        .navigationSubtitle("Your allowance")
+        .toolbarTitleDisplayMode(.inlineLarge)
     }
 
     private func creditsRow(_ credits: CodexCredits) -> some View {
-        let layout = dynamicTypeSize.isAccessibilitySize
-            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4))
-            : AnyLayout(HStackLayout(alignment: .firstTextBaseline, spacing: 12))
-
-        return layout {
-            Text("Codex credits")
-                .foregroundStyle(CodexiOSTheme.dashboardSecondaryText)
-            if !dynamicTypeSize.isAccessibilitySize {
-                Spacer(minLength: 8)
-            }
+        LabeledContent("Codex credits") {
             Text(credits.displayText)
                 .fontWeight(.semibold)
                 .monospacedDigit()
-                .foregroundStyle(CodexiOSTheme.dashboardText)
-                .fixedSize(horizontal: false, vertical: true)
         }
         .font(CodexiOSTheme.dashboardBody)
         .accessibilityElement(children: .combine)
@@ -131,23 +109,18 @@ struct CodexiOSResetDashboardView: View {
             NavigationLink {
                 CodexiOSSettingsView(model: model, onMatrixThemeEnabled: onMatrixThemeEnabled)
             } label: {
-                Image(systemName: "gearshape")
-                    .frame(minWidth: CodexiOSTheme.dashboardMinimumTapTarget, minHeight: CodexiOSTheme.dashboardMinimumTapTarget)
+                Label("Settings", systemImage: "gearshape")
             }
-            .accessibilityLabel("Settings")
             .accessibilityIdentifier("ios.dashboard.settings")
 
             Button {
                 Task { await model.refresh() }
             } label: {
-                Group {
-                    if model.isRefreshing {
-                        ProgressView()
-                    } else {
-                        Image(systemName: "arrow.clockwise")
-                    }
+                if model.isRefreshing {
+                    ProgressView()
+                } else {
+                    Label("Refresh", systemImage: "arrow.clockwise")
                 }
-                .frame(minWidth: CodexiOSTheme.dashboardMinimumTapTarget, minHeight: CodexiOSTheme.dashboardMinimumTapTarget)
             }
             .disabled(model.isRefreshing || cooldown)
             .accessibilityLabel(model.isRefreshing ? "Refreshing quota" : "Refresh quota")
@@ -268,10 +241,9 @@ struct CodexiOSResetDashboardView: View {
             Task { await model.refresh() }
         } label: {
             Text("Refresh")
-                .frame(minWidth: CodexiOSTheme.dashboardMinimumTapTarget, minHeight: CodexiOSTheme.dashboardMinimumTapTarget)
-                .contentShape(Rectangle())
         }
-        .foregroundStyle(accent)
+        .buttonStyle(.bordered)
+        .tint(accent)
         .disabled(model.isRefreshing || cooldown)
         .accessibilityIdentifier("ios.dashboard.refreshFooter")
     }

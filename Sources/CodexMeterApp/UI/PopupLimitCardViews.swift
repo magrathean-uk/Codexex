@@ -9,17 +9,14 @@ struct LimitCardView: View {
     let showFiveHour: Bool
 
     private var limit: CodexLimit { presentation.limit }
-    private var headlineFont: Font {
-        .system(size: GlassTokens.quotaHeadlineSize, weight: .semibold)
-    }
     private var contentSpacing: CGFloat { 8 }
 
     var body: some View {
         VStack(alignment: .leading, spacing: contentSpacing) {
             HStack(alignment: .firstTextBaseline, spacing: 10) {
                 Text(limit.displayName)
-                    .font(.system(size: GlassTokens.popupBodyFontSize, weight: .semibold))
-                    .foregroundStyle(CodexTheme.text)
+                    .font(.callout.weight(.semibold))
+                    .foregroundStyle(.primary)
                     .lineLimit(1)
                     .minimumScaleFactor(0.74)
 
@@ -33,13 +30,13 @@ struct LimitCardView: View {
             if let credits = presentation.visibleCredits {
                 HStack(alignment: .firstTextBaseline, spacing: 10) {
                     Text("Credits")
-                        .font(.system(size: GlassTokens.popupMetaFontSize, weight: .semibold))
+                        .font(.subheadline.weight(.semibold))
                         .foregroundStyle(.secondary)
 
                     Spacer()
 
                     Text(credits.displayText)
-                        .font(.system(size: GlassTokens.popupMetaFontSize, weight: .semibold))
+                        .font(.subheadline.weight(.semibold))
                         .foregroundStyle(credits.isNegativeBalance ? Color.red : .secondary)
                 }
                 .padding(.top, 2)
@@ -69,13 +66,13 @@ struct LimitCardView: View {
             HStack(alignment: .firstTextBaseline, spacing: 8) {
                 VStack(alignment: .leading, spacing: 1) {
                     Text(title)
-                        .font(.system(size: GlassTokens.popupMetaFontSize, weight: .semibold))
-                        .foregroundStyle(CodexTheme.muted)
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(.secondary)
                         .lineLimit(1)
 
                     Text(resetText)
-                        .font(.system(size: GlassTokens.popupMetaFontSize))
-                        .foregroundStyle(CodexTheme.dim)
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
                         .lineLimit(1)
                         .minimumScaleFactor(0.82)
                 }
@@ -83,8 +80,8 @@ struct LimitCardView: View {
                 Spacer(minLength: 8)
 
                 Text(windowValueText(for: window))
-                    .font(headlineFont)
-                    .foregroundStyle(CodexTheme.text)
+                    .font(.headline)
+                    .foregroundStyle(.primary)
                     .monospacedDigit()
                     .lineLimit(1)
                     .minimumScaleFactor(0.72)
@@ -138,8 +135,6 @@ struct LimitCardView: View {
 }
 
 struct UsageBar: View {
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var displayedProgress = 0.0
     let progress: Double
     let bucket: CodexLimitBucket
     let label: String
@@ -153,61 +148,17 @@ struct UsageBar: View {
     }
 
     var body: some View {
-        GeometryReader { proxy in
-            ZStack(alignment: .leading) {
-                RoundedRectangle(cornerRadius: GlassTokens.quotaBarHeight / 2, style: .continuous)
-                    .fill(limitTrackColor(for: bucket))
-
-                if visibleProgress > 0 {
-                    let fillWidth = max(6, proxy.size.width * visibleProgress)
-
-                    RoundedRectangle(cornerRadius: GlassTokens.quotaBarHeight / 2, style: .continuous)
-                        .fill(
-                            LinearGradient(
-                                colors: limitGradient(for: bucket),
-                                startPoint: .leading,
-                                endPoint: .trailing
-                            )
-                        )
-                        .frame(width: fillWidth)
-                        .clipShape(RoundedRectangle(cornerRadius: GlassTokens.quotaBarHeight / 2, style: .continuous))
-                }
-            }
-        }
-        .frame(height: GlassTokens.quotaBarHeight)
-        .onAppear {
-            syncProgress(animated: true)
-        }
-        .onChange(of: progress) { _, _ in
-            syncProgress(animated: true)
-        }
-        .transaction { transaction in
-            transaction.disablesAnimations = false
-        }
-        .allowsHitTesting(false)
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel(label)
-        .accessibilityValue(value.isEmpty ? "\(Int((progress * 100).rounded()))%" : value)
+        ProgressView(value: clampedProgress, total: 1)
+            .progressViewStyle(.linear)
+            .tint(limitAccentColor(for: bucket))
+            .allowsHitTesting(false)
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(label)
+            .accessibilityValue(value.isEmpty ? "\(Int((progress * 100).rounded()))%" : value)
     }
 
     private var clampedProgress: Double {
         progress.clamped(to: 0 ... 1)
-    }
-
-    private var visibleProgress: Double {
-        reduceMotion ? clampedProgress : displayedProgress
-    }
-
-    private func syncProgress(animated: Bool) {
-        let target = clampedProgress
-        guard reduceMotion == false, animated else {
-            displayedProgress = target
-            return
-        }
-
-        withAnimation(.easeOut(duration: 0.38)) {
-            displayedProgress = target
-        }
     }
 }
 
@@ -215,23 +166,6 @@ func limitAccentColor(for bucket: CodexLimitBucket) -> Color {
     switch bucket {
     case .codex, .other:
         return CodexTheme.accent
-    }
-}
-
-func limitGradient(for bucket: CodexLimitBucket) -> [Color] {
-    switch bucket {
-    case .codex, .other:
-        return [
-            CodexTheme.accent,
-            CodexTheme.accent2
-        ]
-    }
-}
-
-func limitTrackColor(for bucket: CodexLimitBucket) -> Color {
-    switch bucket {
-    case .codex, .other:
-        return CodexTheme.control.opacity(0.86)
     }
 }
 

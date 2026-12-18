@@ -1,0 +1,172 @@
+import Foundation
+import MagratheanStats
+import Sentry
+
+/// The app's single entry point: call `Telemetry.start` once at launch.
+///
+/// Always on and anonymous: there is no setting in the app. Usage events and the kill switch come from
+/// magrathean-stats' `UsageTelemetry`; this adds crash reports. Crash reporting starts at launch only when the
+/// switch was read in the last 24 hours and allowed it; otherwise it starts once the switch has been read. The
+/// switch closing stops crash reporting and deletes reports not yet sent.
+@MainActor
+public final class Telemetry {
+    public struct Configuration: Sendable {
+        /// Lower-case app slug: `nodex`, `termex`, `codexex`, `tescam`, `trackex`, `unsaid`.
+        public var app: String
+        /// The GlitchTip DSN; nil or empty leaves crash reporting off.
+        public var crashDSN: String?
+        /// The Umami website; nil leaves usage events off.
+        public var usage: UsageReporter.Configuration?
+        public var remoteSwitchURL: URL
+
+        public init(
+            app: String,
+            crashDSN: String?,
+            usage: UsageReporter.Configuration? = nil,
+            remoteSwitchURL: URL = RemoteSwitch.defaultURL
+        ) {
+            self.app = app
+            self.crashDSN = crashDSN
+            self.usage = usage
+            self.remoteSwitchURL = remoteSwitchURL
+        }
+    }
+
+    public private(set) static var shared: Telemetry?
+
+    public let configuration: Configuration
+    /// Usage events and the kill switch.
+    public let usageTelemetry: UsageTelemetry
+    public private(set) var isCrashReportingRunning = false
+
+    public var remoteSwitch: RemoteSwitch { usageTelemetry.remoteSwitch }
+    /// Usage events, when the app has an Umami website. Record through the static helpers below.
+    public var usage: UsageReporter? { usageTelemetry.usage }
+    public var state: RemoteSwitchState { usageTelemetry.state }
+
+    private init(configuration: Configuration, usageTelemetry: UsageTelemetry) {
+        self.configuration = configuration
+        self.usageTelemetry = usageTelemetry
+    }
+
+    /// Starts telemetry once per process. Later calls return the running instance.
+    @discardableResult
+    public static func start(_ configuration: Configuration) -> Telemetry {
+        if let shared { return shared }
+        // UsageTelemetry reads the switch in a task, so the handlers begin() registers see the first read.
+        let telemetry = Telemetry(configuration: configuration, usageTelemetry: UsageTelemetry.start(.init(
+            app: configuration.app, usage: configuration.usage, remoteSwitchURL: configuration.remoteSwitchURL)))
+        shared = telemetry
+        telemetry.begin()
+        return telemetry
+    }
+
+    /// True when usage data may be sent now: the switch, read within 24 hours, allows it.
+    public var isUsageAllowed: Bool { usageTelemetry.isUsageAllowed }
+
+    /// Reads the kill switch again and applies it.
+    public func refresh() async {
+        await usageTelemetry.refresh()
+    }
+
+    /// Call when the app comes to the foreground: records `active` for the day and sends a due batch.
+    public func sceneBecameActive() {
+        usageTelemetry.sceneBecameActive()
+    }
+
+    private func begin() {
+        usageTelemetry.onSwitchChanged { _ in Telemetry.shared?.apply() }
+        if state.crash { startCrashReporting() }
+    }
+
+    private func apply() {
+        if state.crash {
+            startCrashReporting()
+        } else {
+            stopCrashReporting()
+            Self.deleteUnsentCrashReports()
+        }
+    }
+
+    private func startCrashReporting() {
+        guard !isCrashReportingRunning, let dsn = configuration.crashDSN, !dsn.isEmpty else { return }
+        let release = Self.releaseName()
+        SentrySDK.start { options in
+            CrashReporting.configure(options, dsn: dsn, release: release)
+        }
+        isCrashReportingRunning = true
+        Self.runTestTriggerIfAsked()
+    }
+
+    private func stopCrashReporting() {
+        guard isCrashReportingRunning else { return }
+        SentrySDK.close()
+        isCrashReportingRunning = false
+    }
+
+    // MARK: Recording usage
+
+    /// One use of a main screen (`server_list`), action (`refresh`) or error type (`connection_failed`).
+    public static func count(_ kind: UsageReporter.Counted, _ name: String) {
+        UsageTelemetry.count(kind, name)
+    }
+
+    /// A settings choice, reported once a day with its last value.
+    public static func setting(_ key: String, _ value: String) {
+        UsageTelemetry.setting(key, value)
+    }
+
+    /// An event reported once a day with the day's last value (`servers`, `setup`).
+    public static func daily(_ name: String, _ data: [String: UsageValue]) {
+        UsageTelemetry.daily(name, data)
+    }
+
+    /// One occurrence of an app event from the catalogue.
+    public static func event(_ name: String, _ data: [String: UsageValue] = [:]) {
+        UsageTelemetry.event(name, data)
+    }
+
+    /// Unsaid: one round's topic picks, skips and answers as noised vectors over the whole catalogue.
+    public static func roundReport(catalogueVersion: String, topics: [Bool], skips: [Bool], answers: [Int]) {
+        UsageTelemetry.roundReport(catalogueVersion: catalogueVersion, topics: topics, skips: skips, answers: answers)
+    }
+
+    /// Reports a handled error by its domain and code only. The error's description and userInfo, which can hold
+    /// anything the app was handling, never leave the device.
+    public static func captureError(_ error: Error) {
+        guard shared?.isCrashReportingRunning == true else { return }
+        let nsError = error as NSError
+        SentrySDK.capture(error: NSError(domain: TextRedactor.redact(nsError.domain), code: nsError.code))
+    }
+
+    /// End-to-end check for developers: launched with the environment variable `MAGRATHEAN_TELEMETRY_TEST` set to
+    /// `crash` (crash two seconds after crash reporting starts) or `error` (send one non-fatal error). The App Store
+    /// gives no way to set an app's environment, so this only runs from Xcode or `simctl launch`.
+    private static func runTestTriggerIfAsked() {
+        switch ProcessInfo.processInfo.environment["MAGRATHEAN_TELEMETRY_TEST"] {
+        case "crash":
+            DispatchQueue.main.asyncAfter(deadline: .now() + 2) { SentrySDK.crash() }
+        case "error":
+            SentrySDK.capture(error: NSError(domain: "MagratheanTelemetryTest", code: 1, userInfo: [
+                NSLocalizedDescriptionKey: "Test error from /Users/alice/Documents with token=abc123secret at nas.local",
+            ]))
+        default:
+            break
+        }
+    }
+
+    /// `bundleID@version+build`, as the dSYM upload and GlitchTip expect.
+    nonisolated static func releaseName(bundle: Bundle = .main) -> String {
+        let info = bundle.infoDictionary ?? [:]
+        let id = bundle.bundleIdentifier ?? "unknown"
+        let version = info["CFBundleShortVersionString"] as? String ?? "0"
+        let build = info["CFBundleVersion"] as? String ?? "0"
+        return "\(id)@\(version)+\(build)"
+    }
+
+    /// Removes crash reports sentry-cocoa has stored but not sent (its `io.sentry` cache folder).
+    nonisolated static func deleteUnsentCrashReports() {
+        guard let caches = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first else { return }
+        try? FileManager.default.removeItem(at: caches.appendingPathComponent("io.sentry", isDirectory: true))
+    }
+}

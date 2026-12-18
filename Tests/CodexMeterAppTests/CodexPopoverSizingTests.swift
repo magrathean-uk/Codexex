@@ -61,9 +61,10 @@ final class CodexPopoverSizingTests: XCTestCase {
         XCTAssertEqual(GlassTokens.contentSpacing, 7)
         XCTAssertEqual(GlassTokens.cardPadding, 14)
         XCTAssertEqual(GlassTokens.popupSectionPadding, 9)
-        XCTAssertEqual(GlassTokens.cardRadius, 4)
-        XCTAssertEqual(GlassTokens.popupSectionRadius, 4)
-        XCTAssertEqual(GlassTokens.popupRadius, 6)
+        // The macOS 27 design uses the system's continuous 12 pt group corners.
+        XCTAssertEqual(GlassTokens.cardRadius, 12)
+        XCTAssertEqual(GlassTokens.popupSectionRadius, 12)
+        XCTAssertEqual(GlassTokens.popupRadius, 12)
         XCTAssertEqual(GlassTokens.infoChipHeight, 50)
         XCTAssertEqual(GlassTokens.emptyStateHeight, 66)
         XCTAssertEqual(GlassTokens.statusIconSize, 34)

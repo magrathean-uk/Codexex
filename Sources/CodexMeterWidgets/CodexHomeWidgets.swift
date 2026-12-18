@@ -1,5 +1,6 @@
 import CodexMeterCore
 import SwiftUI
+import UIKit
 import WidgetKit
 
 struct MonitoringWidgetEntry: TimelineEntry {
@@ -57,7 +58,7 @@ struct CodexAPIBalanceWidget: Widget {
 }
 
 struct MonitoringHomeWidgetView: View {
-    static let backgroundColor = Color(red: 0.025, green: 0.04, blue: 0.07)
+    static let backgroundColor = Color(uiColor: .secondarySystemBackground)
     @Environment(\.widgetFamily) private var environmentFamily
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     let entry: MonitoringWidgetEntry
@@ -72,7 +73,11 @@ struct MonitoringHomeWidgetView: View {
         return environmentFamily
         #endif
     }
-    private let accent = Color(red: 0.23, green: 0.64, blue: 1)
+    private let accent = Color(uiColor: UIColor { traits in
+        traits.userInterfaceStyle == .dark
+            ? UIColor(red: 0.23, green: 0.64, blue: 1, alpha: 1)
+            : UIColor(red: 0.05, green: 0.35, blue: 0.72, alpha: 1)
+    })
     private var compactText: Bool { dynamicTypeSize.isAccessibilitySize }
     private var weeklyPercent: Int? { entry.snapshot.weeklyPercentLeft }
     private var fiveHourPercent: Int? { entry.snapshot.fiveHourPercentLeft }
@@ -103,15 +108,15 @@ struct MonitoringHomeWidgetView: View {
                 .monospacedDigit()
                 .lineLimit(1)
             if !compactText && hasValue {
-                Text(detail).font(.caption).foregroundStyle(.white.opacity(0.72)).lineLimit(1)
+                Text(detail).font(.caption).foregroundStyle(.secondary).lineLimit(1)
             }
             Text(status)
                 .font(.caption2)
-                .foregroundStyle(stale && updatedAt != nil ? Color.orange : .white.opacity(0.72))
+                .foregroundStyle(stale && updatedAt != nil ? Color.orange : Color.secondary)
                 .lineLimit(1)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
-        .foregroundStyle(.white)
+        .foregroundStyle(.primary)
         .containerBackground(for: .widget) { Self.backgroundColor }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(showsAPI ? "Codexex API balance" : "Codexex subscription quota")

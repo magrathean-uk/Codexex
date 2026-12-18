@@ -22,7 +22,7 @@ struct PopupStatusCardView: View {
             VStack(alignment: .leading, spacing: 8) {
                 HStack(alignment: .center, spacing: 8) {
                     Text(model.statusCardTitle)
-                        .font(.system(size: GlassTokens.popupHeadlineFontSize, weight: .semibold))
+                        .font(.headline)
                         .foregroundStyle(statusTint)
                         .lineLimit(1)
                         .minimumScaleFactor(0.82)
@@ -36,8 +36,8 @@ struct PopupStatusCardView: View {
                 }
 
                 Text(model.statusCardMessage)
-                    .font(.system(size: GlassTokens.popupBodyFontSize))
-                    .foregroundStyle(usesMonochromeRecoveryPresentation ? Color.secondary : CodexTheme.muted)
+                    .font(.callout)
+                    .foregroundStyle(Color.secondary)
                     .lineLimit(3)
                     .fixedSize(horizontal: false, vertical: true)
 

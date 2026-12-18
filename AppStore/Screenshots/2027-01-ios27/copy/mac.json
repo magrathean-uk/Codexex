@@ -1,0 +1,28 @@
+{
+  "en-US": {
+    "title": "Codexex",
+    "subtitle": "Quota and reset times",
+    "scenes": {
+      "mac/01-quota.png": {
+        "title": "Know your next reset",
+        "subtitle": "Quota and credits from the menu bar."
+      },
+      "mac/02-weekly.png": {
+        "title": "Your week at a glance",
+        "subtitle": "Weekly allowance and reset times."
+      },
+      "mac/03-settings.png": {
+        "title": "Make it yours",
+        "subtitle": "Refresh, notifications and startup."
+      },
+      "mac/04-appearance.png": {
+        "title": "Your menu bar, your way",
+        "subtitle": "Show used, left or weekly pace."
+      },
+      "mac/05-onboarding.png": {
+        "title": "Start with what you need",
+        "subtitle": "Choose subscription or API monitoring."
+      }
+    }
+  }
+}
