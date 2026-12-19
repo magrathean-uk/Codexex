@@ -118,7 +118,10 @@ public struct CodexCredits: Sendable, Equatable, Codable {
         self.balance = balance
     }
 
-    public var displayText: String {
+    public var displayText: String { displayText(locale: .current) }
+
+    /// Grouped, localised number; negative balances keep their sign.
+    public func displayText(locale: Locale) -> String {
         if unlimited {
             return "Unlimited"
         }
@@ -128,9 +131,9 @@ public struct CodexCredits: Sendable, Equatable, Codable {
                let amount = Decimal(string: numericText, locale: Locale(identifier: "en_US_POSIX")),
                !amount.isNaN {
                 let formatter = NumberFormatter()
-                formatter.locale = Locale(identifier: "en_US_POSIX")
+                formatter.locale = locale
                 formatter.numberStyle = .decimal
-                formatter.usesGroupingSeparator = false
+                formatter.usesGroupingSeparator = true
                 formatter.minimumFractionDigits = 2
                 formatter.maximumFractionDigits = 2
                 formatter.roundingMode = .halfUp
@@ -142,6 +145,15 @@ public struct CodexCredits: Sendable, Equatable, Codable {
             return "Unavailable"
         }
         return "None"
+    }
+
+    /// Display text with its unit, so a bare number is never read as dollars.
+    public func unitText(locale: Locale = .current) -> String {
+        let text = displayText(locale: locale)
+        if unlimited { return "Unlimited credit" }
+        guard let raw = balance?.trimmingCharacters(in: .whitespacesAndNewlines),
+              let parsed = Decimal(string: raw, locale: Locale(identifier: "en_US_POSIX")), parsed.isNaN == false else { return text }
+        return isNegativeBalance ? "\(text) credits (negative)" : "\(text) credits"
     }
 
     public var isNegativeBalance: Bool {

@@ -307,3 +307,34 @@ private actor OpenAIMonitorTestGate {
         continuation = nil
     }
 }
+
+@MainActor
+struct OpenAIMonitorRefreshGuardTests {
+    @Test func refreshInsideGuardGivesNextCheckTimeAndFailedReplacementNamesRetainedConnection() async {
+        var now = Date(timeIntervalSince1970: 1_800_000_000)
+        let fail = RefreshFailFlag()
+        var saved: OpenAIAPICredential? = OpenAIAPICredential(key: "sk-test-fixture", kind: .regular)
+        let monitor = OpenAIMonitorModel(client: OpenAIAPIClient { request in
+            if fail.value { return (Data(), HTTPURLResponse(url: request.url!, statusCode: 401, httpVersion: nil, headerFields: nil)!) }
+            return (Data(#"{"data":[]}"#.utf8), HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!)
+        }, load: { saved }, persist: { saved = $0 }, delete: { saved = nil }, loadConsent: { false }, persistConsent: { _ in }, clock: { now })
+        monitor.refresh()
+        await monitor.waitForPendingRequest()
+        #expect(monitor.canContinue)
+        #expect(monitor.connectionStatus.capabilities == [.standardAccess, .balanceOff])
+        now.addTimeInterval(10)
+        monitor.refresh()
+        #expect(monitor.nextCheckAt == Date(timeIntervalSince1970: 1_800_000_060))
+        #expect(monitor.refreshNotice?.contains("Next check") == true)
+        // A failed replacement keeps the saved connection and says so; Continue is not offered.
+        fail.value = true
+        monitor.saveKey("sk-test-replacement", kind: .admin)
+        #expect(monitor.pendingReplacementKind == .admin)
+        await monitor.waitForPendingRequest()
+        #expect(monitor.keyKind == .regular && saved?.kind == .regular)
+        #expect(monitor.error?.contains("Standard API key saved earlier is still connected") == true)
+        #expect(!monitor.canContinue && monitor.pendingReplacementKind == nil)
+    }
+}
+
+final class RefreshFailFlag: @unchecked Sendable { nonisolated(unsafe) var value = false }

@@ -133,9 +133,9 @@ struct CodexiOSRootView: View {
                     Section {
                         Label {
                             VStack(alignment: .leading, spacing: 4) {
-                                Text("Private by default")
+                                Text("Private ChatGPT sign-in")
                                     .font(.headline)
-                                Text("No account or quota relay, no Mac bridge, and no browser cookies. Sign in happens on-device and tokens stay in Keychain.")
+                                Text("Signing in with your ChatGPT account uses no account or quota relay, no Mac bridge, and no browser cookies. It happens on-device and tokens stay in Keychain. Optional OpenAI API billing sign-in is separate.")
                                     .font(.callout)
                                     .foregroundStyle(.secondary)
                             }
