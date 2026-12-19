@@ -28,8 +28,24 @@ enum CodexiOSPreviewData {
         )
     }
 
-    static func history(now: Date = Date()) -> [CodexUsageHistorySample] {
-        (0..<30).compactMap { day -> CodexUsageHistorySample? in
+    /// One synthetic series: 29 earlier days plus a newest sample taken from `snapshot(now:)` itself,
+    /// so the headline and the newest sample share period, capture time and reset times.
+    static func history(now: Date = Date(), planType: String = "PLUS") -> [CodexUsageHistorySample] {
+        earlierSamples(now: now) + [latestSample(now: now, planType: planType)]
+    }
+
+    private static func latestSample(now: Date, planType: String) -> CodexUsageHistorySample {
+        let limit = snapshot(now: now, planType: planType).codexLimit
+        return CodexUsageHistorySample(
+            capturedAt: now,
+            fiveHour: limit?.fiveHourWindow.map(CodexUsageHistoryWindow.init(from:)),
+            weekly: limit?.weeklyWindow.map(CodexUsageHistoryWindow.init(from:)),
+            codexCreditsBalance: limit?.credits?.balance
+        )
+    }
+
+    private static func earlierSamples(now: Date) -> [CodexUsageHistorySample] {
+        (0..<29).compactMap { day -> CodexUsageHistorySample? in
             guard let date = Calendar.current.date(byAdding: .day, value: -29 + day, to: now) else {
                 return nil
             }

@@ -68,6 +68,12 @@ final class CodexiOSModel {
     private(set) var isLiveActivityTransitioning = false
     private(set) var isLiveActivityStale = false
     private(set) var liveActivityID: String?
+    /// Live Activity start/stop problems. Scoped to the Live Activity control: they never
+    /// mark the dashboard or widget readings stale.
+    private(set) var liveActivityMessage: String?
+    /// Advances at a subscription retry deadline so controls re-enable without another refresh.
+    private(set) var retryCooldownEpoch = 0
+    private var retryCooldownTask: Task<Void, Never>?
     private(set) var liveAccountState: CodexiOSLiveAccountState
     private(set) var quotaNotificationsEnabled: Bool
     private(set) var quotaNotificationAuthorizationState: CodexNotificationAuthorizationState = .unknown
@@ -141,8 +147,46 @@ final class CodexiOSModel {
     }
 
     var canAutoRefresh: Bool {
-        isSignedIn || (liveAccountState == .unavailable && retriesTransientAccountFailure)
+        guard previewModeEnabled == false else { return false }
+        return isSignedIn
+            || (liveAccountState == .unavailable && retriesTransientAccountFailure)
+            || apiMonitor.hasKey
     }
+
+    /// One cooldown shared by every subscription retry control.
+    var isRetryCoolingDown: Bool {
+        _ = retryCooldownEpoch
+        guard let retryAvailableAt else { return false }
+        return retryAvailableAt > Date()
+    }
+
+    /// True when any source that can be refreshed was last checked at least `interval` ago (or never).
+    func isRefreshDue(interval: TimeInterval, now: Date = Date()) -> Bool {
+        var checkDates: [Date?] = []
+        if isSignedIn || liveAccountState == .unavailable { checkDates.append(lastUpdatedAt) }
+        if apiMonitor.hasKey { checkDates.append(apiMonitor.balance?.fetchedAt ?? apiMonitor.validatedAt) }
+        guard checkDates.isEmpty == false else { return false }
+        return checkDates.contains { date in
+            guard let date else { return true }
+            return now.timeIntervalSince(date) >= interval
+        }
+    }
+
+    /// Whether a Live Activity can be started now, and why not otherwise.
+    var liveActivityStartUnavailableReason: String? {
+        if previewModeEnabled {
+            return "Live Activities are not available with sample data. Leave sample data to start one."
+        }
+        guard isSignedIn, let snapshot else {
+            return "Sign in and check your allowance before starting a Live Activity."
+        }
+        guard CodexLiveActivityPresentation.state(snapshot: snapshot, showFiveHour: false) != nil else {
+            return "A Live Activity needs a confirmed weekly allowance, and the latest reading has none."
+        }
+        return nil
+    }
+
+    var canStartLiveActivity: Bool { liveActivityStartUnavailableReason == nil }
 
     var hasPendingSignIn: Bool {
         liveAccountState == .pendingSignIn && flowID != nil
@@ -228,7 +272,6 @@ final class CodexiOSModel {
         guard isRefreshing == false else { return }
         guard previewModeEnabled == false else {
             applyPreviewSnapshot()
-            await updateLiveActivity(with: snapshot)
             return
         }
         let generation = accountOperationGeneration
@@ -238,15 +281,13 @@ final class CodexiOSModel {
             publishWidgetData()
             scheduleBackgroundLiveActivityRefreshIfNeeded()
         }
-        if includeAPIMonitor && !prioritizeQuota {
-            apiMonitor.refresh()
-            await apiMonitor.waitForPendingRequest()
-        }
-        guard !Task.isCancelled, generation == accountOperationGeneration, !previewModeEnabled else { return }
+        // Each source loads on its own. The API check starts first but runs in its own task,
+        // so a slow or failed API never delays the subscription reading (and the inverse).
+        if includeAPIMonitor { apiMonitor.refresh() }
         await refreshSubscription(generation: generation)
         guard !Task.isCancelled, generation == accountOperationGeneration, !previewModeEnabled else { return }
+        // Only background work must finish the API check before its short budget ends.
         if includeAPIMonitor && prioritizeQuota {
-            apiMonitor.refresh()
             await apiMonitor.waitForPendingRequest()
         }
     }
@@ -254,8 +295,10 @@ final class CodexiOSModel {
     private func refreshSubscription(generation: UInt64) async {
         if let retryAvailableAt, retryAvailableAt > Date() {
             statusMessage = "Try again \(Self.relativeDescription(for: retryAvailableAt))."
+            scheduleRetryCooldownRecovery()
             return
         }
+        defer { scheduleRetryCooldownRecovery() }
         do {
             let outcome = try await service.fetchSnapshot()
             guard Task.isCancelled == false,
@@ -272,6 +315,17 @@ final class CodexiOSModel {
             }
             applyError(message(for: error))
             await markLiveActivityStale()
+        }
+    }
+
+    private func scheduleRetryCooldownRecovery() {
+        retryCooldownTask?.cancel()
+        retryCooldownTask = nil
+        guard let deadline = retryAvailableAt, deadline > Date() else { return }
+        retryCooldownTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .seconds(deadline.timeIntervalSinceNow + 0.05))
+            guard Task.isCancelled == false, let self else { return }
+            self.retryCooldownEpoch &+= 1
         }
     }
 
@@ -381,14 +435,7 @@ final class CodexiOSModel {
         if autoCheckSignInOnReturn, hasPendingSignIn {
             await checkSignInAfterReturn()
         } else if refreshWhenActive, canAutoRefresh {
-            let refreshIntervalSeconds = max(
-                defaults.object(forKey: CodexiOSSettingsKeys.refreshIntervalSeconds) as? Int ?? 300,
-                300
-            )
-            if let lastUpdatedAt,
-               Date().timeIntervalSince(lastUpdatedAt) < Double(refreshIntervalSeconds) {
-                return
-            }
+            guard isRefreshDue(interval: liveActivityCadence) else { return }
             await refresh()
         }
     }
@@ -519,6 +566,7 @@ final class CodexiOSModel {
         applyPreviewSnapshot()
         statusMessage = "Preview mode is active."
         errorMessage = nil
+        liveActivityMessage = nil
         clearPendingSignIn()
         liveAccountState = .signedOut
         retriesTransientAccountFailure = false
@@ -528,7 +576,8 @@ final class CodexiOSModel {
             guard self.accountOperationGeneration == generation, self.previewModeEnabled else { return }
             try? await self.service.cancelSignIn()
             guard self.accountOperationGeneration == generation, self.previewModeEnabled else { return }
-            await self.updateLiveActivity(with: self.snapshot)
+            // Sample readings never reach a live activity; end any running one.
+            await self.stopLiveActivity(announce: false)
         }
     }
 
@@ -543,10 +592,13 @@ final class CodexiOSModel {
         snapshot = nil
         clearActiveAccountHistory()
         lastUpdatedAt = nil
-        liveAccountState = .signedOut
+        errorMessage = nil
+        liveActivityMessage = nil
+        // Not signed out: live data is unknown until the first check completes.
+        liveAccountState = .checking
         retriesTransientAccountFailure = false
         retryAvailableAt = nil
-        statusMessage = "Preview mode off."
+        statusMessage = "Checking saved account."
         beginLiveActivityOperation()
         Task { [weak self] in
             guard let self else { return }
@@ -571,7 +623,7 @@ final class CodexiOSModel {
         let preview = CodexiOSPreviewData.snapshot(planType: previewPlanType)
         snapshot = preview
         lastUpdatedAt = preview.capturedAt
-        usageHistory = CodexiOSPreviewData.history(now: preview.capturedAt)
+        usageHistory = CodexiOSPreviewData.history(now: preview.capturedAt, planType: previewPlanType)
         errorMessage = nil
         statusMessage = "Preview mode is active."
         liveAccountState = .signedOut
@@ -654,7 +706,11 @@ final class CodexiOSModel {
 
     func startLiveActivity() async {
         guard isLiveActivityTransitioning == false else { return }
-        guard (isSignedIn || previewModeEnabled), let snapshot else { applyError("Sign in and refresh quota before starting Live Activity."); return }
+        if let reason = liveActivityStartUnavailableReason {
+            liveActivityMessage = reason
+            return
+        }
+        guard let snapshot else { return }
         let generation = liveActivityGeneration
         beginLiveActivityOperation()
         defer { endLiveActivityOperation() }
@@ -666,13 +722,13 @@ final class CodexiOSModel {
                 cadence: liveActivityCadence
             )
             guard generation == liveActivityGeneration,
-                  isSignedIn || previewModeEnabled else {
+                  isSignedIn, previewModeEnabled == false else {
                 _ = await liveActivityManager.stop()
                 return
             }
             applyLiveActivityState(state)
             isLiveActivityStale = false
-            errorMessage = nil
+            liveActivityMessage = nil
             statusMessage = state.isRunning
                 ? "Live Activity started. It refreshes on your device when iOS allows."
                 : "Live Activities are unavailable on this device."
@@ -680,7 +736,7 @@ final class CodexiOSModel {
             if state.isRunning, previewModeEnabled == false {
                 await pushRegistrationManager.enable()
             }
-        } catch { applyError(message(for: error)) }
+        } catch { liveActivityMessage = message(for: error) }
     }
 
     func stopLiveActivity(announce: Bool = true) async {
@@ -707,7 +763,7 @@ final class CodexiOSModel {
     }
 
     func updateLiveActivityPresentation(showFiveHour: Bool, showUsedQuota: Bool) async {
-        guard (isSignedIn || previewModeEnabled), let snapshot else { return }
+        guard isSignedIn, previewModeEnabled == false, let snapshot else { return }
         let generation = liveActivityGeneration
         beginLiveActivityOperation()
         defer { endLiveActivityOperation() }
@@ -846,7 +902,7 @@ final class CodexiOSModel {
     }
 
     private func markLiveActivityStale() async {
-        guard let snapshot else { return }
+        guard previewModeEnabled == false, let snapshot else { return }
         let generation = liveActivityGeneration
         beginLiveActivityOperation()
         defer { endLiveActivityOperation() }
@@ -883,7 +939,8 @@ final class CodexiOSModel {
     }
 
     private func updateLiveActivity(with snapshot: CodexSnapshot?) async {
-        guard let snapshot else { return }
+        // Sample readings must never reach a live activity.
+        guard previewModeEnabled == false, let snapshot else { return }
         let generation = liveActivityGeneration
         beginLiveActivityOperation()
         defer { endLiveActivityOperation() }
@@ -958,18 +1015,54 @@ final class CodexiOSModel {
     }
 
     private func publishWidgetData() {
-        guard !isResetting else { widgetPublisher.clear(); return }
-        let current = widgetPublisher.currentSnapshot()
-        let canRetainQuota = snapshot == nil && !previewModeEnabled
-            && (liveAccountState == .checking || (liveAccountState == .unavailable && retriesTransientAccountFailure))
-        let previousQuota = canRetainQuota && current?.isPreview == false && current?.isValid == true ? current : nil
-        let lastBalance = apiMonitor.balance == nil && apiMonitor.error != nil
-            ? current : nil
-        widgetPublisher.publish(.init(snapshot: snapshot, quotaStale: errorMessage != nil,
-            apiRemainingUSD: apiMonitor.balance?.remainingUSD ?? lastBalance?.apiRemainingUSD,
-            apiUpdatedAt: apiMonitor.balance?.fetchedAt ?? lastBalance?.apiUpdatedAt,
-            apiStale: apiMonitor.error != nil || apiMonitor.balanceError != nil,
-            isPreview: previewModeEnabled, previousQuota: previousQuota))
+        widgetPublisher.publish(widgetUpdate())
+    }
+
+    /// Per-source change for the widgets. A source this run did not check stays `.unchanged`,
+    /// so a subscription-only wake keeps the API balance and an API-only check keeps the quota.
+    private func widgetUpdate() -> MonitoringWidgetUpdate {
+        if isResetting { return .clearAll }
+        if previewModeEnabled {
+            return .init(
+                quota: snapshot.map { .updated(.init(snapshot: $0, isStale: false)) } ?? .cleared,
+                api: .cleared,
+                isPreview: true
+            )
+        }
+
+        let quota: MonitoringWidgetSourceChange<MonitoringWidgetQuotaReading>
+        if let snapshot {
+            quota = .updated(.init(snapshot: snapshot, isStale: errorMessage != nil))
+        } else {
+            switch liveAccountState {
+            case .checking:
+                quota = errorMessage != nil ? .markedStale : .unchanged
+            case .unavailable where retriesTransientAccountFailure:
+                quota = errorMessage != nil ? .markedStale : .unchanged
+            case .unavailable, .signedOut, .authExpired, .pendingSignIn, .signedIn:
+                quota = .cleared
+            }
+        }
+
+        let api: MonitoringWidgetSourceChange<MonitoringWidgetAPIReading>
+        if apiMonitor.deletionPending || (!apiMonitor.hasKey && apiMonitor.error == nil) {
+            api = .cleared
+        } else if apiMonitor.hasKey, apiMonitor.keyKind == .billingSession, !apiMonitor.unofficialBalanceEnabled {
+            api = .cleared
+        } else if let balance = apiMonitor.balance {
+            api = .updated(.init(
+                remainingUSD: balance.remainingUSD,
+                observedAt: balance.fetchedAt,
+                isStale: apiMonitor.error != nil || apiMonitor.balanceError != nil
+            ))
+        } else if apiMonitor.error != nil {
+            api = .markedStale
+        } else if apiMonitor.balanceError != nil {
+            api = .cleared
+        } else {
+            api = .unchanged
+        }
+        return .init(quota: quota, api: api, isPreview: false)
     }
 
     private var hasWidgetRefreshSource: Bool {
@@ -981,6 +1074,7 @@ final class CodexiOSModel {
         withObservationTracking {
             _ = snapshot; _ = errorMessage; _ = previewModeEnabled; _ = isResetting; _ = liveAccountState
             _ = apiMonitor.balance; _ = apiMonitor.error; _ = apiMonitor.balanceError; _ = apiMonitor.hasKey
+            _ = apiMonitor.deletionPending; _ = apiMonitor.keyKind; _ = apiMonitor.unofficialBalanceEnabled
         } onChange: { [weak self] in
             Task { @MainActor in
                 guard let self else { return }

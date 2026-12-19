@@ -56,7 +56,7 @@ struct CodexiOSSubscriptionConnectionView: View {
                 }
             } else if model.isSignedIn {
                 Section {
-                    Button("Refresh quota") { Task { await model.refresh() } }.disabled(model.isRefreshing)
+                    Button("Refresh quota") { Task { await model.refresh() } }.disabled(model.isRefreshing || model.isRetryCoolingDown)
                     Button("Sign out", role: .destructive) { Task { await model.signOut() } }
                 }
             } else {
@@ -66,6 +66,7 @@ struct CodexiOSSubscriptionConnectionView: View {
                     }
                     .buttonStyle(.borderedProminent).controlSize(.large).buttonSizing(.flexible)
                     .tint(CodexiOSTheme.prominentTint)
+                    .disabled(model.liveAccountState == .unavailable && (model.isRefreshing || model.isRetryCoolingDown))
                     .accessibilityIdentifier("ios.signIn.primaryAction")
                     if model.liveAccountState == .unavailable {
                         Button("Sign out", role: .destructive) { Task { await model.signOut() } }

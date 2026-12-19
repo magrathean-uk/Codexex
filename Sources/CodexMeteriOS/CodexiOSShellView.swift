@@ -12,7 +12,7 @@ struct CodexiOSShellView: View {
 
     var body: some View {
         Group {
-            if model.isCheckingSavedAccount {
+            if model.isCheckingSavedAccount && !showsAPIWhileChecking {
                 CodexiOSLaunchLoadingView(message: model.statusMessage)
                     .transition(.opacity)
             } else if hasCompletedOnboarding {
@@ -51,6 +51,11 @@ struct CodexiOSShellView: View {
             Task { await model.refresh() }
         }
         .preferredColorScheme(CodexiOSAppearanceMode(rawValue: appearanceMode)?.colorScheme)
+    }
+
+    /// A saved API connection shows its own status while the subscription check is still running.
+    private var showsAPIWhileChecking: Bool {
+        hasCompletedOnboarding && model.apiMonitor.hasKey && !model.previewModeEnabled
     }
 
     private var hasCompletedOnboarding: Bool {
@@ -111,7 +116,7 @@ struct CodexiOSShellView: View {
         while Task.isCancelled == false {
             try? await Task.sleep(for: .seconds(Double(max(refreshIntervalSeconds, 300))))
             guard Task.isCancelled == false else { return }
-            if scenePhase == .active, model.canAutoRefresh || model.apiMonitor.hasKey {
+            if scenePhase == .active, model.canAutoRefresh {
                 await model.refresh()
             }
         }
