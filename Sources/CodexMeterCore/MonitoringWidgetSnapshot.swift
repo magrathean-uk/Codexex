@@ -54,9 +54,17 @@ public struct MonitoringWidgetSnapshot: Codable, Equatable, Sendable {
         return left.map { "\($0)%" }
     }
 
+    /// Earliest-deadline staleness shared with the other presentations: failure, observation age, or a passed reset.
     public func quotaIsStale(at now: Date) -> Bool {
-        quotaStale || isExpired(quotaUpdatedAt, at: now)
-            || [weeklyResetAt, fiveHourResetAt].compactMap { $0 }.contains { $0 <= now }
+        quotaUpdatedAt == nil
+            || CodexQuotaFreshness(observedAt: quotaUpdatedAt, ageLimit: Self.freshnessInterval, refreshFailed: quotaStale)
+                .isStale(at: now, resetDates: [weeklyResetAt, fiveHourResetAt])
+    }
+
+    /// The next instant `quotaIsStale` can flip without new data.
+    public func nextQuotaDeadline(after now: Date) -> Date? {
+        CodexQuotaFreshness(observedAt: quotaUpdatedAt, ageLimit: Self.freshnessInterval, refreshFailed: quotaStale)
+            .nextDeadline(after: now, resetDates: [weeklyResetAt, fiveHourResetAt])
     }
 
     public func apiIsStale(at now: Date) -> Bool { apiStale || isExpired(apiUpdatedAt, at: now) }

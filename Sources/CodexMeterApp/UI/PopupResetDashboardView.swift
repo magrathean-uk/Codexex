@@ -37,20 +37,21 @@ struct PopupResetDashboardView: View {
 
     var body: some View {
         TimelineView(.periodic(from: .now, by: 60)) { context in
-            let activeFiveHourWindow = activeFiveHourWindow(now: context.date)
+            let fiveHourStatus = fiveHourWindow.map { CodexResetStatus(resetAt: $0.resetsAt, now: context.date) }
+            let showsFiveHourClock: Bool = { if case .upcoming = fiveHourStatus { return true } else { return false } }()
 
             ScrollView {
                 VStack(alignment: .leading, spacing: 0) {
                     header
                         .padding(.bottom, 24)
 
-                    Text(activeFiveHourWindow == nil && weeklyWindow != nil ? "Weekly allowance" : activeFiveHourWindow == nil && unknownPeriodWindow != nil ? "Allowance" : "Your next reset")
+                    Text(showsFiveHourClock ? "Your next reset" : fiveHourWindow != nil ? "5-hour allowance" : weeklyWindow != nil ? "Weekly allowance" : unknownPeriodWindow != nil ? "Allowance" : "Your next reset")
                         .font(.largeTitle.bold())
                         .accessibilityAddTraits(.isHeader)
                         .padding(.bottom, 15)
 
-                    if let activeFiveHourWindow {
-                        fiveHourHero(activeFiveHourWindow, now: context.date)
+                    if let fiveHourWindow {
+                        fiveHourHero(fiveHourWindow, now: context.date)
                     } else if let weeklyWindow {
                         weeklyAllowanceHero(weeklyWindow)
                     } else if let unknownPeriodWindow {
@@ -64,7 +65,7 @@ struct PopupResetDashboardView: View {
                         weeklyReset(
                             weeklyWindow,
                             now: context.date,
-                            showsAllowance: activeFiveHourWindow != nil
+                            showsAllowance: fiveHourWindow != nil
                         )
                         .padding(.top, 28)
                     }
@@ -95,7 +96,7 @@ struct PopupResetDashboardView: View {
                     if model.apiMonitor.hasKey && !model.previewModeEnabled {
                         OpenAIMonitorView(monitor: model.apiMonitor, configuration: false)
                     }
-                    footer
+                    footer(now: context.date)
                         .padding(.top, 20)
                 }
                 .padding(20)
@@ -130,23 +131,31 @@ struct PopupResetDashboardView: View {
     }
 
     private func fiveHourHero(_ window: CodexQuotaWindow, now: Date) -> some View {
-        VStack(alignment: .leading, spacing: 0) {
-            if let resetsAt = window.resetsAt {
-                Text(resetsAt.formatted(date: .omitted, time: .shortened))
+        let status = CodexResetStatus(resetAt: window.resetsAt, now: now)
+        return VStack(alignment: .leading, spacing: 0) {
+            if case .upcoming(let resetsAt) = status {
+                Text(CodexTimeText.clock(resetsAt))
                     .font(.system(size: 64, weight: .semibold))
                     .monospacedDigit()
                     .foregroundStyle(accent)
                     .lineLimit(1)
                     .minimumScaleFactor(0.7)
 
-                Text("\(dayLabel(for: resetsAt, now: now)) · 5-hour window")
+                Text("\(CodexTimeText.dayLabel(resetsAt, now: now)) · 5-hour window")
                     .font(.body)
                     .foregroundStyle(.secondary)
                     .padding(.top, 1)
 
-                Text(relativeReset(resetsAt, now: now))
+                Text(CodexTimeText.relativeDuration(from: now, to: resetsAt))
                     .font(.system(size: 32, weight: .semibold))
                     .padding(.top, 18)
+            } else {
+                // Unknown or passed reset: the last known amount stays visible, labelled as such.
+                weeklyAllowanceHero(window)
+                Text(CodexTimeText.resetLine(status, now: now))
+                    .font(.title3.weight(.semibold))
+                    .foregroundStyle(status.isPassed ? Color.orange : .secondary)
+                    .padding(.top, 13)
             }
 
             Text(availabilityText(for: window, name: "5-hour"))
@@ -183,19 +192,19 @@ struct PopupResetDashboardView: View {
                 .font(.title.weight(.semibold))
                 .accessibilityAddTraits(.isHeader)
 
-            if let resetsAt = window.resetsAt {
+            if case .upcoming(let resetsAt) = CodexResetStatus(resetAt: window.resetsAt, now: now) {
                 VStack(alignment: .leading, spacing: 3) {
-                    Text("\(resetsAt.formatted(.dateTime.weekday(.wide))) \(resetsAt.formatted(.dateTime.day().month(.wide)))")
+                    Text(CodexTimeText.dayAndClock(resetsAt, now: now))
                         .font(.title2.weight(.medium))
                         .lineLimit(1)
                         .minimumScaleFactor(0.8)
-                    Text("\(resetsAt.formatted(date: .omitted, time: .shortened)) · \(relativeReset(resetsAt, now: now))")
+                    Text(CodexTimeText.relativeDuration(from: now, to: resetsAt))
                         .font(.body)
                         .foregroundStyle(.secondary)
                 }
                 .accessibilityElement(children: .combine)
             } else {
-                Text("Reset time unavailable")
+                Text(CodexTimeText.resetLine(CodexResetStatus(resetAt: window.resetsAt, now: now), now: now))
                     .font(.body)
                     .foregroundStyle(.secondary)
             }
@@ -219,15 +228,11 @@ struct PopupResetDashboardView: View {
         }
     }
 
-    private var footer: some View {
+    private func footer(now: Date) -> some View {
         HStack {
-            if let lastUpdatedAt = model.lastUpdatedAt {
-                Text("Checked \(lastUpdatedAt.formatted(date: .omitted, time: .shortened))")
-                    .foregroundStyle(.secondary)
-            } else {
-                Text("Not checked yet")
-                    .foregroundStyle(.secondary)
-            }
+            // The last check stays visible while an update runs.
+            Text(CodexTimeText.checkedText(model.lastUpdatedAt, now: now) + (model.isRefreshing ? " · Updating…" : ""))
+                .foregroundStyle(.secondary)
 
             Spacer(minLength: 8)
 
@@ -242,13 +247,6 @@ struct PopupResetDashboardView: View {
 
     private func refresh() {
         Task { await model.refreshNow(manual: true) }
-    }
-
-    private func activeFiveHourWindow(now: Date) -> CodexQuotaWindow? {
-        guard let fiveHourWindow, let resetsAt = fiveHourWindow.resetsAt, resetsAt > now else {
-            return nil
-        }
-        return fiveHourWindow
     }
 
     private func displayedPercent(for window: CodexQuotaWindow) -> Double {
@@ -267,25 +265,6 @@ struct PopupResetDashboardView: View {
             return "Your \(name) allowance is currently used up."
         }
         return "\(window.remainingPercentText) of your \(name) allowance is still available."
-    }
-
-    private func dayLabel(for date: Date, now: Date) -> String {
-        Calendar.current.isDate(date, inSameDayAs: now)
-            ? "Today"
-            : date.formatted(.dateTime.weekday(.wide))
-    }
-
-    private func relativeReset(_ date: Date, now: Date) -> String {
-        let minutes = max(0, Int(ceil(date.timeIntervalSince(now) / 60)))
-        if minutes <= 0 { return "now" }
-        if minutes >= 24 * 60 {
-            let days = minutes / (24 * 60)
-            return "in \(days) \(days == 1 ? "day" : "days")"
-        }
-        let hours = minutes / 60
-        let remainingMinutes = minutes % 60
-        if hours == 0 { return "in \(remainingMinutes)m" }
-        return "in \(hours)h \(String(format: "%02d", remainingMinutes))m"
     }
 }
 #endif

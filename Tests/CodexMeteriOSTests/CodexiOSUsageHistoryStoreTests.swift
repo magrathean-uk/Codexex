@@ -29,7 +29,7 @@ final class CodexiOSUsageHistoryStoreTests: XCTestCase {
         try encoder.encode(samples).write(to: fileURL, options: .atomic)
 
         let store = CodexUsageHistoryStore(fileURL: fileURL)
-        let loaded = await store.load(now: now)
+        let loaded = await store.loadAll(now: now)
 
         XCTAssertLessThan(loaded.count, 2_200)
         XCTAssertTrue(zip(loaded, loaded.dropFirst()).allSatisfy { pair in
@@ -48,7 +48,7 @@ final class CodexiOSUsageHistoryStoreTests: XCTestCase {
         XCTAssertTrue(fileManager.fileExists(atPath: fileURL.path))
 
         try await store.clear()
-        let reloaded = await store.load()
+        let reloaded = await store.loadAll()
 
         XCTAssertFalse(fileManager.fileExists(atPath: fileURL.path))
         XCTAssertTrue(reloaded.isEmpty)

@@ -250,6 +250,8 @@ final class CodexMenuBarModelAuthRestoreTests: XCTestCase {
         try await waitUntil(timeout: 1) { model.isSigningOut == false }
         XCTAssertFalse(model.isSignedIn)
         XCTAssertNil(model.snapshot)
+        XCTAssertTrue(model.usageHistory.isEmpty, "Signing out removes the active subscription series from display.")
+        XCTAssertNil(model.usageInsights)
     }
 
     func testAppResetClearsHelperAuthenticationBeforeLocalReset() async {

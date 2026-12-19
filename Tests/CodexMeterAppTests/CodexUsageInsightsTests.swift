@@ -484,7 +484,7 @@ final class CodexUsageInsightsTests: XCTestCase {
 
         let first = await store.append(snapshot: snapshot, now: now)
         let second = await store.append(snapshot: snapshot, now: now.addingTimeInterval(30))
-        let loaded = await store.load(now: now.addingTimeInterval(30))
+        let loaded = await store.loadAll(now: now.addingTimeInterval(30))
 
         XCTAssertEqual(first.count, 1)
         XCTAssertEqual(second.count, 1)
@@ -592,7 +592,7 @@ final class CodexUsageInsightsTests: XCTestCase {
         try data.write(to: fileURL)
 
         let store = CodexUsageHistoryStore(fileURL: fileURL)
-        let loaded = await store.load(now: now)
+        let loaded = await store.loadAll(now: now)
 
         XCTAssertTrue(loaded.isEmpty)
     }
@@ -614,7 +614,7 @@ final class CodexUsageInsightsTests: XCTestCase {
         try encoder.encode(samples).write(to: fileURL)
 
         let store = CodexUsageHistoryStore(fileURL: fileURL)
-        let loaded = await store.load(now: now)
+        let loaded = await store.loadAll(now: now)
 
         XCTAssertEqual(loaded.count, 1)
         XCTAssertEqual(loaded.first?.weekly?.usedPercent, 42)
@@ -642,7 +642,7 @@ final class CodexUsageInsightsTests: XCTestCase {
         encoder.dateEncodingStrategy = .iso8601
         try encoder.encode([fiveHourPeak, weeklyPeak]).write(to: fileURL)
 
-        let loaded = await CodexUsageHistoryStore(fileURL: fileURL).load(now: now)
+        let loaded = await CodexUsageHistoryStore(fileURL: fileURL).loadAll(now: now)
 
         XCTAssertEqual(Set(loaded.map { $0.id }), Set([fiveHourPeak.id, weeklyPeak.id]))
         XCTAssertEqual(loaded.map { $0.fiveHour?.usedPercent }, [95, 15])
@@ -676,7 +676,7 @@ final class CodexUsageInsightsTests: XCTestCase {
         encoder.dateEncodingStrategy = .iso8601
         try encoder.encode(samples).write(to: fileURL)
 
-        let loaded = await CodexUsageHistoryStore(fileURL: fileURL).load(now: now)
+        let loaded = await CodexUsageHistoryStore(fileURL: fileURL).loadAll(now: now)
 
         XCTAssertEqual(loaded.count, 2)
         XCTAssertEqual(Set(loaded.map(\.id)).count, 2)

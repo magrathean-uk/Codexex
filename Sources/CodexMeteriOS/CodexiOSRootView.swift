@@ -145,7 +145,8 @@ struct CodexiOSRootView: View {
                         .padding(.vertical, 4)
                     }
                 }
-                if showHistory {
+                // Only a signed-in (or preview) account owns a series; nothing is retained across sign-out.
+                if showHistory, model.activeAccountScope != nil || model.previewModeEnabled {
                     Section("Usage history") {
                         CodexiOSHistoryCard(
                             samples: model.usageHistory,

@@ -30,19 +30,24 @@ struct CodexUsageHistorySample: Codable, Identifiable, Sendable, Equatable {
     let fiveHour: CodexUsageHistoryWindow?
     let weekly: CodexUsageHistoryWindow?
     let codexCreditsBalance: String?
+    /// Opaque local account identity (a hash, never the email). Nil for history recorded before
+    /// accounts were tracked; such samples are kept but never feed a current account's estimates.
+    let accountScope: String?
 
     init(
         id: UUID = UUID(),
         capturedAt: Date,
         fiveHour: CodexUsageHistoryWindow?,
         weekly: CodexUsageHistoryWindow?,
-        codexCreditsBalance: String? = nil
+        codexCreditsBalance: String? = nil,
+        accountScope: String? = nil
     ) {
         self.id = id
         self.capturedAt = capturedAt
         self.fiveHour = fiveHour
         self.weekly = weekly
         self.codexCreditsBalance = codexCreditsBalance
+        self.accountScope = accountScope
     }
 }
 
@@ -95,7 +100,20 @@ actor CodexUsageHistoryStore {
         self.fileURL = directory.appendingPathComponent("usage-history.json")
     }
 
-    func load(now: Date = Date()) async -> [CodexUsageHistorySample] {
+    /// Samples for one account. With no active account the series is empty; other accounts'
+    /// samples and unassigned legacy samples stay on disk but are never returned here.
+    func load(now: Date = Date(), scope: CodexAccountScope?) async -> [CodexUsageHistorySample] {
+        guard let scope else { return [] }
+        return await loadAll(now: now).filter { $0.accountScope == scope.rawValue }
+    }
+
+    /// Unassigned samples recorded before accounts were tracked, preserved separately.
+    func loadLegacy(now: Date = Date()) async -> [CodexUsageHistorySample] {
+        await loadAll(now: now).filter { $0.accountScope == nil }
+    }
+
+    /// Every stored sample, whatever its owner. Not for display or estimates.
+    func loadAll(now: Date = Date()) async -> [CodexUsageHistorySample] {
         do {
             return try withExclusiveFileLock {
                 let decoded = try readSamplesLocked()
@@ -117,27 +135,32 @@ actor CodexUsageHistoryStore {
         let fiveHour = snapshot.codexLimit?.fiveHourWindow.map(CodexUsageHistoryWindow.init(from:))
         let weekly = snapshot.codexLimit?.weeklyWindow.map(CodexUsageHistoryWindow.init(from:))
         let codexCreditsBalance = snapshot.codexLimit?.credits?.balance
-        guard fiveHour != nil || weekly != nil else { return await load(now: now) }
+        let scope = snapshot.accountScope
+        // A reading without an account identity cannot be attributed, so it is not recorded.
+        guard let scope else { return [] }
+        guard fiveHour != nil || weekly != nil else { return await load(now: now, scope: scope) }
 
         let newSample = CodexUsageHistorySample(
             capturedAt: snapshot.capturedAt,
             fiveHour: fiveHour,
             weekly: weekly,
-            codexCreditsBalance: codexCreditsBalance
+            codexCreditsBalance: codexCreditsBalance,
+            accountScope: scope.rawValue
         )
 
         do {
             return try withExclusiveFileLock {
                 var samples = trim(try readSamplesLocked(), now: now)
-                guard shouldSkipAppend(existing: samples.last, incoming: newSample) == false else {
+                let existing = samples.last { $0.accountScope == newSample.accountScope }
+                guard shouldSkipAppend(existing: existing, incoming: newSample) == false else {
                     persistenceFailureDescription = nil
-                    return samples
+                    return samples.filter { $0.accountScope == newSample.accountScope }
                 }
 
                 samples.append(newSample)
                 samples = trim(samples, now: now)
                 saveLocked(samples)
-                return samples
+                return samples.filter { $0.accountScope == newSample.accountScope }
             }
         } catch {
             recordPersistenceFailure(error, operation: "lock/append")
@@ -309,7 +332,20 @@ actor CodexUsageHistoryStore {
         )
     }
 
+    /// Retention and compaction run per owner so one account's peaks never absorb another's.
     private func trim(_ samples: [CodexUsageHistorySample], now: Date) -> [CodexUsageHistorySample] {
+        var order: [String?] = []
+        var groups: [String?: [CodexUsageHistorySample]] = [:]
+        for sample in samples {
+            if groups[sample.accountScope] == nil { order.append(sample.accountScope) }
+            groups[sample.accountScope, default: []].append(sample)
+        }
+        if order.count <= 1 { return trimSingleOwner(samples, now: now) }
+        let merged = order.flatMap { trimSingleOwner(groups[$0] ?? [], now: now) }
+        return merged.sorted { $0.capturedAt < $1.capturedAt }
+    }
+
+    private func trimSingleOwner(_ samples: [CodexUsageHistorySample], now: Date) -> [CodexUsageHistorySample] {
         let cutoff = now.addingTimeInterval(-self.retention)
         let futureCutoff = now.addingTimeInterval(self.futureTolerance)
         var retained = samples.filter { $0.capturedAt >= cutoff && $0.capturedAt <= futureCutoff }
@@ -349,7 +385,8 @@ actor CodexUsageHistoryStore {
                             capturedAt: peak.capturedAt,
                             fiveHour: peak.fiveHour,
                             weekly: peak.weekly,
-                            codexCreditsBalance: peak.codexCreditsBalance
+                            codexCreditsBalance: peak.codexCreditsBalance,
+                            accountScope: peak.accountScope
                         )
                     )
                 }

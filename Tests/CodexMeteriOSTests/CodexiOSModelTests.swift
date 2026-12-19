@@ -592,7 +592,7 @@ final class CodexiOSModelTests: XCTestCase {
         XCTAssertEqual(calls.first, .stop)
     }
 
-    func testDisablingPreviewRestoresPersistedHistoryInsteadOfLeavingSamples() async throws {
+    func testDisablingPreviewDropsSamplesAndKeepsAccountHistoryOnDisk() async throws {
         let fileManager = FileManager.default
         let root = fileManager.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
         let fileURL = root.appendingPathComponent("usage-history.json")
@@ -621,8 +621,11 @@ final class CodexiOSModelTests: XCTestCase {
             await Task.yield()
         }
 
-        XCTAssertEqual(model.usageHistory.count, 1)
-        XCTAssertEqual(model.usageHistory.first?.fiveHour?.usedPercent, 21)
+        // No account is active yet, so no series is shown; the stored one stays on disk under its own scope.
+        XCTAssertTrue(model.usageHistory.isEmpty)
+        let stored = await history.load(now: Date(), scope: realSnapshot.accountScope)
+        XCTAssertEqual(stored.count, 1)
+        XCTAssertEqual(stored.first?.fiveHour?.usedPercent, 21)
     }
 
     func testStaleActivityStaysStaleWhenFiveHourPresentationChanges() async {
@@ -1262,7 +1265,7 @@ final class CodexiOSModelTests: XCTestCase {
         async let backgroundRefresh: Bool = background.refreshLiveActivityInBackground()
         _ = await (foregroundRefresh, backgroundRefresh)
 
-        let samples = await history.load(now: now.addingTimeInterval(2))
+        let samples = await history.loadAll(now: now.addingTimeInterval(2))
         XCTAssertEqual(Set(samples.compactMap { $0.fiveHour?.usedPercent }), Set([21, 67]))
     }
 
@@ -1434,7 +1437,7 @@ final class CodexiOSModelTests: XCTestCase {
         CodexSnapshot(
             capturedAt: capturedAt,
             executablePath: "Codexex iOS Tests",
-            account: CodexAccount(authType: "chatgpt", email: nil, planType: "pro"),
+            account: CodexAccount(authType: "chatgpt", email: "history-a@example.test", planType: "pro"),
             limits: [
                 CodexLimit(
                     id: "codex",

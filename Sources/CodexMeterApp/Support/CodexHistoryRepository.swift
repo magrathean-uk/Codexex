@@ -19,8 +19,13 @@ actor CodexHistoryRepository {
         snapshot: CodexSnapshot?,
         now: Date = Date()
     ) async -> CodexHistoryRepositoryState {
-        let samples = await store.load(now: now)
+        let samples = await store.load(now: now, scope: snapshot?.accountScope)
         return state(snapshot: snapshot, samples: samples, now: now)
+    }
+
+    /// Samples for an account that is known before any snapshot has arrived (for example after a restore).
+    func load(scope: CodexAccountScope?, now: Date = Date()) async -> CodexHistoryRepositoryState {
+        state(snapshot: nil, samples: await store.load(now: now, scope: scope), now: now)
     }
 
     func append(

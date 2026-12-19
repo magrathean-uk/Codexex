@@ -50,6 +50,8 @@ final class CodexiOSModel {
     var previewModeEnabled: Bool
     var snapshot: CodexSnapshot?
     var usageHistory: [CodexUsageHistorySample] = []
+    /// Opaque identity of the account that owns `usageHistory`; nil when no account is active.
+    private(set) var activeAccountScope: CodexAccountScope?
     var isRefreshing = false
     var isSigningIn = false
     var isResetting = false
@@ -168,7 +170,9 @@ final class CodexiOSModel {
             accountGeneration: accountGeneration,
             previewModeAtStart: previewModeAtStart
         ) else { return }
-        let restoredHistory = await historyStore.load()
+        // The owning account is unknown until the first snapshot, so nothing is restored yet;
+        // `applySnapshotOutcome` loads that account's own series.
+        let restoredHistory = await historyStore.load(scope: activeAccountScope)
         guard startupIsCurrent(
             accountGeneration: accountGeneration,
             previewModeAtStart: previewModeAtStart
@@ -415,6 +419,7 @@ final class CodexiOSModel {
         retriesTransientAccountFailure = false
         snapshot = nil
         lastUpdatedAt = nil
+        clearActiveAccountHistory()
         clearPendingSignIn()
         notificationScheduler.clear()
         publishWidgetData()
@@ -474,7 +479,7 @@ final class CodexiOSModel {
         notificationScheduler.clear()
         apiMonitor.setPreview(false)
         snapshot = nil
-        usageHistory = []
+        clearActiveAccountHistory()
         lastUpdatedAt = nil
         retryAvailableAt = nil
         clearPendingSignIn()
@@ -536,7 +541,7 @@ final class CodexiOSModel {
         apiMonitor.setPreview(false)
         defaults.set(false, forKey: CodexiOSSettingsKeys.previewModeEnabled)
         snapshot = nil
-        usageHistory = []
+        clearActiveAccountHistory()
         lastUpdatedAt = nil
         liveAccountState = .signedOut
         retriesTransientAccountFailure = false
@@ -549,7 +554,7 @@ final class CodexiOSModel {
             await self.stopLiveActivity(announce: false)
             guard self.accountOperationGeneration == generation,
                   self.previewModeEnabled == false else { return }
-            let restoredHistory = await self.historyStore.load()
+            let restoredHistory = await self.historyStore.load(scope: self.activeAccountScope)
             guard self.accountOperationGeneration == generation,
                   self.previewModeEnabled == false else { return }
             self.usageHistory = restoredHistory
@@ -574,6 +579,12 @@ final class CodexiOSModel {
         retryAvailableAt = nil
     }
 
+    /// Removes the active subscription series from display. It stays on disk under its own scope.
+    private func clearActiveAccountHistory() {
+        usageHistory = []
+        activeAccountScope = nil
+    }
+
     private func applySnapshotOutcome(_ outcome: CodexiOSSnapshotOutcome) async {
         switch outcome {
         case .loaded(let snapshot):
@@ -587,7 +598,18 @@ final class CodexiOSModel {
             retriesTransientAccountFailure = false
             completeOnboarding()
             let notificationGeneration = accountOperationGeneration
-            usageHistory = await historyStore.append(snapshot: snapshot)
+            let scope = snapshot.accountScope
+            if scope != activeAccountScope {
+                // Another account: nothing of the previous series may show while this one loads.
+                clearActiveAccountHistory()
+                activeAccountScope = scope
+            }
+            let appended = await historyStore.append(snapshot: snapshot)
+            // A response that outlived a sign-out or account change must not repopulate the view.
+            guard notificationGeneration == accountOperationGeneration,
+                  activeAccountScope == scope,
+                  self.snapshot == snapshot else { return }
+            usageHistory = appended
             await updateQuotaNotifications(with: snapshot, generation: notificationGeneration)
             await updateLiveActivity(with: snapshot)
         case .signedOut:
@@ -596,6 +618,7 @@ final class CodexiOSModel {
             statusMessage = "Sign in with ChatGPT to read your Codex quota."
             snapshot = nil
             lastUpdatedAt = nil
+            clearActiveAccountHistory()
             liveAccountState = hasPendingSignIn ? .pendingSignIn : .signedOut
             retriesTransientAccountFailure = false
             notificationScheduler.clear()
@@ -609,6 +632,7 @@ final class CodexiOSModel {
             statusMessage = message
             snapshot = nil
             lastUpdatedAt = nil
+            clearActiveAccountHistory()
             clearPendingSignIn()
             liveAccountState = .authExpired
             retriesTransientAccountFailure = false
