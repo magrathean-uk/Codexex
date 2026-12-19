@@ -40,6 +40,11 @@ struct CodexiOSResetDashboardView: View {
         return CodexiOSQuotaPresentation.weeklyWindow(for: limit)
     }
 
+    /// A valid reading whose period could not be established; shown once, never as 5-hour or weekly.
+    private var unknownPeriodWindow: CodexQuotaWindow? {
+        snapshot.codexLimit?.unknownPeriodWindow
+    }
+
     var body: some View {
         TimelineView(DashboardTimelineSchedule(retryAvailableAt: model.retryAvailableAt)) { context in
             let activeFiveHourWindow = activeFiveHourWindow(now: context.date)
@@ -61,7 +66,11 @@ struct CodexiOSResetDashboardView: View {
                     allowancePeriod(weeklyWindow, name: "Weekly", now: context.date)
                         .padding(.top, activeFiveHourWindow == nil ? 0 : CodexiOSTheme.dashboardSectionSpacing)
                 }
-                if activeFiveHourWindow == nil && weeklyWindow == nil {
+                if let unknownPeriodWindow {
+                    allowancePeriod(unknownPeriodWindow, name: "Allowance", now: context.date)
+                        .padding(.top, activeFiveHourWindow == nil && weeklyWindow == nil ? 0 : CodexiOSTheme.dashboardSectionSpacing)
+                }
+                if activeFiveHourWindow == nil && weeklyWindow == nil && unknownPeriodWindow == nil {
                     unavailableResetHero
                 }
 
@@ -151,7 +160,7 @@ struct CodexiOSResetDashboardView: View {
         }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(Self.periodSummary(name: name, percentage: percentage, reset: reset))
-        .accessibilityIdentifier("ios.dashboard.allowance.\(name == "Weekly" ? "weekly" : "fiveHour")")
+        .accessibilityIdentifier("ios.dashboard.allowance.\(name == "Weekly" ? "weekly" : name == "Allowance" ? "unknown" : "fiveHour")")
     }
 
     static func periodSummary(name: String, percentage: String, reset: String) -> String {
@@ -255,7 +264,7 @@ struct CodexiOSResetDashboardView: View {
     }
 
     private func displayedPercent(for window: CodexQuotaWindow) -> Double {
-        showUsedQuota ? window.clampedUsedPercent : window.remainingPercent
+        CodexiOSQuotaDisplay.percent(for: window, showUsedQuota: showUsedQuota)
     }
 
     private func percentageText(for window: CodexQuotaWindow) -> String {
@@ -263,8 +272,10 @@ struct CodexiOSResetDashboardView: View {
     }
 
     static func percentageText(for window: CodexQuotaWindow, showUsed: Bool) -> String {
-        let value = showUsed ? window.clampedUsedPercent : window.remainingPercent
-        return "\(Int(value.rounded()))% \(showUsed ? "used" : "left")"
+        CodexQuotaPercentFormatter.labeledText(
+            usedPercent: window.usedPercent,
+            direction: CodexQuotaDisplayDirection(showsUsedQuota: showUsed)
+        )
     }
 
     private static func relativeReset(_ date: Date, now: Date) -> String {

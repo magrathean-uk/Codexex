@@ -165,6 +165,8 @@ final class CodexRateLimitPayloadMapperTests: XCTestCase {
             XCTAssertNil(retained?.windowDurationMinutes)
             XCTAssertNil(snapshot.codexLimit?.fiveHourWindow)
             XCTAssertNil(snapshot.codexLimit?.weeklyWindow)
+            // The valid zero reading stays available once, with its period unknown.
+            XCTAssertEqual(snapshot.codexLimit?.unknownPeriodWindow?.usedPercent, 0)
         }
     }
 
@@ -183,19 +185,25 @@ final class CodexRateLimitPayloadMapperTests: XCTestCase {
         }
     }
 
-    func testValidUntaggedWindowsKeepLegacyFallback() throws {
-        let fixtures = [
-            (#"{"primary_window":{"used_percent":23}}"#, 23.0, 23.0),
-            (#"{"primary_window":{"used_percent":23},"secondary_window":{"used_percent":37}}"#, 23.0, 37.0)
-        ]
-        for (fixture, fiveHour, weekly) in fixtures {
-            let snapshot = try CodexRateLimitPayloadMapper.snapshot(
-                from: Data("{\"rate_limit\":\(fixture)}".utf8),
-                account: CodexAccount(authType: "chatGPT", email: nil, planType: nil)
-            )
-            XCTAssertEqual(snapshot.codexLimit?.fiveHourWindow?.usedPercent, fiveHour)
-            XCTAssertEqual(snapshot.codexLimit?.weeklyWindow?.usedPercent, weekly)
-        }
+    func testValidUntaggedWindowsResolveOncePositionalOnlyWhenPaired() throws {
+        // Intentional change from the old legacy fallback: a lone untagged reading is no longer
+        // both five-hour and weekly; it resolves once with its period unknown.
+        let lone = try CodexRateLimitPayloadMapper.snapshot(
+            from: Data(#"{"rate_limit":{"primary_window":{"used_percent":23}}}"#.utf8),
+            account: CodexAccount(authType: "chatGPT", email: nil, planType: nil)
+        )
+        XCTAssertNil(lone.codexLimit?.fiveHourWindow)
+        XCTAssertNil(lone.codexLimit?.weeklyWindow)
+        XCTAssertEqual(lone.codexLimit?.unknownPeriodWindow?.usedPercent, 23)
+
+        // Two untagged windows keep reliable positional evidence.
+        let pair = try CodexRateLimitPayloadMapper.snapshot(
+            from: Data(#"{"rate_limit":{"primary_window":{"used_percent":23},"secondary_window":{"used_percent":37}}}"#.utf8),
+            account: CodexAccount(authType: "chatGPT", email: nil, planType: nil)
+        )
+        XCTAssertEqual(pair.codexLimit?.fiveHourWindow?.usedPercent, 23)
+        XCTAssertEqual(pair.codexLimit?.weeklyWindow?.usedPercent, 37)
+        XCTAssertNil(pair.codexLimit?.unknownPeriodWindow)
     }
 
     func testLegacyCodexLimitDecodesWithoutFallbackPolicy() throws {
@@ -203,7 +211,8 @@ final class CodexRateLimitPayloadMapperTests: XCTestCase {
         let limit = try JSONDecoder().decode(CodexLimit.self, from: data)
 
         XCTAssertNil(limit.untaggedWindowFallback)
-        XCTAssertEqual(limit.fiveHourWindow?.usedPercent, 23)
-        XCTAssertEqual(limit.weeklyWindow?.usedPercent, 23)
+        XCTAssertNil(limit.fiveHourWindow)
+        XCTAssertNil(limit.weeklyWindow)
+        XCTAssertEqual(limit.unknownPeriodWindow?.usedPercent, 23)
     }
 }

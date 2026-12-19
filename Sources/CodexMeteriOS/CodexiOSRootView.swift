@@ -376,19 +376,22 @@ private struct CodexiOSMatrixThemeHost: View {
 
 enum CodexiOSQuotaDisplay {
     static func percent(for window: CodexQuotaWindow, showUsedQuota: Bool) -> Double {
-        showUsedQuota ? window.clampedUsedPercent : window.remainingPercent
+        window.displayPercent(CodexQuotaDisplayDirection(showsUsedQuota: showUsedQuota))
     }
 
     static func percentText(for window: CodexQuotaWindow, showUsedQuota: Bool) -> String {
-        "\(Int(percent(for: window, showUsedQuota: showUsedQuota).rounded()))%"
+        window.percentText(CodexQuotaDisplayDirection(showsUsedQuota: showUsedQuota))
     }
 
     static func label(showUsedQuota: Bool) -> String {
-        showUsedQuota ? "used" : "left"
+        CodexQuotaDisplayDirection(showsUsedQuota: showUsedQuota).label
     }
 
     static func accessibilityValue(for window: CodexQuotaWindow, showUsedQuota: Bool) -> String {
-        "\(Int(percent(for: window, showUsedQuota: showUsedQuota).rounded())) percent \(showUsedQuota ? "used" : "remaining")"
+        CodexQuotaPercentFormatter.accessibilityText(
+            usedPercent: window.usedPercent,
+            direction: CodexQuotaDisplayDirection(showsUsedQuota: showUsedQuota)
+        )
     }
 }
 

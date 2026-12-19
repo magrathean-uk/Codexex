@@ -43,7 +43,7 @@ struct CodexQuotaLiveActivity: Widget {
                         .accessibilityLabel("Codexex Usage")
                 }
             } compactTrailing: {
-                Text("\(context.state.displayedWeeklyPercent)%")
+                Text(context.state.displayedWeeklyPercentText)
                     .monospacedDigit()
                     .foregroundStyle(QuotaUsageView.accentColor)
                     .accessibilityLabel(
@@ -114,7 +114,7 @@ private struct QuotaUsageView: View {
                 .tint(Self.accentColor)
                 .accessibilityHidden(true)
 
-            if let fiveHourPercent = state.displayedFiveHourPercent {
+            if let fiveHourPercent = state.displayedFiveHourPercentText {
                 ViewThatFits(in: .horizontal) {
                     HStack(spacing: 8) {
                         fiveHourAmount(fiveHourPercent).fixedSize()
@@ -171,7 +171,7 @@ private struct QuotaUsageView: View {
 
     private var weeklyAmount: some View {
         HStack(alignment: .firstTextBaseline, spacing: 5) {
-            Text("\(state.displayedWeeklyPercent)%")
+            Text(state.displayedWeeklyPercentText)
                 .font((compactText ? Font.title2 : .title).weight(.bold))
                 .foregroundStyle(Self.accentColor)
             Text(state.displaysUsedQuota ? "used" : "left")
@@ -187,8 +187,8 @@ private struct QuotaUsageView: View {
         }
     }
 
-    private func fiveHourAmount(_ percent: Int) -> some View {
-        Text("\(compactText ? "5h " : "5-hour · ")\(percent)% \(state.displaysUsedQuota ? "used" : "left")")
+    private func fiveHourAmount(_ percent: String) -> some View {
+        Text("\(compactText ? "5h " : "5-hour · ")\(percent) \(state.displaysUsedQuota ? "used" : "left")")
             .fontWeight(.medium).monospacedDigit()
     }
 

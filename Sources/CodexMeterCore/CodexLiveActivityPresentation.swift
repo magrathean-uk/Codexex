@@ -17,31 +17,60 @@ public struct CodexLiveActivityAttributes: Codable, Hashable, Sendable {
         public let showsUsedQuota: Bool?
         /// Optional so activities created by earlier app versions still decode.
         public let lastUpdatedAt: Date?
+        /// Optional precision field; older activities decode without it.
+        public let fiveHourUsedFraction: Double?
 
         public var displaysUsedQuota: Bool { showsUsedQuota ?? false }
 
+        public var displayDirection: CodexQuotaDisplayDirection {
+            CodexQuotaDisplayDirection(showsUsedQuota: showsUsedQuota)
+        }
+
+        /// Unrounded used percent for the weekly window, from the preserved fraction.
+        public var weeklyUsedPercent: Double {
+            max(0, min(1, weeklyUsedFraction)) * 100
+        }
+
+        /// Unrounded five-hour used percent. Activities saved before precision was published
+        /// fall back to the rounded remaining integer.
+        public var fiveHourUsedPercent: Double? {
+            if let fiveHourUsedFraction {
+                return max(0, min(1, fiveHourUsedFraction)) * 100
+            }
+            return fiveHourPercentLeft.map { Double(max(0, min(100, 100 - $0))) }
+        }
+
         public var displayedWeeklyPercent: Int {
-            displaysUsedQuota ? max(0, min(100, 100 - weeklyPercentLeft)) : weeklyPercentLeft
+            CodexQuotaPercentFormatter.wholePercent(usedPercent: weeklyUsedPercent, direction: displayDirection) ?? 0
+        }
+
+        public var displayedWeeklyPercentText: String {
+            CodexQuotaPercentFormatter.text(usedPercent: weeklyUsedPercent, direction: displayDirection)
         }
 
         public var displayedWeeklyFraction: Double {
-            let used = max(0, min(1, weeklyUsedFraction))
-            return displaysUsedQuota ? used : 1 - used
+            CodexQuotaPercentFormatter.fraction(usedPercent: weeklyUsedPercent, direction: displayDirection) ?? 0
         }
 
         public var weeklyDisplayDescription: String {
-            "\(displayedWeeklyPercent)% \(displaysUsedQuota ? "used" : "left") of weekly quota"
+            "\(CodexQuotaPercentFormatter.labeledText(usedPercent: weeklyUsedPercent, direction: displayDirection)) of weekly quota"
         }
 
         public var displayedFiveHourPercent: Int? {
-            fiveHourPercentLeft.map { percentLeft in
-                displaysUsedQuota ? max(0, min(100, 100 - percentLeft)) : max(0, min(100, percentLeft))
-            }
+            CodexQuotaPercentFormatter.wholePercent(usedPercent: fiveHourUsedPercent, direction: displayDirection)
+        }
+
+        public var displayedFiveHourPercentText: String? {
+            fiveHourUsedPercent.map { CodexQuotaPercentFormatter.text(usedPercent: $0, direction: displayDirection) }
+        }
+
+        public var displayedFiveHourFraction: Double? {
+            CodexQuotaPercentFormatter.fraction(usedPercent: fiveHourUsedPercent, direction: displayDirection)
         }
 
         public var fiveHourDisplayDescription: String? {
-            displayedFiveHourPercent.map {
-                "\($0)% \(displaysUsedQuota ? "used" : "left") of 5-hour quota"
+            fiveHourUsedPercent.map {
+                "\(CodexQuotaPercentFormatter.labeledText(usedPercent: $0, direction: displayDirection)) of 5-hour quota"
             }
         }
 
@@ -72,7 +101,8 @@ public struct CodexLiveActivityAttributes: Codable, Hashable, Sendable {
             fiveHourResetAt: Date?,
             isStale: Bool,
             showsUsedQuota: Bool = false,
-            lastUpdatedAt: Date? = nil
+            lastUpdatedAt: Date? = nil,
+            fiveHourUsedFraction: Double? = nil
         ) {
             self.weeklyPercentLeft = weeklyPercentLeft
             self.weeklyUsedFraction = weeklyUsedFraction
@@ -82,6 +112,7 @@ public struct CodexLiveActivityAttributes: Codable, Hashable, Sendable {
             self.isStale = isStale
             self.showsUsedQuota = showsUsedQuota
             self.lastUpdatedAt = lastUpdatedAt
+            self.fiveHourUsedFraction = fiveHourUsedFraction
         }
     }
 
@@ -109,54 +140,26 @@ public enum CodexLiveActivityPresentation {
         showUsedQuota: Bool = false,
         stale: Bool = false
     ) -> CodexLiveActivityAttributes.ContentState? {
-        guard let limit = snapshot.codexLimit,
-              let weekly = exactWindow(minutes: 10_080, in: limit)
-                ?? legacyUntaggedWeeklyWindow(in: limit) else {
-            return nil
-        }
-        let fiveHour = showFiveHour
-            ? exactWindow(minutes: 300, in: limit) ?? legacyUntaggedFiveHourWindow(in: limit)
-            : nil
+        let periods = snapshot.codexLimit?.resolvedPeriods
+        // An unconfirmed weekly period cannot drive a Live Activity.
+        guard let weekly = periods?.weekly else { return nil }
+        let fiveHour = showFiveHour ? periods?.fiveHour : nil
+        let weeklyUsed = weekly.clampedUsedPercent
         return .init(
-            weeklyPercentLeft: Int(weekly.remainingPercent.rounded()),
-            weeklyUsedFraction: weekly.clampedUsedPercent / 100,
+            weeklyPercentLeft: CodexQuotaPercentFormatter.wholePercent(usedPercent: weeklyUsed, direction: .left) ?? 0,
+            weeklyUsedFraction: weeklyUsed / 100,
             weeklyResetAt: weekly.resetsAt,
-            fiveHourPercentLeft: fiveHour.map { Int($0.remainingPercent.rounded()) },
+            fiveHourPercentLeft: fiveHour.flatMap { CodexQuotaPercentFormatter.wholePercent(usedPercent: $0.usedPercent, direction: .left) },
             fiveHourResetAt: fiveHour?.resetsAt,
             isStale: stale,
             showsUsedQuota: showUsedQuota,
-            lastUpdatedAt: snapshot.capturedAt
+            lastUpdatedAt: snapshot.capturedAt,
+            fiveHourUsedFraction: fiveHour.map { $0.clampedUsedPercent / 100 }
         )
     }
 
     public static func staleDate(capturedAt: Date, cadence: TimeInterval) -> Date {
         capturedAt.addingTimeInterval(max(cadence * 2, minimumStaleInterval))
-    }
-
-    private static func exactWindow(minutes: Int, in limit: CodexLimit) -> CodexQuotaWindow? {
-        if limit.primary?.windowDurationMinutes == minutes { return limit.primary }
-        if limit.secondary?.windowDurationMinutes == minutes { return limit.secondary }
-        return nil
-    }
-
-    private static func legacyUntaggedWeeklyWindow(in limit: CodexLimit) -> CodexQuotaWindow? {
-        if let secondary = limit.secondary, secondary.windowDurationMinutes == nil {
-            return secondary
-        }
-        if let primary = limit.primary, primary.windowDurationMinutes == nil {
-            return primary
-        }
-        return nil
-    }
-
-    private static func legacyUntaggedFiveHourWindow(in limit: CodexLimit) -> CodexQuotaWindow? {
-        if let primary = limit.primary, primary.windowDurationMinutes == nil {
-            return primary
-        }
-        if let secondary = limit.secondary, secondary.windowDurationMinutes == nil {
-            return secondary
-        }
-        return nil
     }
 }
 

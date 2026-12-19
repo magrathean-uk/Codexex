@@ -35,6 +35,14 @@ enum CodexMenuBarDisplayMode: String, CaseIterable {
             return "Pace"
         }
     }
+
+    /// Direction of the plain latest-reading figure. Pace adds a separately labelled projection.
+    var displayDirection: CodexQuotaDisplayDirection {
+        switch self {
+        case .used, .pace: .used
+        case .remaining: .left
+        }
+    }
 }
 
 enum CodexResetDisplayStyle: String, CaseIterable {
@@ -255,7 +263,7 @@ enum CodexAppSettings {
         get {
             guard let rawValue = UserDefaults.standard.string(forKey: Key.menuBarDisplayMode),
                   let mode = CodexMenuBarDisplayMode(rawValue: rawValue) else {
-                return .used
+                return .remaining
             }
             return mode
         }
@@ -557,7 +565,7 @@ struct CodexAppSettingsStore {
     var menuBarDisplayMode: CodexMenuBarDisplayMode {
         enumValue(
             forKey: CodexAppSettings.Key.menuBarDisplayMode,
-            defaultValue: CodexMenuBarDisplayMode.used
+            defaultValue: CodexMenuBarDisplayMode.remaining
         )
     }
 

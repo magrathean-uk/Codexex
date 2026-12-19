@@ -24,8 +24,15 @@ struct PopupResetDashboardView: View {
         snapshot.codexLimit?.weeklyWindow
     }
 
-    private var showsUsedQuota: Bool {
-        model.menuBarDisplayMode == .used
+    /// A valid reading whose period could not be established; shown once, never as 5-hour or weekly.
+    private var unknownPeriodWindow: CodexQuotaWindow? {
+        snapshot.codexLimit?.unknownPeriodWindow
+    }
+
+    /// Pace is a menu bar mode; plain readings in the popup are shown as used under it,
+    /// matching the menu bar's latest-reading figure.
+    private var direction: CodexQuotaDisplayDirection {
+        model.menuBarDisplayMode.displayDirection
     }
 
     var body: some View {
@@ -37,7 +44,7 @@ struct PopupResetDashboardView: View {
                     header
                         .padding(.bottom, 24)
 
-                    Text(activeFiveHourWindow == nil && weeklyWindow != nil ? "Weekly allowance" : "Your next reset")
+                    Text(activeFiveHourWindow == nil && weeklyWindow != nil ? "Weekly allowance" : activeFiveHourWindow == nil && unknownPeriodWindow != nil ? "Allowance" : "Your next reset")
                         .font(.largeTitle.bold())
                         .accessibilityAddTraits(.isHeader)
                         .padding(.bottom, 15)
@@ -46,6 +53,8 @@ struct PopupResetDashboardView: View {
                         fiveHourHero(activeFiveHourWindow, now: context.date)
                     } else if let weeklyWindow {
                         weeklyAllowanceHero(weeklyWindow)
+                    } else if let unknownPeriodWindow {
+                        weeklyAllowanceHero(unknownPeriodWindow)
                     } else {
                         Text("Reset time unavailable")
                             .font(.title2.weight(.semibold))
@@ -243,15 +252,15 @@ struct PopupResetDashboardView: View {
     }
 
     private func displayedPercent(for window: CodexQuotaWindow) -> Double {
-        showsUsedQuota ? window.clampedUsedPercent : window.remainingPercent
+        window.displayPercent(direction)
     }
 
     private func percentageText(for window: CodexQuotaWindow) -> String {
-        "\(Int(displayedPercent(for: window).rounded()))% \(showsUsedQuota ? "used" : "left")"
+        CodexQuotaPercentFormatter.labeledText(usedPercent: window.usedPercent, direction: direction)
     }
 
     private func availabilityText(for window: CodexQuotaWindow, name: String) -> String {
-        if showsUsedQuota {
+        if direction == .used {
             return "\(window.usedPercentText) of your \(name) allowance has been used."
         }
         if window.remainingPercent <= 0 {

@@ -81,6 +81,8 @@ struct MonitoringHomeWidgetView: View {
     private var compactText: Bool { dynamicTypeSize.isAccessibilitySize }
     private var weeklyPercent: Int? { entry.snapshot.weeklyPercentLeft }
     private var fiveHourPercent: Int? { entry.snapshot.fiveHourPercentLeft }
+    private var weeklyLeftText: String? { entry.snapshot.weeklyLeftText }
+    private var fiveHourLeftText: String? { entry.snapshot.fiveHourLeftText }
     private var weeklyResetAt: Date? { entry.snapshot.weeklyResetAt }
     private var fiveHourResetAt: Date? { entry.snapshot.fiveHourResetAt }
     private var balance: Decimal? { entry.snapshot.apiRemainingUSD }
@@ -134,15 +136,16 @@ struct MonitoringHomeWidgetView: View {
     private var headline: String {
         guard hasValue else { return compactText ? "—" : "Unavailable" }
         if showsAPI, let balance { return balance.formatted(.currency(code: "USD").locale(Locale(identifier: "en_US"))) }
-        guard let percent = weeklyPercent ?? fiveHourPercent else { return "Unavailable" }
-        return compactText && family == .systemSmall ? "\(percent)%" : "\(percent)% left"
+        guard let percent = weeklyLeftText ?? fiveHourLeftText else { return "Unavailable" }
+        // Home widgets always show the remaining allowance; the direction is named beside the figure.
+        return compactText && family == .systemSmall ? "\(percent) left" : "\(percent) left"
     }
 
     private var detail: String {
         if showsAPI { return balance == nil ? "Open app to connect" : "USD remaining" }
         guard hasValue else { return "Open app to connect" }
-        if family == .systemMedium, weeklyPercent != nil, let fiveHourPercent {
-            return "Weekly · 5-hour \(fiveHourPercent)% left"
+        if family == .systemMedium, weeklyPercent != nil, let fiveHourLeftText {
+            return "Weekly · 5-hour \(fiveHourLeftText) left"
         }
         let name = weeklyPercent != nil ? "Weekly" : "5-hour"
         let reset = weeklyPercent != nil ? weeklyResetAt : fiveHourResetAt
@@ -164,9 +167,9 @@ struct MonitoringHomeWidgetView: View {
         if showsAPI {
             parts.append(balance.map { "\($0.formatted(.currency(code: "USD").locale(Locale(identifier: "en_US")))) remaining in US dollars" } ?? "Balance unavailable")
         } else {
-            if let weeklyPercent { parts.append("\(weeklyPercent)% left of weekly quota") }
+            if let weeklyLeftText { parts.append("\(weeklyLeftText) left of weekly quota") }
             if let weeklyResetAt { parts.append("Weekly resets \(weeklyResetAt.formatted(date: .complete, time: .shortened))") }
-            if let fiveHourPercent { parts.append("\(fiveHourPercent)% left of 5-hour quota") }
+            if let fiveHourLeftText { parts.append("\(fiveHourLeftText) left of 5-hour quota") }
             if let fiveHourResetAt { parts.append("5-hour resets \(fiveHourResetAt.formatted(date: .complete, time: .shortened))") }
             if !hasValue { parts.append("Quota unavailable") }
         }

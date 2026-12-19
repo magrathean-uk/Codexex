@@ -105,7 +105,7 @@ struct UsageHistoryCardView: View {
                     projectedPercent: projected
                 )
 
-                Text("\(Int(current.rounded()))% now · \(Int(projected.rounded()))% reset")
+                Text("\(CodexQuotaPercentFormatter.text(usedPercent: current, direction: .used)) used now · \(CodexQuotaPercentFormatter.text(usedPercent: projected, direction: .used)) projected at reset")
                     .font(.caption.weight(.medium))
                     .foregroundStyle(Color.secondary)
                     .lineLimit(1)
@@ -555,7 +555,7 @@ private struct ForecastUsageBar: View {
             }
             .accessibilityElement(children: .ignore)
             .accessibilityLabel("Projected usage by reset")
-            .accessibilityValue("\(Int(currentPercent.rounded()))% used, projected \(Int(projectedPercent.rounded()))% by reset")
+            .accessibilityValue("\(CodexQuotaPercentFormatter.text(usedPercent: currentPercent, direction: .used)) used, projected \(CodexQuotaPercentFormatter.text(usedPercent: projectedPercent, direction: .used)) by reset")
     }
 }
 

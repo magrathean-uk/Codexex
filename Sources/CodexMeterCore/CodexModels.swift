@@ -218,35 +218,103 @@ public struct CodexLimit: Sendable, Equatable, Codable, Identifiable {
         bucket.sortOrder
     }
 
-    public var fiveHourWindow: CodexQuotaWindow? {
-        resolvedWindow(preferredMinutes: 300, positionalFallback: primary, legacyFallback: primary ?? secondary)
+    /// The single period-resolution policy shared by every consumer.
+    public var resolvedPeriods: CodexResolvedQuotaPeriods {
+        let candidates: [(slot: CodexQuotaPeriod, window: CodexQuotaWindow)] = [
+            primary.map { (.fiveHour, $0) },
+            secondary.map { (.weekly, $0) }
+        ].compactMap { $0 }
+
+        var fiveHour: CodexQuotaWindow?
+        var weekly: CodexQuotaWindow?
+        var untagged: [(slot: CodexQuotaPeriod, window: CodexQuotaWindow)] = []
+        var hasTaggedWindow = false
+
+        for candidate in candidates {
+            switch candidate.window.windowDurationMinutes {
+            case CodexQuotaPeriod.fiveHour.durationMinutes:
+                hasTaggedWindow = true
+                if fiveHour == nil { fiveHour = candidate.window }
+            case CodexQuotaPeriod.weekly.durationMinutes:
+                hasTaggedWindow = true
+                if weekly == nil { weekly = candidate.window }
+            case .some:
+                // Tagged with an unsupported length: never a substitute for a supported period.
+                hasTaggedWindow = true
+            case nil:
+                untagged.append(candidate)
+            }
+        }
+
+        var unknown: CodexQuotaWindow?
+        if untagged.isEmpty == false {
+            // An untagged window beside a tagged one, or beside a rejected tagged partner,
+            // has no reliable evidence. Positional evidence needs two untagged slots
+            // or an explicit positional policy.
+            let positional: Bool
+            if hasTaggedWindow || untaggedWindowFallback == .disabled {
+                positional = false
+            } else if untaggedWindowFallback == .positional {
+                positional = true
+            } else {
+                positional = untagged.count == 2
+            }
+            if positional {
+                for candidate in untagged {
+                    switch candidate.slot {
+                    case .fiveHour: if fiveHour == nil { fiveHour = candidate.window }
+                    case .weekly: if weekly == nil { weekly = candidate.window }
+                    case .unknown: break
+                    }
+                }
+            } else {
+                unknown = untagged[0].window
+            }
+        }
+        return CodexResolvedQuotaPeriods(fiveHour: fiveHour, weekly: weekly, unknown: unknown)
     }
 
-    public var weeklyWindow: CodexQuotaWindow? {
-        resolvedWindow(preferredMinutes: 10_080, positionalFallback: secondary, legacyFallback: secondary ?? primary)
+    public var fiveHourWindow: CodexQuotaWindow? { resolvedPeriods.fiveHour }
+    public var weeklyWindow: CodexQuotaWindow? { resolvedPeriods.weekly }
+    /// A valid reading whose period could not be established. Never also a five-hour or weekly window.
+    public var unknownPeriodWindow: CodexQuotaWindow? { resolvedPeriods.unknown }
+}
+
+public enum CodexQuotaPeriod: String, Sendable, Codable, Equatable {
+    case fiveHour
+    case weekly
+    case unknown
+
+    public var durationMinutes: Int? {
+        switch self {
+        case .fiveHour: 300
+        case .weekly: 10_080
+        case .unknown: nil
+        }
+    }
+}
+
+public struct CodexResolvedQuotaPeriods: Sendable, Equatable {
+    public let fiveHour: CodexQuotaWindow?
+    public let weekly: CodexQuotaWindow?
+    public let unknown: CodexQuotaWindow?
+
+    public init(fiveHour: CodexQuotaWindow?, weekly: CodexQuotaWindow?, unknown: CodexQuotaWindow?) {
+        self.fiveHour = fiveHour
+        self.weekly = weekly
+        self.unknown = unknown
     }
 
-    private func resolvedWindow(
-        preferredMinutes: Int,
-        positionalFallback: CodexQuotaWindow?,
-        legacyFallback: CodexQuotaWindow?
-    ) -> CodexQuotaWindow? {
-        if primary?.windowDurationMinutes == preferredMinutes {
-            return primary
-        }
-        if secondary?.windowDurationMinutes == preferredMinutes {
-            return secondary
-        }
-        // A duration-tagged window is not a substitute for a missing window of another length.
-        // Positional fallback is only safe for older responses without duration metadata.
-        let candidates = [primary, secondary].compactMap { $0 }
-        guard candidates.allSatisfy({ $0.windowDurationMinutes == nil }) else { return nil }
-        switch untaggedWindowFallback {
-        case .positional: return positionalFallback
-        case .disabled: return nil
-        case nil: return legacyFallback
-        }
+    /// Each reading appears exactly once, with its period.
+    public var entries: [(period: CodexQuotaPeriod, window: CodexQuotaWindow)] {
+        [
+            fiveHour.map { (CodexQuotaPeriod.fiveHour, $0) },
+            weekly.map { (CodexQuotaPeriod.weekly, $0) },
+            unknown.map { (CodexQuotaPeriod.unknown, $0) }
+        ].compactMap { $0 }
     }
+
+    public var isEmpty: Bool { entries.isEmpty }
 }
 
 public struct CodexQuotaWindow: Sendable, Equatable, Codable {
@@ -273,11 +341,19 @@ public struct CodexQuotaWindow: Sendable, Equatable, Codable {
     }
 
     public var usedPercentText: String {
-        "\(Int(clampedUsedPercent.rounded()))%"
+        CodexQuotaPercentFormatter.text(usedPercent: usedPercent, direction: .used)
     }
 
     public var remainingPercentText: String {
-        "\(Int(remainingPercent.rounded()))%"
+        CodexQuotaPercentFormatter.text(usedPercent: usedPercent, direction: .left)
+    }
+
+    public func displayPercent(_ direction: CodexQuotaDisplayDirection) -> Double {
+        CodexQuotaPercentFormatter.value(usedPercent: usedPercent, direction: direction) ?? 0
+    }
+
+    public func percentText(_ direction: CodexQuotaDisplayDirection) -> String {
+        CodexQuotaPercentFormatter.text(usedPercent: usedPercent, direction: direction)
     }
 
     public var windowText: String {

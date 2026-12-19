@@ -50,6 +50,7 @@ struct StatusBarLabel: View {
         let codexLimit = snapshot.codexLimit
         let fiveHour = codexLimit?.fiveHourWindow
         let weekly = codexLimit?.weeklyWindow
+        let unknown = fiveHour == nil && weekly == nil ? codexLimit?.unknownPeriodWindow : nil
 
         if displayMode == .pace, let title = paceTitle(
             insights: insights,
@@ -76,6 +77,11 @@ struct StatusBarLabel: View {
             } else {
                 pieces.append(usesOpenAILogo ? "--" : "W --")
             }
+        }
+
+        if let unknown {
+            // A lone reading with no established period appears once, labelled as such.
+            return "Quota \(percentText(for: unknown, displayMode: displayMode))"
         }
 
         return pieces.isEmpty ? "Codexex" : pieces.joined(separator: " ")
@@ -135,12 +141,7 @@ struct StatusBarLabel: View {
         for window: CodexQuotaWindow,
         displayMode: CodexMenuBarDisplayMode
     ) -> String {
-        switch displayMode {
-        case .used, .pace:
-            return window.usedPercentText
-        case .remaining:
-            return window.remainingPercentText
-        }
+        window.percentText(displayMode.displayDirection)
     }
 
     private static func paceTitle(
@@ -152,7 +153,10 @@ struct StatusBarLabel: View {
         guard let forecast = insights?.weeklyPace else { return nil }
         if let current = forecast.currentPercent,
            let projected = forecast.projectedPercentAtReset {
-            return "\(prefix)\(Int(current.rounded()))%->\(Int(projected.rounded()))%"
+            // Latest reading (used) then the projection at reset, labelled so it is not read as the latest figure.
+            let now = CodexQuotaPercentFormatter.text(usedPercent: current, direction: .used)
+            let later = CodexQuotaPercentFormatter.text(usedPercent: projected, direction: .used)
+            return "\(prefix)\(now)->\(later) proj."
         }
         if let weekly {
             return "\(prefix)\(weekly.usedPercentText) \(forecast.confidence.label)"

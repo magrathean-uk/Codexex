@@ -127,7 +127,7 @@ enum PopupPresentation {
         guard let currentPercent = forecast.currentPercent else {
             return forecast.confidence.label
         }
-        return "\(Int(currentPercent.rounded()))%"
+        return CodexQuotaPercentFormatter.text(usedPercent: currentPercent, direction: .used)
     }
 
     static func summary(
@@ -262,20 +262,12 @@ enum PopupPresentation {
         includeInactive: Bool = false,
         showFiveHour: Bool
     ) -> [(title: String, window: CodexQuotaWindow)] {
-        let candidates: [(String, CodexQuotaWindow?)] = [
-            ("5H", limit.primary),
-            ("Weekly", limit.secondary)
-        ]
-        var unique: [CodexQuotaWindow] = []
-        let rows = candidates.compactMap { title, window -> (String, CodexQuotaWindow)? in
-            guard let window,
-                  showFiveHour || isFiveHourWindow(window, fallbackTitle: title) == false,
-                  unique.contains(window) == false else {
-                return nil
-            }
-            unique.append(window)
-            return (resolvedWindowTitle(fallback: title, window: window), window)
-        }
+        let periods = limit.resolvedPeriods
+        let rows: [(title: String, window: CodexQuotaWindow)] = [
+            showFiveHour ? periods.fiveHour.map { ("5H", $0) } : nil,
+            periods.weekly.map { ("Weekly", $0) },
+            periods.unknown.map { ("Allowance", $0) }
+        ].compactMap { $0 }
 
         guard includeInactive == false else { return rows }
         let activeRows = rows.filter { $0.1.clampedUsedPercent >= 0.5 }
@@ -311,26 +303,6 @@ enum PopupPresentation {
 
     static func isIdle(_ limit: CodexLimit) -> Bool {
         CodexQuotaPresentationRules.isIdle(limit)
-    }
-
-    private static func resolvedWindowTitle(fallback: String, window: CodexQuotaWindow) -> String {
-        if fallback == "5H", window.windowDurationMinutes != 300 {
-            return window.windowText
-        }
-        if fallback == "Weekly", window.windowDurationMinutes != 10_080 {
-            return window.windowText
-        }
-        return fallback
-    }
-
-    private static func isFiveHourWindow(
-        _ window: CodexQuotaWindow,
-        fallbackTitle: String
-    ) -> Bool {
-        guard let duration = window.windowDurationMinutes else {
-            return fallbackTitle == "5H"
-        }
-        return duration == 300
     }
 
     private static func weeklySupporting(
@@ -369,9 +341,9 @@ enum PopupPresentation {
                 return nil
             }
             guard let range = rangeSummary(for: forecast) else {
-                return "\(Int(projected.rounded()))% by reset"
+                return "\(CodexQuotaPercentFormatter.text(usedPercent: projected, direction: .used)) projected by reset"
             }
-            return "\(Int(projected.rounded()))% by reset · \(range)"
+            return "\(CodexQuotaPercentFormatter.text(usedPercent: projected, direction: .used)) projected by reset · \(range)"
         }
     }
 
