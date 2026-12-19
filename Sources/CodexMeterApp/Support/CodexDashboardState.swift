@@ -23,17 +23,21 @@ struct CodexDashboardState {
     var lastError: String?
     var lastUpdatedAt: Date?
     var usageHistory: [CodexUsageHistorySample] = []
+    /// Why history could not be read or saved, if it could not. Nil when history is healthy.
+    var usageHistoryFailure: String?
     var usageInsights: CodexUsageInsights?
     var localUsageSummary: CodexLocalUsageSummary?
     var localUsageLoadState: CodexLocalUsageLoadState = .idle
 
     mutating func setHistory(_ history: [CodexUsageHistorySample], now: Date = Date()) {
         usageHistory = history
+        usageHistoryFailure = nil
         refreshInsights(now: now)
     }
 
     mutating func setHistory(_ state: CodexHistoryRepositoryState) {
         usageHistory = state.samples
+        usageHistoryFailure = state.failure
         usageInsights = state.insights
     }
 
@@ -56,6 +60,7 @@ struct CodexDashboardState {
         lastUpdatedAt = snapshot.capturedAt
         lastError = nil
         usageHistory = history
+        usageHistoryFailure = nil
         refreshInsights(now: snapshot.capturedAt)
     }
 
@@ -64,6 +69,7 @@ struct CodexDashboardState {
         lastUpdatedAt = snapshot.capturedAt
         lastError = nil
         usageHistory = historyState.samples
+        usageHistoryFailure = historyState.failure
         usageInsights = historyState.insights
     }
 
@@ -77,6 +83,7 @@ struct CodexDashboardState {
         lastError = nil
         if keepHistory == false {
             usageHistory = []
+            usageHistoryFailure = nil
         }
         if keepLocalUsage == false {
             localUsageSummary = nil

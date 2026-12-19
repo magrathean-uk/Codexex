@@ -50,6 +50,8 @@ final class CodexiOSModel {
     var previewModeEnabled: Bool
     var snapshot: CodexSnapshot?
     var usageHistory: [CodexUsageHistorySample] = []
+    /// Why history could not be read or saved, if it could not. The quota display is unaffected.
+    var usageHistoryFailure: String?
     /// Opaque identity of the account that owns `usageHistory`; nil when no account is active.
     private(set) var activeAccountScope: CodexAccountScope?
     var isRefreshing = false
@@ -216,12 +218,13 @@ final class CodexiOSModel {
         ) else { return }
         // The owning account is unknown until the first snapshot, so nothing is restored yet;
         // `applySnapshotOutcome` loads that account's own series.
-        let restoredHistory = await historyStore.load(scope: activeAccountScope)
+        let restoredHistory = await historyStore.loadResult(scope: activeAccountScope)
         guard startupIsCurrent(
             accountGeneration: accountGeneration,
             previewModeAtStart: previewModeAtStart
         ) else { return }
-        usageHistory = restoredHistory
+        usageHistory = restoredHistory.samples
+        usageHistoryFailure = restoredHistory.failure
         apiMonitor.setPreview(previewModeEnabled)
         if previewModeEnabled {
             applyPreviewSnapshot()
@@ -606,10 +609,11 @@ final class CodexiOSModel {
             await self.stopLiveActivity(announce: false)
             guard self.accountOperationGeneration == generation,
                   self.previewModeEnabled == false else { return }
-            let restoredHistory = await self.historyStore.load(scope: self.activeAccountScope)
+            let restoredHistory = await self.historyStore.loadResult(scope: self.activeAccountScope)
             guard self.accountOperationGeneration == generation,
                   self.previewModeEnabled == false else { return }
-            self.usageHistory = restoredHistory
+            self.usageHistory = restoredHistory.samples
+            self.usageHistoryFailure = restoredHistory.failure
             await self.refresh()
         }
     }
@@ -624,6 +628,7 @@ final class CodexiOSModel {
         snapshot = preview
         lastUpdatedAt = preview.capturedAt
         usageHistory = CodexiOSPreviewData.history(now: preview.capturedAt, planType: previewPlanType)
+        usageHistoryFailure = nil
         errorMessage = nil
         statusMessage = "Preview mode is active."
         liveAccountState = .signedOut
@@ -634,6 +639,7 @@ final class CodexiOSModel {
     /// Removes the active subscription series from display. It stays on disk under its own scope.
     private func clearActiveAccountHistory() {
         usageHistory = []
+        usageHistoryFailure = nil
         activeAccountScope = nil
     }
 
@@ -656,12 +662,13 @@ final class CodexiOSModel {
                 clearActiveAccountHistory()
                 activeAccountScope = scope
             }
-            let appended = await historyStore.append(snapshot: snapshot)
+            let appended = await historyStore.appendResult(snapshot: snapshot)
             // A response that outlived a sign-out or account change must not repopulate the view.
             guard notificationGeneration == accountOperationGeneration,
                   activeAccountScope == scope,
                   self.snapshot == snapshot else { return }
-            usageHistory = appended
+            usageHistory = appended.samples
+            usageHistoryFailure = appended.failure
             await updateQuotaNotifications(with: snapshot, generation: notificationGeneration)
             await updateLiveActivity(with: snapshot)
         case .signedOut:
@@ -859,7 +866,9 @@ final class CodexiOSModel {
     private func updateQuotaNotifications(with snapshot: CodexSnapshot, generation: UInt64) async {
         guard previewModeEnabled == false,
               isResetting == false,
-              generation == accountOperationGeneration else { return }
+              generation == accountOperationGeneration,
+              // Forecast analysis exists only for notifications, so skip it when they are off.
+              notificationScheduler.isEnabled else { return }
         let insights = CodexUsageHistoryAnalytics.insights(
             snapshot: snapshot,
             samples: usageHistory,

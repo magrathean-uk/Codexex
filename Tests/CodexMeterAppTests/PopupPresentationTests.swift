@@ -272,7 +272,7 @@ final class PopupPresentationTests: XCTestCase {
             paceVariancePercent: 82
         )
 
-        XCTAssertEqual(PopupPresentation.historyLegendValue(for: forecast), "91%")
+        XCTAssertEqual(PopupPresentation.historyLegendValue(for: forecast), "91% used")
     }
 
     func testHistorySeriesHideAndRestoreFiveHour() {

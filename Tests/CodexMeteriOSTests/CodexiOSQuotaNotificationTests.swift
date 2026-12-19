@@ -99,6 +99,29 @@ final class CodexiOSQuotaNotificationTests: XCTestCase {
         XCTAssertEqual(center.added.first { $0.identifier == resetSoonID }?.title, "Codex 5H resets soon")
     }
 
+    func testDisabledNotificationsRunNoForecastAnalysisAndEnabledOnesDo() async {
+        let disabledCenter = RecordingNotificationCenter()
+        let (disabled, _) = makeModel(
+            center: disabledCenter,
+            enabled: false,
+            snapshot: makeSnapshot(fiveHourUsed: 92, resetOffset: 2 * 60 * 60)
+        )
+        let beforeDisabled = CodexUsageHistoryAnalytics.diagnostics.insightEvaluationCount
+        await disabled.refresh()
+        XCTAssertEqual(CodexUsageHistoryAnalytics.diagnostics.insightEvaluationCount, beforeDisabled)
+        XCTAssertTrue(disabledCenter.added.isEmpty)
+
+        let enabledCenter = RecordingNotificationCenter()
+        let (enabled, _) = makeModel(
+            center: enabledCenter,
+            enabled: true,
+            snapshot: makeSnapshot(fiveHourUsed: 92, resetOffset: 2 * 60 * 60)
+        )
+        let beforeEnabled = CodexUsageHistoryAnalytics.diagnostics.insightEvaluationCount
+        await enabled.refresh()
+        XCTAssertGreaterThan(CodexUsageHistoryAnalytics.diagnostics.insightEvaluationCount, beforeEnabled)
+    }
+
     func testResetReminderTriggersAtResetMinusLeadTime() async {
         let center = RecordingNotificationCenter()
         let resetOffset: TimeInterval = 2 * 60 * 60

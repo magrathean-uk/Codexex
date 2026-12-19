@@ -1,0 +1,362 @@
+import XCTest
+import CodexMeterCore
+@testable import CodexMeterApp
+
+final class CodexHistoryEvidenceTests: XCTestCase {
+    private var calendar: Calendar = {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(identifier: "UTC")!
+        return calendar
+    }()
+    // Noon UTC on a synthetic day.
+    private let now = Date(timeIntervalSince1970: 1_799_971_200 + 12 * 3_600)
+
+    private func sample(
+        daysAgo: Double,
+        weekly: Double?,
+        fiveHour: Double? = nil,
+        weeklyReset: Date? = nil,
+        scope: String? = nil
+    ) -> CodexUsageHistorySample {
+        let date = now.addingTimeInterval(-daysAgo * 86_400)
+        return CodexUsageHistorySample(
+            capturedAt: date,
+            fiveHour: fiveHour.map {
+                CodexUsageHistoryWindow(usedPercent: $0, windowDurationMinutes: 300, resetsAt: date.addingTimeInterval(3_600))
+            },
+            weekly: weekly.map {
+                CodexUsageHistoryWindow(
+                    usedPercent: $0,
+                    windowDurationMinutes: 10_080,
+                    resetsAt: weeklyReset ?? date.addingTimeInterval(4 * 86_400)
+                )
+            },
+            accountScope: scope
+        )
+    }
+
+    private func snapshot(weeklyUsed: Double?, weeklyReset: Date?, email: String = "a@example.test") -> CodexSnapshot {
+        CodexSnapshot(
+            capturedAt: now,
+            executablePath: "test",
+            account: CodexAccount(authType: "chatGPT", email: email, planType: "pro"),
+            limits: [
+                CodexLimit(
+                    id: "codex", rawLimitName: nil, bucket: .codex,
+                    primary: CodexQuotaWindow(usedPercent: 10, windowDurationMinutes: 300, resetsAt: now.addingTimeInterval(3_600)),
+                    secondary: weeklyUsed.map {
+                        CodexQuotaWindow(usedPercent: $0, windowDurationMinutes: 10_080, resetsAt: weeklyReset)
+                    }
+                )
+            ]
+        )
+    }
+
+    // MARK: #32 evidence
+
+    func testMissingProjectionOrCurrentValueIsNeverNoPressure() {
+        let missingBoth = CodexUsageForecast(
+            message: "Need reset data", tone: .caution, confidence: .tooEarly,
+            currentPercent: nil, projectedPercentAtReset: nil, paceVariancePercent: nil
+        )
+        let missingProjection = CodexUsageForecast(
+            message: "Learning", tone: .caution, confidence: .learning,
+            currentPercent: 0, projectedPercentAtReset: nil, paceVariancePercent: nil
+        )
+        let missingCurrent = CodexUsageForecast(
+            message: "x", tone: .safe, confidence: .stable,
+            currentPercent: nil, projectedPercentAtReset: 0, paceVariancePercent: nil
+        )
+        let measuredZero = CodexUsageForecast(
+            message: "Projected 0% by reset", tone: .safe, confidence: .stable,
+            currentPercent: 0, projectedPercentAtReset: 0, paceVariancePercent: 0
+        )
+
+        XCTAssertFalse(missingBoth.isMeasuredZeroPressure)
+        XCTAssertFalse(missingProjection.isMeasuredZeroPressure)
+        XCTAssertFalse(missingCurrent.isMeasuredZeroPressure)
+        XCTAssertTrue(measuredZero.isMeasuredZeroPressure)
+
+        let shown = PopupPresentation.historyForecast(measuredZero, availability: .supportedEstimate, now: now)
+        XCTAssertEqual(shown.headline, "No pressure")
+        for forecast in [missingBoth, missingProjection, missingCurrent] {
+            let presentation = PopupPresentation.historyForecast(forecast, availability: .learning, now: now)
+            XCTAssertNotEqual(presentation.headline, "No pressure")
+        }
+    }
+
+    func testOldCycleDoesNotDriveCurrentWeeklyPace() throws {
+        // Three readings in an earlier cycle that already ended; the snapshot has a new reset.
+        let oldReset = now.addingTimeInterval(-86_400)
+        let history = (4...6).map { sample(daysAgo: Double($0), weekly: 80, weeklyReset: oldReset) }
+        let currentReset = now.addingTimeInterval(5 * 86_400)
+
+        let insights = try XCTUnwrap(CodexUsageHistoryAnalytics.insights(
+            snapshot: snapshot(weeklyUsed: 2, weeklyReset: currentReset),
+            samples: history,
+            now: now
+        ))
+
+        XCTAssertEqual(insights.weeklyPace.evidence, .noCurrentCycle)
+        XCTAssertNil(insights.weeklyPace.projectedPercentAtReset)
+        XCTAssertEqual(insights.weeklyPace.confidence, .tooEarly)
+        let summary = PopupPresentation.summary(
+            snapshot: snapshot(weeklyUsed: 2, weeklyReset: currentReset),
+            insights: insights,
+            previewModeEnabled: false,
+            hasRefreshIssue: false,
+            showFiveHour: false
+        )
+        XCTAssertEqual(summary?.severity, .tooEarly, "an old cycle must not set the status dot")
+    }
+
+    func testAbsentWeeklyWindowOrResetYieldsNoProjection() throws {
+        let history = (1...4).map { sample(daysAgo: Double($0), weekly: 70, weeklyReset: now.addingTimeInterval(86_400)) }
+        for snap in [snapshot(weeklyUsed: nil, weeklyReset: nil), snapshot(weeklyUsed: 5, weeklyReset: nil)] {
+            let pace = try XCTUnwrap(CodexUsageHistoryAnalytics.insights(snapshot: snap, samples: history, now: now)).weeklyPace
+            XCTAssertNil(pace.projectedPercentAtReset)
+            XCTAssertFalse(pace.isMeasuredZeroPressure)
+        }
+    }
+
+    func testOtherAccountsSamplesAreIgnored() throws {
+        let reset = now.addingTimeInterval(86_400)
+        let own = CodexAccountScope(account: CodexAccount(authType: "chatGPT", email: "a@example.test", planType: "pro"))!.rawValue
+        let others = (1...4).map { sample(daysAgo: Double($0) / 4, weekly: 90, weeklyReset: reset, scope: "other") }
+        let pace = try XCTUnwrap(CodexUsageHistoryAnalytics.insights(
+            snapshot: snapshot(weeklyUsed: 3, weeklyReset: reset), samples: others, now: now
+        )).weeklyPace
+        XCTAssertNil(pace.projectedPercentAtReset)
+        XCTAssertNotEqual(own, "other")
+    }
+
+    func testAvailabilityStatesAreDistinct() {
+        let supported = CodexUsageForecast(
+            message: "Projected 60% by reset", tone: .safe, confidence: .stable,
+            currentPercent: 30, projectedPercentAtReset: 60, paceVariancePercent: 0
+        )
+        let early = CodexUsageForecast(
+            message: "Early estimate", tone: .safe, confidence: .estimatedFromHistory,
+            currentPercent: 5, projectedPercentAtReset: 50, paceVariancePercent: nil
+        )
+        let learning = CodexUsageForecast(
+            message: "Learning", tone: .caution, confidence: .learning,
+            currentPercent: 5, projectedPercentAtReset: nil, paceVariancePercent: nil
+        )
+        let stale = CodexUsageForecast(
+            message: "Need reset data", tone: .caution, confidence: .tooEarly,
+            currentPercent: nil, projectedPercentAtReset: nil, paceVariancePercent: nil, evidence: .noCurrentCycle
+        )
+
+        XCTAssertEqual(CodexHistoryAvailability.resolve(sampleCount: 0, forecast: nil, failure: nil), .firstUse)
+        XCTAssertEqual(CodexHistoryAvailability.resolve(sampleCount: 0, forecast: nil, failure: "disk"), .unavailable)
+        XCTAssertEqual(CodexHistoryAvailability.resolve(sampleCount: 9, forecast: supported, failure: "disk"), .unavailable)
+        XCTAssertEqual(CodexHistoryAvailability.resolve(sampleCount: 9, forecast: supported, failure: nil), .supportedEstimate)
+        XCTAssertEqual(CodexHistoryAvailability.resolve(sampleCount: 2, forecast: early, failure: nil), .olderEstimate)
+        XCTAssertEqual(CodexHistoryAvailability.resolve(sampleCount: 9, forecast: stale, failure: nil), .olderEstimate)
+        XCTAssertEqual(CodexHistoryAvailability.resolve(sampleCount: 2, forecast: learning, failure: nil), .learning)
+        XCTAssertTrue(CodexHistoryAvailability.firstUse.explanation.contains("builds"))
+        XCTAssertTrue(CodexHistoryAvailability.unavailable.explanation.contains("Current quota is unaffected"))
+    }
+
+    func testFailedLoadReportsUnavailableInsteadOfFirstUse() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("evidence-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        let url = directory.appendingPathComponent("usage-history.json")
+        let scope = CodexAccountScope(rawValue: "scope-a")
+
+        let firstUse = await CodexUsageHistoryStore(fileURL: url).loadResult(now: now, scope: scope)
+        XCTAssertNil(firstUse.failure)
+        XCTAssertTrue(firstUse.samples.isEmpty)
+
+        try Data("not json".utf8).write(to: url)
+        let failed = await CodexUsageHistoryStore(fileURL: url).loadResult(now: now, scope: scope)
+        XCTAssertNotNil(failed.failure)
+        XCTAssertTrue(failed.samples.isEmpty)
+        XCTAssertEqual(CodexHistoryAvailability.resolve(sampleCount: 0, forecast: nil, failure: failed.failure), .unavailable)
+    }
+
+    func testEstimateNamesRangeAndResetTimeNotTheMethod() {
+        let reset = now.addingTimeInterval(2 * 86_400)
+        let forecast = CodexUsageForecast(
+            message: "Projected 68% by reset", tone: .safe, confidence: .machineLearned,
+            currentPercent: 40, projectedPercentAtReset: 68, paceVariancePercent: 3,
+            resetAt: reset, likelyLowerPercent: 60, likelyUpperPercent: 75
+        )
+        let sentence = forecast.likelyUseSentence(now: now, timeZone: TimeZone(identifier: "UTC")!)
+        XCTAssertTrue(sentence?.hasPrefix("likely 60-75% used by reset ") == true, sentence ?? "nil")
+        XCTAssertFalse(CodexForecastConfidence.machineLearned.label.contains("ML"))
+
+        let over = CodexUsageForecast(
+            message: "Projected 115% by reset", tone: .danger, confidence: .stable,
+            currentPercent: 90, projectedPercentAtReset: 115, paceVariancePercent: 20,
+            resetAt: reset, likelyLowerPercent: 110, likelyUpperPercent: 120
+        )
+        XCTAssertTrue(over.likelyUseSentence(now: now)?.contains("110-120%") == true)
+        let presentation = PopupPresentation.historyForecast(over, availability: .supportedEstimate, now: now)
+        XCTAssertEqual(presentation.headline, "Projected 115% by reset")
+        XCTAssertTrue(CodexQuotaPercentFormatter.projectedText(projectedUsedPercent: 115).contains("115%"))
+    }
+
+    // MARK: #31 geometry
+
+    func testIrregularDaysKeepRealSpacingAndAlignAcrossSeries() {
+        let samples = [
+            sample(daysAgo: 29, weekly: 20, fiveHour: 10),
+            sample(daysAgo: 28, weekly: 25, fiveHour: nil),
+            sample(daysAgo: 0, weekly: 60, fiveHour: 30)
+        ]
+        let view = CodexHistoryViewCache().view(.init(samples: samples, mode: .dailyPeaks, showFiveHour: true, now: now, calendar: calendar))
+        let geometry = HistoryPlotGeometry(domain: view.chart.domain, size: CGSize(width: 300, height: 40))
+
+        let weeklyX = view.chart.weeklyPoints.map { geometry.x(for: $0.date) }
+        XCTAssertEqual(weeklyX.count, 3)
+        XCTAssertGreaterThan(weeklyX[2] - weeklyX[1], (weeklyX[1] - weeklyX[0]) * 20)
+
+        // The 5-hour series misses day 2 but its other days sit exactly under the weekly points.
+        let fiveHourX = view.chart.fiveHourPoints.map { geometry.x(for: $0.date) }
+        XCTAssertEqual(fiveHourX, [weeklyX[0], weeklyX[2]])
+
+        let runs = HistoryPlotGeometry.connectedRuns(view.chart.weeklyPoints)
+        XCTAssertEqual(runs.map(\.count), [2, 1], "the unobserved stretch breaks the line")
+    }
+
+    func testLonePointStaysVisibleAndZeroHasNoBarHeight() {
+        let view = CodexHistoryViewCache().view(.init(
+            samples: [sample(daysAgo: 3, weekly: 0, fiveHour: 0)],
+            mode: .dailyPeaks, showFiveHour: true, now: now, calendar: calendar
+        ))
+        XCTAssertEqual(HistoryPlotGeometry.connectedRuns(view.chart.weeklyPoints).map(\.count), [1])
+        let geometry = HistoryPlotGeometry(domain: view.chart.domain, size: CGSize(width: 200, height: 40))
+        let zero = geometry.barRect(usedPercent: 0, date: view.chart.fiveHourPoints[0].date)
+        XCTAssertEqual(zero.height, 0)
+        XCTAssertEqual(zero.maxY, geometry.plot.maxY)
+        XCTAssertGreaterThan(geometry.barRect(usedPercent: 0.4, date: view.chart.fiveHourPoints[0].date).height, 0)
+        XCTAssertEqual(
+            PopupPresentation.historyBarRect(usedPercent: 0, index: 0, count: 3, size: CGSize(width: 60, height: 40)).height,
+            0
+        )
+    }
+
+    func testMonthlyStatisticsAndPlottedPointsShareOneInterval() {
+        let samples = [
+            sample(daysAgo: 31, weekly: 99),
+            sample(daysAgo: 29, weekly: 40),
+            sample(daysAgo: 1, weekly: 70)
+        ]
+        let view = CodexHistoryViewCache().view(.init(samples: samples, mode: .monthly, showFiveHour: false, now: now, calendar: calendar))
+        XCTAssertEqual(view.chart.weeklyPoints.count, 2)
+        XCTAssertEqual(view.monthly?.dayCount, 2)
+        XCTAssertEqual(view.monthly?.peakPercent, 70)
+        XCTAssertEqual(view.chart.weeklyPeak, 70)
+        XCTAssertEqual(view.chart.domain, CodexUsageHistoryAnalytics.trailingDomain(now: now, calendar: calendar))
+    }
+
+    func testPeaksAndMonthShareTheSelectedPeriodAndTicksAreDates() {
+        let cache = CodexHistoryViewCache()
+        let samples = [sample(daysAgo: 2, weekly: 10)]
+        let peaks = cache.view(.init(samples: samples, mode: .dailyPeaks, showFiveHour: false, now: now, calendar: calendar))
+        let month = cache.view(.init(samples: samples, mode: .monthly, showFiveHour: false, now: now, calendar: calendar))
+        XCTAssertEqual(peaks.chart.domain, month.chart.domain)
+        let compact = peaks.chart.domain.ticks(maxCount: 3, calendar: calendar, locale: Locale(identifier: "en_US_POSIX"))
+        let detailed = peaks.chart.domain.ticks(maxCount: 6, calendar: calendar, locale: Locale(identifier: "en_US_POSIX"))
+        XCTAssertLessThanOrEqual(compact.count, 3)
+        XCTAssertGreaterThan(detailed.count, compact.count)
+        XCTAssertTrue(compact.allSatisfy { $0.label.contains(where: \.isNumber) })
+        XCTAssertEqual(compact.last?.date, calendar.startOfDay(for: now))
+    }
+
+    func testLegendSeparatesLatestAndDailyPeak() {
+        let latest = CodexUsageHistoryPoint(id: "l", date: now, usedPercent: 47, resetsAt: nil, windowDurationMinutes: nil)
+        XCTAssertEqual(PopupPresentation.historySeriesLegend(latest: latest, peak: 83), "latest 47% used · daily peak 83%")
+        XCTAssertEqual(PopupPresentation.historySeriesLegend(latest: latest, peak: 47), "latest 47% used")
+        XCTAssertNil(PopupPresentation.historySeriesLegend(latest: nil, peak: nil))
+    }
+
+    func testCycleChartUsesActualCycleDatesAndIgnoresEndedCycles() {
+        let reset = now.addingTimeInterval(3 * 86_400)
+        let samples = (0..<3).map { sample(daysAgo: Double(3 - $0), weekly: Double(10 * ($0 + 1)), weeklyReset: reset) }
+        let cache = CodexHistoryViewCache()
+        let active = cache.view(.init(samples: samples, mode: .cycle, showFiveHour: false, expectedResetAt: reset, now: now, calendar: calendar))
+        XCTAssertEqual(active.chart.domain.end, reset)
+        XCTAssertEqual(active.chart.domain.start, reset.addingTimeInterval(-7 * 86_400))
+        XCTAssertEqual(active.chart.weeklyPoints.count, 3)
+        XCTAssertEqual(active.chart.latestWeekly?.usedPercent, 30)
+
+        let ended = cache.view(.init(samples: samples, mode: .cycle, showFiveHour: false, expectedResetAt: reset, now: reset.addingTimeInterval(60), calendar: calendar))
+        XCTAssertTrue(ended.chart.weeklyPoints.isEmpty)
+        XCTAssertEqual(ended.weeklyForecast.evidence, .noCurrentCycle)
+    }
+
+    // MARK: #33 preparation
+
+    func testPreparationRunsOncePerHistoryChange() {
+        let cache = CodexHistoryViewCache()
+        let reset = now.addingTimeInterval(86_400)
+        var samples = (1...5).map { sample(daysAgo: Double($0), weekly: Double($0 * 5), fiveHour: 5, weeklyReset: reset) }
+        func inputs(
+            mode: CodexHistoryViewMode = .dailyPeaks,
+            scope: String? = "a",
+            reset: Date? = nil,
+            calendar: Calendar? = nil
+        ) -> CodexHistoryViewCache.Inputs {
+            .init(samples: samples, accountScope: scope, mode: mode, showFiveHour: true, expectedResetAt: reset, now: now, calendar: calendar ?? self.calendar)
+        }
+
+        let first = cache.view(inputs())
+        XCTAssertEqual(cache.preparationCount, 1)
+        XCTAssertEqual(cache.derivationCount, 1)
+
+        // Repeated body evaluations with nothing changed reuse everything.
+        XCTAssertEqual(cache.view(inputs()), first)
+        XCTAssertEqual(cache.preparationCount, 1)
+        XCTAssertEqual(cache.derivationCount, 1)
+
+        // A different mode derives that mode only; samples are not re-sorted.
+        let month = cache.view(inputs(mode: .monthly))
+        XCTAssertEqual(cache.preparationCount, 1)
+        XCTAssertEqual(cache.derivationCount, 2)
+        XCTAssertNotEqual(month.mode, first.mode)
+
+        // A different reset re-derives (forecast evidence changes) without re-sorting.
+        let mismatched = cache.view(inputs(reset: reset.addingTimeInterval(86_400)))
+        XCTAssertEqual(cache.preparationCount, 1)
+        XCTAssertEqual(cache.derivationCount, 3)
+        XCTAssertEqual(mismatched.weeklyForecast.evidence, .noCurrentCycle)
+        XCTAssertNotEqual(mismatched.weeklyForecast, first.weeklyForecast)
+
+        // Account, time zone and new samples invalidate the prepared observations.
+        _ = cache.view(inputs(scope: "b"))
+        XCTAssertEqual(cache.preparationCount, 2)
+        var tokyo = calendar
+        tokyo.timeZone = TimeZone(identifier: "Asia/Tokyo")!
+        _ = cache.view(inputs(scope: "b", calendar: tokyo))
+        XCTAssertEqual(cache.preparationCount, 3)
+        var gregorianToBuddhist = Calendar(identifier: .buddhist)
+        gregorianToBuddhist.timeZone = tokyo.timeZone
+        _ = cache.view(inputs(scope: "b", calendar: gregorianToBuddhist))
+        XCTAssertEqual(cache.preparationCount, 4)
+        samples.append(sample(daysAgo: 0, weekly: 40, weeklyReset: reset))
+        let appended = cache.view(inputs(scope: "b", calendar: gregorianToBuddhist))
+        XCTAssertEqual(cache.preparationCount, 5)
+        XCTAssertEqual(appended.sampleCount, 6)
+    }
+
+    func testPreparedObservationsAreSortedAndMatchTheUncachedForecast() {
+        let reset = now.addingTimeInterval(86_400)
+        let shuffled = [3, 1, 5, 2, 4].map { sample(daysAgo: Double($0) / 4, weekly: Double(60 - $0 * 5), weeklyReset: reset) }
+        let prepared = CodexUsageHistoryAnalytics.prepare(samples: shuffled)
+        XCTAssertEqual(prepared.weekly.map(\.date), prepared.weekly.map(\.date).sorted())
+        XCTAssertEqual(
+            CodexUsageHistoryAnalytics.forecast(prepared: prepared, series: .weekly),
+            CodexUsageHistoryAnalytics.forecast(from: shuffled, series: .weekly)
+        )
+    }
+
+    func testInsightsCountTheirEvaluations() {
+        let before = CodexUsageHistoryAnalytics.diagnostics.insightEvaluationCount
+        _ = CodexUsageHistoryAnalytics.insights(snapshot: snapshot(weeklyUsed: 1, weeklyReset: now.addingTimeInterval(3_600)), samples: [], now: now)
+        XCTAssertEqual(CodexUsageHistoryAnalytics.diagnostics.insightEvaluationCount, before + 1)
+    }
+}
