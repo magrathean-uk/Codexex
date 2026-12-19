@@ -62,7 +62,10 @@ enum CodexPreviewData {
                 weekly: CodexUsageHistoryWindow(
                     usedPercent: weekly,
                     windowDurationMinutes: 10_080,
-                    resetsAt: Calendar.current.date(byAdding: .day, value: 5, to: date)
+                    // The newest sample belongs to the snapshot's own weekly cycle.
+                    resetsAt: day == 29
+                        ? Calendar.current.date(byAdding: .minute, value: 9_480, to: date)
+                        : Calendar.current.date(byAdding: .day, value: 5, to: date)
                 ),
                 codexCreditsBalance: String(format: "%.2f", max(0, 24.0 - (Double(day) * 0.35)))
             )

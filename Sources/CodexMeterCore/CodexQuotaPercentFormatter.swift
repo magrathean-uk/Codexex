@@ -77,9 +77,17 @@ public enum CodexQuotaPercentFormatter {
         return "\(amount) \(direction.accessibilityLabel)"
     }
 
+    /// A projection can exceed 100%, so unlike a reading it keeps its number ("115%"). Anything
+    /// within 0...100 reads exactly as `text` does.
+    public static func projectionText(usedPercent: Double?) -> String {
+        guard let usedPercent, usedPercent.isFinite else { return unknownText }
+        if usedPercent > 100 { return "\(Int(usedPercent.rounded(.toNearestOrAwayFromZero)))%" }
+        return text(usedPercent: usedPercent, direction: .used)
+    }
+
     /// Projected use at reset. Always carries a "projected" label so it cannot be read as the latest reading.
     public static func projectedText(projectedUsedPercent: Double?) -> String {
         guard let projectedUsedPercent, projectedUsedPercent.isFinite else { return "Projected unknown" }
-        return "\(text(usedPercent: projectedUsedPercent, direction: .used)) projected"
+        return "\(projectionText(usedPercent: projectedUsedPercent)) projected"
     }
 }

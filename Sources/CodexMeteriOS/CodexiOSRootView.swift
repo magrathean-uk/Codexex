@@ -153,6 +153,7 @@ struct CodexiOSRootView: View {
                             mode: selectedHistoryMode,
                             showFiveHour: showFiveHourPresentation,
                             showsTitle: false,
+                            failure: model.usageHistoryFailure,
                             onModeChange: { defaultHistoryMode = $0.rawValue }
                         )
                         .padding(.vertical, 6)
@@ -446,6 +447,8 @@ struct CodexiOSHistoryScreen: View {
                     mode: CodexiOSHistoryMode(rawValue: mode) ?? .dailyPeaks,
                     showFiveHour: model.snapshot?.showsFiveHourLimit ?? false,
                     showsTitle: false,
+                    failure: model.usageHistoryFailure,
+                    isDetailed: true,
                     onModeChange: { mode = $0.rawValue }
                 )
                 .padding(.vertical, 6)
@@ -457,20 +460,48 @@ struct CodexiOSHistoryScreen: View {
 }
 
 enum CodexiOSHistoryPresentation {
+    static func analyticsMode(for mode: CodexiOSHistoryMode) -> CodexHistoryViewMode {
+        switch mode {
+        case .dailyPeaks: .dailyPeaks
+        case .monthly: .monthly
+        }
+    }
+
+    /// Explains an empty chart from an already-derived view; nothing is recomputed here.
+    static func emptyMessage(
+        view: CodexHistoryViewModel, mode: CodexiOSHistoryMode, showFiveHour: Bool, failure: String? = nil
+    ) -> String? {
+        switch view.availability(failure: failure) {
+        case .firstUse:
+            return "No observations yet. History builds each time quota is checked. Return to quota and tap Refresh to check now."
+        case .unavailable where view.sampleCount == 0:
+            return "Usage history could not be read or saved, so no observations are shown. Your current quota is unaffected. Tap Refresh to try again."
+        default:
+            break
+        }
+        switch mode {
+        case .dailyPeaks:
+            guard view.chart.isEmpty else { return nil }
+            let series = showFiveHour ? "weekly or 5-hour" : "weekly"
+            return "No \(series) observations in the last 30 days. History builds as quota is checked. Return to quota and tap Refresh to check now."
+        case .monthly:
+            guard view.monthly == nil else { return nil }
+            return "No weekly observations in the last 30 days. History builds as quota is checked. Return to quota and tap Refresh to check now."
+        }
+    }
+
     static func emptyMessage(
         samples: [CodexUsageHistorySample], mode: CodexiOSHistoryMode, showFiveHour: Bool, now: Date = Date()
     ) -> String? {
-        switch mode {
-        case .dailyPeaks:
-            let weekly = CodexUsageHistoryAnalytics.points(from: samples, series: .weekly)
-            let fiveHour = showFiveHour ? CodexUsageHistoryAnalytics.points(from: samples, series: .fiveHour) : []
-            guard weekly.isEmpty && fiveHour.isEmpty else { return nil }
-            let series = showFiveHour ? "weekly or 5-hour" : "weekly"
-            return "No \(series) observations yet. History builds as quota is checked. Return to quota and tap Refresh to check now."
-        case .monthly:
-            guard CodexUsageHistoryAnalytics.monthlyHistory(from: samples, series: .weekly, now: now) == nil else { return nil }
-            return "No weekly observations in the last 30 days. History builds as quota is checked. Return to quota and tap Refresh to check now."
-        }
+        let view = CodexHistoryViewCache().view(
+            CodexHistoryViewCache.Inputs(
+                samples: samples,
+                mode: analyticsMode(for: mode),
+                showFiveHour: showFiveHour,
+                now: now
+            )
+        )
+        return emptyMessage(view: view, mode: mode, showFiveHour: showFiveHour)
     }
 }
 
@@ -479,25 +510,25 @@ private struct CodexiOSHistoryCard: View {
     let mode: CodexiOSHistoryMode
     let showFiveHour: Bool
     var showsTitle = true
+    var failure: String?
+    /// A taller chart with room for more date ticks.
+    var isDetailed = false
     let onModeChange: (CodexiOSHistoryMode) -> Void
 
-    private var fiveHourPoints: [CodexUsageHistoryPoint] {
-        showFiveHour ? points(for: .fiveHour) : []
-    }
-
-    private var weeklyPoints: [CodexUsageHistoryPoint] {
-        points(for: .weekly)
-    }
-
-    private var fiveHourForecast: CodexUsageForecast {
-        CodexUsageHistoryAnalytics.forecast(from: samples, series: .fiveHour)
-    }
-
-    private var weeklyForecast: CodexUsageForecast {
-        CodexUsageHistoryAnalytics.forecast(from: samples, series: .weekly)
-    }
+    // Sorted observations are prepared once per history change; only this mode is derived.
+    @State private var cache = CodexHistoryViewCache()
 
     var body: some View {
+        let now = Date()
+        let view = cache.view(
+            CodexHistoryViewCache.Inputs(
+                samples: samples,
+                accountScope: samples.last?.accountScope,
+                mode: CodexiOSHistoryPresentation.analyticsMode(for: mode),
+                showFiveHour: showFiveHour,
+                now: now
+            )
+        )
         VStack(alignment: .leading, spacing: 12) {
             if showsTitle {
                 Text("Usage history")
@@ -512,45 +543,66 @@ private struct CodexiOSHistoryCard: View {
             .pickerStyle(.segmented)
             .labelsHidden()
 
-            historyContent
+            historyContent(view, now: now)
         }
     }
 
     @ViewBuilder
-    private var historyContent: some View {
-        if let message = CodexiOSHistoryPresentation.emptyMessage(samples: samples, mode: mode, showFiveHour: showFiveHour) {
+    private func historyContent(_ view: CodexHistoryViewModel, now: Date) -> some View {
+        let availability = view.availability(failure: failure)
+        if let message = CodexiOSHistoryPresentation.emptyMessage(view: view, mode: mode, showFiveHour: showFiveHour, failure: failure) {
             Text(message)
                 .font(.callout)
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
                 .accessibilityIdentifier("ios.history.empty")
         } else {
+            if availability == .unavailable {
+                Text(availability.explanation)
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .accessibilityIdentifier("ios.history.unavailable")
+            }
+            CodexiOSHistoryGraph(chart: view.chart, detailed: isDetailed)
             switch mode {
             case .dailyPeaks:
-                CodexiOSHistoryGraph(fiveHourPoints: fiveHourPoints, weeklyPoints: weeklyPoints)
                 VStack(alignment: .leading, spacing: 4) {
-                    if showFiveHour {
-                        chip("5H", PopupPresentation.historyLegendValue(for: fiveHourForecast))
+                    if showFiveHour,
+                       let text = PopupPresentation.historySeriesLegend(latest: view.chart.latestFiveHour, peak: view.chart.fiveHourPeak) {
+                        chip("5H", text)
                     }
-                    chip("Weekly", PopupPresentation.historyLegendValue(for: weeklyForecast))
+                    if let text = PopupPresentation.historySeriesLegend(latest: view.chart.latestWeekly, peak: view.chart.weeklyPeak) {
+                        chip("Weekly", text)
+                    }
+                    forecastRows(view, availability: availability, now: now)
                 }
             case .monthly:
-                CodexiOSHistoryGraph(fiveHourPoints: [], weeklyPoints: weeklyPoints)
                 VStack(alignment: .leading, spacing: 4) {
-                    if let month = CodexUsageHistoryAnalytics.monthlyHistory(from: samples, series: .weekly) {
-                        chip("Peak", "\(Int(month.peakPercent.rounded()))%")
-                        chip("Average", "\(Int(month.averageDailyPeakPercent.rounded()))%")
-                        chip("Data", "\(month.dayCount) days")
+                    if let month = view.monthly {
+                        chip("Highest day", CodexQuotaPercentFormatter.labeledText(usedPercent: month.peakPercent, direction: .used))
+                        chip("Avg daily peak", CodexQuotaPercentFormatter.text(usedPercent: month.averageDailyPeakPercent, direction: .used))
+                        chip("Observed", "\(month.dayCount) of 30 days")
                     } else {
-                        chip("Data", "No samples")
+                        chip("Data", "No weekly readings in 30 days")
                     }
                 }
             }
         }
     }
 
-    private func points(for series: CodexUsageHistorySeries) -> [CodexUsageHistoryPoint] {
-        CodexUsageHistoryAnalytics.points(from: samples, series: series)
+    @ViewBuilder
+    private func forecastRows(_ view: CodexHistoryViewModel, availability: CodexHistoryAvailability, now: Date) -> some View {
+        if availability != .unavailable {
+            let presentation = PopupPresentation.historyForecast(view.weeklyForecast, availability: availability, now: now)
+            chip("Forecast", presentation.headline)
+            if let detail = presentation.detail {
+                Text(detail)
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
     }
 
     private func chip(_ label: String, _ value: String) -> some View {
@@ -560,57 +612,52 @@ private struct CodexiOSHistoryCard: View {
 }
 
 private struct CodexiOSHistoryGraph: View {
-    let fiveHourPoints: [CodexUsageHistoryPoint]
-    let weeklyPoints: [CodexUsageHistoryPoint]
+    let chart: CodexHistoryChart
+    var detailed = false
 
     var body: some View {
-        Canvas { context, size in
-            drawBars(in: &context, size: size)
-            drawLine(in: &context, size: size)
+        let ticks = chart.domain.ticks(maxCount: detailed ? 6 : 3, calendar: .autoupdatingCurrent)
+        VStack(spacing: 2) {
+            Canvas { context, size in
+                HistoryPlotRenderer.draw(
+                    in: &context,
+                    size: size,
+                    chart: chart,
+                    style: HistoryPlotRenderer.Style(
+                        weeklyColor: CodexiOSTheme.secondary,
+                        fiveHourColor: CodexiOSTheme.primary.opacity(0.42),
+                        gridColor: Color.secondary.opacity(0.25),
+                        lineWidth: 2
+                    )
+                )
+            }
+            .frame(height: detailed ? 150 : 58)
+
+            GeometryReader { proxy in
+                ForEach(Array(ticks.enumerated()), id: \.offset) { _, tick in
+                    Text(tick.label)
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                        .fixedSize()
+                        .position(
+                            x: min(max(proxy.size.width * CGFloat(tick.fraction), 20), max(20, proxy.size.width - 20)),
+                            y: proxy.size.height / 2
+                        )
+                }
+            }
+            .frame(height: 14)
         }
-        .frame(height: 58)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("Usage history")
         .accessibilityValue(accessibilitySummary)
         .accessibilityIdentifier("ios.dashboard.history.graph")
     }
 
-    private func drawBars(in context: inout GraphicsContext, size: CGSize) {
-        guard fiveHourPoints.isEmpty == false else { return }
-        for (index, point) in fiveHourPoints.enumerated() {
-            let rect = PopupPresentation.historyBarRect(
-                usedPercent: point.usedPercent,
-                index: index,
-                count: fiveHourPoints.count,
-                size: size
-            )
-            context.fill(
-                Path(roundedRect: rect, cornerRadius: min(3, rect.width / 2)),
-                with: .color(CodexiOSTheme.primary.opacity(0.42))
-            )
-        }
-    }
-
-    private func drawLine(in context: inout GraphicsContext, size: CGSize) {
-        guard weeklyPoints.count >= 2, size.width > 0, size.height > 0 else { return }
-        var path = Path()
-        for (index, point) in weeklyPoints.enumerated() {
-            let x = CGFloat(index) / CGFloat(weeklyPoints.count - 1) * size.width
-            let clamped = min(max(point.usedPercent, 0), 100)
-            let y = size.height - (size.height * CGFloat(clamped / 100))
-            if index == 0 {
-                path.move(to: CGPoint(x: x, y: y))
-            } else {
-                path.addLine(to: CGPoint(x: x, y: y))
-            }
-        }
-        context.stroke(path, with: .color(CodexiOSTheme.secondary), style: StrokeStyle(lineWidth: 2, lineCap: .round, lineJoin: .round))
-    }
-
     private var accessibilitySummary: String {
         [
-            seriesSummary(name: "Weekly", points: weeklyPoints),
-            fiveHourPoints.isEmpty ? nil : seriesSummary(name: "5-hour", points: fiveHourPoints)
+            seriesSummary(name: "Weekly", points: chart.weeklyPoints),
+            chart.fiveHourPoints.isEmpty ? nil : seriesSummary(name: "5-hour", points: chart.fiveHourPoints)
         ]
         .compactMap { $0 }
         .joined(separator: ". ")

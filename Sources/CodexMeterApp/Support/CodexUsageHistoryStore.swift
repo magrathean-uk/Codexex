@@ -69,6 +69,13 @@ struct CodexUsageHistoryWindow: Codable, Sendable, Equatable {
     }
 }
 
+/// Samples plus whether reading or saving them failed. A failure is reported beside the samples
+/// so a failed load is never mistaken for an account with no history.
+struct CodexUsageHistoryResult: Sendable, Equatable {
+    let samples: [CodexUsageHistorySample]
+    let failure: String?
+}
+
 actor CodexUsageHistoryStore {
     private let fileManager: FileManager
     private let fileURL: URL
@@ -105,6 +112,16 @@ actor CodexUsageHistoryStore {
     func load(now: Date = Date(), scope: CodexAccountScope?) async -> [CodexUsageHistorySample] {
         guard let scope else { return [] }
         return await loadAll(now: now).filter { $0.accountScope == scope.rawValue }
+    }
+
+    func loadResult(now: Date = Date(), scope: CodexAccountScope?) async -> CodexUsageHistoryResult {
+        let samples = await load(now: now, scope: scope)
+        return CodexUsageHistoryResult(samples: samples, failure: scope == nil ? nil : persistenceFailureDescription)
+    }
+
+    func appendResult(snapshot: CodexSnapshot, now: Date = Date()) async -> CodexUsageHistoryResult {
+        let samples = await append(snapshot: snapshot, now: now)
+        return CodexUsageHistoryResult(samples: samples, failure: persistenceFailureDescription)
     }
 
     /// Unassigned samples recorded before accounts were tracked, preserved separately.

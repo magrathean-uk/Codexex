@@ -120,10 +120,7 @@ enum CodexLocalIntelligence {
     }
 
     private static func isZeroPressureForecast(_ forecast: CodexUsageForecast) -> Bool {
-        let current = forecast.currentPercent ?? 0
-        let projected = forecast.projectedPercentAtReset ?? 0
-        let upper = forecast.likelyUpperPercent ?? projected
-        return max(current, projected, upper) < 0.5
+        forecast.isMeasuredZeroPressure
     }
 
     private static func strongestBurnSignal(from summary: CodexLocalUsageSummary) -> CodexLocalWasteSignal? {

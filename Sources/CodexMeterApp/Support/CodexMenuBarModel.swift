@@ -126,6 +126,7 @@ final class CodexMenuBarModel {
     var isSignedIn: Bool { authSession.isSignedIn }
     var hasResolvedAuthState: Bool { authSession.hasResolvedState }
     var usageHistory: [CodexUsageHistorySample] { dashboard.usageHistory }
+    var usageHistoryFailure: String? { dashboard.usageHistoryFailure }
     var usageInsights: CodexUsageInsights? { dashboard.usageInsights }
     var localUsageSummary: CodexLocalUsageSummary? { dashboard.localUsageSummary }
     var localUsageLoadState: CodexLocalUsageLoadState { dashboard.localUsageLoadState }
