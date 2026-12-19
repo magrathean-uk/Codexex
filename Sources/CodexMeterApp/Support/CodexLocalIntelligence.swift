@@ -85,15 +85,13 @@ enum CodexLocalIntelligence {
             return fallback
         }
 
-        let action = fallback?.action
         return PopupSummaryPresentation(
             severity: summary.severity,
             title: summary.title,
             message: summary.message,
             supportingLabel: summary.supportingLabel,
             supportingValue: summary.supportingValue,
-            supportingDetail: summary.supportingDetail,
-            action: action
+            supportingDetail: summary.supportingDetail
         )
     }
 

@@ -3,34 +3,9 @@ import AppKit
 import SwiftUI
 import CodexMeterCore
 
-struct StatusBarLabel: View {
-    let snapshot: CodexSnapshot?
-    let isRefreshing: Bool
-    let hasError: Bool
-    let severity: CodexQuotaSeverity?
-    let displayMode: CodexMenuBarDisplayMode
-    let insights: CodexUsageInsights?
-
-    var body: some View {
-        HStack(spacing: 6) {
-            Text(labelText)
-                .font(.system(size: 12, weight: .medium))
-
-            if isRefreshing {
-                ProgressView()
-                    .controlSize(.small)
-            } else if hasError {
-                Image(systemName: "exclamationmark.triangle.fill")
-                    .font(.system(size: 11))
-            } else if let severity {
-                Circle()
-                    .fill(Self.dotColor(for: severity))
-                    .frame(width: 7, height: 7)
-            }
-        }
-        .padding(.horizontal, 2)
-    }
-
+/// Static helpers for the menu bar item. The item itself is the native status button owned by
+/// `CodexStatusItemController`; there is no SwiftUI label.
+enum StatusBarLabel {
     /// The most characters the menu bar title may take; longer text is cut with an ellipsis.
     static let maximumTitleLength = 24
     /// The image slot never changes size, so the title baseline stays put across states.
@@ -171,18 +146,6 @@ struct StatusBarLabel: View {
         return lines.joined(separator: "\n")
     }
 
-    private var labelText: String {
-        Self.makeTitle(
-            snapshot: snapshot,
-            isRefreshing: isRefreshing,
-            hasError: hasError,
-            displayMode: displayMode,
-            showFiveHour: true,
-            showWeekly: true,
-            insights: insights
-        )
-    }
-
     private static func percentText(
         for window: CodexQuotaWindow,
         displayMode: CodexMenuBarDisplayMode
@@ -252,20 +215,17 @@ struct StatusBarLabel: View {
         return image
     }
 
-    private static func dotColor(for severity: CodexQuotaSeverity) -> Color {
-        Color(nsColor: dotNSColor(for: severity))
-    }
-
     private static func dotNSColor(for severity: CodexQuotaSeverity) -> NSColor {
+        // The shared tones: allowance, attention, exhausted and unconfirmed.
         switch severity {
         case .tooEarly:
-            return .systemGray
+            return NSColor(CodexMeterDesign.Tone.unconfirmed.color)
         case .safe:
-            return .systemGreen
+            return NSColor(CodexMeterDesign.Tone.allowance.color)
         case .watch:
-            return .systemYellow
+            return NSColor(CodexMeterDesign.Tone.attention.color)
         case .risk:
-            return .systemRed
+            return NSColor(CodexMeterDesign.Tone.exhausted.color)
         }
     }
 }

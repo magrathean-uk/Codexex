@@ -88,7 +88,7 @@ final class CodexLocalIntelligenceTests: XCTestCase {
     func testMeasuredFiveHourPressureOutranksCalmerLocalSummary() {
         let fallback = PopupSummaryPresentation(
             severity: .risk, title: "Risk", message: "Short-term pressure is unusually high.",
-            supportingLabel: "5-hour pressure", supportingValue: "95% used", supportingDetail: nil, action: nil
+            supportingLabel: "5-hour pressure", supportingValue: "95% used", supportingDetail: nil
         )
         let summary = CodexLocalIntelligence.popupSummary(
             insights: makeInsights(tone: .safe, lower: 42, upper: 58),

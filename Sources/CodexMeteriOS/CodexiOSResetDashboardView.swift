@@ -16,18 +16,14 @@ private struct DashboardTimelineSchedule: TimelineSchedule {
 }
 
 struct CodexiOSResetDashboardView: View {
-    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @AppStorage(CodexiOSSettingsKeys.showUsedQuota) private var showUsedQuota = false
 
     @Bindable var model: CodexiOSModel
     let snapshot: CodexSnapshot
 
-    private var accent: Color {
-        colorScheme == .dark
-            ? Color(red: 0.55, green: 0.96, blue: 0.68)
-            : Color(red: 0.04, green: 0.43, blue: 0.21)
-    }
+    private var accent: Color { CodexMeterDesign.Tone.allowance.color }
 
     private var fiveHourWindow: CodexQuotaWindow? {
         guard snapshot.showsFiveHourLimit, let limit = snapshot.codexLimit else { return nil }
@@ -116,16 +112,14 @@ struct CodexiOSResetDashboardView: View {
                 .font(.title2.weight(.semibold))
             Text(percentage)
                 .font(CodexiOSTheme.dashboardMetric)
-                .monospacedDigit()
                 .foregroundStyle(accent)
                 .fixedSize(horizontal: false, vertical: true)
+                .codexMeterValueTransition(percentage, reduceMotion: reduceMotion)
             Text(reset)
                 .font(CodexiOSTheme.dashboardBody)
                 .foregroundStyle(CodexiOSTheme.dashboardSecondaryText)
                 .fixedSize(horizontal: false, vertical: true)
-            ProgressView(value: displayedPercent(for: window), total: 100)
-                .tint(accent)
-                .accessibilityHidden(true)
+            CodexMeterBar(fraction: displayedPercent(for: window) / 100, tint: accent)
                 .padding(.top, 8)
         }
         .accessibilityElement(children: .ignore)

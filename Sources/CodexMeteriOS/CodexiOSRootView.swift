@@ -225,9 +225,8 @@ struct CodexiOSRootView: View {
                 }
             }
             if showsAccountSections {
-                if shouldShowStatusCard {
-                    statusSection
-                }
+                // Only reached without a snapshot, so the status section is always the way forward.
+                statusSection
                 if model.isCheckingSavedAccount {
                     Section {
                         VStack(alignment: .leading, spacing: 8) {
@@ -272,10 +271,6 @@ struct CodexiOSRootView: View {
         }
     }
 
-    private var shouldShowStatusCard: Bool {
-        model.snapshot == nil || model.hasPendingSignIn || model.errorMessage != nil
-    }
-
     private var statusSection: some View {
         Section {
             Text(model.statusMessage)
@@ -310,7 +305,6 @@ struct CodexiOSRootView: View {
 
     private var actionsSection: some View {
         Section {
-            refreshActionButton
             liveActivityActionButton
         }
     }
@@ -324,27 +318,6 @@ struct CodexiOSRootView: View {
             Label("Settings", systemImage: "gearshape")
         }
         .accessibilityIdentifier("ios.dashboard.settings")
-    }
-
-    @ViewBuilder
-    private var refreshActionButton: some View {
-        if shouldShowStatusCard == false {
-            Button {
-                Task { await model.refresh() }
-            } label: {
-                if model.isRefreshing {
-                    Label {
-                        Text("Refreshing")
-                    } icon: {
-                        ProgressView()
-                    }
-                } else {
-                    Label("Refresh", systemImage: "arrow.clockwise")
-                }
-            }
-            .disabled(model.isRefreshing || model.isRetryCoolingDown)
-            .accessibilityIdentifier("ios.dashboard.refresh")
-        }
     }
 
     @ViewBuilder
@@ -747,8 +720,8 @@ private struct CodexiOSHistoryGraph: View {
                     size: size,
                     chart: chart,
                     style: HistoryPlotRenderer.Style(
-                        weeklyColor: CodexiOSTheme.secondary,
-                        fiveHourColor: CodexiOSTheme.primary.opacity(0.42),
+                        weeklyColor: CodexMeterDesign.Series.weekly.color,
+                        fiveHourColor: CodexMeterDesign.Series.fiveHour.color,
                         gridColor: Color.secondary.opacity(0.25),
                         lineWidth: 2
                     )
@@ -803,7 +776,7 @@ enum CodexiOSTheme {
     // Brand tints and the chart colours; everything else uses system materials and semantic colours.
     static let dashboardText = Color.primary
     static let dashboardSecondaryText = Color.secondary
-    static let dashboardMetric = MagraType.heroMetric
+    static let dashboardMetric = CodexMeterDesign.heroMetric()
     static let dashboardBody = MagraType.body
     static let dashboardCaption = MagraType.caption
     static let dashboardSpacing = MagraSpace.l
@@ -815,6 +788,4 @@ enum CodexiOSTheme {
             ? UIColor(red: 0.45, green: 0.73, blue: 1.00, alpha: 1)
             : UIColor(red: 0.05, green: 0.35, blue: 0.72, alpha: 1)
     })
-    static let primary = Color(red: 0.10, green: 0.15, blue: 1.00)
-    static let secondary = Color(red: 0.13, green: 0.84, blue: 0.91)
 }

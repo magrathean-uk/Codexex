@@ -25,34 +25,6 @@ struct PopupLimitPresentation: Equatable, Identifiable {
     var id: String { limit.id }
 }
 
-enum PopupSummaryAction: Equatable {
-    case openSettings
-    case refresh
-    case useSampleData
-
-    var title: String {
-        switch self {
-        case .openSettings:
-            return "Open Settings"
-        case .refresh:
-            return "Refresh"
-        case .useSampleData:
-            return "Use Sample Data"
-        }
-    }
-
-    var systemImage: String {
-        switch self {
-        case .openSettings:
-            return "slider.horizontal.3"
-        case .refresh:
-            return "arrow.clockwise"
-        case .useSampleData:
-            return "wand.and.stars"
-        }
-    }
-}
-
 enum CodexQuotaSeverity: Int, Equatable {
     case tooEarly = 0
     case safe = 1
@@ -115,7 +87,6 @@ struct PopupSummaryPresentation: Equatable {
     let supportingLabel: String
     let supportingValue: String
     let supportingDetail: String?
-    let action: PopupSummaryAction?
 }
 
 enum PopupPresentation {
@@ -221,9 +192,7 @@ enum PopupPresentation {
         guard snapshot != nil, let insights else { return nil }
 
         let weekly = insights.weeklyPace
-        // Refresh belongs to the pinned footer. Keeping one owner prevents
-        // duplicate recovery actions when a stale snapshot also has an error.
-        let refreshAction: PopupSummaryAction? = nil
+        // Refresh belongs to the pinned footer, the one owner of that action.
 
         if weekly.confidence == .tooEarly || weekly.confidence == .learning {
             return PopupSummaryPresentation(
@@ -234,8 +203,7 @@ enum PopupPresentation {
                     : "Still learning this cycle.",
                 supportingLabel: "Weekly pace",
                 supportingValue: weekly.message,
-                supportingDetail: weekly.detail,
-                action: refreshAction
+                supportingDetail: weekly.detail
             )
         }
 
@@ -261,8 +229,7 @@ enum PopupPresentation {
                 message: "You are on track for this cycle.",
                 supportingLabel: weeklySupport.label,
                 supportingValue: weeklySupport.value,
-                supportingDetail: weeklySupport.detail,
-                action: previewModeEnabled ? nil : refreshAction
+                supportingDetail: weeklySupport.detail
             )
         case .watch:
             return PopupSummaryPresentation(
@@ -275,8 +242,7 @@ enum PopupPresentation {
                 supportingValue: usesFiveHourPressure ? insights.fiveHourPressure.message : weeklySupport.value,
                 supportingDetail: usesFiveHourPressure
                     ? insights.fiveHourPressure.detail
-                    : weeklySupport.detail,
-                action: previewModeEnabled ? nil : refreshAction
+                    : weeklySupport.detail
             )
         case .risk:
             return PopupSummaryPresentation(
@@ -289,8 +255,7 @@ enum PopupPresentation {
                 supportingValue: usesFiveHourPressure ? insights.fiveHourPressure.message : weeklySupport.value,
                 supportingDetail: usesFiveHourPressure
                     ? insights.fiveHourPressure.detail
-                    : weeklySupport.detail,
-                action: previewModeEnabled ? nil : refreshAction
+                    : weeklySupport.detail
             )
         case .tooEarly:
             return nil

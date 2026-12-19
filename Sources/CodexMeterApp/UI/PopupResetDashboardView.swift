@@ -6,16 +6,12 @@ import CodexMeterCore
 /// The allowance summary: one aligned, amount-first row per period with a short meter and the
 /// day, clock and relative time of its reset. Refresh and check age live once, in the popup footer.
 struct PopupResetDashboardView: View {
-    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Bindable var model: CodexMenuBarModel
     let snapshot: CodexSnapshot
     let onOpenSettings: () -> Void
 
-    private var accent: Color {
-        colorScheme == .dark
-            ? Color(red: 0.55, green: 0.96, blue: 0.68)
-            : Color(red: 0.04, green: 0.43, blue: 0.21)
-    }
+    private var accent: Color { CodexMeterDesign.Tone.allowance.color }
 
     /// Pace is a menu bar mode; plain readings in the popup are shown as used under it,
     /// matching the menu bar's latest-reading figure.
@@ -50,7 +46,7 @@ struct PopupResetDashboardView: View {
                         Text(credits.displayText)
                             .fontWeight(.semibold)
                             .monospacedDigit()
-                            .foregroundStyle(credits.isNegativeBalance ? Color.red : .primary)
+                            .foregroundStyle(credits.isNegativeBalance ? CodexMeterDesign.Tone.exhausted.color : .primary)
                     }
                     .font(.callout)
                     .accessibilityElement(children: .combine)
@@ -74,20 +70,18 @@ struct PopupResetDashboardView: View {
                     .font(.callout.weight(.semibold))
                     .frame(width: 72, alignment: .leading)
                 Text(row.amountText)
-                    .font(.title2.weight(.semibold))
-                    .monospacedDigit()
+                    .font(CodexMeterDesign.metric())
                     .foregroundStyle(accent)
                     .lineLimit(1)
                     .minimumScaleFactor(0.8)
+                    .codexMeterValueTransition(row.amountText, reduceMotion: reduceMotion)
                 Spacer(minLength: 0)
             }
-            ProgressView(value: row.fraction)
-                .tint(accent)
-                .accessibilityHidden(true)
+            CodexMeterBar(fraction: row.fraction, tint: accent)
             Text(row.resetText)
                 .font(.footnote)
                 .monospacedDigit()
-                .foregroundStyle(row.resetStatus.isPassed ? Color.orange : .secondary)
+                .foregroundStyle(row.resetStatus.isPassed ? CodexMeterDesign.Tone.attention.color : CodexMeterDesign.Tone.unconfirmed.color)
                 .fixedSize(horizontal: false, vertical: true)
         }
         .accessibilityElement(children: .combine)

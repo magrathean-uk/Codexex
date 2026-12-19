@@ -35,7 +35,7 @@ struct CodexQuotaLiveActivity: Widget {
                 MeterGlyph(display: display)
                     .accessibilityLabel("Codexex. \(display.accessibilitySummary)")
             }
-            .keylineTint(display.treatment == .live ? QuotaUsageView.accentColor : .orange)
+            .keylineTint(display.treatment == .live ? QuotaUsageView.accentColor : CodexMeterDesign.Tone.attention.color)
             .widgetURL(MonitoringWidgetLink.subscription.url)
         }
     }
@@ -54,7 +54,7 @@ private extension CodexLiveActivityDisplay.Treatment {
     var tint: Color {
         switch self {
         case .live: QuotaUsageView.accentColor
-        case .stale, .passed: .orange
+        case .stale, .passed: CodexMeterDesign.Tone.attention.color
         }
     }
 }
@@ -145,7 +145,7 @@ private struct ExpandedAmountView: View {
                 VStack(alignment: .leading, spacing: 0) {
                     Text(row.name).font(.caption2.weight(.semibold)).foregroundStyle(.secondary)
                     HStack(alignment: .firstTextBaseline, spacing: 3) {
-                        Text(amount).font(.title2.weight(.bold)).monospacedDigit()
+                        Text(amount).font(CodexMeterDesign.heroMetric(.title2))
                             .foregroundStyle(display.treatment == .live ? QuotaUsageView.accentColor : Color.secondary)
                         Text(row.direction).font(.caption.weight(.semibold))
                     }
@@ -164,11 +164,11 @@ private struct ExpandedResetView: View {
             if let row = display.limiting {
                 Text(row.resetText)
                     .font(.caption)
-                    .foregroundStyle(row.treatment == .passed ? Color.orange : Color.secondary)
+                    .foregroundStyle(row.treatment == .passed ? CodexMeterDesign.Tone.attention.color : CodexMeterDesign.Tone.unconfirmed.color)
                     .lineLimit(2).multilineTextAlignment(.trailing).minimumScaleFactor(0.8)
             }
             if let cue = display.staleCue {
-                Text(cue).font(.caption2.weight(.semibold)).foregroundStyle(.orange)
+                Text(cue).font(.caption2.weight(.semibold)).foregroundStyle(CodexMeterDesign.Tone.attention.color)
             } else if let checked = display.checkedText {
                 Text(checked).font(.caption2).foregroundStyle(.secondary).lineLimit(1)
             }
@@ -182,9 +182,7 @@ private struct ExpandedFooterView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
             if !display.isDiscreet, let limiting = display.limiting {
-                ProgressView(value: min(max(limiting.fraction, 0), 1))
-                    .tint(display.treatment.tint)
-                    .accessibilityHidden(true)
+                CodexMeterBar(fraction: limiting.fraction, tint: display.treatment.tint)
                 // The other period, when reported, shares one line.
                 if let other = display.rows.first(where: { $0.period != limiting.period }), let amount = other.amountWithDirection {
                     Text("\(other.name) · \(amount) · \(other.resetText)")
@@ -208,11 +206,7 @@ private struct QuotaUsageView: View {
 
     static let backgroundColor = Color(uiColor: .secondarySystemBackground)
     /// Codexex green, adapted so it stays legible on the system's light and dark Live Activity backgrounds.
-    static let accentColor = Color(uiColor: UIColor { traits in
-        traits.userInterfaceStyle == .dark
-            ? UIColor(red: 0.32, green: 0.89, blue: 0.60, alpha: 1)
-            : UIColor(red: 0.04, green: 0.43, blue: 0.21, alpha: 1)
-    })
+    static let accentColor = CodexMeterDesign.Tone.allowance.color
 
     var body: some View {
         let display = CodexLiveActivityDisplay(state: state, isStale: isStale, now: .now)
@@ -247,7 +241,7 @@ private struct QuotaUsageView: View {
             Spacer(minLength: 8)
             // One age cue: orange when stale or past a reset, otherwise the check time.
             if let cue = display.staleCue {
-                Text(cue).font(.caption2.weight(.semibold)).foregroundStyle(.orange).lineLimit(1)
+                Text(cue).font(.caption2.weight(.semibold)).foregroundStyle(CodexMeterDesign.Tone.attention.color).lineLimit(1)
             } else if let checked = display.checkedText {
                 Text(checked).font(.caption2).foregroundStyle(.secondary).monospacedDigit().lineLimit(1)
             }
@@ -268,16 +262,14 @@ private struct QuotaUsageView: View {
                     rowReset(row)
                 }
             }
-            ProgressView(value: min(max(row.fraction, 0), 1))
-                .tint(tint)
-                .accessibilityHidden(true)
+            CodexMeterBar(fraction: row.fraction, tint: tint)
         }
     }
 
     private func rowAmount(_ row: CodexLiveActivityDisplay.Row, tint: Color) -> some View {
         HStack(alignment: .firstTextBaseline, spacing: 4) {
             Text(row.name).font(.caption.weight(.semibold)).foregroundStyle(.secondary)
-            Text(row.amountText ?? "").font(.title3.weight(.bold)).monospacedDigit().foregroundStyle(tint)
+            Text(row.amountText ?? "").font(CodexMeterDesign.heroMetric(.title3)).foregroundStyle(tint)
             Text(row.direction).font(.caption.weight(.semibold))
         }
         .lineLimit(1)
@@ -287,7 +279,7 @@ private struct QuotaUsageView: View {
     private func rowReset(_ row: CodexLiveActivityDisplay.Row) -> some View {
         Text(row.resetText)
             .font(.caption)
-            .foregroundStyle(row.treatment == .passed ? Color.orange : Color.secondary)
+            .foregroundStyle(row.treatment == .passed ? CodexMeterDesign.Tone.attention.color : CodexMeterDesign.Tone.unconfirmed.color)
             .lineLimit(1)
             .fixedSize(horizontal: true, vertical: false)
     }
@@ -301,7 +293,7 @@ private struct QuotaUsageView: View {
             ForEach(display.rows) { row in
                 Text("\(row.name) · \(row.resetText)")
                     .font(.caption)
-                    .foregroundStyle(row.treatment == .passed ? Color.orange : Color.secondary)
+                    .foregroundStyle(row.treatment == .passed ? CodexMeterDesign.Tone.attention.color : CodexMeterDesign.Tone.unconfirmed.color)
                     .lineLimit(1)
             }
         }

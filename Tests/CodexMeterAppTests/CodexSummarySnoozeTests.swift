@@ -67,8 +67,7 @@ final class CodexSummarySnoozeTests: XCTestCase {
             message: "Usage is rising faster than planned.",
             supportingLabel: "Current weekly",
             supportingValue: "48% used",
-            supportingDetail: projected,
-            action: nil
+            supportingDetail: projected
         )
     }
 }

@@ -62,7 +62,7 @@ struct UsageHistoryCardView: View {
     }
 
     private var weeklySeriesColor: Color {
-        Color.green
+        CodexMeterDesign.Series.weekly.color
     }
 
     private func forecastSummary(_ model: CodexHistoryViewModel, now: Date) -> some View {
@@ -132,7 +132,7 @@ struct UsageHistoryCardView: View {
         case .patternMatched, .machineLearned, .stable:
             return forecast.tone.color.opacity(0.95)
         case .volatile:
-            return Color.orange
+            return CodexMeterDesign.Tone.attention.color
         }
     }
 
@@ -152,7 +152,7 @@ struct UsageHistoryCardView: View {
                 VStack(alignment: .leading, spacing: 2) {
                     if showFiveHour,
                        let text = PopupPresentation.historySeriesLegend(latest: chart.latestFiveHour, peak: chart.fiveHourPeak) {
-                        legendItem(label: "5H", value: text, color: limitAccentColor(for: .codex))
+                        legendItem(label: "5H", value: text, color: CodexMeterDesign.Series.fiveHour.color)
                     }
                     legendItem(
                         label: "Weekly",
@@ -337,7 +337,7 @@ private struct MiniUsageHistoryGraph: View {
                     chart: chart,
                     style: HistoryPlotRenderer.Style(
                         weeklyColor: weeklyColor.opacity(0.9),
-                        fiveHourColor: limitAccentColor(for: .codex).opacity(0.6),
+                        fiveHourColor: CodexMeterDesign.Series.fiveHour.color,
                         gridColor: CodexTheme.hairline
                     )
                 )
@@ -432,12 +432,12 @@ private struct ForecastUsageBar: View {
     var body: some View {
         ProgressView(value: (currentPercent / 100).clamped(to: 0...1), total: 1)
             .progressViewStyle(.linear)
-            .tint(limitAccentColor(for: .codex))
+            .tint(CodexMeterDesign.Tone.allowance.color)
             .overlay {
                 GeometryReader { proxy in
                     let projectedX = proxy.size.width * (projectedPercent / 100).clamped(to: 0...1)
                     Rectangle()
-                        .fill(Color.orange)
+                        .fill(CodexMeterDesign.Tone.attention.color)
                         .frame(width: 2, height: 10)
                         .position(x: min(max(projectedX, 1), proxy.size.width - 1), y: proxy.size.height / 2)
                 }

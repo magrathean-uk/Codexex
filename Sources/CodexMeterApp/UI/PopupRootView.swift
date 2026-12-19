@@ -162,7 +162,6 @@ struct PopupRootView: View {
             if let summary = presentedSummary {
                 PopupSummaryCardView(
                     summary: summary,
-                    performAction: performSummaryAction(_:),
                     onSnooze: displayMode == .live ? { model.snoozeSummary(summary) } : nil
                 )
             }
@@ -444,17 +443,6 @@ struct PopupRootView: View {
             return model.lastUpdatedAt ?? previewReferenceDate
         }
         return model.lastUpdatedAt
-    }
-
-    private func performSummaryAction(_ action: PopupSummaryAction) {
-        switch action {
-        case .openSettings:
-            onOpenSettings()
-        case .refresh:
-            Task { await model.refreshNow(manual: true) }
-        case .useSampleData:
-            model.enablePreviewMode()
-        }
     }
 }
 

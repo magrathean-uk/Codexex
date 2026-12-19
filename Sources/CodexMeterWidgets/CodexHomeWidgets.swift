@@ -70,11 +70,7 @@ struct MonitoringHomeWidgetView: View {
         return environmentFamily
         #endif
     }
-    private let accent = Color(uiColor: UIColor { traits in
-        traits.userInterfaceStyle == .dark
-            ? UIColor(red: 0.23, green: 0.64, blue: 1, alpha: 1)
-            : UIColor(red: 0.05, green: 0.35, blue: 0.72, alpha: 1)
-    })
+    private let accent = CodexMeterDesign.Tone.allowance.color
     private var compactText: Bool { dynamicTypeSize.isAccessibilitySize }
     private var quota: MonitoringQuotaPresentation { entry.snapshot.quotaPresentation(now: entry.date) }
     private var api: MonitoringAPIPresentation { entry.snapshot.apiPresentation(now: entry.date) }
@@ -115,7 +111,7 @@ struct MonitoringHomeWidgetView: View {
             if entry.snapshot.isPreview {
                 Text("Sample data").font(.caption2.weight(.semibold)).foregroundStyle(.secondary).lineLimit(1)
             } else if isStale && hasObservation {
-                Text("Stale").font(.caption2.weight(.semibold)).foregroundStyle(.orange).lineLimit(1)
+                Text("Stale").font(.caption2.weight(.semibold)).foregroundStyle(CodexMeterDesign.Tone.attention.color).lineLimit(1)
             }
         }
     }
@@ -127,7 +123,7 @@ struct MonitoringHomeWidgetView: View {
             // Day + clock + relative age, so yesterday's check never reads as today's.
             Text(checkedText)
                 .font(.caption2)
-                .foregroundStyle(isStale ? Color.orange : Color.secondary)
+                .foregroundStyle(isStale ? CodexMeterDesign.Tone.attention.color : CodexMeterDesign.Tone.unconfirmed.color)
                 .lineLimit(2)
                 .minimumScaleFactor(0.8)
         } else {
@@ -143,8 +139,7 @@ struct MonitoringHomeWidgetView: View {
         } else if let amount = api.amountText {
             VStack(alignment: .leading, spacing: 2) {
                 Text(amount)
-                    .font((family == .systemSmall ? Font.title : .largeTitle).weight(.semibold))
-                    .monospacedDigit()
+                    .font(CodexMeterDesign.metric(family == .systemSmall ? .title : .largeTitle))
                     .lineLimit(1)
                     .minimumScaleFactor(0.5)
                     .privacySensitive()
@@ -168,7 +163,7 @@ struct MonitoringHomeWidgetView: View {
                 ForEach(quota.rows) { row in
                     GridRow {
                         Text(row.name).font(.caption.weight(.semibold)).foregroundStyle(.secondary).lineLimit(1)
-                        amountText(row, font: .title3)
+                        amountText(row, style: .title3)
                         resetText(row, alignment: .trailing).gridColumnAlignment(.trailing)
                     }
                 }
@@ -176,15 +171,15 @@ struct MonitoringHomeWidgetView: View {
         } else if let row = quota.limiting {
             VStack(alignment: .leading, spacing: 2) {
                 Text(row.name).font(.caption.weight(.semibold)).foregroundStyle(.secondary).lineLimit(1)
-                amountText(row, font: .title)
+                amountText(row, style: .title)
                 resetText(row, alignment: .leading)
             }
         }
     }
 
-    private func amountText(_ row: MonitoringQuotaRow, font: Font) -> some View {
+    private func amountText(_ row: MonitoringQuotaRow, style: Font.TextStyle) -> some View {
         HStack(alignment: .firstTextBaseline, spacing: 3) {
-            Text(row.leftText).font(font.weight(.semibold)).monospacedDigit()
+            Text(row.leftText).font(CodexMeterDesign.metric(style))
             Text("left").font(.caption).foregroundStyle(.secondary)
         }
         .lineLimit(1)
@@ -195,7 +190,7 @@ struct MonitoringHomeWidgetView: View {
     private func resetText(_ row: MonitoringQuotaRow, alignment: TextAlignment) -> some View {
         Text(family == .systemSmall ? row.resetLongText : row.resetShortText)
             .font(.caption)
-            .foregroundStyle(row.resetStatus.isPassed ? Color.orange : Color.secondary)
+            .foregroundStyle(row.resetStatus.isPassed ? CodexMeterDesign.Tone.attention.color : CodexMeterDesign.Tone.unconfirmed.color)
             .multilineTextAlignment(alignment)
             .lineLimit(family == .systemSmall ? 2 : 1)
             .minimumScaleFactor(0.7)

@@ -58,7 +58,3 @@ struct CodexiOSOnboardingView: View {
         }
     }
 }
-
-struct CodexiOSOnboardingBackground: View {
-    var body: some View { Color(uiColor: .systemGroupedBackground) }
-}

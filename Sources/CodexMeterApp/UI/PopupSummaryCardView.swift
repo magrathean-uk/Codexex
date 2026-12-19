@@ -3,7 +3,6 @@ import SwiftUI
 
 struct PopupSummaryCardView: View {
     let summary: PopupSummaryPresentation
-    let performAction: (PopupSummaryAction) -> Void
     var onSnooze: (() -> Void)?
 
     var body: some View {
@@ -37,14 +36,6 @@ struct PopupSummaryCardView: View {
             Spacer(minLength: 0)
 
             VStack(alignment: .trailing, spacing: 6) {
-                if let action = summary.action {
-                    Button(action.title) {
-                        performAction(action)
-                    }
-                    .buttonStyle(.bordered)
-                    .controlSize(.small)
-                }
-
                 if canSnooze, let onSnooze {
                     Button("Snooze", action: onSnooze)
                         .buttonStyle(.bordered)
