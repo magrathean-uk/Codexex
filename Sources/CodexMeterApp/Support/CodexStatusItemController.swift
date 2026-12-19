@@ -18,8 +18,20 @@ final class CodexStatusItemController: NSObject {
     private var resignActiveObserver: NSObjectProtocol?
     private var settingsVisible = false
     private var lastStatusState: CodexStatusItemViewState?
-    private var lastSizingState: CodexPopupSizingState?
-    private var updateScheduled = false
+    private var lastChromeAppearance: CodexAppearanceMode?
+    private var statusUpdateScheduled = false
+    private var popupUpdateScheduled = false
+    private var maxHeightForFit = GlassTokens.popupMaxHeight
+    private lazy var fitCoordinator = CodexPopupFitCoordinator<CodexPopupSizingState>(
+        isShown: { [weak self] in self?.popover.isShown ?? false },
+        currentState: { [weak self] in
+            guard let self else { return CodexPopupSizingState.placeholder }
+            return CodexPopupSizingState(model: self.model)
+        },
+        performFit: { [weak self] forPresentation in
+            self?.fitPopover(forPresentation: forPresentation)
+        }
+    )
 
     init(model: CodexMenuBarModel, openSettings: @escaping () -> Void) {
         self.model = model
@@ -30,7 +42,8 @@ final class CodexStatusItemController: NSObject {
         configurePopover()
         configureMenu()
         observeAppActivation()
-        observeModel()
+        observeStatus()
+        observePopup()
         updateTitle()
     }
 
@@ -48,12 +61,15 @@ final class CodexStatusItemController: NSObject {
                 model: model,
                 onOpenSettings: { [weak self] in
                     self?.openSettings()
+                },
+                onContentSizeChange: { [weak self] in
+                    self?.fitCoordinator.contentSizeChanged()
                 }
             )
         )
         self.hostingController = hostingController
         popover.contentViewController = hostingController
-        updatePopoverSize(force: true)
+        // No fitting here: the host is sized when the popup opens.
     }
 
     private func configureMenu() {
@@ -124,8 +140,7 @@ final class CodexStatusItemController: NSObject {
 
         if visible {
             if popover.isShown == false {
-                updatePopoverSize(force: true)
-                showPopover(from: button)
+                presentPopover(from: button)
             }
             stopEventMonitor()
         } else if popover.isShown {
@@ -142,27 +157,33 @@ final class CodexStatusItemController: NSObject {
             popover.performClose(button)
             stopEventMonitor()
         } else {
-            updatePopoverSize(force: true)
-            showPopover(from: button)
+            presentPopover(from: button)
             if settingsVisible == false {
                 startEventMonitor()
             }
         }
     }
 
+    private func presentPopover(from button: NSStatusBarButton) {
+        fitCoordinator.willPresent()
+        showPopover(from: button)
+    }
+
     private func showPopover(from button: NSStatusBarButton) {
         popover.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)
-        stylePopoverChrome()
+        stylePopoverChrome(force: true)
         clampPopoverToVisibleFrame(anchorFrame: CodexPopoverSizing.anchorFrameOnScreen(for: button))
         DispatchQueue.main.async { [weak self, weak button] in
             guard let self, let button else { return }
-            self.stylePopoverChrome()
+            self.stylePopoverChrome(force: true)
             self.clampPopoverToVisibleFrame(anchorFrame: CodexPopoverSizing.anchorFrameOnScreen(for: button))
         }
     }
 
-    private func stylePopoverChrome() {
+    private func stylePopoverChrome(force: Bool = false) {
         guard let window = popover.contentViewController?.view.window else { return }
+        guard force || lastChromeAppearance != model.appearanceMode else { return }
+        lastChromeAppearance = model.appearanceMode
         let appearance = popoverAppearance
         popover.appearance = appearance
         window.appearance = appearance
@@ -245,40 +266,85 @@ final class CodexStatusItemController: NSObject {
         stopEventMonitor()
     }
 
-    private func observeModel() {
+    /// Menu item inputs only. A history append or an indexing step never reaches the popup from here.
+    private func observeStatus() {
         withObservationTracking {
-            trackPopupModelState()
+            trackStatusState()
         } onChange: { [weak self] in
             Task { @MainActor in
-                self?.scheduleModelUpdate()
-                self?.observeModel()
+                self?.scheduleStatusUpdate()
+                self?.observeStatus()
             }
         }
     }
 
-    private func scheduleModelUpdate() {
-        guard updateScheduled == false else { return }
-        updateScheduled = true
-        DispatchQueue.main.async { [weak self] in
-            guard let self else { return }
-            self.updateScheduled = false
-            self.updateTitle()
-            self.updatePopoverSize()
-            self.stylePopoverChrome()
+    /// Popup inputs. While the popup is closed this only marks it stale; nothing is laid out.
+    private func observePopup() {
+        withObservationTracking {
+            trackPopupState()
+        } onChange: { [weak self] in
+            Task { @MainActor in
+                self?.schedulePopupUpdate()
+                self?.observePopup()
+            }
         }
     }
 
-    private func trackPopupModelState() {
+    private func scheduleStatusUpdate() {
+        guard statusUpdateScheduled == false else { return }
+        statusUpdateScheduled = true
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            self.statusUpdateScheduled = false
+            self.updateTitle()
+        }
+    }
+
+    private func schedulePopupUpdate() {
+        guard popupUpdateScheduled == false else { return }
+        popupUpdateScheduled = true
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            self.popupUpdateScheduled = false
+            self.fitCoordinator.modelChanged()
+            if self.popover.isShown {
+                self.stylePopoverChrome()
+            }
+        }
+    }
+
+    private func trackStatusState() {
         _ = model.apiMonitor.unofficialBalanceEnabled
         _ = model.apiMonitor.hasKey
         _ = model.apiMonitor.balance
         _ = model.apiMonitor.balanceError
+        _ = model.apiMonitor.error
+        _ = model.apiMonitor.isValidated
+        _ = model.apiMonitor.keyKind
         _ = model.apiMonitor.isRefreshing
+        _ = model.snapshot
+        _ = model.usageInsights
+        _ = model.localIntelligenceSummary
+        _ = model.isRefreshing
+        _ = model.lastError
+        _ = model.popupSummary
+        _ = model.isSignedIn
+        _ = model.hasResolvedAuthState
+        _ = model.lastUpdatedAt
+        _ = model.previewModeEnabled
+        _ = model.showWeeklyInMenubar
+        _ = model.menuBarDisplayMode
+        _ = model.shouldDimStatusItem
+        _ = model.staleDeadlineReached
+    }
+
+    private func trackPopupState() {
+        _ = model.apiMonitor.hasKey
+        _ = model.apiMonitor.balance
+        _ = model.apiMonitor.error
         _ = model.snapshot
         _ = model.localUsageSummary
         _ = model.localUsageLoadState
-        _ = model.localIntelligenceSummary
-        _ = model.isRefreshing
         _ = model.lastError
         _ = model.popupSummary
         _ = model.isCurrentSummarySnoozed
@@ -288,73 +354,49 @@ final class CodexStatusItemController: NSObject {
         _ = model.hasResolvedAuthState
         _ = model.authDeviceCode
         _ = model.authStatusMessage
-        _ = model.lastUpdatedAt
         _ = model.previewModeEnabled
         _ = model.showHistoryEnabled
         _ = model.showHistoryChartEnabled
-        _ = model.defaultHistoryMode
-        _ = model.showPaceConfidence
         _ = model.hideIdleSecondaryLimits
-        _ = model.showFiveHourInMenubar
-        _ = model.showWeeklyInMenubar
-        _ = model.menuBarDisplayMode
-        _ = model.resetDisplayStyle
         _ = model.appearanceMode
-        _ = model.diagnosticsStatusMessage
-        _ = model.shouldDimStatusItem
-        _ = model.staleDeadlineReached
         _ = model.usageHistory
+        _ = model.usageHistoryFailure
+        _ = model.diagnosticsStatusMessage
     }
 
-    private func updatePopoverSize(force: Bool = false) {
+    /// Fits the host to its content. Only reached while the popup is open or opening.
+    private func fitPopover(forPresentation: Bool) {
         guard let hostingController else { return }
-        let sizingState = CodexPopupSizingState(model: model, isShown: popover.isShown)
-        if force == false {
-            guard popover.isShown || hostingController.view.window == nil else { return }
-        }
-        if force == false, sizingState == lastSizingState {
-            return
-        }
-        lastSizingState = sizingState
         let anchorFrame = statusItem.button.flatMap(CodexPopoverSizing.anchorFrameOnScreen(for:))
         let maxHeight = CodexPopoverSizing.maxHeight(
             anchorFrame: anchorFrame,
             screen: statusItem.button?.window?.screen
         )
-        hostingController.view.layoutSubtreeIfNeeded()
+        if maxHeight != maxHeightForFit {
+            maxHeightForFit = maxHeight
+            hostingController.rootView.availableHeight = maxHeight
+        }
+        let isShown = popover.isShown
+        if isShown { hostingController.view.layoutSubtreeIfNeeded() }
         let fittingSize = hostingController.sizeThatFits(
             in: NSSize(width: GlassTokens.popupWidth, height: maxHeight)
         )
         let height = CodexPopoverSizing.height(fittingHeight: fittingSize.height, maxHeight: maxHeight)
-        popover.contentSize = NSSize(width: GlassTokens.popupWidth, height: height)
-        hostingController.view.needsLayout = true
-        hostingController.view.needsDisplay = true
-        hostingController.view.window?.contentView?.needsDisplay = true
+        let newSize = NSSize(width: GlassTokens.popupWidth, height: height)
+        guard newSize != popover.contentSize else { return }
+        popover.contentSize = newSize
+        guard isShown else { return }
+        // The second positioning pass is kept because AppKit only has the final frame after layout.
         hostingController.view.window?.displayIfNeeded()
-        if popover.isShown {
-            clampPopoverToVisibleFrame(anchorFrame: anchorFrame)
-        }
+        clampPopoverToVisibleFrame(anchorFrame: anchorFrame)
     }
 
     private func clampPopoverToVisibleFrame(anchorFrame: CGRect?) {
         guard let window = popover.contentViewController?.view.window else { return }
         let screen = CodexPopoverSizing.screenContaining(anchorFrame) ?? window.screen ?? NSScreen.main
-        guard let visibleFrame = screen?.visibleFrame.insetBy(dx: 8, dy: 8) else { return }
+        guard let visibleFrame = screen?.visibleFrame else { return }
 
-        var frame = window.frame
-        if frame.maxY > visibleFrame.maxY {
-            frame.origin.y = visibleFrame.maxY - frame.height
-        }
-        if frame.minY < visibleFrame.minY {
-            frame.origin.y = visibleFrame.minY
-        }
-        if frame.maxX > visibleFrame.maxX {
-            frame.origin.x = visibleFrame.maxX - frame.width
-        }
-        if frame.minX < visibleFrame.minX {
-            frame.origin.x = visibleFrame.minX
-        }
-
+        let frame = CodexPopoverSizing.clampedFrame(window.frame, to: visibleFrame)
         if frame != window.frame {
             window.setFrame(frame, display: true)
         }
@@ -363,22 +405,35 @@ final class CodexStatusItemController: NSObject {
     private func updateTitle() {
         let state = CodexStatusItemViewState(model: model)
         guard state != lastStatusState else { return }
+        let previous = lastStatusState
         lastStatusState = state
-        let button = statusItem.button
-        button?.title = state.title
-        button?.toolTip = state.title
-        button?.setAccessibilityLabel("Codexex usage")
-        button?.setAccessibilityValue(state.accessibilityValue)
-        button?.setAccessibilityHelp("Opens Codexex usage details")
-        button?.image = StatusBarLabel.menuBarImage(
-            isRefreshing: state.isRefreshing,
-            hasError: state.hasError,
-            isStale: state.isStale,
-            severity: state.severity,
-            showOpenAILogo: state.showsOpenAILogo
-        )
-        button?.imagePosition = .imageLeading
-        button?.alphaValue = state.shouldDim ? 0.55 : 1
+        guard let button = statusItem.button else { return }
+        if previous?.title != state.title {
+            button.attributedTitle = NSAttributedString(string: state.title, attributes: StatusBarLabel.titleAttributes())
+        }
+        if previous?.tooltip != state.tooltip {
+            button.toolTip = state.tooltip
+        }
+        if previous == nil {
+            button.setAccessibilityLabel("Codexex usage")
+            button.setAccessibilityHelp("Opens Codexex usage details")
+            button.imagePosition = .imageLeading
+        }
+        button.setAccessibilityValue(state.accessibilityValue)
+        if previous == nil
+            || previous?.isRefreshing != state.isRefreshing
+            || previous?.hasError != state.hasError
+            || previous?.isStale != state.isStale
+            || previous?.severity != state.severity {
+            button.image = StatusBarLabel.menuBarImage(
+                isRefreshing: state.isRefreshing,
+                hasError: state.hasError,
+                isStale: state.isStale,
+                severity: state.severity,
+                showOpenAILogo: state.showsOpenAILogo
+            )
+        }
+        button.alphaValue = state.shouldDim ? 0.55 : 1
     }
 }
 
@@ -389,7 +444,13 @@ enum CodexPopoverSizing {
 
     static func maxHeight(anchorFrame: CGRect?, screen: NSScreen?) -> CGFloat {
         let targetScreen = screenContaining(anchorFrame) ?? screen ?? NSScreen.main
-        guard let visibleFrame = targetScreen?.visibleFrame else {
+        return maxHeight(anchorFrame: anchorFrame, visibleFrame: targetScreen?.visibleFrame)
+    }
+
+    /// Pure form of the height limit: the popup cap, the screen's visible height less the margin,
+    /// and the room above or below the anchor, whichever is tightest.
+    static func maxHeight(anchorFrame: CGRect?, visibleFrame: CGRect?) -> CGFloat {
+        guard let visibleFrame else {
             return GlassTokens.popupMaxHeight
         }
 
@@ -411,13 +472,29 @@ enum CodexPopoverSizing {
         min(ceil(fittingHeight), maxHeight)
     }
 
+    /// The popup never exceeds the room that really exists, however small: content that does not
+    /// fit scrolls. Raising a short screen to the nominal minimum would push the popup off it.
     static func clampedPreferredHeight(forAvailableHeight availableHeight: CGFloat) -> CGFloat {
-        let preferredHeight = min(GlassTokens.popupMaxHeight, max(0, availableHeight))
-        let minimumUsable = min(GlassTokens.popupMinimumUsableHeight, GlassTokens.popupMaxHeight)
-        guard preferredHeight < minimumUsable else {
-            return preferredHeight
-        }
-        return preferredHeight
+        min(GlassTokens.popupMaxHeight, max(0, availableHeight))
+    }
+
+    /// Height for the scrolling body once the measured fixed controls (footer, banner) are
+    /// taken from the real available height. Never negative and never below a usable strip.
+    static func scrollBodyHeight(availableHeight: CGFloat, fixedChromeHeight: CGFloat) -> CGFloat {
+        let remaining = availableHeight - fixedChromeHeight
+        return max(remaining, min(GlassTokens.popupMinimumScrollHeight, max(0, availableHeight)))
+    }
+
+    /// Moves a frame inside the visible frame of the screen that holds the anchor, keeping the
+    /// edge inset on a secondary display as well.
+    static func clampedFrame(_ frame: CGRect, to visibleFrame: CGRect, inset: CGFloat = GlassTokens.popupScreenEdgeInset) -> CGRect {
+        let bounds = visibleFrame.insetBy(dx: inset, dy: inset)
+        var frame = frame
+        if frame.maxY > bounds.maxY { frame.origin.y = bounds.maxY - frame.height }
+        if frame.minY < bounds.minY { frame.origin.y = bounds.minY }
+        if frame.maxX > bounds.maxX { frame.origin.x = bounds.maxX - frame.width }
+        if frame.minX < bounds.minX { frame.origin.x = bounds.minX }
+        return frame
     }
 
     @MainActor

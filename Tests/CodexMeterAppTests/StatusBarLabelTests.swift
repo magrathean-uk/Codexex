@@ -44,7 +44,7 @@ final class StatusBarLabelTests: XCTestCase {
             insights: nil
         )
 
-        XCTAssertEqual(title, "30%")
+        XCTAssertEqual(title, "W 30%")
         XCTAssertTrue(StatusBarLabel.usesOpenAILogo(showFiveHour: false, showWeekly: true))
     }
 
@@ -115,10 +115,10 @@ final class StatusBarLabelTests: XCTestCase {
             )
         )
 
-        XCTAssertEqual(title, "70%->89% proj.")
+        XCTAssertEqual(title, "W 70%->89% proj.")
     }
 
-    func testNormalMenuBarImageUsesSeverityDot() {
+    func testNormalMenuBarImageUsesSeverityDotInTheStableSlot() {
         let image = StatusBarLabel.menuBarImage(
             isRefreshing: false,
             hasError: false,
@@ -126,20 +126,126 @@ final class StatusBarLabelTests: XCTestCase {
             severity: .safe
         )
 
-        XCTAssertEqual(image?.size.width, 8)
-        XCTAssertEqual(image?.size.height, 8)
-        XCTAssertEqual(image?.isTemplate, false)
+        XCTAssertEqual(image.size, StatusBarLabel.imageSlotSize)
+        XCTAssertFalse(image.isTemplate)
     }
 
-    func testNormalMenuBarImageIsNilWithoutSeverity() {
-        let image = StatusBarLabel.menuBarImage(
-            isRefreshing: false,
-            hasError: false,
-            isStale: false,
-            severity: nil
-        )
+    func testImageNeverEmptyAndKeepsTheSlotWithoutSeverityOrArtwork() {
+        for (refreshing, error, stale) in [(true, false, false), (false, true, false), (false, false, true)] {
+            let image = StatusBarLabel.menuBarImage(
+                isRefreshing: refreshing,
+                hasError: error,
+                isStale: stale,
+                severity: .risk,
+                logo: nil
+            )
+            XCTAssertTrue(image.isTemplate, "state \(refreshing) \(error) \(stale) falls back to a template symbol")
+            XCTAssertGreaterThan(image.size.width, 0)
+        }
+    }
 
-        XCTAssertNil(image)
+    func testMissingArtworkWithoutSeverityStillGivesATemplateSymbol() {
+        let image = StatusBarLabel.menuBarImage(isRefreshing: false, hasError: false, isStale: false, severity: nil, logo: nil)
+        XCTAssertTrue(image.isTemplate)
+        XCTAssertGreaterThan(image.size.width, 0)
+    }
+
+    func testStatusStatesKeepTheLogoInsteadOfReplacingIt() {
+        let logo = NSImage(size: StatusBarLabel.imageSlotSize)
+        let image = StatusBarLabel.menuBarImage(
+            isRefreshing: true,
+            hasError: true,
+            isStale: true,
+            severity: .safe,
+            logo: logo
+        )
+        XCTAssertTrue(image === logo)
+    }
+
+    func testSignedOutTitleIsIdentifiable() {
+        let title = StatusBarLabel.makeTitle(
+            snapshot: nil, isRefreshing: false, hasError: false, displayMode: .used,
+            showFiveHour: false, showWeekly: false, insights: nil, isSignedOut: true
+        )
+        XCTAssertEqual(title, "Sign in")
+    }
+
+    func testTitleIsNeverEmptyWithBothDisplaysOffAndNoSnapshot() {
+        let title = StatusBarLabel.makeTitle(
+            snapshot: nil, isRefreshing: false, hasError: false, displayMode: .used,
+            showFiveHour: false, showWeekly: false, insights: nil
+        )
+        XCTAssertEqual(title, "Codexex")
+        XCTAssertEqual(StatusBarLabel.boundedTitle("  "), "Codexex")
+    }
+
+    func testPaceFollowsTheWeeklySwitch() {
+        let title = StatusBarLabel.makeTitle(
+            snapshot: makeSnapshot(), isRefreshing: false, hasError: false, displayMode: .pace,
+            showFiveHour: true, showWeekly: false, insights: paceInsights(evidence: .currentCycle)
+        )
+        XCTAssertEqual(title, "5H 13%")
+    }
+
+    func testMissingCurrentWeekNeverShowsAnOldProjection() {
+        let fiveHourOnly = CodexSnapshot(
+            capturedAt: Date(timeIntervalSince1970: 1_800_000_000),
+            executablePath: "/Applications/Codexex.app",
+            account: CodexAccount(authType: "chatGPT", email: nil, planType: "PRO"),
+            limits: [
+                CodexLimit(
+                    id: "codex", rawLimitName: "Codex", bucket: .codex,
+                    primary: CodexQuotaWindow(usedPercent: 13, windowDurationMinutes: 300, resetsAt: Date(timeIntervalSince1970: 1_800_007_200)),
+                    secondary: nil
+                )
+            ]
+        )
+        let missingWeek = StatusBarLabel.makeTitle(
+            snapshot: fiveHourOnly, isRefreshing: false, hasError: false, displayMode: .pace,
+            showFiveHour: true, showWeekly: true, insights: paceInsights(evidence: .currentCycle)
+        )
+        XCTAssertEqual(missingWeek, "5H 13% W --")
+
+        let oldEvidence = StatusBarLabel.makeTitle(
+            snapshot: makeSnapshot(), isRefreshing: false, hasError: false, displayMode: .pace,
+            showFiveHour: true, showWeekly: true, insights: paceInsights(evidence: .noCurrentCycle)
+        )
+        XCTAssertEqual(oldEvidence, "5H 13% W 70%")
+    }
+
+    func testTitleIsBoundedAndTabularDigitsAreRequested() {
+        let long = StatusBarLabel.boundedTitle("$123,456,789,012,345,678.90 remaining")
+        XCTAssertLessThanOrEqual(long.count, StatusBarLabel.maximumTitleLength)
+        XCTAssertTrue(long.hasSuffix("…"))
+        XCTAssertNotNil(StatusBarLabel.titleAttributes()[.font])
+    }
+
+    func testTooltipCarriesPeriodsDirectionCheckTimeAndResets() {
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        let tooltip = StatusBarLabel.tooltip(
+            snapshot: makeSnapshot(), direction: .left, displayMode: .remaining, insights: nil,
+            lastUpdatedAt: now, isRefreshing: false, errorText: nil, isStale: true, isSignedOut: false, now: now
+        )
+        XCTAssertTrue(tooltip.contains("5-hour: 87% left · resets"))
+        XCTAssertTrue(tooltip.contains("Weekly: 30% left · resets"))
+        XCTAssertTrue(tooltip.contains("Checked"))
+        XCTAssertTrue(tooltip.contains("out of date"))
+    }
+
+    private func paceInsights(evidence: CodexForecastEvidence) -> CodexUsageInsights {
+        CodexUsageInsights(
+            weeklyPace: CodexUsageForecast(
+                message: "Projected 89% by reset",
+                tone: .caution,
+                confidence: .volatile,
+                currentPercent: 70,
+                projectedPercentAtReset: 89,
+                paceVariancePercent: -4,
+                evidence: evidence
+            ),
+            fiveHourPressure: CodexUsageInsightRow(title: "5-hour pressure", message: "13% used", detail: nil, tone: .safe),
+            recentPeaks: CodexUsageInsightRow(title: "Recent peaks", message: "5H 13% · W 70%", detail: nil, tone: .safe)
+        )
     }
 
     private func makeSnapshot() -> CodexSnapshot {

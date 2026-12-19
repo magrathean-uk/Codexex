@@ -4,12 +4,18 @@ import CodexMeterCore
 
 struct CodexStatusItemViewState: Equatable {
     let title: String
+    let tooltip: String
     let isRefreshing: Bool
     let hasError: Bool
     let isStale: Bool
     let severity: CodexQuotaSeverity?
     let showsOpenAILogo: Bool
     let shouldDim: Bool
+    /// API connection details are part of the state so an error, a validation or a key-kind
+    /// change updates the item even when the balance itself is unchanged.
+    let apiError: String?
+    let apiIsValidated: Bool
+    let apiKeyKind: OpenAIAPIKeyKind?
 
     var accessibilityValue: String {
         let status: String
@@ -22,67 +28,120 @@ struct CodexStatusItemViewState: Equatable {
     }
 
     @MainActor
-    init(model: CodexMenuBarModel) {
+    init(model: CodexMenuBarModel, now: Date = Date()) {
+        let signedOut = !model.previewModeEnabled && model.hasResolvedAuthState && !model.isSignedIn && model.snapshot == nil
         if !model.previewModeEnabled, !model.isSignedIn, model.apiMonitor.hasKey {
-            let balance = model.apiMonitor.unofficialBalanceEnabled ? model.apiMonitor.balance : nil
-            title = balance.map { $0.remainingUSD.formatted(.currency(code: "USD").locale(Locale(identifier: "en_US"))) }
-                ?? (model.apiMonitor.keyKind == .billingSession ? "Reconnect API" : "API")
-            isRefreshing = model.apiMonitor.isRefreshing
-            hasError = model.apiMonitor.error != nil || (model.apiMonitor.unofficialBalanceEnabled && model.apiMonitor.balanceError != nil)
-            isStale = balance.map { Date().timeIntervalSince($0.fetchedAt) > 600 } ?? false
+            let monitor = model.apiMonitor
+            let balance = monitor.unofficialBalanceEnabled ? monitor.balance : nil
+            let rawTitle = balance.map { $0.remainingUSD.formatted(.currency(code: "USD").locale(Locale(identifier: "en_US"))) }
+                ?? (monitor.keyKind == .billingSession ? "Reconnect API" : "API")
+            let balanceError = monitor.unofficialBalanceEnabled ? monitor.balanceError : nil
+            title = StatusBarLabel.boundedTitle(rawTitle)
+            isRefreshing = monitor.isRefreshing
+            hasError = monitor.error != nil || balanceError != nil
+            isStale = balance.map { now.timeIntervalSince($0.fetchedAt) > 600 } ?? false
             severity = nil
             showsOpenAILogo = true
-            shouldDim = !model.apiMonitor.isValidated
+            shouldDim = !monitor.isValidated
+            apiError = monitor.error ?? balanceError
+            apiIsValidated = monitor.isValidated
+            apiKeyKind = monitor.keyKind
+            var lines = ["Codexex API", monitor.keyKind == .billingSession ? "Unofficial billing session" : "API key connection"]
+            if let balance {
+                lines.append("\(rawTitle) remaining · checked \(CodexTimeText.dayAndClock(balance.fetchedAt, now: now))")
+            }
+            lines.append(monitor.isValidated ? "Connection verified" : "Connection not verified")
+            if let apiError { lines.append("Last check failed: \(apiError)") }
+            tooltip = lines.joined(separator: "\n")
             return
         }
+        apiError = nil
+        apiIsValidated = false
+        apiKeyKind = nil
         hasError = model.lastError != nil
-        showsOpenAILogo = StatusBarLabel.usesOpenAILogo(
-            showFiveHour: model.showFiveHourInMenubar,
-            showWeekly: model.showWeeklyInMenubar
-        )
-        title = StatusBarLabel.makeTitle(
+        showsOpenAILogo = true
+        let baseTitle = StatusBarLabel.makeTitle(
             snapshot: model.snapshot,
             isRefreshing: model.isRefreshing,
             hasError: hasError,
             displayMode: model.menuBarDisplayMode,
             showFiveHour: model.showFiveHourInMenubar,
             showWeekly: model.showWeeklyInMenubar,
-            insights: model.usageInsights
+            insights: model.usageInsights,
+            isSignedOut: signedOut
         )
+        // A failed check with a reading on screen is marked in the title, not by swapping the logo.
+        title = StatusBarLabel.boundedTitle(hasError && model.snapshot != nil ? baseTitle + " !" : baseTitle)
         isRefreshing = model.isRefreshing
         isStale = model.isDataStale
         severity = hasError || model.isRefreshing ? nil : model.popupSummary?.severity
         shouldDim = model.shouldDimStatusItem
+        tooltip = StatusBarLabel.tooltip(
+            snapshot: model.snapshot,
+            direction: model.menuBarDisplayMode.displayDirection,
+            displayMode: model.menuBarDisplayMode,
+            insights: model.usageInsights,
+            lastUpdatedAt: model.lastUpdatedAt,
+            isRefreshing: model.isRefreshing,
+            errorText: model.lastError,
+            isStale: model.isDataStale,
+            isSignedOut: signedOut,
+            now: now
+        )
     }
 }
 
+/// Inputs that change what the popup shows, and so how tall it is. Background history appends and
+/// local indexing progress are deliberately absent: they change figures, not the layout, and
+/// real height changes are reported by the content itself.
 struct CodexPopupSizingState: Equatable {
-    let isShown: Bool
     let hasStatusCard: Bool
     let hasLocalUsageCard: Bool
     let limitCount: Int
-    let historyCount: Int
+    let hasHistory: Bool
     let showHistory: Bool
     let showHistoryChart: Bool
     let hasVisibleSummary: Bool
     let hasAPICard: Bool
     let hasAPIBalance: Bool
     let isAPIOnly: Bool
+    let hasError: Bool
+    let hasHistoryFailure: Bool
     let appearance: CodexAppearanceMode
 
+    /// Used only if the controller is already gone; never compared against a real state.
+    static let placeholder = CodexPopupSizingState()
+
+    private init() {
+        hasStatusCard = false
+        hasLocalUsageCard = false
+        limitCount = 0
+        hasHistory = false
+        showHistory = false
+        showHistoryChart = false
+        hasVisibleSummary = false
+        hasAPICard = false
+        hasAPIBalance = false
+        isAPIOnly = false
+        hasError = false
+        hasHistoryFailure = false
+        appearance = .system
+    }
+
     @MainActor
-    init(model: CodexMenuBarModel, isShown: Bool) {
-        self.isShown = isShown
+    init(model: CodexMenuBarModel) {
         hasAPICard = !model.previewModeEnabled && model.apiMonitor.hasKey
         hasAPIBalance = model.apiMonitor.balance != nil
         isAPIOnly = !model.previewModeEnabled && model.snapshot == nil && model.apiMonitor.hasKey
         hasStatusCard = model.shouldShowStatusCard
         hasLocalUsageCard = model.localUsageSummary != nil
         limitCount = model.snapshot?.limits.count ?? 0
-        historyCount = model.usageHistory.count
+        hasHistory = model.usageHistory.isEmpty == false
         showHistory = model.showHistoryEnabled
         showHistoryChart = model.showHistoryChartEnabled
         hasVisibleSummary = model.popupSummary != nil && model.isCurrentSummarySnoozed == false
+        hasError = model.lastError != nil || model.apiMonitor.error != nil
+        hasHistoryFailure = model.usageHistoryFailure != nil
         appearance = model.appearanceMode
     }
 }

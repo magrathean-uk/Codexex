@@ -23,10 +23,16 @@ enum CodexLocalIntelligence {
             return nil
         }
 
-        let forecastSeverity = weekly.map { CodexQuotaSeverity.from($0.tone) } ?? .safe
-        let severity = burnSignal == nil
-            ? forecastSeverity
-            : maxSeverity(forecastSeverity, .watch)
+        // Only a reading of the current cycle is measured pressure. A forecast without one is
+        // caution-toned by construction and a local signal only describes activity, so neither
+        // may raise a severity of its own.
+        let isMeasured = weekly?.evidence == .currentCycle
+        let forecastSeverity: CodexQuotaSeverity = isMeasured
+            ? CodexQuotaSeverity.from(weekly?.tone ?? .safe)
+            : .tooEarly
+        let severity = isMeasured && burnSignal != nil
+            ? maxSeverity(forecastSeverity, .watch)
+            : forecastSeverity
 
         let riskTitle = switch severity {
         case .risk:
@@ -72,6 +78,10 @@ enum CodexLocalIntelligence {
         fallback: PopupSummaryPresentation?
     ) -> PopupSummaryPresentation? {
         guard let summary = summary(insights: insights, localUsage: localUsage) else {
+            return fallback
+        }
+        // Measured quota pressure (for example five-hour pressure) outranks a calmer local view.
+        if let fallback, fallback.severity.rawValue > summary.severity.rawValue {
             return fallback
         }
 

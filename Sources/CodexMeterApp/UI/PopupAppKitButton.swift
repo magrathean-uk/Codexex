@@ -27,30 +27,80 @@ struct PopupAppKitButton: NSViewRepresentable {
     }
 
     private func update(_ control: PopupAppKitButtonControl) {
-        control.controlTitle = title
-        control.systemImage = systemImage
-        control.tone = tone
-        control.minimumWidth = minimumWidth
-        control.isEnabled = isEnabled
         control.actionHandler = action
-        control.setAccessibilityLabel(title)
-        control.setAccessibilityIdentifier(accessibilityIdentifier)
-        control.invalidateIntrinsicContentSize()
+        control.apply(
+            PopupAppKitButtonControl.Inputs(
+                title: title,
+                systemImage: systemImage,
+                tone: tone,
+                minimumWidth: minimumWidth,
+                accessibilityIdentifier: accessibilityIdentifier,
+                isEnabled: isEnabled
+            )
+        )
     }
 }
 
 final class PopupAppKitButtonControl: NSButton {
+    struct Inputs: Equatable {
+        var title: String
+        var systemImage: String?
+        var tone: PopupAppKitButton.Tone
+        var minimumWidth: CGFloat
+        var accessibilityIdentifier: String?
+        var isEnabled: Bool
+    }
+
     var controlTitle = "" {
         didSet { title = controlTitle }
     }
-    var systemImage: String? {
-        didSet { applyImage() }
-    }
-    var tone = PopupAppKitButton.Tone.secondary {
-        didSet { applyTone() }
-    }
+    private(set) var systemImage: String?
+    private(set) var tone = PopupAppKitButton.Tone.secondary
     var minimumWidth: CGFloat = 76
     var actionHandler: (() -> Void)?
+
+    private var appliedInputs: Inputs?
+    /// Counters for the work `apply` really did; unchanged inputs must leave them alone.
+    private(set) var imageApplyCount = 0
+    private(set) var toneApplyCount = 0
+    private(set) var intrinsicSizeInvalidationCount = 0
+
+    /// Touches the native button only for the parts of `inputs` that differ from what is applied.
+    func apply(_ inputs: Inputs) {
+        let previous = appliedInputs
+        guard inputs != previous else { return }
+        appliedInputs = inputs
+
+        var sizeChanged = false
+        if previous?.title != inputs.title {
+            controlTitle = inputs.title
+            setAccessibilityLabel(inputs.title)
+            sizeChanged = true
+        }
+        if previous == nil || previous?.systemImage != inputs.systemImage {
+            systemImage = inputs.systemImage
+            applyImage()
+            sizeChanged = true
+        }
+        if previous == nil || previous?.tone != inputs.tone {
+            tone = inputs.tone
+            applyTone()
+        }
+        if previous?.minimumWidth != inputs.minimumWidth {
+            minimumWidth = inputs.minimumWidth
+            sizeChanged = true
+        }
+        if previous?.isEnabled != inputs.isEnabled {
+            isEnabled = inputs.isEnabled
+        }
+        if previous?.accessibilityIdentifier != inputs.accessibilityIdentifier {
+            setAccessibilityIdentifier(inputs.accessibilityIdentifier)
+        }
+        if sizeChanged {
+            intrinsicSizeInvalidationCount += 1
+            invalidateIntrinsicContentSize()
+        }
+    }
 
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
@@ -71,7 +121,6 @@ final class PopupAppKitButtonControl: NSButton {
         lineBreakMode = .byTruncatingTail
         target = self
         action = #selector(activate)
-        applyTone()
     }
 
     @objc private func activate() {
@@ -79,6 +128,7 @@ final class PopupAppKitButtonControl: NSButton {
     }
 
     private func applyImage() {
+        imageApplyCount += 1
         guard let systemImage else {
             image = nil
             imagePosition = .noImage
@@ -89,6 +139,7 @@ final class PopupAppKitButtonControl: NSButton {
     }
 
     private func applyTone() {
+        toneApplyCount += 1
         switch tone {
         case .primary:
             bezelColor = NSColor(CodexTheme.prominentTint)

@@ -13,7 +13,16 @@ struct PopupRootView: View {
     @Environment(\.accessibilityReduceMotion) private var accessibilityReduceMotion
     @Bindable var model: CodexMenuBarModel
     @State private var showsLocalUsageDetails = false
+    @State private var showsHistoryDetails = false
+    @State private var mainContentHeight: CGFloat = 0
+    @State private var footerHeight: CGFloat = 0
+    @State private var bannerHeight: CGFloat = 0
     var onOpenSettings: () -> Void = {}
+    /// Height the hosting window can give this popup; the scroll fallback is sized from it.
+    var availableHeight: CGFloat = GlassTokens.popupMaxHeight
+    /// Called when the content's real height changes (disclosure, wrapped text), so a visible
+    /// popup can be fitted again.
+    var onContentSizeChange: () -> Void = {}
     var displayMode: PopupRootDisplayMode = .live
     var reduceMotionOverride: Bool?
     private let previewReferenceDate: Date
@@ -23,8 +32,12 @@ struct PopupRootView: View {
         onOpenSettings: @escaping () -> Void = {},
         displayMode: PopupRootDisplayMode = .live,
         reduceMotionOverride: Bool? = nil,
-        previewReferenceDate: Date = Date()
+        previewReferenceDate: Date = Date(),
+        availableHeight: CGFloat = GlassTokens.popupMaxHeight,
+        onContentSizeChange: @escaping () -> Void = {}
     ) {
+        self.availableHeight = availableHeight
+        self.onContentSizeChange = onContentSizeChange
         self.model = model
         self.onOpenSettings = onOpenSettings
         self.displayMode = displayMode
@@ -33,48 +46,44 @@ struct PopupRootView: View {
     }
 
     var body: some View {
-        Group {
-            if displayMode == .live, !model.previewModeEnabled, presentedSnapshot == nil, model.apiMonitor.hasKey {
-                compactAPIPopup
-            } else if let snapshot = presentedSnapshot {
-                VStack(alignment: .leading, spacing: 0) {
-                    if model.previewModeEnabled, displayMode == .live {
-                        PopupSampleDataBanner { model.disablePreviewMode() }
-                            .padding(.horizontal, GlassTokens.pagePadding)
-                            .padding(.top, GlassTokens.pagePadding)
-                    }
-                    PopupResetDashboardView(
-                        model: model,
-                        snapshot: snapshot,
-                        onOpenSettings: onOpenSettings
-                    )
-                }
-            } else {
-                popupContent
+        VStack(alignment: .leading, spacing: 0) {
+            if model.previewModeEnabled, displayMode == .live {
+                PopupSampleDataBanner { model.disablePreviewMode() }
+                    .padding(.horizontal, GlassTokens.pagePadding)
+                    .padding(.top, GlassTokens.pagePadding)
+                    .onGeometryChange(for: CGFloat.self) { ceil($0.size.height) } action: { bannerHeight = $0 }
             }
+            popupContent
         }
-            .frame(width: GlassTokens.popupWidth, alignment: .topLeading)
-            .preferredColorScheme(model.appearanceMode.colorScheme)
-            .onAppear {
-                model.setReduceMotionEnabled(reduceMotionEnabled)
-            }
-            .onChange(of: accessibilityReduceMotion) { _, newValue in
-                guard reduceMotionOverride == nil else { return }
-                model.setReduceMotionEnabled(newValue)
-            }
+        .frame(width: GlassTokens.popupWidth, alignment: .topLeading)
+        .frame(maxHeight: displayMode == .live ? availableHeight : nil, alignment: .topLeading)
+        .preferredColorScheme(model.appearanceMode.colorScheme)
+        .onAppear {
+            model.setReduceMotionEnabled(reduceMotionEnabled)
+        }
+        .onChange(of: accessibilityReduceMotion) { _, newValue in
+            guard reduceMotionOverride == nil else { return }
+            model.setReduceMotionEnabled(newValue)
+        }
+        .onChange(of: contentHeight) { _, _ in
+            onContentSizeChange()
+        }
     }
 
-    private var compactAPIPopup: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            OpenAIMonitorView(monitor: model.apiMonitor, configuration: false)
-            HStack(spacing: 8) {
-                PopupFooterControl(title: "Settings", systemImage: "gearshape", tone: .secondary, accessibilityIdentifier: "mac.popup.settings") { onOpenSettings() }
-                PopupFooterControl(title: model.apiMonitor.isRefreshing ? "Checking…" : "Refresh", systemImage: "arrow.clockwise", tone: .secondary, accessibilityIdentifier: "mac.popup.refresh") { model.apiMonitor.refresh() }
-                    .disabled(model.apiMonitor.isRefreshing)
-            }
-        }
-        .padding(14)
-        .fixedSize(horizontal: false, vertical: true)
+    /// Height of everything that is not the scrolling body, so the scroll fallback is sized from
+    /// the real available height instead of a fixed reserve.
+    private var fixedChromeHeight: CGFloat {
+        let footer = footerHeight > 0 ? footerHeight : GlassTokens.popupFooterReservedHeight
+        return footer + bannerHeight
+    }
+
+    private var contentHeight: CGFloat { mainContentHeight + fixedChromeHeight }
+
+    private var scrollBodyMaxHeight: CGFloat {
+        CodexPopoverSizing.scrollBodyHeight(
+            availableHeight: availableHeight,
+            fixedChromeHeight: fixedChromeHeight
+        )
     }
 
     private var reduceMotionEnabled: Bool {
@@ -109,6 +118,7 @@ struct PopupRootView: View {
 
     private var paddedMainContent: some View {
         mainContent
+            .onGeometryChange(for: CGFloat.self) { ceil($0.size.height) } action: { mainContentHeight = $0 }
             .padding(.horizontal, GlassTokens.pagePadding)
             .padding(.top, GlassTokens.pagePadding)
             .padding(.bottom, GlassTokens.contentSpacing / 2)
@@ -120,22 +130,33 @@ struct PopupRootView: View {
             paddedMainContent
         }
         .scrollIndicators(.automatic)
-        .frame(maxHeight: GlassTokens.popupMaxHeight - GlassTokens.popupFooterReservedHeight)
+        .frame(maxHeight: displayMode == .live ? scrollBodyMaxHeight : GlassTokens.popupMaxHeight - GlassTokens.popupFooterReservedHeight)
     }
 
     private var paddedFooter: some View {
         footer
             .padding(.horizontal, GlassTokens.pagePadding)
             .padding(.bottom, GlassTokens.pagePadding)
+            .onGeometryChange(for: CGFloat.self) { ceil($0.size.height) } action: { footerHeight = $0 }
     }
 
+    /// Every source is its own conditional section: connection state, allowance, forecast,
+    /// then the compact History and Local activity destinations.
     private var mainContent: some View {
         VStack(alignment: .leading, spacing: GlassTokens.contentSpacing) {
-            if model.apiMonitor.hasKey && !model.previewModeEnabled {
+            if showsAPISection, presentedSnapshot == nil {
                 OpenAIMonitorView(monitor: model.apiMonitor, configuration: false)
             }
-            if shouldShowStatusCard, model.isSignedIn || model.previewModeEnabled || !model.apiMonitor.hasKey {
+            if shouldShowStatusCard, shouldShowStatusCardForConnections {
                 PopupStatusCardView(model: model)
+            }
+
+            if let snapshot = presentedSnapshot {
+                PopupResetDashboardView(
+                    model: model,
+                    snapshot: snapshot,
+                    onOpenSettings: onOpenSettings
+                )
             }
 
             if let summary = presentedSummary {
@@ -146,26 +167,33 @@ struct PopupRootView: View {
                 )
             }
 
-            if quotaLimitPresentations.isEmpty == false {
-                quotaGroup
-            }
-
             if showHistorySection {
-                UsageHistoryCardView(
-                    samples: presentedHistory,
-                    showsChart: model.showHistoryChartEnabled,
-                    historyMode: model.defaultHistoryMode,
-                    showPaceConfidence: model.showPaceConfidence,
-                    showFiveHour: model.showFiveHourInMenubar,
-                    resetDisplayStyle: model.resetDisplayStyle,
-                    onHistoryModeChange: { model.setDefaultHistoryMode($0) }
-                )
+                historySection
             }
 
             if shouldShowLocalUsageSection {
                 localUsageSection
             }
+
+            if showsAPISection, presentedSnapshot != nil {
+                OpenAIMonitorView(monitor: model.apiMonitor, configuration: false)
+            }
         }
+    }
+
+    private var showsAPISection: Bool {
+        displayMode == .live && !model.previewModeEnabled && model.apiMonitor.hasKey
+    }
+
+    /// An API-only user with nothing to recover stays out of the ChatGPT status card; a pending
+    /// approval, a sign-in in progress or an error always reaches it.
+    private var shouldShowStatusCardForConnections: Bool {
+        model.isSignedIn
+            || model.previewModeEnabled
+            || model.apiMonitor.hasKey == false
+            || model.authDeviceCode != nil
+            || model.isSigningIn
+            || model.lastError != nil
     }
 
     private var shouldShowLocalUsageSection: Bool {
@@ -175,8 +203,45 @@ struct PopupRootView: View {
         return model.localUsageSummary != nil || model.localUsageLoadState != .idle
     }
 
+    private var historySection: some View {
+        PopupDetailDisclosure(
+            title: "History",
+            trailing: historyScopeText,
+            isExpanded: $showsHistoryDetails
+        ) {
+            UsageHistoryCardView(
+                samples: presentedHistory,
+                showsChart: model.showHistoryChartEnabled,
+                historyMode: model.defaultHistoryMode,
+                showPaceConfidence: model.showPaceConfidence,
+                showFiveHour: showsFiveHourHistory,
+                resetDisplayStyle: model.resetDisplayStyle,
+                historyFailure: displayMode == .live ? model.usageHistoryFailure : nil,
+                expectedResetAt: presentedSnapshot?.codexLimit?.resolvedPeriods.weekly?.resetsAt,
+                onHistoryModeChange: { model.setDefaultHistoryMode($0) }
+            )
+        }
+    }
+
+    /// Recorded five-hour observations are shown whatever the menu bar switch says.
+    private var showsFiveHourHistory: Bool {
+        model.showFiveHourInMenubar || presentedHistory.contains { $0.fiveHour != nil }
+    }
+
+    private var historyScopeText: String {
+        if displayMode == .live, model.usageHistoryFailure != nil, presentedHistory.isEmpty {
+            return "Unavailable"
+        }
+        let count = presentedHistory.count
+        return count == 1 ? "1 reading" : "\(count) readings"
+    }
+
     private var localUsageSection: some View {
-        DisclosureGroup(isExpanded: $showsLocalUsageDetails) {
+        PopupDetailDisclosure(
+            title: "Local activity",
+            trailing: localUsageScopeText,
+            isExpanded: $showsLocalUsageDetails
+        ) {
             VStack(alignment: .leading, spacing: 8) {
                 if let message = localUsageUnavailableMessage {
                     PopupPlainSection {
@@ -211,19 +276,6 @@ struct PopupRootView: View {
                     }
                 }
             }
-            .padding(.top, 8)
-        } label: {
-            HStack(spacing: 8) {
-                Text("Local usage")
-                    .font(.callout.weight(.semibold))
-                Spacer(minLength: 0)
-                Text(localUsageScopeText)
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
-            }
-            .contentShape(.rect)
-            .onTapGesture { showsLocalUsageDetails.toggle() }
         }
     }
 
@@ -245,41 +297,74 @@ struct PopupRootView: View {
         return message
     }
 
+    /// The one refresh location, beside the check age.
     private var footer: some View {
-        VStack(alignment: .trailing, spacing: 6) {
-            if let lastUpdatedAt = presentedLastUpdatedAt {
-                Text(updatedText(for: lastUpdatedAt))
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
-                    .frame(maxWidth: .infinity, alignment: .trailing)
-                    .allowsHitTesting(false)
+        HStack(alignment: .center, spacing: 8) {
+            if showsCheckAge {
+                TimelineView(.periodic(from: .now, by: 60)) { context in
+                    Text(checkAgeText(now: context.date))
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(2)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .accessibilityIdentifier("mac.popup.checkAge")
+                }
             }
 
-            HStack(spacing: 8) {
-                PopupFooterControl(
-                    title: "Settings",
-                    systemImage: "gearshape",
-                    tone: .secondary,
-                    accessibilityIdentifier: "mac.popup.settings"
-                ) {
-                    onOpenSettings()
-                }
-
-                PopupFooterControl(
-                    title: model.isRefreshing ? "Refreshing" : "Refresh",
-                    systemImage: "arrow.clockwise",
-                    tone: usesMonochromeRecoveryControls ? .secondary : .primary,
-                    accessibilityIdentifier: "mac.popup.refresh"
-                ) {
-                    guard model.isRefreshing == false else { return }
-                    Task { await model.refreshNow(manual: true) }
-                }
-                .disabled(model.isRefreshing)
+            PopupFooterControl(
+                title: "Settings",
+                systemImage: "gearshape",
+                tone: .secondary,
+                accessibilityIdentifier: "mac.popup.settings",
+                expands: showsCheckAge == false
+            ) {
+                onOpenSettings()
             }
-            .frame(maxWidth: .infinity)
+
+            PopupFooterControl(
+                title: isRefreshingNow ? "Checking…" : "Refresh",
+                systemImage: "arrow.clockwise",
+                tone: usesMonochromeRecoveryControls ? .secondary : .primary,
+                accessibilityIdentifier: "mac.popup.refresh",
+                expands: showsCheckAge == false
+            ) {
+                refreshNow()
+            }
+            .disabled(isRefreshingNow)
         }
         .frame(maxWidth: .infinity, alignment: .trailing)
+    }
+
+    private var showsCheckAge: Bool {
+        guard displayMode == .settingsPreview || refreshesAPIOnly == false else { return false }
+        return presentedLastUpdatedAt != nil || presentedSnapshot != nil
+    }
+
+    private func checkAgeText(now: Date) -> String {
+        CodexTimeText.checkedText(presentedLastUpdatedAt, now: now) + (isRefreshingNow ? " · Updating…" : "")
+    }
+
+    /// With no ChatGPT reading and a saved API connection, the footer refreshes that connection.
+    private var refreshesAPIOnly: Bool {
+        displayMode == .live
+            && !model.previewModeEnabled
+            && model.snapshot == nil
+            && model.isSignedIn == false
+            && model.apiMonitor.hasKey
+    }
+
+    private var isRefreshingNow: Bool {
+        refreshesAPIOnly ? model.apiMonitor.isRefreshing : model.isRefreshing
+    }
+
+    private func refreshNow() {
+        guard isRefreshingNow == false else { return }
+        if refreshesAPIOnly {
+            model.apiMonitor.refresh()
+        } else {
+            Task { await model.refreshNow(manual: true) }
+        }
     }
 
     private var usesMonochromeRecoveryControls: Bool {
@@ -289,47 +374,10 @@ struct PopupRootView: View {
         )
     }
 
-    private func updatedText(for date: Date) -> String {
-        let formatter = DateFormatter()
-        formatter.timeStyle = .short
-        formatter.dateStyle = .none
-        return "Updated \(formatter.string(from: date))"
-    }
-
-    private var orderedLimitPresentations: [PopupLimitPresentation] {
-        guard let snapshot = presentedSnapshot else { return [] }
-        return PopupPresentation.orderedLimits(snapshot.limits).map(PopupPresentation.presentation(for:))
-    }
-
-    private var quotaLimitPresentations: [PopupLimitPresentation] {
-        orderedLimitPresentations
-    }
-
     private var showHistorySection: Bool {
-        model.showHistoryEnabled && presentedHistory.isEmpty == false
-    }
-
-    private var quotaGroup: some View {
-        PopupPlainSection {
-            VStack(alignment: .leading, spacing: 0) {
-                ForEach(Array(quotaLimitPresentations.enumerated()), id: \.element.id) { index, presentation in
-                    if index > 0 {
-                        PopupQuotaDivider()
-                    }
-                    limitCard(for: presentation)
-                }
-            }
-        }
-    }
-
-    @ViewBuilder
-    private func limitCard(for presentation: PopupLimitPresentation) -> some View {
-        LimitCardView(
-            presentation: presentation,
-            resetDisplayStyle: model.resetDisplayStyle,
-            displayMode: model.menuBarDisplayMode,
-            showFiveHour: model.showFiveHourInMenubar
-        )
+        guard model.showHistoryEnabled else { return false }
+        if presentedHistory.isEmpty == false { return true }
+        return displayMode == .live && model.usageHistoryFailure != nil
     }
 
     private var shouldShowStatusCard: Bool {
@@ -356,6 +404,12 @@ struct PopupRootView: View {
            model.previewModeEnabled,
            model.usageHistory.isEmpty {
             return CodexPreviewData.history(now: previewReferenceDate)
+        }
+        if displayMode == .live, !model.previewModeEnabled {
+            // History belongs to the signed-in account; with no account there is no series, and
+            // legacy unassigned readings never stand in for one.
+            guard model.snapshot != nil || model.isSignedIn else { return [] }
+            return model.usageHistory.filter { $0.accountScope != nil }
         }
         return model.usageHistory
     }
@@ -419,13 +473,6 @@ struct PopupRootView: View {
     }
 }
 
-private struct PopupQuotaDivider: View {
-    var body: some View {
-        Divider()
-            .padding(.vertical, 8)
-    }
-}
-
 private struct PopupFooterControl: View {
     enum Tone {
         case primary
@@ -437,6 +484,7 @@ private struct PopupFooterControl: View {
     let systemImage: String
     let tone: Tone
     let accessibilityIdentifier: String
+    var expands = true
     let action: () -> Void
 
     var body: some View {
@@ -444,12 +492,41 @@ private struct PopupFooterControl: View {
             title: title,
             systemImage: systemImage,
             tone: tone == .primary ? .primary : .secondary,
-            minimumWidth: 92,
+            minimumWidth: expands ? 92 : 84,
             accessibilityIdentifier: accessibilityIdentifier,
             isEnabled: isEnabled,
             action: action
         )
-        .frame(maxWidth: .infinity, minHeight: GlassTokens.pillHeight)
+        .frame(maxWidth: expands ? .infinity : nil, minHeight: GlassTokens.pillHeight)
+    }
+}
+
+/// A compact destination row that reveals its detail below. Collapsed, it costs one line, so
+/// the primary figures stay in the first view.
+private struct PopupDetailDisclosure<Content: View>: View {
+    let title: String
+    let trailing: String
+    @Binding var isExpanded: Bool
+    @ViewBuilder let content: () -> Content
+
+    var body: some View {
+        DisclosureGroup(isExpanded: $isExpanded) {
+            content()
+                .padding(.top, 8)
+        } label: {
+            HStack(spacing: 8) {
+                Text(title)
+                    .font(.callout.weight(.semibold))
+                Spacer(minLength: 0)
+                Text(trailing)
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+            }
+            .contentShape(.rect)
+            .onTapGesture { isExpanded.toggle() }
+        }
+        .accessibilityIdentifier("mac.popup.disclosure.\(title)")
     }
 }
 

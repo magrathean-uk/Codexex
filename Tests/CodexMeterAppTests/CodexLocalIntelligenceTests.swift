@@ -66,11 +66,44 @@ final class CodexLocalIntelligenceTests: XCTestCase {
         XCTAssertEqual(summary?.message, "Likely 92-108% by reset. Tool loop detected.")
     }
 
+    func testCautionForecastWithoutCurrentCycleEvidenceDoesNotRaiseWatch() {
+        let insights = makeInsights(tone: .caution, lower: 60, upper: 90, evidence: .noCurrentCycle)
+        let summary = CodexLocalIntelligence.summary(insights: insights, localUsage: nil)
+
+        XCTAssertEqual(summary?.severity, .tooEarly)
+        XCTAssertNotEqual(summary?.title, "Watch")
+    }
+
+    func testLocalSignalCannotRaiseSeverityWithoutMeasuredPressure() {
+        let unmeasured = CodexLocalIntelligence.summary(
+            insights: makeInsights(tone: .caution, lower: 60, upper: 90, evidence: .noCurrentCycle),
+            localUsage: makeLocalUsage(signal: .heavySession)
+        )
+        XCTAssertEqual(unmeasured?.severity, .tooEarly)
+
+        let localOnly = CodexLocalIntelligence.summary(insights: nil, localUsage: makeLocalUsage(signal: .heavySession))
+        XCTAssertEqual(localOnly?.severity, .tooEarly)
+    }
+
+    func testMeasuredFiveHourPressureOutranksCalmerLocalSummary() {
+        let fallback = PopupSummaryPresentation(
+            severity: .risk, title: "Risk", message: "Short-term pressure is unusually high.",
+            supportingLabel: "5-hour pressure", supportingValue: "95% used", supportingDetail: nil, action: nil
+        )
+        let summary = CodexLocalIntelligence.popupSummary(
+            insights: makeInsights(tone: .safe, lower: 42, upper: 58),
+            localUsage: nil,
+            fallback: fallback
+        )
+        XCTAssertEqual(summary?.severity, .risk)
+    }
+
     private func makeInsights(
         tone: CodexUsageForecast.Tone,
         lower: Double,
         upper: Double,
-        current: Double = 40
+        current: Double = 40,
+        evidence: CodexForecastEvidence = .currentCycle
     ) -> CodexUsageInsights {
         CodexUsageInsights(
             weeklyPace: CodexUsageForecast(
@@ -84,7 +117,8 @@ final class CodexLocalIntelligenceTests: XCTestCase {
                 resetAt: now.addingTimeInterval(2 * 24 * 60 * 60),
                 detail: "6 samples",
                 likelyLowerPercent: lower,
-                likelyUpperPercent: upper
+                likelyUpperPercent: upper,
+                evidence: evidence
             ),
             fiveHourPressure: CodexUsageInsightRow(
                 title: "5-hour pressure",

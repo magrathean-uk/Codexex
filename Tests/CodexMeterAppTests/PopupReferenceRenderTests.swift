@@ -471,15 +471,13 @@ final class PopupReferenceRenderTests: XCTestCase {
         }
 
         XCTAssertGreaterThan(
-            sample.lowerAccentGreenPixels,
+            sample.accentGreenPixels,
             300,
-            "live reset dashboard should retain a visible green accent near its footer"
+            "live allowance rows should retain a visible green accent"
         )
-        XCTAssertGreaterThan(
-            sample.footerPrimaryAccentGreenPixels,
-            300,
-            "live reset dashboard should keep Refresh visible in its right-side footer slot"
-        )
+        let buttons = hostedButtonSnapshots(for: view, width: GlassTokens.popupWidth, height: fittingSize.height)
+        XCTAssertEqual(buttons.filter { $0.title == "Refresh" }.count, 1, "one refresh location")
+        XCTAssertGreaterThan(buttons.first { $0.title == "Refresh" }?.width ?? 0, 0)
     }
 
     func testWindowHostedPopupFooterRendersVisibleActionRail() async throws {
@@ -518,11 +516,9 @@ final class PopupReferenceRenderTests: XCTestCase {
             try pngData.write(to: URL(fileURLWithPath: outputPath), options: .atomic)
         }
 
-        XCTAssertGreaterThan(
-            sample.footerPrimaryAccentGreenPixels,
-            300,
-            "window-hosted reset dashboard should draw Refresh in the footer"
-        )
+        let buttons = hostedButtonSnapshots(for: view, width: GlassTokens.popupWidth, height: fittingSize.height)
+        XCTAssertEqual(buttons.filter { $0.title == "Refresh" }.count, 1, "one refresh location")
+        XCTAssertGreaterThan(sample.accentGreenPixels, 300, "allowance rows draw their accent")
     }
 }
 

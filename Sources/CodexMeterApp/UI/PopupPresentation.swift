@@ -239,7 +239,10 @@ enum PopupPresentation {
             )
         }
 
-        let weeklySeverity = CodexQuotaSeverity.from(weekly.tone)
+        // A forecast with no current-cycle evidence is caution-toned; it never raises a severity.
+        let weeklySeverity: CodexQuotaSeverity = weekly.evidence == .currentCycle
+            ? CodexQuotaSeverity.from(weekly.tone)
+            : .tooEarly
         let fiveHourSeverity = showFiveHour
             ? CodexQuotaSeverity.from(insights.fiveHourPressure.tone)
             : .tooEarly
