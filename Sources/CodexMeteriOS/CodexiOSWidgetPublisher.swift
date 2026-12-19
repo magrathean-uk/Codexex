@@ -32,6 +32,9 @@ struct CodexiOSWidgetPublisher: CodexiOSWidgetPublishing {
     }
 
     func publish(_ update: MonitoringWidgetUpdate) {
+        // Every publish carries the current discreet preference so widgets never lag behind it.
+        var update = update
+        if update.discreet == nil { update.discreet = CodexDiscreetPreference.isEnabled() }
         publish(MonitoringWidgetSnapshot.merged(current: store.load(), update: update))
     }
 

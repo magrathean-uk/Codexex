@@ -1,3 +1,4 @@
+import CodexMeterCore
 import SwiftUI
 
 struct CodexiOSShellView: View {
@@ -47,10 +48,40 @@ struct CodexiOSShellView: View {
                 return
             }
             #endif
+            if let link = MonitoringWidgetLink(url: url) {
+                Task { await model.handleWidgetLink(link) }
+                return
+            }
             guard url.scheme == "codexex", url.host == "refresh" else { return }
             Task { await model.refresh() }
         }
+        .sheet(isPresented: connectionRecoveryBinding) { connectionRecoverySheet }
         .preferredColorScheme(CodexiOSAppearanceMode(rawValue: appearanceMode)?.colorScheme)
+    }
+
+    /// A widget with nothing connected opens the matching connection screen instead of a dashboard.
+    private var connectionRecoveryBinding: Binding<Bool> {
+        Binding(
+            get: { hasCompletedOnboarding && model.requestedWidgetLink?.isConnectionRecovery == true },
+            set: { if !$0 { model.clearWidgetLink() } }
+        )
+    }
+
+    @ViewBuilder private var connectionRecoverySheet: some View {
+        NavigationStack {
+            Group {
+                if model.requestedWidgetLink == .connectAPI {
+                    CodexiOSAPIConnectionView(monitor: model.apiMonitor, preview: model.previewModeEnabled)
+                } else {
+                    CodexiOSSubscriptionConnectionView(model: model)
+                }
+            }
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Done") { model.clearWidgetLink() }
+                }
+            }
+        }
     }
 
     /// A saved API connection shows its own status while the subscription check is still running.

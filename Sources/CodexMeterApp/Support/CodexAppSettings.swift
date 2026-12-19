@@ -145,7 +145,8 @@ enum CodexAppSettings {
             summarySnoozeFingerprint,
             summarySnoozeExpiresAt,
             quotaNotificationsEnabled,
-            quotaNotificationFingerprints
+            quotaNotificationFingerprints,
+            CodexDiscreetPreference.defaultsKey
         ]
     }
 

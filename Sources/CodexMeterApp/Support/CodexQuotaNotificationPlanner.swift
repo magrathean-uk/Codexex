@@ -30,16 +30,21 @@ struct CodexQuotaNotificationPreferences: Sendable, Equatable {
     let fiveHourPressureEnabled: Bool
     let resetReminderEnabled: Bool
     let weeklyForecastEnabled: Bool
+    /// Discreet external summaries: bodies carry a qualitative state, never a figure. Read at
+    /// construction so a changed preference applies to the next plan.
+    let discreet: Bool
 
     static let disabled = CodexQuotaNotificationPreferences(isEnabled: false)
-    static let enabled = CodexQuotaNotificationPreferences(isEnabled: true)
+    static var enabled: CodexQuotaNotificationPreferences { CodexQuotaNotificationPreferences(isEnabled: true) }
 
     init(
         isEnabled: Bool,
         fiveHourPressureEnabled: Bool = true,
         resetReminderEnabled: Bool = true,
-        weeklyForecastEnabled: Bool = true
+        weeklyForecastEnabled: Bool = true,
+        discreet: Bool = CodexDiscreetPreference.isEnabled()
     ) {
+        self.discreet = discreet
         self.isEnabled = isEnabled
         self.fiveHourPressureEnabled = fiveHourPressureEnabled
         self.resetReminderEnabled = resetReminderEnabled
@@ -87,6 +92,18 @@ struct CodexQuotaNotificationReceipts: Sendable, Equatable {
         return self
     }
 
+    /// Receipts written for a different account than `scope` describe reminders that no longer apply.
+    func belongsToOtherAccount(than scope: CodexAccountScope?) -> Bool {
+        guard let accountScope else { return false }
+        return accountScope != scope?.rawValue
+    }
+
+    func removing(_ kind: CodexQuotaNotificationKind) -> CodexQuotaNotificationReceipts {
+        var updated = deliveredFingerprints
+        updated[kind] = nil
+        return CodexQuotaNotificationReceipts(deliveredFingerprints: updated, accountScope: accountScope)
+    }
+
     func hasDelivered(_ notification: CodexQuotaNotification) -> Bool {
         deliveredFingerprints[notification.kind] == notification.fingerprint
     }
@@ -105,13 +122,24 @@ enum CodexQuotaNotificationPlanner {
     static let resetSoonLeadTime: TimeInterval = resetSoonSeconds
     private static let pressureResetGuardSeconds: TimeInterval = 30 * 60
     private static let weeklyProjectionThreshold = 100.0
+    /// A forecast whose reset differs from the current weekly window by more than this belongs to another cycle.
+    private static let cycleTolerance: TimeInterval = 60
+
+    /// Wording is composed here once so the Mac and iOS reminders read identically. A reminder may be
+    /// read long after it was planned, so it names the period, gives an absolute local reset time and
+    /// qualifies every measured figure as "at last check"; it never states how much time remains.
+    struct Formatting: Sendable {
+        var timeZone: TimeZone = .autoupdatingCurrent
+        var locale: Locale = .autoupdatingCurrent
+    }
 
     static func plan(
         snapshot: CodexSnapshot?,
         insights: CodexUsageInsights?,
         preferences: CodexQuotaNotificationPreferences,
         receipts: CodexQuotaNotificationReceipts,
-        now: Date
+        now: Date,
+        formatting: Formatting = Formatting()
     ) -> CodexQuotaNotificationPlan {
         guard preferences.isEnabled,
               let snapshot,
@@ -122,19 +150,29 @@ enum CodexQuotaNotificationPlanner {
         let fiveHourAvailable = snapshot.showsFiveHourLimit
         let candidates = [
             resetSoonNotification(
+                snapshot: snapshot,
                 limit: codexLimit,
                 enabled: fiveHourAvailable && preferences.resetReminderEnabled,
-                now: now
+                discreet: preferences.discreet,
+                now: now,
+                formatting: formatting
             ),
             pressureNotification(
+                snapshot: snapshot,
                 limit: codexLimit,
                 enabled: fiveHourAvailable && preferences.fiveHourPressureEnabled,
-                now: now
+                discreet: preferences.discreet,
+                now: now,
+                formatting: formatting
             ),
             weeklyForecastNotification(
+                snapshot: snapshot,
                 limit: codexLimit,
                 insights: insights,
-                enabled: preferences.weeklyForecastEnabled
+                enabled: preferences.weeklyForecastEnabled,
+                discreet: preferences.discreet,
+                now: now,
+                formatting: formatting
             )
         ].compactMap { $0 }
 
@@ -143,10 +181,39 @@ enum CodexQuotaNotificationPlanner {
         )
     }
 
+    // MARK: Wording
+
+    /// "4:40 PM" when the reset is on the same local day as `reference`, otherwise "Tomorrow 9:00 AM" / "Fri 19 Dec 9:00 AM".
+    static func resetTime(_ date: Date, reference: Date, formatting: Formatting) -> String {
+        let calendar = CodexTimeText.calendar(timeZone: formatting.timeZone)
+        if calendar.isDate(date, inSameDayAs: reference) {
+            return CodexTimeText.clock(date, timeZone: formatting.timeZone, locale: formatting.locale)
+        }
+        return CodexTimeText.dayAndClock(date, now: reference, timeZone: formatting.timeZone, locale: formatting.locale)
+    }
+
+    private static func resetSentence(_ resetAt: Date?, reference: Date, formatting: Formatting) -> String {
+        guard let resetAt else { return "Reset time unknown." }
+        return "Resets \(resetTime(resetAt, reference: reference, formatting: formatting))."
+    }
+
+    private static func lastCheck(_ observedAt: Date, reference: Date, formatting: Formatting) -> String {
+        "at last check (\(resetTime(observedAt, reference: reference, formatting: formatting)))"
+    }
+
+    private static func measuredUse(_ window: CodexQuotaWindow) -> String {
+        CodexQuotaPercentFormatter.text(usedPercent: window.usedPercent, direction: .used)
+    }
+
+    // MARK: Candidates
+
     private static func pressureNotification(
+        snapshot: CodexSnapshot,
         limit: CodexLimit,
         enabled: Bool,
-        now: Date
+        discreet: Bool,
+        now: Date,
+        formatting: Formatting
     ) -> CodexQuotaNotification? {
         guard enabled,
               let window = limit.fiveHourWindow,
@@ -159,25 +226,27 @@ enum CodexQuotaNotificationPlanner {
             return nil
         }
 
-        let percent = Int(window.clampedUsedPercent.rounded())
-        let resetText = CodexFormatting.relativeResetText(now: now, resetAt: window.resetsAt)
-        let fingerprint = fingerprint(
-            kind: .fiveHourPressure,
-            resetAt: window.resetsAt
-        )
-        return CodexQuotaNotification(
-            id: fingerprint,
-            kind: .fiveHourPressure,
-            title: "Codex 5H near limit",
-            body: "\(percent)% used, \(resetText).",
-            fingerprint: fingerprint
-        )
+        let fingerprint = fingerprint(kind: .fiveHourPressure, resetAt: window.resetsAt)
+        let reset = resetSentence(window.resetsAt, reference: now, formatting: formatting)
+        let title: String
+        let body: String
+        if discreet {
+            title = CodexDiscreetPreference.notificationTitle(for: .runningLow)
+            body = "5-hour allowance is running low. \(reset)"
+        } else {
+            title = "5-hour allowance running low"
+            body = "5-hour window was \(measuredUse(window)) used \(lastCheck(snapshot.capturedAt, reference: now, formatting: formatting)). \(reset)"
+        }
+        return CodexQuotaNotification(id: fingerprint, kind: .fiveHourPressure, title: title, body: body, fingerprint: fingerprint)
     }
 
     private static func resetSoonNotification(
+        snapshot: CodexSnapshot,
         limit: CodexLimit,
         enabled: Bool,
-        now: Date
+        discreet: Bool,
+        now: Date,
+        formatting: Formatting
     ) -> CodexQuotaNotification? {
         guard enabled,
               let window = limit.fiveHourWindow,
@@ -192,7 +261,10 @@ enum CodexQuotaNotificationPlanner {
             return nil
         }
 
-        return resetSoonNotification(window: window, resetsAt: resetsAt, describedAt: now)
+        return resetSoonNotification(
+            snapshot: snapshot, window: window, resetsAt: resetsAt,
+            discreet: discreet, describedAt: now, formatting: formatting
+        )
     }
 
     /// The reset reminder for a 5-hour window that is still more than the lead
@@ -202,7 +274,8 @@ enum CodexQuotaNotificationPlanner {
     static func scheduledResetSoon(
         snapshot: CodexSnapshot?,
         preferences: CodexQuotaNotificationPreferences,
-        now: Date
+        now: Date,
+        formatting: Formatting = Formatting()
     ) -> CodexQuotaScheduledNotification? {
         guard preferences.isEnabled,
               preferences.resetReminderEnabled,
@@ -218,38 +291,82 @@ enum CodexQuotaNotificationPlanner {
         guard fireDate > now else { return nil }
 
         return CodexQuotaScheduledNotification(
-            notification: resetSoonNotification(window: window, resetsAt: resetsAt, describedAt: fireDate),
+            notification: resetSoonNotification(
+                snapshot: snapshot, window: window, resetsAt: resetsAt,
+                discreet: preferences.discreet, describedAt: fireDate, formatting: formatting
+            ),
             fireDate: fireDate
         )
     }
 
-    private static func resetSoonNotification(
-        window: CodexQuotaWindow,
-        resetsAt: Date,
-        describedAt: Date
-    ) -> CodexQuotaNotification {
-        let percent = Int(window.clampedUsedPercent.rounded())
-        let resetText = CodexFormatting.relativeResetText(now: describedAt, resetAt: resetsAt)
-        let fingerprint = fingerprint(
-            kind: .fiveHourResetSoon,
-            resetAt: resetsAt
-        )
-        return CodexQuotaNotification(
-            id: fingerprint,
-            kind: .fiveHourResetSoon,
-            title: "Codex 5H resets soon",
-            body: "\(percent)% used, \(resetText).",
-            fingerprint: fingerprint
-        )
+    /// Whether a reset reminder that was scheduled ahead is still the right one to leave pending.
+    /// It stays when the current 5-hour reset is the one the receipts recorded, even once the reading
+    /// is inside the lead interval: removing it there would drop a reminder that was already eligible,
+    /// and `plan` skips it because its receipt exists. Anything else (another account, a moved reset,
+    /// a disabled reminder, a reset that has passed) is obsolete.
+    static func pendingResetReminderIsCurrent(
+        snapshot: CodexSnapshot?,
+        preferences: CodexQuotaNotificationPreferences,
+        receipts: CodexQuotaNotificationReceipts,
+        now: Date
+    ) -> Bool {
+        guard preferences.isEnabled,
+              preferences.resetReminderEnabled,
+              let snapshot,
+              receipts.belongsToOtherAccount(than: snapshot.accountScope) == false,
+              let window = snapshot.codexLimit?.fiveHourWindow,
+              window.clampedUsedPercent >= resetSoonThreshold,
+              let resetsAt = window.resetsAt,
+              resetsAt > now else {
+            return false
+        }
+        return receipts.deliveredFingerprints[.fiveHourResetSoon] == fingerprint(kind: .fiveHourResetSoon, resetAt: resetsAt)
     }
 
+    private static func resetSoonNotification(
+        snapshot: CodexSnapshot,
+        window: CodexQuotaWindow,
+        resetsAt: Date,
+        discreet: Bool,
+        describedAt: Date,
+        formatting: Formatting
+    ) -> CodexQuotaNotification {
+        let fingerprint = fingerprint(kind: .fiveHourResetSoon, resetAt: resetsAt)
+        let reset = "Resets \(resetTime(resetsAt, reference: describedAt, formatting: formatting))."
+        let title: String
+        let body: String
+        if discreet {
+            title = "Codexex: 5-hour reset ahead"
+            body = "5-hour window \(reset.prefix(1).lowercased() + reset.dropFirst()) Open Codexex for detail."
+        } else {
+            title = "5-hour window resets soon"
+            body = "\(reset) Was \(measuredUse(window)) used \(lastCheck(snapshot.capturedAt, reference: describedAt, formatting: formatting))."
+        }
+        return CodexQuotaNotification(id: fingerprint, kind: .fiveHourResetSoon, title: title, body: body, fingerprint: fingerprint)
+    }
+
+    /// A projection is an estimate and needs current evidence: a known account, a fresh reading, a
+    /// weekly window with an upcoming reset, and a forecast built for that same cycle. A missing or old
+    /// weekly window never yields forecast risk.
     private static func weeklyForecastNotification(
+        snapshot: CodexSnapshot,
         limit: CodexLimit,
         insights: CodexUsageInsights?,
-        enabled: Bool
+        enabled: Bool,
+        discreet: Bool,
+        now: Date,
+        formatting: Formatting
     ) -> CodexQuotaNotification? {
         guard enabled,
-              let forecast = insights?.weeklyPace else {
+              let forecast = insights?.weeklyPace,
+              forecast.evidence == .currentCycle,
+              snapshot.accountScope != nil,
+              CodexQuotaFreshness(observedAt: snapshot.capturedAt).observationIsExpired(at: now) == false,
+              let weekly = limit.weeklyWindow,
+              let weeklyReset = weekly.resetsAt,
+              weeklyReset > now,
+              let forecastReset = forecast.resetAt,
+              abs(forecastReset.timeIntervalSince(weeklyReset)) <= cycleTolerance else {
             return nil
         }
 
@@ -258,27 +375,40 @@ enum CodexQuotaNotificationPlanner {
             return nil
         }
 
-        let resetAt = forecast.resetAt ?? limit.weeklyWindow?.resetsAt
-        let fingerprint = fingerprint(
-            kind: .weeklyForecastRisk,
-            resetAt: resetAt
-        )
-        return CodexQuotaNotification(
-            id: fingerprint,
-            kind: .weeklyForecastRisk,
-            title: "Codex weekly pace risky",
-            body: weeklyRiskBody(forecast),
-            fingerprint: fingerprint
-        )
+        let fingerprint = fingerprint(kind: .weeklyForecastRisk, resetAt: weeklyReset)
+        let reset = resetTime(weeklyReset, reference: now, formatting: formatting)
+        let title: String
+        let body: String
+        if discreet {
+            title = "Codexex: Weekly check suggested"
+            body = "Estimate: weekly pace may run ahead of the allowance before it resets \(reset). Open Codexex for detail."
+        } else {
+            title = "Weekly pace estimate: may run out"
+            body = weeklyRiskBody(
+                forecast: forecast, weekly: weekly, resetText: reset,
+                lastCheck: lastCheck(snapshot.capturedAt, reference: now, formatting: formatting)
+            )
+        }
+        return CodexQuotaNotification(id: fingerprint, kind: .weeklyForecastRisk, title: title, body: body, fingerprint: fingerprint)
     }
 
-    private static func weeklyRiskBody(_ forecast: CodexUsageForecast) -> String {
-        let confidence = forecast.confidence.label
-        if let lower = forecast.likelyLowerPercent,
-           let upper = forecast.likelyUpperPercent {
-            return "\(forecast.message) · \(confidence), likely \(Int(lower.rounded()))-\(Int(upper.rounded()))%."
+    private static func weeklyRiskBody(
+        forecast: CodexUsageForecast,
+        weekly: CodexQuotaWindow,
+        resetText: String,
+        lastCheck: String
+    ) -> String {
+        var sentence = "Estimate: "
+        if let projection = forecast.projectedPercentAtReset {
+            sentence += "weekly use could reach about \(CodexQuotaPercentFormatter.projectionText(usedPercent: projection)) before it resets \(resetText)"
+        } else {
+            sentence += "weekly use is on pace to outrun the allowance before it resets \(resetText)"
         }
-        return "\(forecast.message) · \(confidence)."
+        if let lower = forecast.likelyLowerPercent, let upper = forecast.likelyUpperPercent {
+            sentence += ", likely \(Int(lower.rounded()))-\(Int(upper.rounded()))%"
+        }
+        sentence += ". \(measuredUse(weekly)) used \(lastCheck) · Forecast: \(forecast.confidence.label)."
+        return sentence
     }
 
     private static func fingerprint(

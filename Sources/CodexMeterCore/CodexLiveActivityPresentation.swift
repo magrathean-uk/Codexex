@@ -19,6 +19,10 @@ public struct CodexLiveActivityAttributes: Codable, Hashable, Sendable {
         public let lastUpdatedAt: Date?
         /// Optional precision field; older activities decode without it.
         public let fiveHourUsedFraction: Double?
+        /// Optional so earlier activities decode as full detail. When true, no presentation shows a figure.
+        public let isDiscreet: Bool?
+
+        public var discreetEnabled: Bool { isDiscreet ?? false }
 
         public var displaysUsedQuota: Bool { showsUsedQuota ?? false }
 
@@ -83,7 +87,10 @@ public struct CodexLiveActivityAttributes: Codable, Hashable, Sendable {
         }
 
         public func accessibilityDescription(isStale resolvedIsStale: Bool) -> String {
-            [
+            if discreetEnabled {
+                return CodexLiveActivityDisplay(state: self, isStale: resolvedIsStale, now: .now).accessibilitySummary
+            }
+            return [
                 weeklyDisplayDescription,
                 fiveHourDisplayDescription,
                 resolvedIsStale ? "Update needed" : "Up to date",
@@ -102,8 +109,10 @@ public struct CodexLiveActivityAttributes: Codable, Hashable, Sendable {
             isStale: Bool,
             showsUsedQuota: Bool = false,
             lastUpdatedAt: Date? = nil,
-            fiveHourUsedFraction: Double? = nil
+            fiveHourUsedFraction: Double? = nil,
+            isDiscreet: Bool? = nil
         ) {
+            self.isDiscreet = (isDiscreet ?? false) ? true : nil
             self.weeklyPercentLeft = weeklyPercentLeft
             self.weeklyUsedFraction = weeklyUsedFraction
             self.weeklyResetAt = weeklyResetAt
@@ -138,7 +147,8 @@ public enum CodexLiveActivityPresentation {
         snapshot: CodexSnapshot,
         showFiveHour: Bool,
         showUsedQuota: Bool = false,
-        stale: Bool = false
+        stale: Bool = false,
+        discreet: Bool = false
     ) -> CodexLiveActivityAttributes.ContentState? {
         let periods = snapshot.codexLimit?.resolvedPeriods
         // An unconfirmed weekly period cannot drive a Live Activity.
@@ -154,7 +164,8 @@ public enum CodexLiveActivityPresentation {
             isStale: stale,
             showsUsedQuota: showUsedQuota,
             lastUpdatedAt: snapshot.capturedAt,
-            fiveHourUsedFraction: fiveHour.map { $0.clampedUsedPercent / 100 }
+            fiveHourUsedFraction: fiveHour.map { $0.clampedUsedPercent / 100 },
+            isDiscreet: discreet
         )
     }
 

@@ -122,19 +122,31 @@ final class CodexiOSQuotaNotificationScheduler {
         await center.authorizationState(requestIfNeeded: requestIfNeeded)
     }
 
-    /// Re-plans from a fresh reading. Does nothing when the preference is off
-    /// or the system has not granted permission.
+    /// Re-plans from a fresh reading. Does nothing when the preference is off.
+    /// A missing permission, another account or a moved reset removes what is now obsolete.
     func update(snapshot: CodexSnapshot, insights: CodexUsageInsights?, now: Date) async {
         guard isEnabled else { return }
         let startEpoch = epoch
-        guard await center.authorizationState(requestIfNeeded: false) == .authorized,
-              startEpoch == epoch else {
+        let authorization = await center.authorizationState(requestIfNeeded: false)
+        guard startEpoch == epoch else { return }
+        guard authorization == .authorized else {
+            // Permission was withdrawn: nothing pending may still fire.
+            center.removePending(identifiers: CodexiOSQuotaNotificationIdentifier.all)
             return
         }
 
-        let preferences = CodexQuotaNotificationPreferences.enabled
+        let preferences = CodexQuotaNotificationPreferences(
+            isEnabled: true,
+            discreet: CodexDiscreetPreference.isEnabled(defaults)
+        )
+        let stored = receipts
+        if stored.belongsToOtherAccount(than: snapshot.accountScope) {
+            // Notices announced for another account must neither fire nor linger.
+            center.removePending(identifiers: CodexiOSQuotaNotificationIdentifier.all)
+            center.removeDelivered(identifiers: CodexiOSQuotaNotificationIdentifier.all)
+        }
         // Receipts from another account (or from before scoping) never suppress this account's reminders.
-        let scopedReceipts = receipts.scoped(to: snapshot.accountScope)
+        let scopedReceipts = stored.scoped(to: snapshot.accountScope)
         let plan = CodexQuotaNotificationPlanner.plan(
             snapshot: snapshot,
             insights: insights,
@@ -162,13 +174,35 @@ final class CodexiOSQuotaNotificationScheduler {
             if await center.add(request(for: scheduled.notification, fireDate: scheduled.fireDate)) {
                 updated = updated.recording(scheduled.notification)
             }
-        } else {
+        } else if CodexQuotaNotificationPlanner.pendingResetReminderIsCurrent(
+            snapshot: snapshot, preferences: preferences, receipts: updated, now: now
+        ) == false {
+            // Only an obsolete pending reminder is removed. One scheduled for this very reset stays,
+            // even inside the lead interval, so a refresh neither duplicates nor drops it.
             center.removePending(
                 identifiers: [CodexiOSQuotaNotificationIdentifier.identifier(for: .fiveHourResetSoon)]
             )
         }
         guard startEpoch == epoch else { return }
         receipts = updated
+    }
+
+    /// The discreet preference changed. Delivered notices keep the detail they were sent with, so
+    /// switching to discreet removes them; pending reminders are re-planned in the new wording.
+    func discreetPreferenceChanged(
+        discreet: Bool,
+        snapshot: CodexSnapshot,
+        insights: CodexUsageInsights?,
+        now: Date
+    ) async {
+        guard isEnabled else { return }
+        if discreet {
+            center.removeDelivered(identifiers: CodexiOSQuotaNotificationIdentifier.all)
+            // A reminder already pending was worded with figures; forget it so it is re-planned discreetly.
+            center.removePending(identifiers: [CodexiOSQuotaNotificationIdentifier.identifier(for: .fiveHourResetSoon)])
+            receipts = receipts.removing(.fiveHourResetSoon)
+        }
+        await update(snapshot: snapshot, insights: insights, now: now)
     }
 
     /// Removes every pending and delivered Codexex quota notification and

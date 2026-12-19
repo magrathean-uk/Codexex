@@ -94,9 +94,9 @@ final class CodexiOSQuotaNotificationTests: XCTestCase {
         await model.refresh()
 
         XCTAssertEqual(Set(center.added.map(\.identifier)), [pressureID, resetSoonID])
-        XCTAssertEqual(center.added.first { $0.identifier == pressureID }?.title, "Codex 5H near limit")
+        XCTAssertEqual(center.added.first { $0.identifier == pressureID }?.title, "5-hour allowance running low")
         XCTAssertNil(center.added.first { $0.identifier == pressureID }?.fireDate)
-        XCTAssertEqual(center.added.first { $0.identifier == resetSoonID }?.title, "Codex 5H resets soon")
+        XCTAssertEqual(center.added.first { $0.identifier == resetSoonID }?.title, "5-hour window resets soon")
     }
 
     func testDisabledNotificationsRunNoForecastAnalysisAndEnabledOnesDo() async {
@@ -135,7 +135,11 @@ final class CodexiOSQuotaNotificationTests: XCTestCase {
 
         let request = center.pending[resetSoonID]
         XCTAssertEqual(request?.fireDate, now.addingTimeInterval(resetOffset - 15 * 60))
-        XCTAssertEqual(request?.body, "80% used, resets in 15m.")
+        // Absolute reset clock and a qualified measured figure; never time remaining.
+        XCTAssertEqual(
+            request?.body,
+            "Resets \(CodexTimeText.clock(now.addingTimeInterval(resetOffset))). Was 80% used at last check (\(CodexTimeText.clock(now)))."
+        )
         XCTAssertNil(center.pending[pressureID])
     }
 
@@ -406,6 +410,43 @@ final class CodexiOSQuotaNotificationTests: XCTestCase {
         let fetches = await service.fetchCallCount()
         XCTAssertEqual(fetches, 0)
         XCTAssertTrue(center.added.isEmpty)
+    }
+
+    func testDiscreetPreferenceRewordsPendingReminderAndRemovesDeliveredDetail() async {
+        let center = RecordingNotificationCenter()
+        let (model, _, defaults) = makeModelWithDefaults(
+            center: center,
+            enabled: true,
+            snapshot: makeSnapshot(fiveHourUsed: 92, resetOffset: 2 * 60 * 60)
+        )
+        await model.refresh()
+        XCTAssertTrue(center.pending[resetSoonID]?.body.contains("92% used at last check") == true)
+        XCTAssertNotNil(center.delivered[pressureID])
+
+        await model.discreetExternalSummaryDidChange(true)
+
+        XCTAssertTrue(CodexDiscreetPreference.isEnabled(defaults))
+        XCTAssertNil(center.delivered[pressureID])
+        let reminder = center.pending[resetSoonID]
+        XCTAssertNotNil(reminder)
+        XCTAssertFalse(reminder?.body.contains("%") ?? true)
+        XCTAssertEqual(reminder?.title, "Codexex: 5-hour reset ahead")
+    }
+
+    func testRevokedPermissionRemovesPendingReminders() async {
+        let center = RecordingNotificationCenter()
+        let (model, _) = makeModel(
+            center: center,
+            enabled: true,
+            snapshot: makeSnapshot(fiveHourUsed: 80, resetOffset: 2 * 60 * 60)
+        )
+        await model.refresh()
+        XCTAssertNotNil(center.pending[resetSoonID])
+
+        center.state = .denied
+        await model.refresh()
+
+        XCTAssertNil(center.pending[resetSoonID])
     }
 
     // MARK: Helpers

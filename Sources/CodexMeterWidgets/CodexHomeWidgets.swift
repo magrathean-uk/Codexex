@@ -16,12 +16,9 @@ struct MonitoringTimelineProvider: TimelineProvider {
     func getTimeline(in context: Context, completion: @escaping (Timeline<MonitoringWidgetEntry>) -> Void) {
         let now = Date()
         let value = MonitoringWidgetStore().load() ?? .empty
-        // These entries age the cached observation; only the app obtains new provider data.
-        let staleDates = [value.quotaUpdatedAt, value.apiUpdatedAt].compactMap { $0 }
-            .map { $0.addingTimeInterval(MonitoringWidgetSnapshot.freshnessInterval) }
-        let resetDates = [value.weeklyResetAt, value.fiveHourResetAt].compactMap { $0 }
-        let dates = Set([now] + (staleDates + resetDates).filter { $0 > now }).sorted()
-        let entries = dates
+        // Entries only re-render the cached observation (age text, stale and reset states); every entry
+        // carries the same snapshot, so none can advance the observation time. Only the app obtains new data.
+        let entries = MonitoringWidgetTimeline.entryDates(for: value, now: now)
             .map { MonitoringWidgetEntry(date: $0, snapshot: value) }
         completion(Timeline(entries: entries, policy: .after(now.addingTimeInterval(15 * 60))))
     }
@@ -79,107 +76,180 @@ struct MonitoringHomeWidgetView: View {
             : UIColor(red: 0.05, green: 0.35, blue: 0.72, alpha: 1)
     })
     private var compactText: Bool { dynamicTypeSize.isAccessibilitySize }
-    private var weeklyPercent: Int? { entry.snapshot.weeklyPercentLeft }
-    private var fiveHourPercent: Int? { entry.snapshot.fiveHourPercentLeft }
-    private var weeklyLeftText: String? { entry.snapshot.weeklyLeftText }
-    private var fiveHourLeftText: String? { entry.snapshot.fiveHourLeftText }
-    private var weeklyResetAt: Date? { entry.snapshot.weeklyResetAt }
-    private var fiveHourResetAt: Date? { entry.snapshot.fiveHourResetAt }
-    private var balance: Decimal? { entry.snapshot.apiRemainingUSD }
-    private var updatedAt: Date? { showsAPI ? entry.snapshot.apiUpdatedAt : entry.snapshot.quotaUpdatedAt }
-    private var stale: Bool { showsAPI ? entry.snapshot.apiIsStale(at: entry.date) : entry.snapshot.quotaIsStale(at: entry.date) }
-    private var isPreview: Bool { entry.snapshot.isPreview }
-    private var hasValue: Bool { showsAPI ? balance != nil : weeklyPercent != nil || fiveHourPercent != nil }
+    private var quota: MonitoringQuotaPresentation { entry.snapshot.quotaPresentation(now: entry.date) }
+    private var api: MonitoringAPIPresentation { entry.snapshot.apiPresentation(now: entry.date) }
+    private var link: MonitoringWidgetLink { showsAPI ? entry.snapshot.apiLink : entry.snapshot.quotaLink }
+    private var isStale: Bool { showsAPI ? api.isStale : quota.isStale }
+    private var hasObservation: Bool { (showsAPI ? api.observedAt : quota.observedAt) != nil }
+    private var checkedText: String { showsAPI ? api.checkedText : quota.checkedText }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: compactText ? 6 : 8) {
-            if compactText {
-                Text(showsAPI ? "API" : weeklyPercent != nil ? "Weekly" : fiveHourPercent != nil ? "5-hour" : "Quota")
-                    .font(.caption2.weight(.semibold))
-                    .foregroundStyle(accent)
-                    .lineLimit(1)
-            } else {
-                Label(showsAPI ? "Codexex API" : "Codexex",
-                      systemImage: showsAPI ? "chart.bar.xaxis" : "gauge.with.dots.needle.67percent")
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(accent)
-                    .lineLimit(1)
-            }
-            Text(headline)
-                .font(headlineFont.weight(.semibold))
-                .monospacedDigit()
-                .lineLimit(1)
-            if !compactText && hasValue {
-                Text(detail).font(.caption).foregroundStyle(.secondary).lineLimit(1)
-            }
-            Text(status)
-                .font(.caption2)
-                .foregroundStyle(stale && updatedAt != nil ? Color.orange : Color.secondary)
-                .lineLimit(1)
+        VStack(alignment: .leading, spacing: compactText ? 4 : 6) {
+            header
+            if showsAPI { apiContent } else { quotaContent }
+            Spacer(minLength: 0)
+            footer
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .foregroundStyle(.primary)
         .containerBackground(for: .widget) { Self.backgroundColor }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(showsAPI ? "Codexex API balance" : "Codexex subscription quota")
         .accessibilityValue(accessibilitySummary)
-        .accessibilityHint("Opens Codexex")
-        .widgetURL(URL(string: "codexex://refresh"))
+        .accessibilityHint(link.isConnectionRecovery ? "Opens Codexex to connect" : "Opens Codexex")
+        .widgetURL(link.url)
     }
 
-    private var headlineFont: Font {
-        guard hasValue else { return .headline }
-        if compactText { return family == .systemSmall && showsAPI ? .title3 : .title2 }
-        return family == .systemSmall ? .title2 : .largeTitle
-    }
+    // MARK: Header and footer
 
-    private var headline: String {
-        guard hasValue else { return compactText ? "—" : "Unavailable" }
-        if showsAPI, let balance { return balance.formatted(.currency(code: "USD").locale(Locale(identifier: "en_US"))) }
-        guard let percent = weeklyLeftText ?? fiveHourLeftText else { return "Unavailable" }
-        // Home widgets always show the remaining allowance; the direction is named beside the figure.
-        return compactText && family == .systemSmall ? "\(percent) left" : "\(percent) left"
-    }
-
-    private var detail: String {
-        if showsAPI { return balance == nil ? "Open app to connect" : "USD remaining" }
-        guard hasValue else { return "Open app to connect" }
-        if family == .systemMedium, weeklyPercent != nil, let fiveHourLeftText {
-            return "Weekly · 5-hour \(fiveHourLeftText) left"
+    private var header: some View {
+        HStack(spacing: 6) {
+            Label(showsAPI ? "Codexex API" : "Codexex",
+                  systemImage: showsAPI ? "chart.bar.xaxis" : "gauge.with.dots.needle.67percent")
+                .labelStyle(.titleAndIcon)
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(accent)
+                .lineLimit(1)
+                .minimumScaleFactor(0.8)
+            Spacer(minLength: 0)
+            if entry.snapshot.isPreview {
+                Text("Sample data").font(.caption2.weight(.semibold)).foregroundStyle(.secondary).lineLimit(1)
+            } else if isStale && hasObservation {
+                Text("Stale").font(.caption2.weight(.semibold)).foregroundStyle(.orange).lineLimit(1)
+            }
         }
-        let name = weeklyPercent != nil ? "Weekly" : "5-hour"
-        let reset = weeklyPercent != nil ? weeklyResetAt : fiveHourResetAt
-        guard let reset else { return name }
-        return weeklyPercent != nil
-            ? "\(name) · \(reset.formatted(.dateTime.weekday(.abbreviated)))"
-            : "\(name) · \(reset.formatted(date: .omitted, time: .shortened))"
     }
 
-    private var status: String {
-        if isPreview { return compactText ? "Preview" : "Preview data" }
-        guard let updatedAt else { return compactText ? "Open app" : "Open app to connect" }
-        if compactText && family == .systemSmall { return stale ? "Stale" : "Updated" }
-        return "\(stale ? "Stale" : "Updated") \(updatedAt.formatted(date: .omitted, time: .shortened))"
+    @ViewBuilder private var footer: some View {
+        if entry.snapshot.isPreview {
+            Text("Sample data, not your account").font(.caption2).foregroundStyle(.secondary).lineLimit(1)
+        } else if hasObservation {
+            // Day + clock + relative age, so yesterday's check never reads as today's.
+            Text(checkedText)
+                .font(.caption2)
+                .foregroundStyle(isStale ? Color.orange : Color.secondary)
+                .lineLimit(2)
+                .minimumScaleFactor(0.8)
+        } else {
+            Text("Open Codexex to connect").font(.caption2).foregroundStyle(.secondary).lineLimit(1)
+        }
     }
+
+    // MARK: API
+
+    @ViewBuilder private var apiContent: some View {
+        if api.isDiscreet {
+            discreetBlock(title: api.discreetTitle, detail: api.discreetDetail)
+        } else if let amount = api.amountText {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(amount)
+                    .font((family == .systemSmall ? Font.title : .largeTitle).weight(.semibold))
+                    .monospacedDigit()
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.5)
+                    .privacySensitive()
+                Text("\(api.unit) remaining")
+                    .font(.caption).foregroundStyle(.secondary).lineLimit(1)
+            }
+        } else {
+            unavailable("Balance unavailable")
+        }
+    }
+
+    // MARK: Quota
+
+    @ViewBuilder private var quotaContent: some View {
+        if quota.isDiscreet {
+            discreetQuota
+        } else if !quota.hasValue {
+            unavailable("Quota unavailable")
+        } else if family == .systemMedium {
+            Grid(alignment: .leadingFirstTextBaseline, horizontalSpacing: 10, verticalSpacing: 8) {
+                ForEach(quota.rows) { row in
+                    GridRow {
+                        Text(row.name).font(.caption.weight(.semibold)).foregroundStyle(.secondary).lineLimit(1)
+                        amountText(row, font: .title3)
+                        resetText(row, alignment: .trailing).gridColumnAlignment(.trailing)
+                    }
+                }
+            }
+        } else if let row = quota.limiting {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(row.name).font(.caption.weight(.semibold)).foregroundStyle(.secondary).lineLimit(1)
+                amountText(row, font: .title)
+                resetText(row, alignment: .leading)
+            }
+        }
+    }
+
+    private func amountText(_ row: MonitoringQuotaRow, font: Font) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 3) {
+            Text(row.leftText).font(font.weight(.semibold)).monospacedDigit()
+            Text("left").font(.caption).foregroundStyle(.secondary)
+        }
+        .lineLimit(1)
+        .minimumScaleFactor(0.6)
+        .privacySensitive()
+    }
+
+    private func resetText(_ row: MonitoringQuotaRow, alignment: TextAlignment) -> some View {
+        Text(family == .systemSmall ? row.resetLongText : row.resetShortText)
+            .font(.caption)
+            .foregroundStyle(row.resetStatus.isPassed ? Color.orange : Color.secondary)
+            .multilineTextAlignment(alignment)
+            .lineLimit(family == .systemSmall ? 2 : 1)
+            .minimumScaleFactor(0.7)
+    }
+
+    private var discreetQuota: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            discreetBlock(title: quota.level.title, detail: quota.level.detail)
+            if family == .systemMedium {
+                ForEach(quota.rows) { row in
+                    Text("\(row.name) · \(row.resetShortText)").font(.caption2).foregroundStyle(.secondary).lineLimit(1)
+                }
+            } else if let row = quota.limiting {
+                Text("\(row.name) · \(row.resetShortText)").font(.caption2).foregroundStyle(.secondary).lineLimit(1)
+            }
+        }
+    }
+
+    private func discreetBlock(title: String, detail: String) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(title).font(.headline).lineLimit(2).minimumScaleFactor(0.7)
+            Text(detail).font(.caption).foregroundStyle(.secondary).lineLimit(1).minimumScaleFactor(0.8)
+        }
+    }
+
+    private func unavailable(_ message: String) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(message).font(.headline).lineLimit(2)
+            Text(link.isConnectionRecovery ? "Tap to connect" : "Tap to check").font(.caption).foregroundStyle(.secondary)
+        }
+    }
+
+    // MARK: Accessibility
 
     private var accessibilitySummary: String {
         var parts: [String] = []
         if showsAPI {
-            parts.append(balance.map { "\($0.formatted(.currency(code: "USD").locale(Locale(identifier: "en_US")))) remaining in US dollars" } ?? "Balance unavailable")
+            if api.isDiscreet { parts.append(api.discreetTitle) }
+            else { parts.append(api.amountText.map { "\($0) remaining in US dollars" } ?? "Balance unavailable") }
+        } else if quota.isDiscreet {
+            parts.append(quota.level.title)
+            parts.append(contentsOf: quota.rows.map { "\($0.name). \($0.resetShortText)" })
+        } else if quota.hasValue {
+            parts.append(contentsOf: quota.rows.map { "\($0.name) \($0.leftText) left. \($0.resetLongText)" })
         } else {
-            if let weeklyLeftText { parts.append("\(weeklyLeftText) left of weekly quota") }
-            if let weeklyResetAt { parts.append("Weekly resets \(weeklyResetAt.formatted(date: .complete, time: .shortened))") }
-            if let fiveHourLeftText { parts.append("\(fiveHourLeftText) left of 5-hour quota") }
-            if let fiveHourResetAt { parts.append("5-hour resets \(fiveHourResetAt.formatted(date: .complete, time: .shortened))") }
-            if !hasValue { parts.append("Quota unavailable") }
+            parts.append("Quota unavailable")
         }
-        if isPreview {
-            parts.append("Preview data")
-        } else if let updatedAt {
-            parts.append(stale ? "Stale. Update needed" : "Up to date")
-            parts.append("Checked \(updatedAt.formatted(date: .complete, time: .shortened))")
+        if entry.snapshot.isPreview {
+            parts.append("Sample data")
+        } else if hasObservation {
+            parts.append(isStale ? "Stale. Update needed" : "Up to date")
+            parts.append(checkedText)
         } else {
-            parts.append("Open app to connect")
+            parts.append("Open Codexex to connect")
         }
         return parts.joined(separator: ". ")
     }

@@ -1,3 +1,4 @@
+import CodexMeterCore
 import SwiftUI
 
 enum CodexiOSSettingsKeys {
@@ -17,6 +18,8 @@ enum CodexiOSSettingsKeys {
     static let summarySnoozeExpiresAt = "ios.summarySnoozeExpiresAt"
     static let quotaNotificationsEnabled = "ios.quotaNotificationsEnabled"
     static let quotaNotificationFingerprints = "ios.quotaNotificationFingerprints"
+    /// Shared with the Mac so one definition names the preference; OFF by default.
+    static let discreetExternalSummary = CodexDiscreetPreference.defaultsKey
 
     static let all = [
         autoCheckSignInOnReturn,
@@ -34,8 +37,21 @@ enum CodexiOSSettingsKeys {
         summarySnoozeFingerprint,
         summarySnoozeExpiresAt,
         quotaNotificationsEnabled,
-        quotaNotificationFingerprints
+        quotaNotificationFingerprints,
+        discreetExternalSummary
     ]
+}
+
+/// One explanation of the Live Activity's temporary, system-controlled nature, shown beside Start.
+enum CodexiOSLiveActivityCopy {
+    static let startFooter =
+        "Temporary: iOS ends a Live Activity after about 8 hours and may keep the last reading on the Lock Screen for up to 4 more. "
+        + "iOS decides when updates arrive, so figures can lag; an orange cue marks an old reading. Start it again any time."
+    static let runningFooter =
+        "Shows quota on the Lock Screen and Dynamic Island until iOS ends it or you stop it. "
+        + "iOS controls update timing, so an old reading is marked rather than refreshed silently."
+    static let startWarning =
+        "This is temporary and iOS controls when it updates, so it can lag and ends after about 8 hours. Please do not manually close Codexex from the app switcher."
 }
 
 enum CodexiOSLegalLinks {
@@ -113,6 +129,7 @@ struct CodexiOSSettingsView: View {
     @AppStorage(CodexiOSSettingsKeys.showUsedQuota) private var showUsedQuota = false
     @AppStorage(CodexiOSSettingsKeys.showHistory) private var showHistory = true
     @AppStorage(CodexiOSSettingsKeys.matrixThemeEnabled) private var matrixThemeEnabled = false
+    @AppStorage(CodexiOSSettingsKeys.discreetExternalSummary) private var discreetExternalSummary = false
     @Bindable var model: CodexiOSModel
     let onMatrixThemeEnabled: () -> Void
     @State private var isShowingResetConfirmation = false
@@ -159,6 +176,12 @@ struct CodexiOSSettingsView: View {
             } header: { Text("Notifications") } footer: {
                 Text(model.quotaNotificationStatusMessage ?? "Alerts for 5-hour pressure, reset, and weekly risk. Calculated on this device.")
             }
+            Section {
+                Toggle(CodexDiscreetPreference.settingTitle, isOn: $discreetExternalSummary)
+                    .accessibilityIdentifier("ios.settings.discreetExternalSummary")
+            } header: { Text("Widgets, Live Activity and notifications") } footer: {
+                Text(CodexDiscreetPreference.optInExplanation)
+            }
             if model.isSignedIn || model.previewModeEnabled || model.isLiveActivityRunning {
                 Section {
                     Button {
@@ -202,6 +225,9 @@ struct CodexiOSSettingsView: View {
         .onChange(of: showUsedQuota) { _, enabled in
             Task { await model.updateLiveActivityPresentation(showFiveHour: model.snapshot?.showsFiveHourLimit ?? false, showUsedQuota: enabled) }
         }
+        .onChange(of: discreetExternalSummary) { _, enabled in
+            Task { await model.discreetExternalSummaryDidChange(enabled) }
+        }
         .onChange(of: matrixThemeEnabled) { _, enabled in if enabled { onMatrixThemeEnabled() } }
         .confirmationDialog("Reset Codexex?", isPresented: $isShowingResetConfirmation, titleVisibility: .visible) {
             Button("Reset App", role: .destructive) { Task { await model.resetApp() } }
@@ -211,7 +237,7 @@ struct CodexiOSSettingsView: View {
         .alert("Keep Codexex running", isPresented: $isShowingLiveActivityStartWarning) {
             Button("Not now", role: .cancel) {}
             Button("Start Live Activity") { Task { await model.startLiveActivity() } }
-        } message: { Text("Codexex refreshes this on your phone when iOS allows it. Please do not manually close it from the app switcher.") }
+        } message: { Text(CodexiOSLiveActivityCopy.startWarning) }
     }
 
     private func connectionRow(_ title: String, symbol: String, status: String) -> some View {
@@ -238,7 +264,7 @@ struct CodexiOSSettingsView: View {
         if !model.isLiveActivityRunning && !model.isLiveActivityAvailable {
             return "Live Activities are unavailable. Check iOS Settings."
         }
-        return "Quota on the Lock Screen and Dynamic Island. iOS controls refresh timing."
+        return model.isLiveActivityRunning ? CodexiOSLiveActivityCopy.runningFooter : CodexiOSLiveActivityCopy.startFooter
     }
 
     private var quotaNotificationsBinding: Binding<Bool> {

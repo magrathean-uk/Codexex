@@ -71,6 +71,7 @@ struct CodexiOSRootView: View {
     }
 
     private func signedInContent(_ snapshot: CodexSnapshot) -> some View {
+        ScrollViewReader { proxy in
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
                 if model.previewModeEnabled {
@@ -85,12 +86,14 @@ struct CodexiOSRootView: View {
                         .padding(.vertical, 16)
                         .frame(maxWidth: 760, alignment: .leading)
                         .frame(maxWidth: .infinity)
+                        .id(Self.apiSourceID)
                 }
                 CodexiOSResetDashboardView(
                     model: model,
                     snapshot: snapshot,
                     onMatrixThemeEnabled: { isShowingMatrixQuota = true }
                 )
+                .id(Self.subscriptionSourceID)
                 if showHistory {
                     NavigationLink {
                         CodexiOSHistoryScreen(model: model)
@@ -108,7 +111,17 @@ struct CodexiOSRootView: View {
                 }
             }
         }
+        // A widget tap selects its own source on the dashboard.
+        .onChange(of: model.requestedWidgetLink, initial: true) { _, link in
+            guard let link, !link.isConnectionRecovery else { return }
+            withAnimation { proxy.scrollTo(link == .api ? Self.apiSourceID : Self.subscriptionSourceID, anchor: .top) }
+            model.clearWidgetLink()
+        }
+        }
     }
+
+    private static let apiSourceID = "dashboard.source.api"
+    private static let subscriptionSourceID = "dashboard.source.subscription"
 
     private var noSnapshotList: some View {
         List {

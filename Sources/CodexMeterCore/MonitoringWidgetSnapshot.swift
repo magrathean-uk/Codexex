@@ -18,11 +18,15 @@ public struct MonitoringWidgetSnapshot: Codable, Equatable, Sendable {
     public let apiUpdatedAt: Date?
     public let apiStale: Bool
     public let isPreview: Bool
+    /// Optional so snapshots written before the discreet preference existed still decode (as full detail).
+    public let discreet: Bool?
+    public var isDiscreet: Bool { discreet ?? false }
 
     public init(snapshot: CodexSnapshot? = nil, quotaStale: Bool = false,
                 apiRemainingUSD: Decimal? = nil, apiUpdatedAt: Date? = nil,
                 apiStale: Bool = false, isPreview: Bool = false,
-                previousQuota: MonitoringWidgetSnapshot? = nil) {
+                previousQuota: MonitoringWidgetSnapshot? = nil, discreet: Bool = false) {
+        self.discreet = discreet ? true : nil
         version = Self.schemaVersion
         let previousQuota = snapshot == nil ? previousQuota : nil
         let weekly = snapshot?.codexLimit?.weeklyWindow

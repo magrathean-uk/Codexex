@@ -190,7 +190,8 @@ struct CodexiOSLiveActivity: CodexiOSLiveActivityManaging, Sendable {
         guard let state = CodexLiveActivityPresentation.state(
             snapshot: snapshot,
             showFiveHour: showFiveHour,
-            showUsedQuota: showUsedQuota
+            showUsedQuota: showUsedQuota,
+            discreet: CodexDiscreetPreference.isEnabled()
         ) else {
             throw CodexiOSLiveActivityError.missingWeeklyQuota
         }
@@ -262,7 +263,8 @@ struct CodexiOSLiveActivity: CodexiOSLiveActivityManaging, Sendable {
             snapshot: snapshot,
             showFiveHour: showFiveHour,
             showUsedQuota: showUsedQuota,
-            stale: stale
+            stale: stale,
+            discreet: CodexDiscreetPreference.isEnabled()
         ) else {
             return await stop()
         }

@@ -73,6 +73,8 @@ final class CodexiOSModel {
     /// Live Activity start/stop problems. Scoped to the Live Activity control: they never
     /// mark the dashboard or widget readings stale.
     private(set) var liveActivityMessage: String?
+    /// The widget tap the app was opened with, until the dashboard or recovery sheet has acted on it.
+    private(set) var requestedWidgetLink: MonitoringWidgetLink?
     /// Advances at a subscription retry deadline so controls re-enable without another refresh.
     private(set) var retryCooldownEpoch = 0
     private var retryCooldownTask: Task<Void, Never>?
@@ -434,6 +436,8 @@ final class CodexiOSModel {
         refreshWhenActive: Bool
     ) async {
         await synchronizeWidgetAvailability()
+        // The system may have ended the activity (expiry or the user); reconcile before anything reads the flags.
+        await recoverLiveActivity()
         await refreshQuotaNotificationAuthorization()
         guard previewModeEnabled == false else { return }
         if autoCheckSignInOnReturn, hasPendingSignIn {
@@ -796,6 +800,36 @@ final class CodexiOSModel {
         scheduleBackgroundLiveActivityRefreshIfNeeded()
     }
 
+    /// The discreet preference changed: widgets reload, a running activity re-renders, and future
+    /// reminders use the new wording. Called after the preference is stored.
+    func discreetExternalSummaryDidChange(_ enabled: Bool) async {
+        CodexDiscreetPreference.set(enabled, in: defaults)
+        widgetPublisher.publish(MonitoringWidgetUpdate(isPreview: previewModeEnabled, discreet: enabled))
+        if isLiveActivityRunning {
+            await updateLiveActivityPresentation(
+                showFiveHour: showFiveHourInPresentation,
+                showUsedQuota: showUsedQuotaInPresentation
+            )
+        }
+        if let snapshot, previewModeEnabled == false, isResetting == false, notificationScheduler.isEnabled {
+            await notificationScheduler.discreetPreferenceChanged(
+                discreet: enabled,
+                snapshot: snapshot,
+                insights: CodexUsageHistoryAnalytics.insights(snapshot: snapshot, samples: usageHistory, now: snapshot.capturedAt),
+                now: snapshot.capturedAt
+            )
+        }
+    }
+
+    /// A widget or Live Activity tap: select the matching source, then refresh unless the source needs connecting.
+    func handleWidgetLink(_ link: MonitoringWidgetLink) async {
+        requestedWidgetLink = link
+        guard link.isConnectionRecovery == false else { return }
+        await refresh()
+    }
+
+    func clearWidgetLink() { requestedWidgetLink = nil }
+
     func snoozeSummary(_ summary: PopupSummaryPresentation) {
         defaults.set(CodexSummarySnooze.fingerprint(for: summary), forKey: CodexiOSSettingsKeys.summarySnoozeFingerprint)
         defaults.set(CodexSummarySnooze.expiryDate(snapshot: snapshot), forKey: CodexiOSSettingsKeys.summarySnoozeExpiresAt)
@@ -933,6 +967,8 @@ final class CodexiOSModel {
         let state = await liveActivityManager.recover()
         guard !Task.isCancelled, generation == liveActivityGeneration else { return }
         applyLiveActivityState(state)
+        // An ended activity (stopped, expired or dismissed) cannot be stale.
+        if !state.isRunning { isLiveActivityStale = false }
         if state.isRunning, previewModeEnabled == false {
             await pushRegistrationManager.enable()
         } else {

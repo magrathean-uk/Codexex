@@ -5,6 +5,14 @@ import XCTest
 
 final class CodexQuotaNotificationPlannerTests: XCTestCase {
     private let now = Date(timeIntervalSince1970: 1_800_000_000)
+    private let formatting = CodexQuotaNotificationPlanner.Formatting(
+        timeZone: TimeZone(identifier: "UTC")!,
+        locale: Locale(identifier: "en_US")
+    )
+
+    private func clock(_ offset: TimeInterval) -> String {
+        CodexTimeText.clock(now.addingTimeInterval(offset), timeZone: formatting.timeZone, locale: formatting.locale)
+    }
 
     func testPlansFiveHourPressureWhenHighUseAndResetNotSoon() {
         let snapshot = makeSnapshot(fiveHourUsed: 92, fiveHourResetOffset: 2 * 60 * 60)
@@ -18,7 +26,7 @@ final class CodexQuotaNotificationPlannerTests: XCTestCase {
         )
 
         XCTAssertEqual(plan.notifications.map(\.kind), [.fiveHourPressure])
-        XCTAssertEqual(plan.notifications.first?.title, "Codex 5H near limit")
+        XCTAssertEqual(plan.notifications.first?.title, "5-hour allowance running low")
         XCTAssertEqual(plan.notifications.first?.fingerprint, "fiveHourPressure|1800007200")
     }
 
@@ -34,11 +42,11 @@ final class CodexQuotaNotificationPlannerTests: XCTestCase {
         )
 
         XCTAssertEqual(plan.notifications.map(\.kind), [.fiveHourResetSoon])
-        XCTAssertEqual(plan.notifications.first?.title, "Codex 5H resets soon")
+        XCTAssertEqual(plan.notifications.first?.title, "5-hour window resets soon")
     }
 
     func testPlansWeeklyForecastRiskWhenProjectionWillHitLimit() {
-        let snapshot = makeSnapshot(fiveHourUsed: 24, fiveHourResetOffset: 2 * 60 * 60, weeklyUsed: 81)
+        let snapshot = makeSnapshot(fiveHourUsed: 24, fiveHourResetOffset: 2 * 60 * 60, weeklyUsed: 81, email: "a@example.test")
         let insights = makeInsights(projectedWeeklyPercent: 116)
 
         let plan = CodexQuotaNotificationPlanner.plan(
@@ -51,11 +59,11 @@ final class CodexQuotaNotificationPlannerTests: XCTestCase {
 
         XCTAssertEqual(plan.notifications.map(\.kind), [.weeklyForecastRisk])
         XCTAssertEqual(plan.notifications.first?.fingerprint, "weeklyForecastRisk|1800345600")
-        XCTAssertEqual(plan.notifications.first?.body, "Projected 116% by reset · Stable.")
+        XCTAssertTrue(plan.notifications.first?.body.hasPrefix("Estimate: ") == true)
     }
 
     func testSuppressesAlreadyDeliveredFingerprint() {
-        let snapshot = makeSnapshot(fiveHourUsed: 24, fiveHourResetOffset: 2 * 60 * 60, weeklyUsed: 81)
+        let snapshot = makeSnapshot(fiveHourUsed: 24, fiveHourResetOffset: 2 * 60 * 60, weeklyUsed: 81, email: "a@example.test")
         let insights = makeInsights(projectedWeeklyPercent: 116)
         let firstPlan = CodexQuotaNotificationPlanner.plan(
             snapshot: snapshot,
@@ -153,12 +161,17 @@ final class CodexQuotaNotificationPlannerTests: XCTestCase {
         let scheduled = try XCTUnwrap(CodexQuotaNotificationPlanner.scheduledResetSoon(
             snapshot: snapshot,
             preferences: .enabled,
-            now: now
+            now: now,
+            formatting: formatting
         ))
 
         XCTAssertEqual(scheduled.fireDate, now.addingTimeInterval(2 * 60 * 60 - 15 * 60))
         XCTAssertEqual(scheduled.notification.kind, .fiveHourResetSoon)
-        XCTAssertEqual(scheduled.notification.body, "80% used, resets in 15m.")
+        // Composed for the fire date: the reset is named by clock, never as time remaining.
+        XCTAssertEqual(
+            scheduled.notification.body,
+            "Resets \(clock(2 * 60 * 60)). Was 80% used at last check (\(clock(0)))."
+        )
         XCTAssertEqual(scheduled.notification.fingerprint, "fiveHourResetSoon|1800007200")
     }
 
@@ -180,16 +193,203 @@ final class CodexQuotaNotificationPlannerTests: XCTestCase {
         ))
     }
 
+    // MARK: Wording (#37)
+
+    private func pressurePlan(resetOffset: TimeInterval, preferences: CodexQuotaNotificationPreferences = .enabled) -> CodexQuotaNotification? {
+        CodexQuotaNotificationPlanner.plan(
+            snapshot: makeSnapshot(fiveHourUsed: 92, fiveHourResetOffset: resetOffset),
+            insights: nil, preferences: preferences, receipts: .empty, now: now, formatting: formatting
+        ).notifications.first { $0.kind == .fiveHourPressure }
+    }
+
+    func testPressureNamesPeriodAbsoluteResetAndQualifiesMeasuredFigure() throws {
+        let body = try XCTUnwrap(pressurePlan(resetOffset: 2 * 60 * 60)).body
+        XCTAssertEqual(body, "5-hour window was 92% used at last check (\(clock(0))). Resets \(clock(2 * 60 * 60)).")
+        XCTAssertFalse(body.contains(" in "))
+        XCTAssertFalse(body.lowercased().contains("left"))
+    }
+
+    func testResetOnAnotherDayNamesTheDay() throws {
+        let body = try XCTUnwrap(pressurePlan(resetOffset: 20 * 60 * 60)).body
+        XCTAssertTrue(body.contains("Resets Tomorrow "), body)
+    }
+
+    func testReminderReadLateNeverClaimsMinutesRemaining() throws {
+        let scheduled = try XCTUnwrap(CodexQuotaNotificationPlanner.scheduledResetSoon(
+            snapshot: makeSnapshot(fiveHourUsed: 80, fiveHourResetOffset: 2 * 60 * 60),
+            preferences: .enabled, now: now, formatting: formatting
+        ))
+        for word in ["15", "minutes", "min ", "left", "in 15"] {
+            XCTAssertFalse(scheduled.notification.body.contains(word), scheduled.notification.body)
+        }
+        XCTAssertTrue(scheduled.notification.body.contains(clock(2 * 60 * 60)))
+    }
+
+    func testUnknownResetNeverFabricatesATime() throws {
+        let snapshot = CodexSnapshot(
+            capturedAt: now, executablePath: "/x",
+            account: CodexAccount(authType: "chatGPT", email: nil, planType: "PLUS"),
+            limits: [CodexLimit(id: "codex", rawLimitName: "Codex", bucket: .codex,
+                                primary: CodexQuotaWindow(usedPercent: 95, windowDurationMinutes: 300, resetsAt: nil),
+                                secondary: nil)]
+        )
+        let plan = CodexQuotaNotificationPlanner.plan(
+            snapshot: snapshot, insights: nil, preferences: .enabled, receipts: .empty, now: now, formatting: formatting
+        )
+        let notification = try XCTUnwrap(plan.notifications.first)
+        XCTAssertTrue(notification.body.hasSuffix("Reset time unknown."), notification.body)
+        XCTAssertEqual(notification.fingerprint, "fiveHourPressure|unknown")
+    }
+
+    func testWeeklyRiskIsLabelledAnEstimateWithLastCheck() throws {
+        let plan = CodexQuotaNotificationPlanner.plan(
+            snapshot: makeSnapshot(fiveHourUsed: 24, fiveHourResetOffset: 2 * 60 * 60, weeklyUsed: 81, email: "a@example.test"),
+            insights: makeInsights(projectedWeeklyPercent: 116),
+            preferences: .enabled, receipts: .empty, now: now, formatting: formatting
+        )
+        let notification = try XCTUnwrap(plan.notifications.first)
+        XCTAssertEqual(notification.title, "Weekly pace estimate: may run out")
+        XCTAssertTrue(notification.body.hasPrefix("Estimate: weekly use could reach about 116% before it resets "), notification.body)
+        XCTAssertTrue(notification.body.contains("81% used at last check"), notification.body)
+        XCTAssertFalse(notification.body.contains("Projected"))
+    }
+
+    func testWeeklyRiskNeedsCurrentAccountCycleAndObservation() {
+        func kinds(
+            snapshot: CodexSnapshot, insights: CodexUsageInsights, at moment: Date? = nil
+        ) -> [CodexQuotaNotificationKind] {
+            CodexQuotaNotificationPlanner.plan(
+                snapshot: snapshot, insights: insights, preferences: .enabled,
+                receipts: .empty, now: moment ?? now, formatting: formatting
+            ).notifications.map(\.kind).filter { $0 == .weeklyForecastRisk }
+        }
+        let good = makeSnapshot(fiveHourUsed: 24, fiveHourResetOffset: 2 * 60 * 60, weeklyUsed: 81, email: "a@example.test")
+        XCTAssertEqual(kinds(snapshot: good, insights: makeInsights(projectedWeeklyPercent: 116)), [.weeklyForecastRisk])
+        // No weekly window in the latest reading.
+        XCTAssertTrue(kinds(
+            snapshot: makeSnapshot(fiveHourUsed: 24, fiveHourResetOffset: 2 * 60 * 60, email: "a@example.test", includeWeekly: false),
+            insights: makeInsights(projectedWeeklyPercent: 116)
+        ).isEmpty)
+        // Forecast built from an older cycle, or without a reset.
+        XCTAssertTrue(kinds(snapshot: good, insights: makeInsights(projectedWeeklyPercent: 116, evidence: .noCurrentCycle)).isEmpty)
+        XCTAssertTrue(kinds(snapshot: good, insights: makeInsights(projectedWeeklyPercent: 116, resetOffset: 2 * 24 * 60 * 60)).isEmpty)
+        XCTAssertTrue(kinds(snapshot: good, insights: makeInsights(projectedWeeklyPercent: 116, resetOffset: nil)).isEmpty)
+        // No stable account identity: legacy unassigned history never drives an estimate.
+        XCTAssertTrue(kinds(
+            snapshot: makeSnapshot(fiveHourUsed: 24, fiveHourResetOffset: 2 * 60 * 60, weeklyUsed: 81),
+            insights: makeInsights(projectedWeeklyPercent: 116)
+        ).isEmpty)
+        // An old observation is not current evidence.
+        XCTAssertTrue(kinds(snapshot: good, insights: makeInsights(projectedWeeklyPercent: 116), at: now.addingTimeInterval(31 * 60)).isEmpty)
+    }
+
+    // MARK: Discreet (#38)
+
+    func testDiscreetBodiesCarryNoFiguresAndNeverImplyExhaustion() throws {
+        let discreet = CodexQuotaNotificationPreferences(isEnabled: true, discreet: true)
+        let snapshot = makeSnapshot(fiveHourUsed: 92, fiveHourResetOffset: 2 * 60 * 60, weeklyUsed: 81, email: "a@example.test")
+        let plan = CodexQuotaNotificationPlanner.plan(
+            snapshot: snapshot, insights: makeInsights(projectedWeeklyPercent: 116),
+            preferences: discreet, receipts: .empty, now: now, formatting: formatting
+        )
+        XCTAssertEqual(Set(plan.notifications.map(\.kind)), [.fiveHourPressure, .weeklyForecastRisk])
+        let scheduled = try XCTUnwrap(CodexQuotaNotificationPlanner.scheduledResetSoon(
+            snapshot: snapshot, preferences: discreet, now: now, formatting: formatting
+        ))
+        for notification in plan.notifications + [scheduled.notification] {
+            let text = notification.title + " " + notification.body
+            XCTAssertFalse(text.contains("%"), text)
+            XCTAssertFalse(text.lowercased().contains("exhaust"), text)
+            XCTAssertFalse(text.lowercased().contains("used"), text)
+        }
+        let pressure = try XCTUnwrap(plan.notifications.first { $0.kind == .fiveHourPressure })
+        XCTAssertEqual(pressure.title, "Codexex: Running low")
+        XCTAssertTrue(pressure.body.contains("Resets \(clock(2 * 60 * 60))"))
+    }
+
+    func testDiscreetPreferenceDefaultsOffAndFollowsTheStoredValue() {
+        let defaults = UserDefaults(suiteName: "b5.discreet.\(UUID().uuidString)")!
+        XCTAssertFalse(CodexDiscreetPreference.isEnabled(defaults))
+        CodexDiscreetPreference.set(true, in: defaults)
+        XCTAssertTrue(CodexDiscreetPreference.isEnabled(defaults))
+    }
+
+    // MARK: Delayed delivery and refresh inside the lead interval
+
+    func testRefreshInsideLeadIntervalNeitherDuplicatesNorDropsTheScheduledReminder() throws {
+        let snapshot = makeSnapshot(fiveHourUsed: 80, fiveHourResetOffset: 2 * 60 * 60)
+        let scheduled = try XCTUnwrap(CodexQuotaNotificationPlanner.scheduledResetSoon(
+            snapshot: snapshot, preferences: .enabled, now: now, formatting: formatting
+        ))
+        let receipts = CodexQuotaNotificationReceipts.empty.recording(scheduled.notification)
+
+        // Refresh five minutes into the lead interval, same reset.
+        let later = scheduled.fireDate.addingTimeInterval(5 * 60)
+        let refreshed = makeSnapshot(fiveHourUsed: 85, fiveHourResetOffset: 2 * 60 * 60)
+        let rebased = CodexSnapshot(
+            capturedAt: later, executablePath: refreshed.executablePath, account: refreshed.account, limits: refreshed.limits
+        )
+        XCTAssertNil(CodexQuotaNotificationPlanner.scheduledResetSoon(
+            snapshot: rebased, preferences: .enabled, now: later, formatting: formatting
+        ))
+        // The receipt stops a second delivery...
+        XCTAssertTrue(CodexQuotaNotificationPlanner.plan(
+            snapshot: rebased, insights: nil, preferences: .enabled, receipts: receipts, now: later, formatting: formatting
+        ).notifications.isEmpty)
+        // ...and the pending reminder is kept, not removed.
+        XCTAssertTrue(CodexQuotaNotificationPlanner.pendingResetReminderIsCurrent(
+            snapshot: rebased, preferences: .enabled, receipts: receipts, now: later
+        ))
+    }
+
+    func testPendingReminderIsObsoleteForMovedResetOtherAccountOrDisabledReminder() throws {
+        let snapshot = makeSnapshot(fiveHourUsed: 80, fiveHourResetOffset: 2 * 60 * 60, email: "a@example.test")
+        let scheduled = try XCTUnwrap(CodexQuotaNotificationPlanner.scheduledResetSoon(
+            snapshot: snapshot, preferences: .enabled, now: now, formatting: formatting
+        ))
+        let scope = try XCTUnwrap(snapshot.accountScope)
+        let receipts = CodexQuotaNotificationReceipts.empty.scoped(to: scope).recording(scheduled.notification)
+        XCTAssertTrue(CodexQuotaNotificationPlanner.pendingResetReminderIsCurrent(
+            snapshot: snapshot, preferences: .enabled, receipts: receipts, now: now
+        ))
+        // The reset moved to another cycle.
+        XCTAssertFalse(CodexQuotaNotificationPlanner.pendingResetReminderIsCurrent(
+            snapshot: makeSnapshot(fiveHourUsed: 80, fiveHourResetOffset: 3 * 60 * 60, email: "a@example.test"),
+            preferences: .enabled, receipts: receipts, now: now
+        ))
+        // Another account signed in.
+        let other = makeSnapshot(fiveHourUsed: 80, fiveHourResetOffset: 2 * 60 * 60, email: "b@example.test")
+        XCTAssertTrue(receipts.belongsToOtherAccount(than: other.accountScope))
+        XCTAssertFalse(CodexQuotaNotificationPlanner.pendingResetReminderIsCurrent(
+            snapshot: other, preferences: .enabled, receipts: receipts, now: now
+        ))
+        XCTAssertFalse(receipts.belongsToOtherAccount(than: scope))
+        // The reminder was turned off.
+        XCTAssertFalse(CodexQuotaNotificationPlanner.pendingResetReminderIsCurrent(
+            snapshot: snapshot,
+            preferences: CodexQuotaNotificationPreferences(isEnabled: true, resetReminderEnabled: false),
+            receipts: receipts, now: now
+        ))
+        // The reset has passed.
+        XCTAssertFalse(CodexQuotaNotificationPlanner.pendingResetReminderIsCurrent(
+            snapshot: snapshot, preferences: .enabled, receipts: receipts, now: now.addingTimeInterval(3 * 60 * 60)
+        ))
+        XCTAssertNil(receipts.removing(.fiveHourResetSoon).deliveredFingerprints[.fiveHourResetSoon])
+    }
+
     private func makeSnapshot(
         fiveHourUsed: Double,
         fiveHourResetOffset: TimeInterval,
         weeklyUsed: Double = 44,
-        planType: String = "PLUS"
+        planType: String = "PLUS",
+        email: String? = nil,
+        capturedAt: Date? = nil,
+        includeWeekly: Bool = true
     ) -> CodexSnapshot {
         CodexSnapshot(
-            capturedAt: now,
+            capturedAt: capturedAt ?? now,
             executablePath: "/Applications/Codexex.app/Contents/Helpers/codexex-helper",
-            account: CodexAccount(authType: "chatGPT", email: nil, planType: planType),
+            account: CodexAccount(authType: "chatGPT", email: email, planType: planType),
             limits: [
                 CodexLimit(
                     id: "codex",
@@ -200,17 +400,21 @@ final class CodexQuotaNotificationPlannerTests: XCTestCase {
                         windowDurationMinutes: 300,
                         resetsAt: now.addingTimeInterval(fiveHourResetOffset)
                     ),
-                    secondary: CodexQuotaWindow(
+                    secondary: includeWeekly ? CodexQuotaWindow(
                         usedPercent: weeklyUsed,
                         windowDurationMinutes: 10_080,
                         resetsAt: now.addingTimeInterval(4 * 24 * 60 * 60)
-                    )
+                    ) : nil
                 )
             ]
         )
     }
 
-    private func makeInsights(projectedWeeklyPercent: Double) -> CodexUsageInsights {
+    private func makeInsights(
+        projectedWeeklyPercent: Double,
+        evidence: CodexForecastEvidence = .currentCycle,
+        resetOffset: TimeInterval? = 4 * 24 * 60 * 60
+    ) -> CodexUsageInsights {
         CodexUsageInsights(
             weeklyPace: CodexUsageForecast(
                 message: "Projected \(Int(projectedWeeklyPercent.rounded()))% by reset",
@@ -220,8 +424,9 @@ final class CodexQuotaNotificationPlannerTests: XCTestCase {
                 projectedPercentAtReset: projectedWeeklyPercent,
                 paceVariancePercent: 16,
                 sampleCount: 6,
-                resetAt: now.addingTimeInterval(4 * 24 * 60 * 60),
-                detail: "16% over pace"
+                resetAt: resetOffset.map { now.addingTimeInterval($0) },
+                detail: "16% over pace",
+                evidence: evidence
             ),
             fiveHourPressure: CodexUsageInsightRow(
                 title: "5-hour pressure",

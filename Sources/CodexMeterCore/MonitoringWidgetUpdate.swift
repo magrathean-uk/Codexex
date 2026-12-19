@@ -54,12 +54,16 @@ public struct MonitoringWidgetUpdate: Equatable, Sendable {
     public var quota: MonitoringWidgetSourceChange<MonitoringWidgetQuotaReading>
     public var api: MonitoringWidgetSourceChange<MonitoringWidgetAPIReading>
     public var isPreview: Bool
+    /// The discreet preference to publish; nil keeps whatever the stored snapshot holds.
+    public var discreet: Bool?
 
     public init(
         quota: MonitoringWidgetSourceChange<MonitoringWidgetQuotaReading> = .unchanged,
         api: MonitoringWidgetSourceChange<MonitoringWidgetAPIReading> = .unchanged,
-        isPreview: Bool = false
+        isPreview: Bool = false,
+        discreet: Bool? = nil
     ) {
+        self.discreet = discreet
         self.quota = quota
         self.api = api
         self.isPreview = isPreview
@@ -76,8 +80,10 @@ extension MonitoringWidgetSnapshot {
         weeklyResetAt: Date?, fiveHourResetAt: Date?,
         quotaUpdatedAt: Date?, quotaStale: Bool,
         apiRemainingUSD: Decimal?, apiUpdatedAt: Date?, apiStale: Bool,
-        isPreview: Bool
+        isPreview: Bool,
+        discreet: Bool? = nil
     ) {
+        self.discreet = discreet
         version = Self.schemaVersion
         self.weeklyPercentLeft = weeklyPercentLeft
         self.fiveHourPercentLeft = fiveHourPercentLeft
@@ -98,6 +104,7 @@ extension MonitoringWidgetSnapshot {
     /// A preview transition starts from an empty value so sample and live readings never mix.
     public static func merged(current: MonitoringWidgetSnapshot?, update: MonitoringWidgetUpdate) -> MonitoringWidgetSnapshot {
         var base = current?.isValid == true ? current! : .empty
+        let discreet = update.discreet ?? base.isDiscreet
         if base.isPreview != update.isPreview { base = .empty }
 
         var quota = QuotaPart(base)
@@ -128,7 +135,8 @@ extension MonitoringWidgetSnapshot {
             weeklyResetAt: quota.weeklyReset, fiveHourResetAt: quota.fiveHourReset,
             quotaUpdatedAt: quota.updatedAt, quotaStale: quota.stale,
             apiRemainingUSD: apiAmount, apiUpdatedAt: apiDate, apiStale: apiStale,
-            isPreview: update.isPreview
+            isPreview: update.isPreview,
+            discreet: discreet ? true : nil
         )
     }
 
@@ -136,6 +144,10 @@ extension MonitoringWidgetSnapshot {
     public static func changedKinds(from old: MonitoringWidgetSnapshot?, to new: MonitoringWidgetSnapshot) -> Set<String> {
         let old = old ?? .empty
         var kinds = Set<String>()
+        // The preference changes what both widgets show, even when no reading changed.
+        if old.isDiscreet != new.isDiscreet {
+            return [MonitoringWidgetStore.quotaKind, MonitoringWidgetStore.apiKind]
+        }
         if QuotaPart(old) != QuotaPart(new) || old.isPreview != new.isPreview { kinds.insert(MonitoringWidgetStore.quotaKind) }
         if old.apiRemainingUSD != new.apiRemainingUSD || old.apiUpdatedAt != new.apiUpdatedAt
             || old.apiStale != new.apiStale || old.isPreview != new.isPreview {

@@ -1,5 +1,6 @@
 import ActivityKit
 import CodexMeterCore
+import ImageIO
 import SwiftUI
 import UIKit
 import WidgetKit
@@ -18,55 +19,190 @@ struct CodexMeterWidgets: WidgetBundle {
 struct CodexQuotaLiveActivity: Widget {
     var body: some WidgetConfiguration {
         ActivityConfiguration(for: CodexLiveActivityAttributes.self) { context in
-            let isStale = CodexLiveActivityPresentation.resolvedStaleness(
-                systemIsStale: context.isStale,
-                contentStateIsStale: context.state.isStale
-            )
-            QuotaUsageView(state: context.state, isStale: isStale)
-                .widgetURL(URL(string: "codexex://refresh"))
+            QuotaUsageView(state: context.state, isStale: Self.isStale(context))
+                .widgetURL(MonitoringWidgetLink.subscription.url)
         } dynamicIsland: { context in
-            let isStale = CodexLiveActivityPresentation.resolvedStaleness(
-                systemIsStale: context.isStale,
-                contentStateIsStale: context.state.isStale
-            )
+            let display = CodexLiveActivityDisplay(state: context.state, isStale: Self.isStale(context), now: .now)
             return DynamicIsland {
-                DynamicIslandExpandedRegion(.bottom) {
-                    QuotaUsageView(state: context.state, isStale: isStale)
-                }
+                DynamicIslandExpandedRegion(.leading) { ExpandedAmountView(display: display) }
+                DynamicIslandExpandedRegion(.trailing) { ExpandedResetView(display: display) }
+                DynamicIslandExpandedRegion(.bottom) { ExpandedFooterView(display: display) }
             } compactLeading: {
-                if isStale {
-                    Image(systemName: "exclamationmark.triangle.fill")
-                        .foregroundStyle(.orange)
-                        .accessibilityLabel("Update needed")
-                } else {
-                    ActivityIcon(size: 16)
-                        .accessibilityLabel("Codexex Usage")
-                }
+                CompactLeadingView(display: display)
             } compactTrailing: {
-                Text(context.state.displayedWeeklyPercentText)
-                    .monospacedDigit()
-                    .foregroundStyle(QuotaUsageView.accentColor)
-                    .accessibilityLabel(
-                        "\(context.state.weeklyDisplayDescription). \(isStale ? "Update needed" : "Up to date")"
-                    )
+                CompactTrailingView(display: display)
             } minimal: {
-                if isStale {
-                    Image(systemName: "exclamationmark.triangle.fill")
-                        .foregroundStyle(.orange)
-                        .accessibilityLabel("Codexex Usage. Update needed")
-                } else {
-                    ActivityIcon(size: 16)
-                        .accessibilityLabel("Codexex Usage. Up to date")
-                }
+                MeterGlyph(display: display)
+                    .accessibilityLabel("Codexex. \(display.accessibilitySummary)")
             }
-            .keylineTint(QuotaUsageView.accentColor)
-            .widgetURL(URL(string: "codexex://refresh"))
+            .keylineTint(display.treatment == .live ? QuotaUsageView.accentColor : .orange)
+            .widgetURL(MonitoringWidgetLink.subscription.url)
+        }
+    }
+
+    private static func isStale(_ context: ActivityViewContext<CodexLiveActivityAttributes>) -> Bool {
+        CodexLiveActivityPresentation.resolvedStaleness(
+            systemIsStale: context.isStale,
+            contentStateIsStale: context.state.isStale
+        )
+    }
+}
+
+// MARK: - Shared styling
+
+private extension CodexLiveActivityDisplay.Treatment {
+    var tint: Color {
+        switch self {
+        case .live: QuotaUsageView.accentColor
+        case .stale, .passed: .orange
         }
     }
 }
 
+/// Runs `content` with whether the Dynamic Island slot is limited in width. iOS 27 reports it directly;
+/// earlier systems report no limit, so the compact layouts keep their OS 26 behaviour.
+private struct LimitedWidthReader<Content: View>: View {
+    @ViewBuilder let content: (_ isLimited: Bool) -> Content
+
+    var body: some View {
+        if #available(iOS 27.0, *) {
+            Modern(content: content)
+        } else {
+            content(false)
+        }
+    }
+
+    @available(iOS 27.0, *)
+    private struct Modern: View {
+        @Environment(\.isDynamicIslandLimitedInWidth) private var isLimited
+        let content: (_ isLimited: Bool) -> Content
+        var body: some View { content(isLimited) }
+    }
+}
+
+/// The meter glyph for slots where text cannot fit: needle follows the limiting period's use, a stale
+/// or passed reading shows a refresh glyph in orange, and discreet mode shows its state glyph.
+private struct MeterGlyph: View {
+    let display: CodexLiveActivityDisplay
+
+    var body: some View {
+        Image(systemName: display.glyphName)
+            .symbolRenderingMode(.monochrome)
+            .foregroundStyle(display.treatment.tint)
+    }
+}
+
+private struct CompactLeadingView: View {
+    let display: CodexLiveActivityDisplay
+
+    var body: some View {
+        LimitedWidthReader { isLimited in
+            HStack(spacing: 3) {
+                MeterGlyph(display: display)
+                if !isLimited, !display.isDiscreet, let name = display.limiting?.shortName {
+                    Text(name).font(.caption2.weight(.semibold)).foregroundStyle(.secondary)
+                }
+            }
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel("Codexex. \(display.accessibilitySummary)")
+        }
+    }
+}
+
+private struct CompactTrailingView: View {
+    let display: CodexLiveActivityDisplay
+
+    var body: some View {
+        LimitedWidthReader { isLimited in
+            // Text appears only when it fits and carries a figure; otherwise the leading glyph speaks alone.
+            if !isLimited, !display.isDiscreet, let row = display.limiting, let amount = row.amountText {
+                HStack(spacing: 1) {
+                    Text(amount)
+                        .font(.caption2.weight(.semibold))
+                        .monospacedDigit()
+                        .minimumScaleFactor(0.7)
+                        .lineLimit(1)
+                    Image(systemName: display.showsUsedQuota ? "arrow.up" : "arrow.down")
+                        .font(.system(size: 8, weight: .bold))
+                        .accessibilityHidden(true)
+                }
+                .foregroundStyle(display.treatment == .live ? QuotaUsageView.accentColor : Color.secondary)
+                .accessibilityLabel("\(row.name) \(row.amountWithDirection ?? ""). \(display.staleCue ?? "Up to date")")
+            }
+        }
+    }
+}
+
+private struct ExpandedAmountView: View {
+    let display: CodexLiveActivityDisplay
+
+    var body: some View {
+        HStack(spacing: 6) {
+            ActivityIcon(size: 24)
+            if display.isDiscreet {
+                Text(display.level.title).font(.headline).lineLimit(2).minimumScaleFactor(0.8)
+            } else if let row = display.limiting, let amount = row.amountText {
+                VStack(alignment: .leading, spacing: 0) {
+                    Text(row.name).font(.caption2.weight(.semibold)).foregroundStyle(.secondary)
+                    HStack(alignment: .firstTextBaseline, spacing: 3) {
+                        Text(amount).font(.title2.weight(.bold)).monospacedDigit()
+                            .foregroundStyle(display.treatment == .live ? QuotaUsageView.accentColor : Color.secondary)
+                        Text(row.direction).font(.caption.weight(.semibold))
+                    }
+                    .lineLimit(1).minimumScaleFactor(0.7)
+                }
+            }
+        }
+    }
+}
+
+private struct ExpandedResetView: View {
+    let display: CodexLiveActivityDisplay
+
+    var body: some View {
+        VStack(alignment: .trailing, spacing: 2) {
+            if let row = display.limiting {
+                Text(row.resetText)
+                    .font(.caption)
+                    .foregroundStyle(row.treatment == .passed ? Color.orange : Color.secondary)
+                    .lineLimit(2).multilineTextAlignment(.trailing).minimumScaleFactor(0.8)
+            }
+            if let cue = display.staleCue {
+                Text(cue).font(.caption2.weight(.semibold)).foregroundStyle(.orange)
+            } else if let checked = display.checkedText {
+                Text(checked).font(.caption2).foregroundStyle(.secondary).lineLimit(1)
+            }
+        }
+    }
+}
+
+private struct ExpandedFooterView: View {
+    let display: CodexLiveActivityDisplay
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            if !display.isDiscreet, let limiting = display.limiting {
+                ProgressView(value: min(max(limiting.fraction, 0), 1))
+                    .tint(display.treatment.tint)
+                    .accessibilityHidden(true)
+                // The other period, when reported, shares one line.
+                if let other = display.rows.first(where: { $0.period != limiting.period }), let amount = other.amountWithDirection {
+                    Text("\(other.name) · \(amount) · \(other.resetText)")
+                        .font(.caption2).foregroundStyle(.secondary).lineLimit(1).minimumScaleFactor(0.7)
+                }
+            } else if display.isDiscreet {
+                Text(display.level.detail).font(.caption2).foregroundStyle(.secondary)
+            }
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("Codexex")
+        .accessibilityValue(display.accessibilitySummary)
+    }
+}
+
+// MARK: - Lock Screen
+
 private struct QuotaUsageView: View {
-    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     let state: CodexLiveActivityAttributes.ContentState
     let isStale: Bool
 
@@ -77,148 +213,98 @@ private struct QuotaUsageView: View {
             ? UIColor(red: 0.32, green: 0.89, blue: 0.60, alpha: 1)
             : UIColor(red: 0.04, green: 0.43, blue: 0.21, alpha: 1)
     })
-    private var compactText: Bool { dynamicTypeSize.isAccessibilitySize }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            header.padding(.bottom, 8)
-            if compactText {
-                ViewThatFits(in: .horizontal) {
-                    HStack(alignment: .firstTextBaseline, spacing: 8) {
-                        weeklyAmount.fixedSize()
-                        Spacer(minLength: 4)
-                        compactWeeklyReset.fixedSize()
-                    }
-                    VStack(alignment: .leading, spacing: 2) {
-                        weeklyAmount
-                        compactWeeklyReset
-                    }
-                }
-                .padding(.bottom, 8)
+        let display = CodexLiveActivityDisplay(state: state, isStale: isStale, now: .now)
+        // Compact paired rows keep the content inside the 160-point Lock Screen height; type is capped
+        // at a size where two rows still fit.
+        VStack(alignment: .leading, spacing: 8) {
+            header(display)
+            if display.isDiscreet {
+                discreetBody(display)
             } else {
-                weeklyAmount
-                HStack(spacing: 8) {
-                    Text("Weekly quota")
-                    Spacer(minLength: 4)
-                    if let resetAt = state.weeklyResetAt {
-                        resetText(resetAt, weekly: true)
-                    }
-                }
-                .font(.caption)
-                .foregroundStyle(.secondary)
-                .padding(.top, 1)
-                .padding(.bottom, 10)
-            }
-
-            ProgressView(value: min(max(state.displayedWeeklyFraction, 0), 1))
-                .tint(Self.accentColor)
-                .accessibilityHidden(true)
-
-            if let fiveHourPercent = state.displayedFiveHourPercentText {
-                ViewThatFits(in: .horizontal) {
-                    HStack(spacing: 8) {
-                        fiveHourAmount(fiveHourPercent).fixedSize()
-                        Spacer(minLength: 4)
-                        if let resetAt = state.fiveHourResetAt {
-                            resetText(resetAt, weekly: false).fixedSize()
-                        }
-                    }
-                    VStack(alignment: .leading, spacing: 2) {
-                        fiveHourAmount(fiveHourPercent)
-                        if let resetAt = state.fiveHourResetAt {
-                            resetText(resetAt, weekly: false)
-                        }
-                    }
-                }
-                .font(compactText ? .caption2 : .caption)
-                .foregroundStyle(.secondary)
-                .padding(.top, 9)
+                ForEach(display.rows) { row in rowView(row, display: display) }
             }
         }
         .foregroundStyle(.primary)
-        .padding(.horizontal, 18)
-        .padding(.vertical, 13)
+        .padding(.horizontal, 16)
+        .padding(.vertical, 12)
+        .dynamicTypeSize(...DynamicTypeSize.xLarge)
+        .frame(maxWidth: .infinity, alignment: .leading)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("Codexex Usage")
-        .accessibilityValue(accessibilitySummary)
-        .accessibilityHint("Opens Codexex to refresh")
+        .accessibilityValue(display.accessibilitySummary)
+        .accessibilityHint("Opens Codexex")
     }
 
-    private var header: some View {
+    private func header(_ display: CodexLiveActivityDisplay) -> some View {
         HStack(spacing: 8) {
-            ActivityIcon(size: compactText ? 16 : 24)
-            Text(compactText ? "Weekly" : "CODEXEX")
-                .font((compactText ? Font.caption2 : .caption).weight(.semibold))
-                .tracking(compactText ? 0 : 1)
+            ActivityIcon(size: 20)
+            Text("CODEXEX")
+                .font(.caption.weight(.semibold))
+                .tracking(1)
                 .lineLimit(1)
             Spacer(minLength: 8)
-            if isStale {
-                Text(compactText ? "Stale" : "Tap to update")
-                    .font(.caption2.weight(.semibold))
-                    .foregroundStyle(.orange)
-                    .lineLimit(1)
-            } else if let lastUpdatedAt = state.lastUpdatedAt {
-                if compactText {
-                    Text("Updated").font(.caption2).foregroundStyle(.secondary)
-                } else {
-                    Text("Updated \(lastUpdatedAt, style: .time)")
-                        .font(.caption2).foregroundStyle(.secondary)
-                        .monospacedDigit().lineLimit(1)
+            // One age cue: orange when stale or past a reset, otherwise the check time.
+            if let cue = display.staleCue {
+                Text(cue).font(.caption2.weight(.semibold)).foregroundStyle(.orange).lineLimit(1)
+            } else if let checked = display.checkedText {
+                Text(checked).font(.caption2).foregroundStyle(.secondary).monospacedDigit().lineLimit(1)
+            }
+        }
+    }
+
+    private func rowView(_ row: CodexLiveActivityDisplay.Row, display: CodexLiveActivityDisplay) -> some View {
+        let tint = row.treatment == .live ? Self.accentColor : Color.secondary
+        return VStack(alignment: .leading, spacing: 3) {
+            ViewThatFits(in: .horizontal) {
+                HStack(alignment: .firstTextBaseline, spacing: 6) {
+                    rowAmount(row, tint: tint)
+                    Spacer(minLength: 6)
+                    rowReset(row)
+                }
+                VStack(alignment: .leading, spacing: 1) {
+                    rowAmount(row, tint: tint)
+                    rowReset(row)
                 }
             }
+            ProgressView(value: min(max(row.fraction, 0), 1))
+                .tint(tint)
+                .accessibilityHidden(true)
         }
     }
 
-    private var weeklyAmount: some View {
-        HStack(alignment: .firstTextBaseline, spacing: 5) {
-            Text(state.displayedWeeklyPercentText)
-                .font((compactText ? Font.title2 : .title).weight(.bold))
-                .foregroundStyle(Self.accentColor)
-            Text(state.displaysUsedQuota ? "used" : "left")
-                .font((compactText ? Font.caption2 : .subheadline).weight(.semibold))
+    private func rowAmount(_ row: CodexLiveActivityDisplay.Row, tint: Color) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 4) {
+            Text(row.name).font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+            Text(row.amountText ?? "").font(.title3.weight(.bold)).monospacedDigit().foregroundStyle(tint)
+            Text(row.direction).font(.caption.weight(.semibold))
         }
-        .monospacedDigit()
+        .lineLimit(1)
+        .fixedSize(horizontal: true, vertical: false)
     }
 
-    @ViewBuilder private var compactWeeklyReset: some View {
-        if let resetAt = state.weeklyResetAt {
-            resetText(resetAt, weekly: true)
-                .font(.caption2).foregroundStyle(.secondary)
-        }
+    private func rowReset(_ row: CodexLiveActivityDisplay.Row) -> some View {
+        Text(row.resetText)
+            .font(.caption)
+            .foregroundStyle(row.treatment == .passed ? Color.orange : Color.secondary)
+            .lineLimit(1)
+            .fixedSize(horizontal: true, vertical: false)
     }
 
-    private func fiveHourAmount(_ percent: String) -> some View {
-        Text("\(compactText ? "5h " : "5-hour · ")\(percent) \(state.displaysUsedQuota ? "used" : "left")")
-            .fontWeight(.medium).monospacedDigit()
-    }
-
-    @ViewBuilder private func resetText(_ resetAt: Date, weekly: Bool) -> some View {
-        if resetAt <= Date() {
-            Text("Reset passed")
-        } else if compactText {
-            Label {
-                Text(weekly
-                    ? resetAt.formatted(.dateTime.weekday(.abbreviated))
-                    : resetAt.formatted(date: .omitted, time: .shortened))
-                    .monospacedDigit()
-            } icon: {
-                Image(systemName: "clock").accessibilityHidden(true)
+    private func discreetBody(_ display: CodexLiveActivityDisplay) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            HStack(spacing: 6) {
+                Image(systemName: display.level.systemImage).foregroundStyle(display.treatment.tint)
+                Text(display.level.title).font(.title3.weight(.semibold)).lineLimit(1).minimumScaleFactor(0.7)
             }
-        } else {
-            Text("Resets \(resetAt, style: .relative)")
+            ForEach(display.rows) { row in
+                Text("\(row.name) · \(row.resetText)")
+                    .font(.caption)
+                    .foregroundStyle(row.treatment == .passed ? Color.orange : Color.secondary)
+                    .lineLimit(1)
+            }
         }
-    }
-
-    private var accessibilitySummary: String {
-        [
-                state.weeklyDisplayDescription,
-                state.fiveHourDisplayDescription,
-                isStale ? "Update needed" : "Up to date",
-                state.lastUpdatedAt.map { "Checked \($0.formatted(date: .complete, time: .shortened))" },
-                state.weeklyResetAt.map { "Weekly resets \($0.formatted(date: .complete, time: .shortened))" },
-                state.fiveHourResetAt.map { "5-hour resets \($0.formatted(date: .complete, time: .shortened))" }
-            ].compactMap { $0 }
-            .joined(separator: ". ")
     }
 }
 
@@ -236,36 +322,57 @@ extension CodexWidgetDesignFixtures {
 }
 #endif
 
+/// Prepared small artwork. Each size is decoded straight to a thumbnail through ImageIO, so the
+/// full-size source is never held for a 16 to 24 point slot; when preparing fails the view uses a symbol.
+@MainActor
+private enum ActivityIconAsset {
+    private static var cache: [Int: UIImage?] = [:]
+
+    static func image(points: CGFloat) -> UIImage? {
+        let pixels = Int((points * 3).rounded(.up))
+        if let cached = cache[pixels] { return cached }
+        let prepared = thumbnail(maxPixel: pixels)
+        cache[pixels] = .some(prepared)
+        return prepared
+    }
+
+    private static func thumbnail(maxPixel: Int) -> UIImage? {
+        guard let url = Bundle.main.url(forResource: "icon-1024", withExtension: "png"),
+              let source = CGImageSourceCreateWithURL(url as CFURL, nil) else { return nil }
+        let options: [CFString: Any] = [
+            kCGImageSourceCreateThumbnailFromImageAlways: true,
+            kCGImageSourceCreateThumbnailWithTransform: true,
+            kCGImageSourceShouldCacheImmediately: true,
+            kCGImageSourceThumbnailMaxPixelSize: maxPixel
+        ]
+        guard let image = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) else { return nil }
+        return UIImage(cgImage: image, scale: 3, orientation: .up)
+    }
+}
+
 private struct ActivityIcon: View {
     let size: CGFloat
 
     var body: some View {
         Group {
-            if let icon = ActivityIconAsset.preparedImage {
+            if let icon = ActivityIconAsset.image(points: size) {
                 Image(uiImage: icon)
+                    .resizable()
+                    .interpolation(.high)
                     .widgetAccentedRenderingMode(.fullColor)
-                    .scaleEffect(size / ActivityIconAsset.pointSize)
+                    .scaledToFit()
             } else {
-                Image(systemName: "terminal.fill")
+                Image(systemName: "gauge.with.dots.needle.67percent")
                     .resizable()
                     .scaledToFit()
-                    .foregroundStyle(.primary)
-                    .padding(size * 0.18)
+                    .foregroundStyle(QuotaUsageView.accentColor)
+                    .padding(size * 0.12)
             }
         }
         .frame(width: size, height: size)
         .clipShape(RoundedRectangle(cornerRadius: size * 0.22, style: .continuous))
+        .accessibilityHidden(true)
     }
-}
-
-@MainActor
-private enum ActivityIconAsset {
-    static let pointSize: CGFloat = 84
-    static let preparedImage: UIImage? = {
-        guard let path = Bundle.main.path(forResource: "icon-1024", ofType: "png"),
-              let source = UIImage(contentsOfFile: path) else { return nil }
-        return source.preparingThumbnail(of: CGSize(width: pointSize, height: pointSize)) ?? source
-    }()
 }
 
 private let previewAttributes = CodexLiveActivityAttributes()

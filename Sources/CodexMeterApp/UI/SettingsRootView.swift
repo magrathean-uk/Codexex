@@ -1,5 +1,6 @@
 #if os(macOS)
 import AppKit
+import CodexMeterCore
 import Observation
 import SwiftUI
 
@@ -26,6 +27,7 @@ struct SettingsRootView: View {
     @Bindable var model: CodexMenuBarModel
     @State private var selection: SettingsSection
     @State private var accountPath: [SettingsAccountDestination]
+    @AppStorage(CodexDiscreetPreference.defaultsKey) private var discreetExternalSummary = false
     @State private var isShowingResetConfirmation = false
     @State private var resetErrorMessage: String?
     @State private var isResetting = false
@@ -318,6 +320,12 @@ struct SettingsRootView: View {
                         detail: model.quotaNotificationStatusMessage
                             ?? "Opt-in alerts for 5-hour pressure, reset, and weekly risk.",
                         systemImage: "bell")
+                }
+                Toggle(isOn: $discreetExternalSummary) {
+                    SettingsRowLabel(
+                        CodexDiscreetPreference.settingTitle,
+                        detail: CodexDiscreetPreference.optInExplanation,
+                        systemImage: "eye.slash")
                 }
             }
         }
