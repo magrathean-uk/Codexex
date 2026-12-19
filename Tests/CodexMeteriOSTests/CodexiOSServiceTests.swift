@@ -48,8 +48,7 @@ final class CodexiOSServiceTests: XCTestCase {
             #"{"credits":{"balance":"12.50 USD"}}"#,
             #"{"credits":{"balance":"1e"}}"#,
             #"{"credits":{"balance":"NaN"}}"#,
-            #"{"credits":{"balance":"Infinity"}}"#,
-            #"{"rate_limit":{"primary_window":{"used_percent":0},"secondary_window":{"limit_window_seconds":604800}}}"#
+            #"{"credits":{"balance":"Infinity"}}"#
         ]
         for payload in payloads {
             let backend = InMemorySecureDataStore()
@@ -99,6 +98,24 @@ final class CodexiOSServiceTests: XCTestCase {
             XCTAssertEqual(limit.weeklyWindow?.usedPercent, weekly, payload)
             XCTAssertEqual(limit.credits?.balance, credits, payload)
         }
+    }
+
+    func testUntaggedReadingBesideRejectedWeeklyStaysAvailableWithUnknownPeriod() async throws {
+        // #14: a valid zero reading beside a rejected tagged partner is shown once, period unknown.
+        let payload = #"{"rate_limit":{"primary_window":{"used_percent":0},"secondary_window":{"limit_window_seconds":604800}}}"#
+        let backend = InMemorySecureDataStore()
+        try CodexiOSTokenStore(backend: backend).save(makeTokens())
+        CodexiOSURLProtocolStub.handler = { request in
+            Self.response(for: request, status: 200, data: Data(payload.utf8))
+        }
+        let outcome = try await makeService(backend: backend).fetchSnapshot()
+
+        guard case .loaded(let snapshot) = outcome, let limit = snapshot.codexLimit else {
+            return XCTFail("Expected the zero reading to stay available, got \(outcome)")
+        }
+        XCTAssertNil(limit.fiveHourWindow)
+        XCTAssertNil(limit.weeklyWindow)
+        XCTAssertEqual(limit.unknownPeriodWindow?.usedPercent, 0)
     }
 
     func testEarlyUsage401RefreshesAndRetriesOnce() async throws {
