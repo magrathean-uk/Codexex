@@ -15,7 +15,7 @@ settings:
     SWIFT_VERSION: 6.0
     SUPPORTS_MACCATALYST: NO
     MARKETING_VERSION: 2027.1.0
-    CURRENT_PROJECT_VERSION: 31
+    CURRENT_PROJECT_VERSION: 32
     DEVELOPMENT_TEAM: NPSQV9WYS5
     CODE_SIGN_STYLE: Automatic
 
@@ -124,7 +124,7 @@ targets:
         PRODUCT_BUNDLE_IDENTIFIER: com.magrathean.CodexexApp
         TARGETED_DEVICE_FAMILY: "1,2"
         MARKETING_VERSION: 2027.1.0
-        CURRENT_PROJECT_VERSION: 31
+        CURRENT_PROJECT_VERSION: 32
         ASSETCATALOG_COMPILER_APPICON_NAME: iOSAppIcon
         GENERATE_INFOPLIST_FILE: NO
         INFOPLIST_FILE: Sources/CodexMeteriOS/Info.plist
@@ -149,7 +149,7 @@ targets:
         PRODUCT_BUNDLE_IDENTIFIER: com.magrathean.CodexexApp.widgets
         PRODUCT_NAME: CodexMeterWidgets
         MARKETING_VERSION: 2027.1.0
-        CURRENT_PROJECT_VERSION: 31
+        CURRENT_PROJECT_VERSION: 32
         GENERATE_INFOPLIST_FILE: NO
         INFOPLIST_FILE: Sources/CodexMeterWidgets/Info.plist
         CODE_SIGN_ENTITLEMENTS: AppStore/CodexexWidgets.entitlements

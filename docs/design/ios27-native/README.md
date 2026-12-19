@@ -1,7 +1,7 @@
 # Codexex native iOS 27 / macOS 27 design pass
 
 Branch `design-ios27`, 16 December 2026. UI only: no feature, behaviour or version changes.
-Ships as 2027.1.0 (build 31) on iOS and macOS.
+Ships as 2027.1.0 (build 32) on iOS and macOS.
 
 Guidance followed: Apple Human Interface Guidelines (materials, buttons, toolbars, lists and
 tables, settings) as published for iOS 27 / macOS 27, and the Xcode 27.3 SDK interfaces
