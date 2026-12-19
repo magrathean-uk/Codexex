@@ -98,12 +98,7 @@ struct LimitCardView: View {
     }
 
     private func windowValueText(for window: CodexQuotaWindow) -> String {
-        switch displayMode {
-        case .used, .pace:
-            return window.usedPercentText
-        case .remaining:
-            return window.remainingPercentText
-        }
+        window.percentText(displayMode.displayDirection)
     }
 
     private func windowProgress(for window: CodexQuotaWindow) -> Double {

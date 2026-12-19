@@ -7,6 +7,9 @@ public struct MonitoringWidgetSnapshot: Codable, Equatable, Sendable {
     public let version: Int
     public let weeklyPercentLeft: Int?
     public let fiveHourPercentLeft: Int?
+    /// Optional unrounded used percent; snapshots written before precision existed decode without it.
+    public let weeklyUsedPercent: Double?
+    public let fiveHourUsedPercent: Double?
     public let weeklyResetAt: Date?
     public let fiveHourResetAt: Date?
     public let quotaUpdatedAt: Date?
@@ -24,8 +27,12 @@ public struct MonitoringWidgetSnapshot: Codable, Equatable, Sendable {
         let previousQuota = snapshot == nil ? previousQuota : nil
         let weekly = snapshot?.codexLimit?.weeklyWindow
         let fiveHour = snapshot?.codexLimit?.fiveHourWindow
-        weeklyPercentLeft = weekly.flatMap { $0.remainingPercent.isFinite ? Int($0.remainingPercent.rounded()) : nil } ?? previousQuota?.weeklyPercentLeft
-        fiveHourPercentLeft = fiveHour.flatMap { $0.remainingPercent.isFinite ? Int($0.remainingPercent.rounded()) : nil } ?? previousQuota?.fiveHourPercentLeft
+        let weeklyUsed = weekly.flatMap { $0.usedPercent.isFinite ? $0.clampedUsedPercent : nil }
+        let fiveHourUsed = fiveHour.flatMap { $0.usedPercent.isFinite ? $0.clampedUsedPercent : nil }
+        weeklyUsedPercent = weeklyUsed ?? (weekly == nil ? previousQuota?.weeklyUsedPercent : nil)
+        fiveHourUsedPercent = fiveHourUsed ?? (fiveHour == nil ? previousQuota?.fiveHourUsedPercent : nil)
+        weeklyPercentLeft = CodexQuotaPercentFormatter.wholePercent(usedPercent: weeklyUsed, direction: .left) ?? previousQuota?.weeklyPercentLeft
+        fiveHourPercentLeft = CodexQuotaPercentFormatter.wholePercent(usedPercent: fiveHourUsed, direction: .left) ?? previousQuota?.fiveHourPercentLeft
         weeklyResetAt = previousQuota?.weeklyResetAt ?? weekly?.resetsAt
         fiveHourResetAt = previousQuota?.fiveHourResetAt ?? fiveHour?.resetsAt
         quotaUpdatedAt = previousQuota?.quotaUpdatedAt ?? (weeklyPercentLeft == nil && fiveHourPercentLeft == nil ? nil : snapshot?.capturedAt)
@@ -37,6 +44,15 @@ public struct MonitoringWidgetSnapshot: Codable, Equatable, Sendable {
     }
 
     public static let empty = Self()
+
+    /// The widget quota is always shown as left; text keeps sub-1% remainders distinct from exhaustion.
+    public var weeklyLeftText: String? { Self.leftText(used: weeklyUsedPercent, left: weeklyPercentLeft) }
+    public var fiveHourLeftText: String? { Self.leftText(used: fiveHourUsedPercent, left: fiveHourPercentLeft) }
+
+    private static func leftText(used: Double?, left: Int?) -> String? {
+        if let used { return CodexQuotaPercentFormatter.text(usedPercent: used, direction: .left) }
+        return left.map { "\($0)%" }
+    }
 
     public func quotaIsStale(at now: Date) -> Bool {
         quotaStale || isExpired(quotaUpdatedAt, at: now)
@@ -54,6 +70,7 @@ public struct MonitoringWidgetSnapshot: Codable, Equatable, Sendable {
         guard version == Self.schemaVersion,
               [weeklyPercentLeft, fiveHourPercentLeft].compactMap({ $0 }).allSatisfy({ (0...100).contains($0) }),
               [weeklyResetAt, fiveHourResetAt, quotaUpdatedAt, apiUpdatedAt].compactMap({ $0 }).allSatisfy({ $0.timeIntervalSince1970.isFinite }),
+              [weeklyUsedPercent, fiveHourUsedPercent].compactMap({ $0 }).allSatisfy({ $0.isFinite && (0...100).contains($0) }),
               weeklyPercentLeft == nil || quotaUpdatedAt != nil,
               fiveHourPercentLeft == nil || quotaUpdatedAt != nil else { return false }
         if let amount = apiRemainingUSD {

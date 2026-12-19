@@ -80,7 +80,7 @@ final class StatusBarLabelTests: XCTestCase {
             )
         )
 
-        XCTAssertEqual(title, "W 70%->89%")
+        XCTAssertEqual(title, "W 70%->89% proj.")
     }
 
     func testWeeklyOnlyPaceMenuBarUsesTheOpenAILogoSlot() {
@@ -115,7 +115,7 @@ final class StatusBarLabelTests: XCTestCase {
             )
         )
 
-        XCTAssertEqual(title, "70%->89%")
+        XCTAssertEqual(title, "70%->89% proj.")
     }
 
     func testNormalMenuBarImageUsesSeverityDot() {

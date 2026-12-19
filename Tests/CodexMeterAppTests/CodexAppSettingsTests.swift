@@ -27,7 +27,7 @@ final class CodexAppSettingsTests: XCTestCase {
         XCTAssertEqual(snapshot.defaultHistoryMode, .dailyPeaks)
         XCTAssertTrue(snapshot.showPaceConfidence)
         XCTAssertFalse(snapshot.hideIdleSecondaryLimits)
-        XCTAssertEqual(snapshot.menuBarDisplayMode, .used)
+        XCTAssertEqual(snapshot.menuBarDisplayMode, .remaining)
         XCTAssertEqual(snapshot.resetDisplayStyle, .relative)
         XCTAssertNil(snapshot.codexSessionsPath)
         XCTAssertNil(snapshot.codexSessionsBookmark)

@@ -259,7 +259,7 @@ final class PopupPresentationTests: XCTestCase {
 
         XCTAssertEqual(summary?.supportingLabel, "Weekly forecast")
         XCTAssertEqual(summary?.supportingValue, "Volatile")
-        XCTAssertEqual(summary?.supportingDetail, "89% by reset · likely 71-107%")
+        XCTAssertEqual(summary?.supportingDetail, "89% projected by reset · likely 71-107%")
     }
 
     func testHistoryLegendUsesCurrentPercentNotForecastWarning() {

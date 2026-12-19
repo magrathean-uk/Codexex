@@ -203,7 +203,7 @@ actor CodexiOSService: CodexiOSServiceProtocol {
                 store: pendingStore
             )
             guard let limit = snapshot.codexLimit,
-                  limit.fiveHourWindow != nil || limit.weeklyWindow != nil
+                  limit.resolvedPeriods.isEmpty == false
                     || hasUsableCredits(limit.credits) else {
                 return .unavailable(
                     message: "No quota data yet. Try again.",

@@ -1,0 +1,143 @@
+import XCTest
+@testable import CodexMeterCore
+
+final class CodexQuotaPeriodAndFormatterTests: XCTestCase {
+    private func window(_ used: Double, _ minutes: Int?) -> CodexQuotaWindow {
+        CodexQuotaWindow(usedPercent: used, windowDurationMinutes: minutes, resetsAt: Date(timeIntervalSince1970: 2_000_000_000))
+    }
+
+    private func limit(
+        primary: CodexQuotaWindow?,
+        secondary: CodexQuotaWindow?,
+        credits: CodexCredits? = nil,
+        fallback: CodexUntaggedQuotaWindowFallback? = nil
+    ) -> CodexLimit {
+        CodexLimit(id: "codex", rawLimitName: nil, bucket: .codex, primary: primary, secondary: secondary,
+                   credits: credits, untaggedWindowFallback: fallback)
+    }
+
+    private func snapshot(_ limit: CodexLimit) -> CodexSnapshot {
+        CodexSnapshot(
+            capturedAt: Date(timeIntervalSince1970: 1_999_999_000),
+            executablePath: "synthetic",
+            account: CodexAccount(authType: "chatGPT", email: nil, planType: nil),
+            limits: [limit]
+        )
+    }
+
+    // MARK: Periods
+
+    func testTaggedPrimaryOnlyAndSecondaryOnly() {
+        let a = limit(primary: window(10, 300), secondary: nil).resolvedPeriods
+        XCTAssertEqual(a.fiveHour?.usedPercent, 10)
+        XCTAssertNil(a.weekly); XCTAssertNil(a.unknown)
+        let b = limit(primary: nil, secondary: window(20, 10_080)).resolvedPeriods
+        XCTAssertEqual(b.weekly?.usedPercent, 20)
+        XCTAssertNil(b.fiveHour); XCTAssertNil(b.unknown)
+    }
+
+    func testReversedTaggedPairAgreesWithTags() {
+        let periods = limit(primary: window(40, 10_080), secondary: window(5, 300)).resolvedPeriods
+        XCTAssertEqual(periods.weekly?.usedPercent, 40)
+        XCTAssertEqual(periods.fiveHour?.usedPercent, 5)
+        XCTAssertEqual(periods.entries.count, 2)
+    }
+
+    func testRejectedPartnerLeavesAmbiguousReadingUnknown() {
+        let periods = limit(primary: window(0, nil), secondary: nil, fallback: .disabled).resolvedPeriods
+        XCTAssertNil(periods.fiveHour)
+        XCTAssertNil(periods.weekly)
+        XCTAssertEqual(periods.unknown?.usedPercent, 0)
+    }
+
+    func testAmbiguousReadingNeverYieldsTwoCycles() {
+        for l in [limit(primary: window(23, nil), secondary: nil),
+                  limit(primary: nil, secondary: window(23, nil)),
+                  limit(primary: window(23, nil), secondary: window(30, 300))] {
+            let entries = l.resolvedPeriods.entries
+            XCTAssertEqual(entries.filter { $0.window.usedPercent == 23 }.count, 1)
+            XCTAssertEqual(entries.filter { $0.window.usedPercent == 23 }.first?.period, .unknown)
+        }
+    }
+
+    func testPairedUntaggedKeepsPositionalEvidence() {
+        let periods = limit(primary: window(1, nil), secondary: window(2, nil)).resolvedPeriods
+        XCTAssertEqual(periods.fiveHour?.usedPercent, 1)
+        XCTAssertEqual(periods.weekly?.usedPercent, 2)
+        XCTAssertNil(periods.unknown)
+    }
+
+    func testUnconfirmedWeeklyDoesNotDriveActivityButCreditsRemain() {
+        let credits = CodexCredits(hasCredits: true, unlimited: false, balance: "5")
+        let l = limit(primary: window(0, nil), secondary: nil, credits: credits, fallback: .disabled)
+        XCTAssertNil(l.weeklyWindow)
+        XCTAssertNil(CodexLiveActivityPresentation.state(snapshot: snapshot(l), showFiveHour: true))
+        XCTAssertEqual(l.unknownPeriodWindow?.usedPercent, 0)
+        XCTAssertEqual(l.credits, credits)
+        XCTAssertNil(MonitoringWidgetSnapshot(snapshot: snapshot(l)).weeklyPercentLeft)
+    }
+
+    func testConfirmedWeeklyDrivesActivityWithPrecision() {
+        let l = limit(primary: window(12.5, 300), secondary: window(99.6, 10_080))
+        let state = CodexLiveActivityPresentation.state(snapshot: snapshot(l), showFiveHour: true, showUsedQuota: true)
+        XCTAssertEqual(state?.displayedWeeklyPercentText, ">99%")
+        XCTAssertEqual(state?.displayedFiveHourPercent, 13)
+        let left = CodexLiveActivityPresentation.state(snapshot: snapshot(l), showFiveHour: true)
+        XCTAssertEqual(left?.displayedWeeklyPercentText, "<1%")
+        XCTAssertEqual(left?.displayedFiveHourPercent, 88)
+    }
+
+    func testOlderLiveActivityStateStillDecodes() throws {
+        let json = #"{"weeklyPercentLeft":40,"weeklyUsedFraction":0.6,"fiveHourPercentLeft":88,"isStale":false}"#
+        let state = try JSONDecoder().decode(CodexLiveActivityAttributes.ContentState.self, from: Data(json.utf8))
+        XCTAssertEqual(state.displayedWeeklyPercent, 40)
+        XCTAssertEqual(state.displayedFiveHourPercent, 88)
+        XCTAssertFalse(state.displaysUsedQuota)
+    }
+
+    // MARK: Formatter
+
+    func testFormatterConsistentForUsedAndLeft() {
+        let cases: [(Double, String, String)] = [
+            (0, "0%", "100%"),
+            (0.4, "<1%", ">99%"),
+            (12.5, "13%", "88%"),
+            (50, "50%", "50%"),
+            (99.6, ">99%", "<1%"),
+            (100, "100%", "0%")
+        ]
+        for (used, usedText, leftText) in cases {
+            XCTAssertEqual(CodexQuotaPercentFormatter.text(usedPercent: used, direction: .used), usedText, "used \(used)")
+            XCTAssertEqual(CodexQuotaPercentFormatter.text(usedPercent: used, direction: .left), leftText, "left \(used)")
+            XCTAssertEqual(window(used, 300).usedPercentText, usedText)
+            XCTAssertEqual(window(used, 300).remainingPercentText, leftText)
+        }
+    }
+
+    func testRoundingNeverSubtractsRoundedIntegers() {
+        XCTAssertEqual(CodexQuotaPercentFormatter.wholePercent(usedPercent: 12.5, direction: .used), 13)
+        XCTAssertEqual(CodexQuotaPercentFormatter.wholePercent(usedPercent: 12.5, direction: .left), 88)
+    }
+
+    func testUnknownIsDistinctFromZero() {
+        XCTAssertEqual(CodexQuotaPercentFormatter.text(usedPercent: nil, direction: .left), "Unknown")
+        XCTAssertNotEqual(CodexQuotaPercentFormatter.text(usedPercent: nil, direction: .used),
+                          CodexQuotaPercentFormatter.text(usedPercent: 0, direction: .used))
+        XCTAssertNil(CodexQuotaPercentFormatter.value(usedPercent: .nan, direction: .left))
+    }
+
+    func testProjectedIsLabelledAndDistinctFromLatest() {
+        let projected = CodexQuotaPercentFormatter.projectedText(projectedUsedPercent: 70)
+        XCTAssertTrue(projected.contains("projected"))
+        XCTAssertNotEqual(projected, CodexQuotaPercentFormatter.labeledText(usedPercent: 70, direction: .used))
+    }
+
+    func testWidgetSnapshotKeepsPrecisionAndDecodesOlderData() throws {
+        let l = limit(primary: nil, secondary: window(99.6, 10_080))
+        let widget = MonitoringWidgetSnapshot(snapshot: snapshot(l))
+        XCTAssertEqual(widget.weeklyLeftText, "<1%")
+        let old = #"{"version":1,"weeklyPercentLeft":40,"quotaUpdatedAt":0,"quotaStale":false,"apiStale":false,"isPreview":false}"#
+        let decoded = try JSONDecoder().decode(MonitoringWidgetSnapshot.self, from: Data(old.utf8))
+        XCTAssertEqual(decoded.weeklyLeftText, "40%")
+    }
+}
