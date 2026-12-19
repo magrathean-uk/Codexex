@@ -51,7 +51,7 @@ struct SettingsRootView: View {
             ) { section in
                 Label(section.title, systemImage: section.systemImage).tag(section)
             }
-            .navigationSplitViewColumnWidth(190)
+            .navigationSplitViewColumnWidth(min: 190, ideal: 200, max: 260)
             .toolbar(removing: .sidebarToggle)
         } detail: {
             NavigationStack(path: $accountPath) {
@@ -75,13 +75,19 @@ struct SettingsRootView: View {
             Button("Cancel", role: .cancel) {}
             Button("Reset App", role: .destructive) {
                 isResetting = true
+                // Display updates stop before anything is deleted, so nothing rewrites the data.
+                model.beginAppReset()
                 Task { @MainActor in
                     if let helperFailure = await model.clearHelperStateForAppReset() {
+                        model.cancelAppReset()
                         resetErrorMessage = helperFailure
                         isResetting = false
                         return
                     }
-                    let result = CodexAppResetter.resetAndQuit()
+                    let result = CodexAppResetter.resetAndQuit(
+                        finish: { model.finishAppReset() },
+                        resume: { model.cancelAppReset() }
+                    )
                     if result.succeeded == false {
                         resetErrorMessage = result.message
                         isResetting = false
@@ -102,7 +108,10 @@ struct SettingsRootView: View {
         ) {
             Button("OK", role: .cancel) { resetErrorMessage = nil }
         } message: {
-            Text(resetErrorMessage ?? "Codexex could not finish the reset.")
+            Text(
+                (resetErrorMessage ?? "Codexex could not finish the reset.")
+                    + " Codexex is still running and was not reset. Fix this, then choose Reset again."
+            )
         }
     }
 
@@ -186,17 +195,22 @@ struct SettingsRootView: View {
                             ? model.accountHeadline
                             : model.isSigningIn ? "Connecting…" : "Not connected",
                         detail: model.isSignedIn
-                            ? (model.accountDetail ?? "Subscription")
+                            ? model.connectedPlanText
                             : "Subscription limits and resets",
                         systemImage: "person.crop.circle")
                 }
 
                 if let code = model.authDeviceCode {
-                    SettingsDeviceCodeCallout(
+                    CodexDeviceCodeCallout(
                         code: code,
+                        message: model.lastError ?? model.authStatusMessage,
+                        isChecking: model.isSigningIn,
                         isCancelling: model.isCancellingPendingSignIn,
-                        openSafari: { model.openAuthVerificationPage() },
+                        canOpenBrowser: model.authVerificationURL != nil,
+                        canCheck: model.canCheckPendingChatGPTSignIn || model.isSigningIn,
+                        openBrowser: { model.openAuthVerificationPage() },
                         copyCode: { model.copyAuthCode() },
+                        checkStatus: { model.checkPendingChatGPTSignIn() },
                         cancel: { model.cancelPendingChatGPTSignIn() }
                     )
                 }
@@ -218,9 +232,12 @@ struct SettingsRootView: View {
                     }
                 }
             } header: {
-                Text("Approve sign-in in your browser, then return here.")
+                // Approval instructions belong to a pending sign-in only; a connected account has none.
+                if model.isSignedIn == false, model.authDeviceCode == nil {
+                    Text("Approve sign-in in your browser, then return here.")
+                }
             } footer: {
-                if let error = model.lastError {
+                if model.authDeviceCode == nil, let error = model.lastError {
                     Text(error).foregroundStyle(.secondary)
                 }
             }
@@ -237,10 +254,9 @@ struct SettingsRootView: View {
                 .buttonStyle(.borderedProminent)
                 .tint(CodexTheme.prominentTint)
         } else if model.authDeviceCode != nil {
-            Button(model.isCancellingPendingSignIn ? "Clearing…" : "Clear Code") {
-                model.clearAuthCode()
-            }
-            .disabled(model.isCancellingPendingSignIn)
+            // Check, copy and the single Cancel live in the code group below.
+            Text(model.isSigningIn ? "Checking…" : "Waiting for approval")
+                .foregroundStyle(.secondary)
         } else {
             Button("Sign In") { model.startChatGPTSignIn() }
                 .buttonStyle(.borderedProminent)
@@ -400,14 +416,14 @@ struct SettingsRootView: View {
                 } label: {
                     SettingsRowLabel(
                         "Copy diagnostics",
-                        detail: model.diagnosticsStatusMessage
-                            ?? "Useful when reporting quota or refresh issues.",
-                        systemImage: "doc.on.doc")
+                        detail: model.diagnosticsStatusMessage ?? "Nothing is copied until you choose Copy.",
+                        systemImage: model.diagnosticsCopyFailed ? "exclamationmark.triangle" : "doc.on.doc")
                 }
+                .accessibilityElement(children: .combine)
             } header: {
                 Text("Diagnostics")
             } footer: {
-                Text("Copies a redacted support report.")
+                Text(CodexDiagnosticsReport.scopeDescription)
             }
 
             Section {
@@ -517,57 +533,6 @@ private struct SettingsAppIconView: View {
         copy.size = NSSize(width: 256, height: 256)
         copy.isTemplate = false
         return copy
-    }
-}
-
-private struct SettingsDeviceCodeCallout: View {
-    let code: String
-    let isCancelling: Bool
-    let openSafari: () -> Void
-    let copyCode: () -> Void
-    let cancel: () -> Void
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            SettingsRowLabel("Device code", detail: "Use this code to finish sign-in.", systemImage: "key")
-
-            Text(code)
-                .font(.system(.title, design: .monospaced, weight: .bold))
-                .minimumScaleFactor(0.78)
-                .lineLimit(1)
-                .textSelection(.enabled)
-                .frame(maxWidth: .infinity, alignment: .leading)
-
-            HStack(spacing: 8) {
-                Button {
-                    openSafari()
-                } label: {
-                    Label("Open", systemImage: "safari")
-                }
-                .buttonStyle(.borderedProminent)
-                .tint(CodexTheme.prominentTint)
-                .keyboardShortcut(.defaultAction)
-                .disabled(isCancelling)
-
-                Button {
-                    copyCode()
-                } label: {
-                    Label("Copy", systemImage: "doc.on.doc")
-                }
-                .disabled(isCancelling)
-
-                Spacer(minLength: 0)
-
-                Button {
-                    cancel()
-                } label: {
-                    Label(isCancelling ? "Cancelling…" : "Cancel", systemImage: "xmark")
-                }
-                .disabled(isCancelling)
-            }
-        }
-        .padding(.vertical, 4)
-        .frame(maxWidth: .infinity, alignment: .leading)
     }
 }
 #endif

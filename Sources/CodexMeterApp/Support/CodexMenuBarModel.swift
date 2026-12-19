@@ -44,6 +44,7 @@ final class CodexMenuBarModel {
     private(set) var resetDisplayStyle = CodexAppSettings.resetDisplayStyle
     private(set) var appearanceMode = CodexAppSettings.appearanceMode
     private(set) var diagnosticsStatusMessage: String?
+    private(set) var diagnosticsCopyFailed = false
     private(set) var hasCompletedOnboarding = CodexAppSettings.hasCompletedOnboarding
     private(set) var previewModeEnabled = CodexAppSettings.previewModeEnabled
     private(set) var reduceMotionEnabled = false
@@ -64,6 +65,7 @@ final class CodexMenuBarModel {
     private let refreshCoordinator = CodexRefreshCoordinator()
     private let lifecycle = Lifecycle()
     private var didStart = false
+    private var isResetInProgress = false
     private var refreshBackoff = CodexRefreshBackoff()
     private var localUsageGeneration = 0
     private var notificationPermissionGeneration = 0
@@ -128,7 +130,15 @@ final class CodexMenuBarModel {
     var usageHistory: [CodexUsageHistorySample] { dashboard.usageHistory }
     var usageHistoryFailure: String? { dashboard.usageHistoryFailure }
     var usageInsights: CodexUsageInsights? { dashboard.usageInsights }
-    var localUsageSummary: CodexLocalUsageSummary? { dashboard.localUsageSummary }
+    /// The folder selection a local scan belongs to; nil selection is the default folder.
+    var localUsageSourceKey: String { codexSessionsPath ?? "default" }
+    /// Only a summary read from the folder that is selected now. Sample data has no folder.
+    var localUsageSummary: CodexLocalUsageSummary? {
+        guard dashboard.localUsageSourceKey == nil || dashboard.localUsageSourceKey == localUsageSourceKey else {
+            return nil
+        }
+        return dashboard.localUsageSummary
+    }
     var localUsageLoadState: CodexLocalUsageLoadState { dashboard.localUsageLoadState }
     var quotaNotificationStatusMessage: String? {
         switch quotaNotificationAuthorizationState {
@@ -208,6 +218,7 @@ final class CodexMenuBarModel {
     }
 
     func refreshNow(manual: Bool = false) async {
+        guard isResetInProgress == false else { return }
         guard isSigningOut == false, isCancellingPendingSignIn == false else { return }
         if manual == false && refreshBackoff.allowsAutomaticRefresh(now: clock.now()) == false {
             return
@@ -242,6 +253,7 @@ final class CodexMenuBarModel {
                     dashboard.applySnapshot(result, historyState: updatedHistory)
                     authSession.apply(.signedIn)
                 }
+                completeOnboarding()
                 scheduleStaleDeadline()
                 refreshBackoff.recordSuccess()
                 await deliverQuotaNotificationsIfNeeded(snapshot: result)
@@ -281,7 +293,7 @@ final class CodexMenuBarModel {
 
         CodexLog.auth.log("startChatGPTSignIn")
         disablePreviewMode(refreshAfterDisable: false)
-        completeOnboarding()
+        // Setup is not complete yet: it completes on a confirmed connection or a deliberate sample choice.
 
         invalidateRefreshResults(cancelHelper: true)
         let generation = refreshCoordinator.token()
@@ -306,7 +318,7 @@ final class CodexMenuBarModel {
                 CodexLog.auth.log("device code ready flow=\(auth.flowID, privacy: .private(mask: .hash))")
                 if self.openURL(auth.verificationURL) == false {
                     self.authSession.apply(
-                        .pollingFailed("Could not open Safari. Copy the code and open the sign-in page manually.")
+                        .pollingFailed(CodexSignInApprovalOutcome.browserUnavailable.message)
                     )
                     return
                 }
@@ -378,11 +390,10 @@ final class CodexMenuBarModel {
 
     func openAuthVerificationPage() {
         guard let authVerificationURL, isCancellingPendingSignIn == false else { return }
-        completeOnboarding()
-        CodexLog.auth.log("opening Safari for device auth")
+        CodexLog.auth.log("opening browser for device auth")
         guard openURL(authVerificationURL) else {
             authSession.apply(
-                .pollingFailed("Could not open Safari. Copy the code and open the sign-in page manually.")
+                .pollingFailed(CodexSignInApprovalOutcome.browserUnavailable.message)
             )
             return
         }
@@ -393,7 +404,7 @@ final class CodexMenuBarModel {
         guard let code = authDeviceCode, isCancellingPendingSignIn == false else { return }
         NSPasteboard.general.clearContents()
         NSPasteboard.general.setString(code, forType: .string)
-        authSession.apply(.pollingPending("Code copied. Paste it in Safari."))
+        authSession.apply(.pollingPending(CodexSignInApprovalOutcome.codeCopied.message))
     }
 
     func setLaunchAtLoginEnabled(_ enabled: Bool) {
@@ -479,6 +490,14 @@ final class CodexMenuBarModel {
         if path == nil {
             settingsStore.setCodexSessionsBookmark(nil)
         }
+        selectLocalUsageSource()
+    }
+
+    /// A changed folder drops the previous results and starts a scan for the new one; a scan still
+    /// running for the old folder is superseded and cannot write its result.
+    private func selectLocalUsageSource() {
+        guard previewModeEnabled == false, isResetInProgress == false else { return }
+        startLocalUsageRefresh()
     }
 
     func chooseCodexSessionsFolder() {
@@ -499,9 +518,7 @@ final class CodexMenuBarModel {
         let sessionsURL = CodexAppSettings.normalizedCodexSessionsURL(url)
         codexSessionsPath = sessionsURL.path
         settingsStore.setCodexSessionsFolder(url: url)
-        Task { @MainActor [weak self] in
-            await self?.refreshNow(manual: true)
-        }
+        selectLocalUsageSource()
     }
 
     func setShowWeeklyInMenubar(_ enabled: Bool) {
@@ -524,11 +541,19 @@ final class CodexMenuBarModel {
         settingsStore.setAppearanceMode(mode)
     }
 
-    func copyDiagnosticsReport() {
-        let report = diagnosticsReport(now: Date())
-        NSPasteboard.general.clearContents()
-        NSPasteboard.general.setString(report, forType: .string)
-        diagnosticsStatusMessage = "Copied safe diagnostics."
+    /// Copies the report and says inline whether it worked, so no second action is needed.
+    func copyDiagnosticsReport(
+        now: Date = Date(),
+        write: (String) -> Bool = { text in
+            NSPasteboard.general.clearContents()
+            return NSPasteboard.general.setString(text, forType: .string)
+        }
+    ) {
+        let copied = write(diagnosticsReport(now: now))
+        diagnosticsCopyFailed = copied == false
+        diagnosticsStatusMessage = copied
+            ? "Copied to the clipboard."
+            : "Could not copy to the clipboard. Try again."
     }
 
     func setReduceMotionEnabled(_ enabled: Bool) {
@@ -630,6 +655,43 @@ final class CodexMenuBarModel {
         }
     }
 
+    /// Stops every outstanding display update before a confirmed reset deletes data.
+    func beginAppReset() {
+        isResetInProgress = true
+        lifecycle.refreshLoopTask?.cancel()
+        lifecycle.refreshLoopTask = nil
+        lifecycle.localUsageTask?.cancel()
+        lifecycle.localUsageTask = nil
+        lifecycle.staleDeadlineTask?.cancel()
+        lifecycle.staleDeadlineTask = nil
+        localUsageGeneration += 1
+        notificationPermissionGeneration += 1
+        invalidateRefreshResults(cancelHelper: true)
+    }
+
+    /// A reset that did not finish leaves the app as it was, running and updating.
+    func cancelAppReset() {
+        guard isResetInProgress else { return }
+        isResetInProgress = false
+        restartRefreshLoop()
+        scheduleStaleDeadline()
+    }
+
+    /// A successful reset clears the presentation in memory only (the stored data is already
+    /// gone) and keeps updates stopped until the app ends.
+    func finishAppReset() {
+        isResetInProgress = true
+        beginAppReset()
+        dashboard = CodexDashboardState()
+        authSession = CodexAuthSession()
+        previewModeEnabled = false
+        hasCompletedOnboarding = false
+        diagnosticsStatusMessage = nil
+        staleDeadlineReached = false
+    }
+
+    var isAppResetInProgress: Bool { isResetInProgress }
+
     func clearHelperStateForAppReset() async -> String? {
         apiMonitor.setUnofficialBalanceEnabled(false)
         await OpenAIBillingWebsiteData.clear()
@@ -679,8 +741,9 @@ final class CodexMenuBarModel {
     private func startLocalUsageRefresh() {
         localUsageGeneration += 1
         let generation = localUsageGeneration
+        let source = localUsageSourceKey
         lifecycle.localUsageTask?.cancel()
-        dashboard.beginLocalUsageLoad()
+        dashboard.beginLocalUsageLoad(source: source)
         lifecycle.localUsageTask = Task { @MainActor [weak self, localUsageProvider, clock] in
             var scanCount = 0
             while Task.isCancelled == false, scanCount < Self.maxLocalUsageScansPerRefresh {
@@ -688,8 +751,8 @@ final class CodexMenuBarModel {
                 let result = await localUsageProvider.fetchLocalUsageSummary()
                 guard Task.isCancelled == false else { return }
                 let shouldContinue: Bool
-                if let self, self.localUsageGeneration == generation {
-                    self.dashboard.applyLocalUsageResult(result)
+                if let self, self.localUsageGeneration == generation, self.localUsageSourceKey == source {
+                    self.dashboard.applyLocalUsageResult(result, source: source)
                     if case .available(let summary) = result {
                         shouldContinue = summary.coverage.isSelectedSetIndexed == false
                             && summary.coverage.bytesRead > 0
@@ -727,7 +790,7 @@ final class CodexMenuBarModel {
                     return
                 }
                 guard let self else { return }
-                guard Task.isCancelled == false else { return }
+                guard Task.isCancelled == false, self.isResetInProgress == false else { return }
                 self.apiMonitor.refresh()
                 guard self.refreshBackoff.allowsAutomaticRefresh(now: self.clock.now()) else {
                     continue
@@ -839,7 +902,7 @@ final class CodexMenuBarModel {
                 guard Task.isCancelled == false else { break }
                 guard Date() < expiresAt else {
                     guard self.authFlowID == flowID, self.refreshCoordinator.isCurrent(generation) else { return }
-                    self.authSession.apply(.pollingPending("Sign-in timed out. Check status or start again."))
+                    self.authSession.apply(.pollingPending(CodexSignInApprovalOutcome.timedOut.message))
                     CodexLog.auth.log("device auth polling timed out")
                     return
                 }
@@ -886,12 +949,13 @@ final class CodexMenuBarModel {
             lifecycle.deviceAuthPollTask = nil
             authSession.apply(.signedIn)
             dashboard.setError(nil)
+            completeOnboarding()
             CodexLog.auth.log("sign-in complete; refreshing snapshot")
             await refreshNow(manual: true)
             return .signedIn
         } catch is PendingSignInStillWaiting {
             guard authFlowID == flowID, refreshCoordinator.isCurrent(generation) else { return .stale }
-            authSession.apply(.pollingPending("Waiting for Safari approval."))
+            authSession.apply(.pollingPending(CodexSignInApprovalOutcome.stillPending.message))
             CodexLog.auth.log("device auth approval still pending")
             return .pending
         } catch is HelperOperationTimedOut {
@@ -919,70 +983,6 @@ final class CodexMenuBarModel {
         updates: () -> Void
     ) {
         updates()
-    }
-
-    func diagnosticsReport(now: Date) -> String {
-        let formatter = ISO8601DateFormatter()
-        let limits = snapshot?.limits.map { limit in
-            let windows = [
-                showFiveHourInMenubar
-                    ? limit.fiveHourWindow.map { "5H \($0.usedPercentText) reset=\(formatter.string(from: $0.resetsAt ?? .distantPast))" }
-                    : nil,
-                limit.weeklyWindow.map { "W \($0.usedPercentText) reset=\(formatter.string(from: $0.resetsAt ?? .distantPast))" }
-            ]
-            .compactMap { $0 }
-            .joined(separator: ", ")
-            return "- \(limit.displayName): \(windows.isEmpty ? "no windows" : windows)"
-        } ?? ["- no snapshot"]
-        let localUsage = localUsageSummary
-        let localContextText = localUsage?.contextWindowPercent.map { "\(Int($0.rounded()))%" } ?? "none"
-
-        let forecast = usageInsights?.weeklyPace
-        let readiness = forecast?.modelReadiness
-        let rangeText: String
-        if let lower = forecast?.likelyLowerPercent, let upper = forecast?.likelyUpperPercent {
-            rangeText = "\(Int(lower.rounded()))-\(Int(upper.rounded()))%"
-        } else {
-            rangeText = "none"
-        }
-
-        let lines = [
-            "Codexex Diagnostics",
-            "Version: \(Bundle.main.codexexVersionString)",
-            "Generated: \(formatter.string(from: now))",
-            "Preview: \(previewModeEnabled)",
-            "Signed in: \(authSession.isAuthenticated)",
-            "Refreshing: \(isRefreshing)",
-            "Stale: \(isDataStale)",
-            "Auto refresh: \(autoRefreshEnabled) / \(refreshIntervalSeconds)s",
-            "Menu mode: \(menuBarDisplayMode.rawValue)",
-            "Reset style: \(resetDisplayStyle.rawValue)",
-            "History samples: \(usageHistory.count)",
-            "Local status: \(localUsageLoadState.statusText)",
-            "Local sessions: \(localUsage.map { String($0.sessions.count) } ?? "unavailable")",
-            "Local indexed tokens: \(localUsage.map { String($0.total.totalTokens) } ?? "unavailable")",
-            "Local coverage: \(localUsage?.coverage.label ?? "unavailable")",
-            "Local top project: \(localUsage?.projects.first?.displayName ?? "none")",
-            "Local top model: \(localUsage?.modelSummaries.first?.model ?? "none")",
-            "Local attribution: \(localUsage?.attributionConfidence.level.rawValue ?? "unknown")",
-            "Local context: \(localContextText)",
-            "Last updated: \(lastUpdatedAt.map { formatter.string(from: $0) } ?? "none")",
-            "Last error: \(redactedDiagnosticText(lastError ?? "none"))",
-            "Weekly forecast: \(forecast?.confidence.label ?? "none") current=\(percentText(forecast?.currentPercent)) projected=\(percentText(forecast?.projectedPercentAtReset)) range=\(rangeText)",
-            "ML readiness: days \(readiness?.historyDays ?? 0)/\(readiness?.requiredHistoryDays ?? 0), samples \(readiness?.sampleCount ?? 0)/\(readiness?.requiredSamples ?? 0), cycles \(readiness?.cycleCount ?? 0)/\(readiness?.requiredCycles ?? 0)",
-            "Limits:"
-        ] + limits
-
-        return lines.joined(separator: "\n")
-    }
-
-    private func percentText(_ value: Double?) -> String {
-        guard let value else { return "none" }
-        return "\(Int(value.rounded()))%"
-    }
-
-    private func redactedDiagnosticText(_ text: String) -> String {
-        CodexSensitiveRedactor.redacted(text)
     }
 }
 

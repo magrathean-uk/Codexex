@@ -25,35 +25,41 @@ struct CodexiOSSubscriptionConnectionView: View {
             } footer: { Text("View Codex limits and reset times.") }
             if model.previewModeEnabled {
                 Section { Text("Turn off Preview mode in Settings to connect an account.").foregroundStyle(.secondary) }
-            } else if model.isSigningIn || model.isCheckingSavedAccount {
-                Section { ProgressView(model.hasPendingSignIn ? "Checking approval…" : "Connecting…") }
-                    .transition(.opacity)
             } else if model.hasPendingSignIn {
+                // The code stays selectable while a check runs; only a progress row is added.
                 Section {
                     if let code = model.deviceCode {
                         VStack(alignment: .leading, spacing: 12) {
                             Text("Device code").font(.subheadline).foregroundStyle(.secondary)
                             Text(code).font(.title2.monospaced().bold()).textSelection(.enabled)
                                 .accessibilityIdentifier("ios.signIn.deviceCode")
-                            Button("Copy code", systemImage: "doc.on.doc") { model.copyCode() }
+                            Button(CodexSignInApprovalOutcome.copyTitle, systemImage: "doc.on.doc") { model.copyCode() }
                                 .buttonStyle(.bordered).accessibilityIdentifier("ios.signIn.copyCode")
                         }.padding(.vertical, 8)
                     }
-                } footer: { Text("Enter this code in Safari, then return here.") }
+                    if model.isSigningIn || model.isCheckingSavedAccount {
+                        ProgressView("Checking approval…")
+                    }
+                } footer: { Text("Enter this code in your browser, then return here.") }
                     .transition(.opacity)
                 Section {
-                    Button(returnedFromSafari ? "Check status" : "Open Safari") {
+                    Button(returnedFromSafari ? CodexSignInApprovalAction.checkStatus.title : CodexSignInApprovalAction.openBrowser.title) {
                         Task { if returnedFromSafari { await model.checkSignIn() } else { await model.openSignInPage() } }
                     }
                     .buttonStyle(.borderedProminent).controlSize(.large).buttonSizing(.flexible)
                     .tint(CodexiOSTheme.prominentTint)
+                    .disabled(model.isSigningIn || model.isCheckingSavedAccount)
                     .accessibilityIdentifier("ios.signIn.primaryAction")
-                    Button(returnedFromSafari ? "Open Safari again" : "Check status") {
+                    Button(returnedFromSafari ? "Open browser again" : CodexSignInApprovalAction.checkStatus.title) {
                         Task { if returnedFromSafari { await model.openSignInPage() } else { await model.checkSignIn() } }
                     }
-                    Button("Start over") { Task { await model.restartSignIn() } }
-                    Button("Cancel sign-in", role: .destructive) { Task { await model.cancelSignIn() } }
+                    .disabled(model.isSigningIn || model.isCheckingSavedAccount)
+                    Button(CodexSignInApprovalAction.startAgain.title) { Task { await model.restartSignIn() } }
+                    Button(CodexSignInApprovalOutcome.cancelTitle, role: .destructive) { Task { await model.cancelSignIn() } }
                 }
+            } else if model.isSigningIn || model.isCheckingSavedAccount {
+                Section { ProgressView("Connecting…") }
+                    .transition(.opacity)
             } else if model.isSignedIn {
                 Section {
                     Button("Refresh quota") { Task { await model.refresh() } }.disabled(model.isRefreshing || model.isRetryCoolingDown)
@@ -89,10 +95,12 @@ struct CodexiOSSubscriptionConnectionView: View {
     }
 
     private var signInFeedback: String? {
-        if model.statusMessage == "Code copied. Paste it in Safari." { return "Code copied." }
-        if model.statusMessage == CodexiOSError.signInExpired.localizedDescription { return "Code expired. Start again." }
-        if model.statusMessage.hasPrefix("Could not open Safari.") {
-            return "Safari could not open. Copy the code and open auth.openai.com/codex/device."
+        if let outcome = model.signInApproval {
+            switch outcome {
+            case .waiting: return nil
+            case .codeCopied, .browserUnavailable, .stillPending, .timedOut, .expired, .cancelled:
+                return outcome.message
+            }
         }
         if model.statusMessage.hasPrefix("Try again ") { return model.statusMessage }
         return nil

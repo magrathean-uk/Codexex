@@ -310,7 +310,7 @@ struct CodexiOSRootView: View {
             .foregroundStyle(.secondary)
         } else if model.hasPendingSignIn {
             Group {
-                Button("Open Safari") { Task { await model.openSignInPage() } }
+                Button(CodexSignInApprovalAction.openBrowser.title) { Task { await model.openSignInPage() } }
                     .buttonStyle(.borderedProminent)
                     .tint(CodexiOSTheme.prominentTint)
                     .controlSize(.large)

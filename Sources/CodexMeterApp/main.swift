@@ -41,12 +41,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 sharedSettingsWindowController.showSettingsWindow()
             }
         )
-        sharedSettingsWindowController.onVisibilityChange = { visible in
-            sharedStatusItemController?.setSettingsVisible(visible)
-        }
-        DispatchQueue.main.async {
-            self.bindSettingsMenuItem()
-        }
 
         if sharedModel.hasCompletedOnboarding == false {
             sharedOnboardingWindowController.showWelcomeWindow()
@@ -54,6 +48,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        guard CodexAppTermination.allowsKeepRunningPrompt else {
+            return .terminateNow
+        }
         guard sharedSettingsWindowController.isVisible else {
             return .terminateNow
         }
@@ -74,15 +71,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         return .terminateNow
     }
 
-    @objc private func openSettingsFromAppMenu() {
-        sharedSettingsWindowController.showSettingsWindow()
-    }
-
-    private func bindSettingsMenuItem() {
-        guard let appMenu = NSApp.mainMenu?.items.first?.submenu else { return }
-        guard let settingsItem = appMenu.items.first(where: { $0.title.hasPrefix("Settings") }) else { return }
-        settingsItem.target = self
-        settingsItem.action = #selector(openSettingsFromAppMenu)
+    /// Opening Codexex again (Finder, Spotlight) is the way back when the menu extra is hidden.
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        if sharedModel.hasCompletedOnboarding == false {
+            sharedOnboardingWindowController.showWelcomeWindow()
+        } else {
+            sharedSettingsWindowController.showSettingsWindow()
+        }
+        return true
     }
 }
 
@@ -90,11 +86,11 @@ struct CodexMeterMenuBarApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
 
     var body: some Scene {
+        // The scene only anchors the standard commands; the window itself has one owner,
+        // `SettingsWindowController`.
         Settings {
-            SettingsRootView(model: sharedModel)
+            EmptyView()
         }
-        .defaultSize(width: GlassTokens.settingsWidth, height: GlassTokens.settingsHeight)
-        .windowResizability(.automatic)
         .commands {
             CommandGroup(replacing: .appSettings) {
                 Button("Settings…") {

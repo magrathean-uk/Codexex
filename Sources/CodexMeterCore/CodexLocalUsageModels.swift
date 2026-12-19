@@ -441,21 +441,25 @@ public struct CodexLocalUsageCoverage: Codable, Sendable, Equatable {
         guard isKnown else { return "Coverage unavailable" }
         guard discoveredFileCount > 0 else { return "No session files" }
         if omittedEntryCount > 0 {
-            let retained = "Latest \(retainedEntryCount) rows"
+            let retained = "Latest \(Self.count(retainedEntryCount, "row"))"
             if isSelectedSetIndexed == false {
-                return "Indexing \(indexedFileCount) of latest \(selectedFileCount) files · \(retained.lowercased())"
+                return "Indexing \(indexedFileCount) of latest \(Self.count(selectedFileCount, "file")) · \(retained.lowercased())"
             }
-            let allFiles = discoveredFileCount == 1 ? "1 file" : "\(discoveredFileCount) files"
             let fileScope = selectedFileCount >= discoveredFileCount
-                ? allFiles
-                : "\(selectedFileCount) of \(discoveredFileCount) files"
+                ? Self.count(discoveredFileCount, "file")
+                : "\(selectedFileCount) of \(Self.count(discoveredFileCount, "file"))"
             return "\(retained) · \(fileScope)"
         }
-        return isComplete
-            ? "All \(discoveredFileCount) files"
-            : isSelectedSetIndexed
-                ? "Latest \(selectedFileCount) of \(discoveredFileCount) files"
-                : "Indexing \(indexedFileCount) of latest \(selectedFileCount) files"
+        if isComplete {
+            return discoveredFileCount == 1 ? "1 file" : "All \(discoveredFileCount) files"
+        }
+        return isSelectedSetIndexed
+            ? "Latest \(selectedFileCount) of \(Self.count(discoveredFileCount, "file"))"
+            : "Indexing \(indexedFileCount) of latest \(Self.count(selectedFileCount, "file"))"
+    }
+
+    private static func count(_ value: Int, _ noun: String) -> String {
+        value == 1 ? "1 \(noun)" : "\(value) \(noun)s"
     }
 
     private enum CodingKeys: String, CodingKey {

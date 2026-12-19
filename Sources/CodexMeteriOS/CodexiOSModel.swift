@@ -58,6 +58,9 @@ final class CodexiOSModel {
     var isSigningIn = false
     var isResetting = false
     var statusMessage = "Checking saved account."
+    /// The latest approval outcome, shared with the Mac wording; views choose feedback from it
+    /// instead of comparing message text. Nil once a new request starts or sign-in completes.
+    var signInApproval: CodexSignInApprovalOutcome?
     var errorMessage: String?
     var deviceCode: String?
     var verificationURL: URL?
@@ -254,6 +257,7 @@ final class CodexiOSModel {
                 liveAccountState = .signedOut
                 retriesTransientAccountFailure = false
                 errorMessage = nil
+                signInApproval = .expired
                 statusMessage = CodexiOSError.signInExpired.localizedDescription
             } else {
                 liveAccountState = .unavailable
@@ -344,6 +348,7 @@ final class CodexiOSModel {
         errorMessage = nil
         retryAvailableAt = nil
         statusMessage = "Starting ChatGPT sign-in."
+        signInApproval = nil
         defer { isSigningIn = false }
 
         do {
@@ -355,6 +360,7 @@ final class CodexiOSModel {
             statusMessage = didOpen
                 ? "Safari opened. Enter the device code to continue."
                 : Self.manualSignInMessage
+            signInApproval = didOpen ? .waiting : .browserUnavailable
         } catch {
             guard generation == accountOperationGeneration else { return }
             clearPendingSignIn()
@@ -378,10 +384,12 @@ final class CodexiOSModel {
                 liveAccountState = .pendingSignIn
                 retriesTransientAccountFailure = false
                 statusMessage = message
+                signInApproval = .stillPending
             case .signedIn:
                 guard generation == accountOperationGeneration else { return }
                 liveAccountState = .signedIn
                 retriesTransientAccountFailure = false
+                signInApproval = nil
                 statusMessage = "Signed in."
                 clearPendingSignIn()
                 completeOnboarding()
@@ -394,6 +402,7 @@ final class CodexiOSModel {
                 liveAccountState = .signedOut
                 retriesTransientAccountFailure = false
                 errorMessage = nil
+                signInApproval = .expired
                 statusMessage = CodexiOSError.signInExpired.localizedDescription
             } else {
                 liveAccountState = .pendingSignIn
@@ -416,6 +425,7 @@ final class CodexiOSModel {
         errorMessage = nil
         retryAvailableAt = nil
         statusMessage = "Sign-in cancelled."
+        signInApproval = .cancelled
         do {
             try await service.cancelSignIn()
         } catch {
@@ -452,6 +462,7 @@ final class CodexiOSModel {
         guard let deviceCode else { return }
         copyTextAction(deviceCode)
         statusMessage = "Code copied. Paste it in Safari."
+        signInApproval = .codeCopied
     }
 
     func openSignInPage() async {
@@ -463,6 +474,7 @@ final class CodexiOSModel {
         statusMessage = didOpen
             ? "Safari opened. Enter the device code to continue."
             : Self.manualSignInMessage
+        signInApproval = didOpen ? .waiting : .browserUnavailable
     }
 
     func signOut() async {

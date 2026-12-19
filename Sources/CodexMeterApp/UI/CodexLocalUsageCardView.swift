@@ -18,15 +18,10 @@ enum CodexLocalUsageHeaderAccessory: Equatable {
     }
 }
 
-enum CodexLocalUsageText {
-    static func headerSummary(sessions: Int, projects: Int, users: Int) -> String {
-        "\(sessions) sessions · \(projects) projects · \(users) users"
-    }
-}
-
 struct CodexLocalUsageCardView: View {
     let summary: CodexLocalUsageSummary
-    var grantAccess: (() -> Void)?
+    /// The folder this summary was read from; nil for sample data.
+    var folderPath: String?
 
     var body: some View {
         GlassCard(style: .primary) {
@@ -34,9 +29,9 @@ struct CodexLocalUsageCardView: View {
                 header
 
                 HStack(spacing: 10) {
-                    metric("Indexed tokens", value: compactTokens(summary.total.totalTokens), systemImage: "sum")
-                    metric("Cached input", value: compactTokens(summary.total.cachedInputTokens), systemImage: "tray.full.fill")
-                    metric("Output", value: compactTokens(summary.total.outputTokens), systemImage: "bolt.fill")
+                    metric("Indexed tokens", tokens: summary.total.totalTokens, systemImage: "sum")
+                    metric("Cached input", tokens: summary.total.cachedInputTokens, systemImage: "tray.full.fill")
+                    metric("Output", tokens: summary.total.outputTokens, systemImage: "bolt.fill")
                 }
 
                 lowerRows
@@ -52,17 +47,19 @@ struct CodexLocalUsageCardView: View {
 
                 Text(CodexLocalUsageText.headerSummary(
                     sessions: summary.sessions.count,
-                    projects: summary.projects.count,
-                    users: inferredUserCount
+                    projects: summary.projects.count
                 ))
                 .font(.subheadline)
                     .foregroundStyle(.secondary)
-                    .lineLimit(1)
+                    .fixedSize(horizontal: false, vertical: true)
 
+                // Coverage wraps rather than truncating, so its counts stay readable.
                 Text(summary.coverage.label)
                     .font(.caption)
                     .foregroundStyle(.secondary)
-                    .lineLimit(1)
+                    .fixedSize(horizontal: false, vertical: true)
+
+                sourceLine
             }
 
             Spacer(minLength: 0)
@@ -84,8 +81,14 @@ struct CodexLocalUsageCardView: View {
         summary.configReport.issues.contains { $0.kind == .missingSessionData }
     }
 
-    private var inferredUserCount: Int {
-        summary.sessions.isEmpty ? 0 : 1
+    /// Ties the figures to the folder and moment they were read.
+    private var sourceLine: some View {
+        (Text(folderPath.map { "Read from \($0) · " } ?? "Sample data · ")
+            + Text(summary.capturedAt, style: .relative)
+            + Text(" ago"))
+            .font(.caption)
+            .foregroundStyle(.secondary)
+            .fixedSize(horizontal: false, vertical: true)
     }
 
     private var lowerRows: some View {
@@ -94,19 +97,30 @@ struct CodexLocalUsageCardView: View {
                 emptyState(issue)
             } else {
                 ForEach(Array(summary.sessionAutopsies.prefix(3).enumerated()), id: \.element.id) { index, autopsy in
-                    infoRow(index == 0 ? "Top session" : "Session \(index + 1)", value: autopsyText(autopsy))
+                    labelledRow(
+                        index == 0 ? "Top session" : "Session \(index + 1)",
+                        name: "\(autopsy.projectName ?? "Unknown project") · \(autopsy.model)",
+                        units: "\(CodexLocalUsageText.compactTokens(autopsy.tokens.totalTokens)) · \(Int(autopsy.totalSharePercent.rounded()))%",
+                        exactTokens: autopsy.tokens.totalTokens)
                 }
 
                 if summary.sessionAutopsies.count > 3 {
-                    infoRow("More", value: "\(summary.sessionAutopsies.count - 3) more sessions in local history")
+                    let extra = summary.sessionAutopsies.count - 3
+                    infoRow("More", value: "\(CodexLocalUsageText.exact(extra)) more \(extra == 1 ? "session" : "sessions") in local history")
                 }
 
                 if let top = summary.projects.first {
-                    infoRow("Top project", value: "\(top.displayName) · \(compactTokens(top.tokens.totalTokens)) indexed tokens")
+                    labelledRow(
+                        "Top project", name: top.displayName,
+                        units: "\(CodexLocalUsageText.compactTokens(top.tokens.totalTokens)) tokens",
+                        exactTokens: top.tokens.totalTokens)
                 }
 
                 if let model = summary.modelSummaries.first {
-                    infoRow("Top model", value: "\(model.model) · \(compactTokens(model.tokens.totalTokens))")
+                    labelledRow(
+                        "Top model", name: model.model,
+                        units: "\(CodexLocalUsageText.compactTokens(model.tokens.totalTokens)) tokens",
+                        exactTokens: model.tokens.totalTokens)
                 }
 
                 if let signal = summary.wasteSignals.first {
@@ -136,21 +150,27 @@ struct CodexLocalUsageCardView: View {
         return context >= 80 ? .red : context >= 60 ? .orange : .secondary
     }
 
-    private func metric(_ title: String, value: String, systemImage: String) -> some View {
+    private func metric(_ title: String, tokens: Int, systemImage: String) -> some View {
         VStack(alignment: .leading, spacing: 4) {
             Image(systemName: systemImage)
                 .font(.callout.weight(.semibold))
                 .foregroundStyle(.tint)
 
-            Text(value)
+            Text(CodexLocalUsageText.compactTokens(tokens))
                 .font(.title3.weight(.semibold))
                 .contentTransition(.numericText())
+                .lineLimit(1)
+                .minimumScaleFactor(0.8)
 
             Text(title)
                 .font(.caption)
                 .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
+        .help("\(CodexLocalUsageText.exact(tokens)) tokens")
+        .accessibilityElement(children: .combine)
+        .accessibilityValue("\(CodexLocalUsageText.exact(tokens)) tokens")
     }
 
     private func headerPill(_ text: String, color: Color, showsHelp: Bool) -> some View {
@@ -183,39 +203,40 @@ struct CodexLocalUsageCardView: View {
             Text(value)
                 .font(.caption)
                 .foregroundStyle(.primary)
-                .lineLimit(2)
                 .fixedSize(horizontal: false, vertical: true)
 
             Spacer(minLength: 0)
         }
     }
 
+    /// A long project or model label shortens in the middle; the units and shares stay whole.
+    private func labelledRow(_ title: String, name: String, units: String, exactTokens: Int) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 8) {
+            Text(title)
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(.secondary)
+                .frame(width: 74, alignment: .leading)
+
+            Text(name)
+                .font(.caption)
+                .lineLimit(1)
+                .truncationMode(.middle)
+                .layoutPriority(0)
+
+            Spacer(minLength: 0)
+
+            Text(units)
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
+                .fixedSize()
+                .layoutPriority(1)
+        }
+        .help("\(name) · \(CodexLocalUsageText.exact(exactTokens)) tokens")
+    }
+
     private func issueRow(_ issue: CodexLocalConfigIssue) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
-            infoRow(issue.title, value: issue.detail)
-
-            if issue.kind == .missingSessionData, let grantAccess {
-                Button("Grant Sessions Access", action: grantAccess)
-                    .buttonStyle(.borderedProminent)
-                    .controlSize(.small)
-            }
-        }
-    }
-
-    private func autopsyText(_ autopsy: CodexLocalSessionAutopsy) -> String {
-        let project = autopsy.projectName ?? "Unknown project"
-        let share = Int(autopsy.totalSharePercent.rounded())
-        return "\(project) · \(autopsy.model) · \(compactTokens(autopsy.tokens.totalTokens)) · \(share)%"
-    }
-
-    private func compactTokens(_ value: Int) -> String {
-        if value >= 1_000_000 {
-            return "\(Int((Double(value) / 1_000_000).rounded()))M"
-        }
-        if value >= 1_000 {
-            return "\(Int((Double(value) / 1_000).rounded()))K"
-        }
-        return "\(value)"
+        infoRow(issue.title, value: issue.detail)
     }
 }
 #endif

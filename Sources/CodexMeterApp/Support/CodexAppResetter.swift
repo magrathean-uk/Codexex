@@ -12,7 +12,25 @@ struct CodexAppResetResult: Equatable {
     static let success = CodexAppResetResult(errors: [])
 }
 
+/// A confirmed reset that finished has its own way out, so the ordinary Quit prompt
+/// ("Keep in Menu Bar") never runs on top of it.
+@MainActor
+enum CodexAppTermination {
+    private(set) static var isResetCompleting = false
+
+    /// Ends the app after a successful reset without the keep-running choice.
+    static func terminateAfterReset() {
+        isResetCompleting = true
+        NSApp.terminate(nil)
+    }
+
+    /// Whether the ordinary Quit handler may offer the keep-running choice.
+    static var allowsKeepRunningPrompt: Bool { isResetCompleting == false }
+}
+
 enum CodexAppResetter {
+    /// Resets, then on full success clears the active presentation and terminates. On any failure
+    /// nothing is cleared, `resume` restores display updates and the errors are returned.
     @discardableResult
     @MainActor
     static func resetAndQuit(
@@ -22,7 +40,9 @@ enum CodexAppResetter {
                 : CodexLaunchAtLoginChangeResult(isEnabled: false, errorMessage: nil)
         },
         resetData: () -> CodexAppResetResult = { resetLocalData() },
-        terminate: () -> Void = { NSApp.terminate(nil) }
+        finish: () -> Void = {},
+        resume: () -> Void = {},
+        terminate: () -> Void = { CodexAppTermination.terminateAfterReset() }
     ) -> CodexAppResetResult {
         let launchResult = disableLaunchAtLogin()
         var errors: [String] = []
@@ -36,7 +56,10 @@ enum CodexAppResetter {
 
         let result = CodexAppResetResult(errors: errors)
         if result.succeeded {
+            finish()
             terminate()
+        } else {
+            resume()
         }
         return result
     }

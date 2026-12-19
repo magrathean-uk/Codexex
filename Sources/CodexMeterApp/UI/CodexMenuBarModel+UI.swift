@@ -2,12 +2,15 @@
 import Foundation
 
 extension CodexMenuBarModel {
+    /// The selected folder with what was read from it; a previous folder's coverage never appears here.
     var localUsageSettingsDetail: String {
         let path = codexSessionsPath ?? "~/.codex/sessions"
-        if let summary = localUsageSummary {
+        let presentation = CodexLocalUsagePresentation.resolve(
+            summary: localUsageSummary, loadState: localUsageLoadState)
+        if presentation.showsSummary, let summary = localUsageSummary {
             return "\(path) · \(summary.coverage.label)"
         }
-        return "\(path) · \(localUsageLoadState.statusText)"
+        return "\(path) · \(presentation.message ?? presentation.scopeText)"
     }
 
     var canStartChatGPTSignIn: Bool {
@@ -62,9 +65,9 @@ extension CodexMenuBarModel {
     var statusCardMessage: String {
         if let code = authDeviceCode {
             if isSigningIn {
-                return "Use code \(code) in Safari. This check will stop on its own so you can try again here."
+                return "Use code \(code) in your browser. This check will stop on its own so you can try again here."
             }
-            return "Use code \(code) in Safari, then check status here."
+            return "Use code \(code) in your browser, then check status here."
         }
         if let lastError {
             return userFacingStatusMessage(for: lastError)
@@ -80,7 +83,7 @@ extension CodexMenuBarModel {
             return "Preview Mode"
         }
         if authDeviceCode != nil {
-            return isSigningIn ? "Waiting for approval" : "Open Safari"
+            return isSigningIn ? "Waiting for approval" : "Open browser"
         }
         if isSigningOut {
             return "Signing out"
@@ -102,15 +105,21 @@ extension CodexMenuBarModel {
         return "Checking"
     }
 
+    /// Shown under the identity once connected, so the account is named once, then its plan.
+    var connectedPlanText: String {
+        if previewModeEnabled { return "Sample data" }
+        return snapshot?.account.displayPlan.map { "\($0) plan" } ?? "Subscription"
+    }
+
     var accountDetail: String? {
         if previewModeEnabled {
             return "Sample data is active. Leave Preview Mode to read your live quota."
         }
         if let deviceCode = authDeviceCode {
             if isSigningIn {
-                return "Code \(deviceCode) · Waiting for approval from Safari."
+                return "Code \(deviceCode) · Waiting for approval in your browser."
             }
-            return "Code \(deviceCode) · Open Safari, approve sign-in, then check status here."
+            return "Code \(deviceCode) · Open your browser, approve sign-in, then check status here."
         }
         if isSigningOut {
             return "Finishing account sign-out."

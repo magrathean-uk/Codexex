@@ -12,9 +12,13 @@ struct PopupStatusCardView: View {
                 CodexDeviceCodeCallout(
                     code: code,
                     message: model.lastError ?? model.authStatusMessage,
+                    isChecking: model.isSigningIn,
                     isCancelling: model.isCancellingPendingSignIn,
-                    openSafari: { model.openAuthVerificationPage() },
+                    canOpenBrowser: model.authVerificationURL != nil,
+                    canCheck: model.canCheckPendingChatGPTSignIn || model.isSigningIn,
+                    openBrowser: { model.openAuthVerificationPage() },
                     copyCode: { model.copyAuthCode() },
+                    checkStatus: { model.checkPendingChatGPTSignIn() },
                     cancel: { model.cancelPendingChatGPTSignIn() }
                 )
             }

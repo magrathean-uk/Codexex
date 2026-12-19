@@ -72,7 +72,7 @@ final class CodexMenuBarModelAuthRestoreTests: XCTestCase {
 
         XCTAssertFalse(report.contains("user@example.com"))
         XCTAssertTrue(report.contains("Codexex Diagnostics"))
-        XCTAssertTrue(report.contains("History samples:"))
+        XCTAssertTrue(report.contains("History readings:"))
     }
 
     func testDiagnosticsReportIncludesAllSessionLocalUsage() async {
@@ -85,12 +85,12 @@ final class CodexMenuBarModelAuthRestoreTests: XCTestCase {
 
         let report = model.diagnosticsReport(now: Date(timeIntervalSince1970: 1_800_000_100))
 
-        XCTAssertTrue(report.contains("Local sessions: 1"))
-        XCTAssertTrue(report.contains("Local indexed tokens: 42000"))
-        XCTAssertTrue(report.contains("Local coverage: All 1 files"))
-        XCTAssertTrue(report.contains("Local top project: Codexex"))
-        XCTAssertTrue(report.contains("Local attribution: high"))
-        XCTAssertTrue(report.contains("Local context: 42%"))
+        XCTAssertTrue(report.contains("Sessions: 1"))
+        XCTAssertTrue(report.contains("Indexed tokens: 42000"))
+        XCTAssertTrue(report.contains("Coverage: 1 file"))
+        XCTAssertTrue(report.contains("Attribution: high"))
+        XCTAssertFalse(report.contains("/Users/me"), "no folder path")
+        XCTAssertFalse(report.contains("gpt-5.1-codex-max"), "no model label")
     }
 
     func testRefreshAppliesLocalCodexUsageSummary() async {

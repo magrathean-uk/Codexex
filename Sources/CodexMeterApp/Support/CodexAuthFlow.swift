@@ -9,10 +9,7 @@ struct CodexAuthBeginFailure: Equatable {
 
 enum CodexAuthFlow {
     static func isTerminalPollingFailure(_ message: String) -> Bool {
-        let normalized = message.lowercased()
-        return normalized.contains("start again")
-            || normalized.contains("expired")
-            || normalized.contains("invalid flow")
+        CodexSignInApprovalOutcome.isTerminalFailure(message)
     }
 
     static func beginFailure(_ error: Error, now: Date = Date()) -> CodexAuthBeginFailure {

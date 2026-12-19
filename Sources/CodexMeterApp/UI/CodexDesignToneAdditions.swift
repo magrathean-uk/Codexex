@@ -22,6 +22,8 @@ extension CodexMenuBarModel {
         if lastError != nil { return snapshot == nil ? .error : .stale }
         if authDeviceCode != nil || isSigningIn { return .waiting }
         if isDataStale { return .stale }
+        // Live is a confirmed connection with a reading; anything unresolved is still waiting.
+        guard isSignedIn, hasResolvedAuthState, snapshot != nil else { return .waiting }
         return .live
     }
 }

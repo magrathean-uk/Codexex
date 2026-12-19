@@ -236,65 +236,50 @@ struct PopupRootView: View {
         return count == 1 ? "1 reading" : "\(count) readings"
     }
 
+    private var localUsagePresentation: CodexLocalUsagePresentation {
+        if displayMode == .live, model.previewModeEnabled == false {
+            return .resolve(summary: model.localUsageSummary, loadState: model.localUsageLoadState)
+        }
+        return .resolve(summary: presentedLocalUsageSummary, loadState: .available)
+    }
+
+    /// One native disclosure; its detail separates the source from subscription usage, shows
+    /// what the selected folder returned and offers at most one folder action.
     private var localUsageSection: some View {
-        PopupDetailDisclosure(
+        let presentation = localUsagePresentation
+        return PopupDetailDisclosure(
             title: "Local activity",
-            trailing: localUsageScopeText,
+            trailing: presentation.scopeText,
             isExpanded: $showsLocalUsageDetails
         ) {
             VStack(alignment: .leading, spacing: 8) {
-                if let message = localUsageUnavailableMessage {
+                Text(CodexLocalUsagePresentation.separationNote)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                if let message = presentation.message {
                     PopupPlainSection {
-                        VStack(alignment: .leading, spacing: 8) {
-                            Text(message)
-                                .font(.callout)
-                                .foregroundStyle(.secondary)
-                                .fixedSize(horizontal: false, vertical: true)
-                            Button("Choose Sessions Folder") {
-                                model.chooseCodexSessionsFolder()
-                            }
-                            .buttonStyle(.bordered)
-                        }
+                        Text(message)
+                            .font(.callout)
+                            .foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
                     }
                 }
-                if let summary = presentedLocalUsageSummary {
-                    CodexLocalUsageCardView(summary: summary) {
+                if presentation.showsSummary, let summary = presentedLocalUsageSummary {
+                    CodexLocalUsageCardView(
+                        summary: summary,
+                        folderPath: model.previewModeEnabled || displayMode == .settingsPreview
+                            ? nil : (model.codexSessionsPath ?? "~/.codex/sessions")
+                    )
+                }
+                if presentation.showsFolderAction, displayMode == .live {
+                    Button("Choose Sessions Folder") {
                         model.chooseCodexSessionsFolder()
                     }
-                } else {
-                    PopupPlainSection {
-                        VStack(alignment: .leading, spacing: 8) {
-                            Text(model.localUsageLoadState.statusText)
-                                .font(.callout)
-                                .foregroundStyle(.secondary)
-                                .fixedSize(horizontal: false, vertical: true)
-                            Button("Choose Sessions Folder") {
-                                model.chooseCodexSessionsFolder()
-                            }
-                            .buttonStyle(.bordered)
-                        }
-                    }
+                    .buttonStyle(.bordered)
                 }
             }
         }
-    }
-
-    private var localUsageScopeText: String {
-        if localUsageUnavailableMessage != nil {
-            return "Access needed"
-        }
-        if let summary = presentedLocalUsageSummary {
-            return summary.coverage.label
-        }
-        return model.localUsageLoadState.statusText
-    }
-
-    private var localUsageUnavailableMessage: String? {
-        guard displayMode == .live,
-              case .unavailable(let message) = model.localUsageLoadState else {
-            return nil
-        }
-        return message
     }
 
     /// The one refresh location, beside the check age.

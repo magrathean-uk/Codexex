@@ -1,0 +1,114 @@
+import Foundation
+import CodexMeterCore
+@testable import CodexMeterApp
+
+/// Synthetic fixtures only. Names, paths and addresses here are invented.
+enum LocalUsageFixtures {
+    static let projectName = "Nebula-Ledger"
+    static let modelName = "synthetic-model-9"
+    static let folderA = "/synthetic/folder-a/sessions"
+    static let folderB = "/synthetic/folder-b/sessions"
+
+    static func summary(
+        sessionCount: Int = 1,
+        tokens totalTokens: Int = 42_000,
+        coverage: CodexLocalUsageCoverage = CodexLocalUsageCoverage(
+            indexedFileCount: 1, selectedFileCount: 1, discoveredFileCount: 1, bytesRead: 1)
+    ) -> CodexLocalUsageSummary {
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        let tokens = CodexLocalTokenUsage(
+            inputTokens: totalTokens, cachedInputTokens: 0, outputTokens: 0,
+            reasoningOutputTokens: 0, totalTokens: totalTokens)
+        let period = CodexLocalUsagePeriodSummary(entryCount: sessionCount, tokens: tokens)
+        let sessions = (0..<sessionCount).map { index in
+            CodexLocalSessionSummary(
+                id: "s\(index)", projectPath: "/synthetic/\(projectName)", latestModel: modelName,
+                startedAt: now.addingTimeInterval(-300), lastActivityAt: now, entryCount: 1,
+                commandCount: 1, tokens: tokens)
+        }
+        return CodexLocalUsageSummary(
+            capturedAt: now, dataPath: "/synthetic/data", total: period, today: period, week: period,
+            sessions: sessions,
+            projects: sessionCount == 0 ? [] : [
+                CodexLocalProjectSummary(
+                    id: "/synthetic/\(projectName)", displayName: projectName,
+                    path: "/synthetic/\(projectName)", latestModel: modelName, lastActivityAt: now,
+                    sessionCount: sessionCount, commandCount: 1, tokens: tokens)
+            ],
+            modelSummaries: [CodexLocalModelSummary(model: modelName, entryCount: 1, tokens: tokens)],
+            fiveHourBlocks: [], wasteSignals: [],
+            configReport: CodexLocalConfigReport(severity: .ok, issues: []),
+            latestProjectName: projectName, latestModel: modelName, contextWindowPercent: 10,
+            sessionAutopsies: [],
+            attributionConfidence: CodexLocalAttributionConfidence(level: .high, title: "High", detail: "d"),
+            coverage: coverage)
+    }
+}
+
+struct ScriptedService: CodexServiceClient {
+    var snapshot: CodexSnapshot?
+    func fetchSnapshotResponse() async throws -> CodexServiceSnapshotResponse {
+        CodexServiceSnapshotResponse(authMode: snapshot == nil ? nil : .chatGPT, snapshot: snapshot, errorMessage: nil)
+    }
+    func beginChatGPTSignIn() async throws -> CodexDeviceAuthStart { throw SyntheticFailure() }
+    func completeChatGPTSignIn(flowID: String) async throws -> CodexDeviceAuthPollResult { throw SyntheticFailure() }
+    func signOut() async throws {}
+}
+
+struct SyntheticFailure: LocalizedError {
+    var errorDescription: String? { "synthetic failure" }
+}
+
+/// Each scan waits until the test finishes it, so scans can complete out of order.
+actor QueuedLocalUsageProvider: CodexLocalUsageProviding {
+    private var continuations: [CheckedContinuation<CodexLocalUsageFetchResult, Never>] = []
+    var startedCount: Int { continuations.count }
+
+    func fetchLocalUsageSummary() async -> CodexLocalUsageFetchResult {
+        await withCheckedContinuation { continuations.append($0) }
+    }
+
+    func finish(_ index: Int, with result: CodexLocalUsageFetchResult) {
+        continuations[index].resume(returning: result)
+    }
+}
+
+enum SyntheticSnapshots {
+    static let now = Date(timeIntervalSince1970: 1_800_000_000)
+
+    static func snapshot(
+        fiveHourUsed: Double? = 64, fiveHourReset: Date? = now.addingTimeInterval(3 * 3600),
+        weeklyUsed: Double? = 40, weeklyReset: Date? = now.addingTimeInterval(2 * 86_400)
+    ) -> CodexSnapshot {
+        CodexSnapshot(
+            capturedAt: now, executablePath: "/synthetic/codex",
+            account: CodexAccount(authType: "chatGPT", email: "person@synthetic.invalid", planType: "PLUS"),
+            limits: [
+                CodexLimit(
+                    id: "codex", rawLimitName: "Synthetic Label", bucket: .codex,
+                    primary: fiveHourUsed.map {
+                        CodexQuotaWindow(usedPercent: $0, windowDurationMinutes: 300, resetsAt: fiveHourReset)
+                    },
+                    secondary: weeklyUsed.map {
+                        CodexQuotaWindow(usedPercent: $0, windowDurationMinutes: 10_080, resetsAt: weeklyReset)
+                    })
+            ])
+    }
+}
+
+@MainActor
+func makeIsolatedModel(
+    service: any CodexServiceClient = ScriptedService(),
+    provider: any CodexLocalUsageProviding,
+    suite: String = UUID().uuidString
+) -> CodexMenuBarModel {
+    let defaults = UserDefaults(suiteName: "MacSourceTests.\(suite)")!
+    defaults.removePersistentDomain(forName: "MacSourceTests.\(suite)")
+    let history = FileManager.default.temporaryDirectory.appendingPathComponent("history-\(suite).json")
+    return CodexMenuBarModel(
+        service: service,
+        localUsageProvider: provider,
+        settingsStore: CodexAppSettingsStore(defaults: defaults),
+        historyRepository: CodexHistoryRepository(store: CodexUsageHistoryStore(fileURL: history)),
+        openURL: { _ in true })
+}

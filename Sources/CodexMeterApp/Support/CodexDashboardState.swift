@@ -27,6 +27,8 @@ struct CodexDashboardState {
     var usageHistoryFailure: String?
     var usageInsights: CodexUsageInsights?
     var localUsageSummary: CodexLocalUsageSummary?
+    /// The folder `localUsageSummary` was read from. Nil for sample data, which has no folder.
+    var localUsageSourceKey: String?
     var localUsageLoadState: CodexLocalUsageLoadState = .idle
 
     mutating func setHistory(_ history: [CodexUsageHistorySample], now: Date = Date()) {
@@ -41,16 +43,27 @@ struct CodexDashboardState {
         usageInsights = state.insights
     }
 
-    mutating func beginLocalUsageLoad() {
+    /// A scan of `source` starts. A summary read from another folder leaves at once, so a new
+    /// location is never shown with the previous folder's coverage.
+    mutating func beginLocalUsageLoad(source: String) {
+        if localUsageSourceKey != source {
+            localUsageSummary = nil
+            localUsageSourceKey = nil
+        }
         localUsageLoadState = .loading
     }
 
-    mutating func applyLocalUsageResult(_ result: CodexLocalUsageFetchResult) {
+    mutating func applyLocalUsageResult(_ result: CodexLocalUsageFetchResult, source: String) {
         switch result {
         case .available(let summary):
             localUsageSummary = summary
+            localUsageSourceKey = source
             localUsageLoadState = .available
         case .unavailable(let message):
+            if localUsageSourceKey != source {
+                localUsageSummary = nil
+                localUsageSourceKey = nil
+            }
             localUsageLoadState = .unavailable(message)
         }
     }
@@ -87,6 +100,7 @@ struct CodexDashboardState {
         }
         if keepLocalUsage == false {
             localUsageSummary = nil
+            localUsageSourceKey = nil
             localUsageLoadState = .idle
         }
         refreshInsights(now: now)
@@ -101,6 +115,7 @@ struct CodexDashboardState {
         snapshot = CodexPreviewData.snapshot(now: now)
         usageHistory = CodexPreviewData.history(now: now)
         localUsageSummary = CodexPreviewData.localUsageSummary(now: now)
+        localUsageSourceKey = nil
         localUsageLoadState = .available
         lastUpdatedAt = now
         lastError = nil

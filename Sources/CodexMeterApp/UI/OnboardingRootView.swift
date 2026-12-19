@@ -2,6 +2,7 @@
 import AppKit
 import Observation
 import SwiftUI
+import CodexMeterCore
 
 enum OnboardingStep: String, Hashable { case welcome, subscription, api }
 
@@ -23,7 +24,7 @@ struct OnboardingRootView: View {
     var body: some View {
         NavigationStack(path: $path) {
             welcome
-                .navigationTitle("Welcome")
+                .navigationTitle("Welcome to Codexex")
                 .navigationSubtitle("Step 1 of 2")
                 .navigationDestination(for: OnboardingStep.self) { step in
                     switch step {
@@ -62,7 +63,7 @@ struct OnboardingRootView: View {
                         icon: "chart.bar.xaxis")
                 }
             } header: {
-                heading("Welcome to Codexex", subtitle: "Choose what you want to monitor.")
+                Text("Choose what you want to monitor.")
             }
             Section {
                 Button("Try with sample data") {
@@ -78,40 +79,20 @@ struct OnboardingRootView: View {
         Form {
             if let code = model.authDeviceCode {
                 Section {
-                    Text(code)
-                        .font(.system(.title, design: .monospaced, weight: .semibold))
-                        .textSelection(.enabled)
-                    HStack(spacing: 10) {
-                        Button("Open browser") { model.openAuthVerificationPage() }
-                            .buttonStyle(.borderedProminent)
-                            .tint(CodexTheme.prominentTint)
-                            .keyboardShortcut(.defaultAction)
-                            .disabled(
-                                model.authVerificationURL == nil || model.isCancellingPendingSignIn)
-                        Button("Copy code") {
-                            NSPasteboard.general.clearContents()
-                            NSPasteboard.general.setString(code, forType: .string)
-                        }.disabled(model.isCancellingPendingSignIn)
-                    }
-                    HStack(spacing: 10) {
-                        Button("Check status") { model.checkPendingChatGPTSignIn() }
-                            .disabled(!model.canCheckPendingChatGPTSignIn)
-                        Button(model.isCancellingPendingSignIn ? "Cancelling…" : "Cancel") {
-                            model.cancelPendingChatGPTSignIn()
-                        }
-                        .disabled(model.isCancellingPendingSignIn)
-                    }
-                } header: {
-                    VStack(alignment: .leading, spacing: 12) {
-                        heading("Connect your subscription", subtitle: "Approve access in your browser.")
-                        Text("Enter this code").font(.headline).textCase(nil)
-                    }
-                } footer: {
-                    Text(
-                        model.isSigningIn
-                            ? "Waiting for browser approval…"
-                            : "Return here after approval and check status."
+                    CodexDeviceCodeCallout(
+                        code: code,
+                        message: model.lastError ?? model.authStatusMessage,
+                        isChecking: model.isSigningIn,
+                        isCancelling: model.isCancellingPendingSignIn,
+                        canOpenBrowser: model.authVerificationURL != nil,
+                        canCheck: model.canCheckPendingChatGPTSignIn || model.isSigningIn,
+                        openBrowser: { model.openAuthVerificationPage() },
+                        copyCode: { model.copyAuthCode() },
+                        checkStatus: { model.checkPendingChatGPTSignIn() },
+                        cancel: { model.cancelPendingChatGPTSignIn() }
                     )
+                } header: {
+                    Text("Approve access in your browser, then return here.")
                 }
             } else {
                 Section {
@@ -132,10 +113,10 @@ struct OnboardingRootView: View {
                         }
                     }
                 } header: {
-                    heading("Connect your subscription", subtitle: "Approve access in your browser.")
+                    Text("Approve access in your browser.")
                 }
             }
-            if let error = model.lastError {
+            if model.authDeviceCode == nil, let error = model.lastError {
                 Section {
                     Label(error, systemImage: "exclamationmark.triangle")
                         .foregroundStyle(.secondary)
@@ -150,7 +131,7 @@ struct OnboardingRootView: View {
                 OpenAIMonitorView(monitor: model.apiMonitor)
                     .padding(.vertical, 4)
             } header: {
-                heading("Connect API monitoring", subtitle: "Choose the connections you want to use.")
+                Text("Choose the connections you want to use.")
             }
             Section {
                 HStack {
@@ -166,17 +147,6 @@ struct OnboardingRootView: View {
                 }
             }
         }
-    }
-
-    private func heading(_ title: String, subtitle: String) -> some View {
-        VStack(alignment: .leading, spacing: 6) {
-            Text(title).font(.title.weight(.semibold)).foregroundStyle(.primary)
-            Text(subtitle).font(.body).foregroundStyle(.secondary)
-        }
-        .textCase(nil)
-        .padding(.bottom, 4)
-        .accessibilityElement(children: .combine)
-        .accessibilityAddTraits(.isHeader)
     }
 
     private func choiceLabel(_ title: String, detail: String, icon: String) -> some View {

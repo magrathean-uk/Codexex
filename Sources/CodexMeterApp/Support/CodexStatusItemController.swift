@@ -16,7 +16,6 @@ final class CodexStatusItemController: NSObject {
     private var globalEventMonitor: Any?
     private var localEventMonitor: Any?
     private var resignActiveObserver: NSObjectProtocol?
-    private var settingsVisible = false
     private var lastStatusState: CodexStatusItemViewState?
     private var lastChromeAppearance: CodexAppearanceMode?
     private var statusUpdateScheduled = false
@@ -129,24 +128,18 @@ final class CodexStatusItemController: NSObject {
     }
 
     private func openSettings() {
+        closePopup()
         openSettingsAction()
     }
 
-    func setSettingsVisible(_ visible: Bool) {
-        settingsVisible = visible
-        popover.behavior = visible ? .applicationDefined : .transient
-
-        guard let button = statusItem.button else { return }
-
-        if visible {
-            if popover.isShown == false {
-                presentPopover(from: button)
-            }
-            stopEventMonitor()
-        } else if popover.isShown {
-            startEventMonitor()
-        }
+    /// Closes the transient popup. Settings has its own window and never keeps the popup open.
+    func closePopup() {
+        guard popover.isShown else { return }
+        closePopoverFromMonitor()
     }
+
+    /// False when the user has removed the menu extra from the menu bar.
+    var isMenuExtraVisible: Bool { statusItem.isVisible }
 
     @objc private func quitApp() {
         NSApp.terminate(nil)
@@ -158,9 +151,7 @@ final class CodexStatusItemController: NSObject {
             stopEventMonitor()
         } else {
             presentPopover(from: button)
-            if settingsVisible == false {
-                startEventMonitor()
-            }
+            startEventMonitor()
         }
     }
 
@@ -241,7 +232,6 @@ final class CodexStatusItemController: NSObject {
             queue: .main
         ) { [weak self] _ in
             Task { @MainActor in
-                guard self?.settingsVisible == false else { return }
                 self?.closePopoverFromMonitor()
             }
         }

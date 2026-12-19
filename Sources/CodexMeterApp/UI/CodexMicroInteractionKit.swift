@@ -1,5 +1,6 @@
 #if os(macOS)
 import SwiftUI
+import CodexMeterCore
 
 enum CodexStateBadgeKind: Equatable {
     case live
@@ -56,53 +57,81 @@ struct CodexStateBadge: View {
     }
 }
 
+/// The one Mac approval group, shared by Welcome, the popup and Settings: the code stays
+/// selectable at all times (also while checking), the actions come before any message so a long
+/// error cannot push them out of view, and there is a single Cancel.
 struct CodexDeviceCodeCallout: View {
     let code: String
     var message: String? = nil
+    var isChecking = false
     var isCancelling = false
-    let openSafari: () -> Void
+    var canOpenBrowser = true
+    var canCheck = true
+    let openBrowser: () -> Void
     let copyCode: () -> Void
+    let checkStatus: () -> Void
     let cancel: () -> Void
+    @State private var didCopy = false
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            Text("Device code")
-                .font(.caption.weight(.semibold))
-                .textCase(.uppercase)
-                .foregroundStyle(.secondary)
-
-            GroupBox {
+        GroupBox {
+            VStack(alignment: .leading, spacing: 10) {
                 Text(code)
                     .font(.system(.title, design: .monospaced).weight(.bold))
                     .minimumScaleFactor(0.78)
                     .lineLimit(1)
                     .textSelection(.enabled)
                     .frame(maxWidth: .infinity, alignment: .leading)
-            }
+                    .accessibilityLabel("Device code")
+                    .accessibilityValue(code)
 
-            if let message, message.isEmpty == false {
-                Text(message)
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-
-            HStack(spacing: 8) {
-                Button("Open", action: openSafari)
-                    .buttonStyle(.borderedProminent)
-                    .tint(CodexTheme.prominentTint)
-                    .keyboardShortcut(.defaultAction)
-                    .disabled(isCancelling)
-                Button("Copy", action: copyCode)
+                HStack(spacing: 8) {
+                    Button(CodexSignInApprovalAction.openBrowser.title, action: openBrowser)
+                        .buttonStyle(.borderedProminent)
+                        .tint(CodexTheme.prominentTint)
+                        .keyboardShortcut(.defaultAction)
+                        .disabled(isCancelling || canOpenBrowser == false)
+                    Button {
+                        copyCode()
+                        didCopy = true
+                    } label: {
+                        Label(
+                            didCopy ? "Copied" : CodexSignInApprovalOutcome.copyTitle,
+                            systemImage: didCopy ? "checkmark" : "doc.on.doc")
+                    }
                     .buttonStyle(.bordered)
                     .disabled(isCancelling)
+                    .task(id: didCopy) {
+                        guard didCopy else { return }
+                        try? await Task.sleep(for: .seconds(2))
+                        didCopy = false
+                    }
+                }
 
-                Spacer(minLength: 0)
-
-                Button(isCancelling ? "Cancelling…" : "Cancel", action: cancel)
+                HStack(spacing: 8) {
+                    Button(isChecking ? "Checking…" : CodexSignInApprovalAction.checkStatus.title, action: checkStatus)
+                        .buttonStyle(.bordered)
+                        .disabled(isCancelling || isChecking || canCheck == false)
+                    Spacer(minLength: 0)
+                    Button(
+                        isCancelling ? "Cancelling…" : CodexSignInApprovalOutcome.cancelTitle,
+                        action: cancel
+                    )
                     .buttonStyle(.bordered)
                     .disabled(isCancelling)
+                }
+
+                if let message, message.isEmpty == false {
+                    Text(message)
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
             }
+        } label: {
+            Label("Device code", systemImage: "key")
+                .font(.caption.weight(.semibold))
         }
         .frame(maxWidth: .infinity, alignment: .leading)
     }

@@ -5,10 +5,9 @@ import SwiftUI
 @MainActor
 final class SettingsWindowController: NSWindowController, NSWindowDelegate {
     private let model: CodexMenuBarModel
-    var onVisibilityChange: ((Bool) -> Void)?
-
+    /// Shown on screen or minimised to the Dock: either way Settings is open.
     var isVisible: Bool {
-        window?.isVisible == true
+        window?.isVisible == true || window?.isMiniaturized == true
     }
 
     init(model: CodexMenuBarModel) {
@@ -44,17 +43,20 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
         return window
     }
 
+    /// The one route to Settings: Command-comma, the app menu, the popup, the status menu and
+    /// a reopen all land here and reuse the same window, selection and focus.
     func showSettingsWindow() {
         let window = makeWindowIfNeeded()
         NSApp.setActivationPolicy(.regular)
+        if window.isMiniaturized {
+            window.deminiaturize(nil)
+        }
         window.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
-        onVisibilityChange?(true)
     }
 
     func windowWillClose(_ notification: Notification) {
         NSApp.setActivationPolicy(.accessory)
-        onVisibilityChange?(false)
     }
 
     func closeSettingsWindow() {
