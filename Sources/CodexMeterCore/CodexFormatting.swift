@@ -29,8 +29,10 @@ public enum CodexFormatting {
             return "resets now"
         }
 
-        let prefix = delta >= 0 ? "in " : ""
-        return "resets \(prefix)\(compactDuration(seconds: abs(delta)))"
+        if delta < 0 {
+            return "reset \(compactDuration(seconds: abs(delta))) ago"
+        }
+        return "resets in \(compactDuration(seconds: delta))"
     }
 
     public static func compactDuration(seconds: Int) -> String {

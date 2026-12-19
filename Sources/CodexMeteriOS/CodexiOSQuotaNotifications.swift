@@ -133,11 +133,13 @@ final class CodexiOSQuotaNotificationScheduler {
         }
 
         let preferences = CodexQuotaNotificationPreferences.enabled
+        // Receipts from another account (or from before scoping) never suppress this account's reminders.
+        let scopedReceipts = receipts.scoped(to: snapshot.accountScope)
         let plan = CodexQuotaNotificationPlanner.plan(
             snapshot: snapshot,
             insights: insights,
             preferences: preferences,
-            receipts: receipts,
+            receipts: scopedReceipts,
             now: now
         )
         let scheduled = CodexQuotaNotificationPlanner.scheduledResetSoon(
@@ -146,7 +148,7 @@ final class CodexiOSQuotaNotificationScheduler {
             now: now
         )
 
-        var updated = receipts
+        var updated = scopedReceipts
         for notification in plan.notifications {
             guard startEpoch == epoch else { return }
             if await center.add(request(for: notification, fireDate: nil)) {

@@ -297,7 +297,8 @@ struct CodexiOSLiveActivity: CodexiOSLiveActivityManaging, Sendable {
             state: state,
             staleDate: CodexLiveActivityPresentation.staleDate(
                 capturedAt: snapshot.capturedAt,
-                cadence: cadence
+                cadence: cadence,
+                resetDates: [state.weeklyResetAt, state.fiveHourResetAt]
             )
         )
     }

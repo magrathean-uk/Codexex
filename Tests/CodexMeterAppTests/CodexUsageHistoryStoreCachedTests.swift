@@ -28,7 +28,7 @@ final class CodexUsageHistoryStorePersistenceTests: XCTestCase {
             now: now.addingTimeInterval(60)
         )
 
-        let loaded = await firstStore.load(now: now.addingTimeInterval(60))
+        let loaded = await firstStore.loadAll(now: now.addingTimeInterval(60))
 
         XCTAssertEqual(loaded.map { $0.fiveHour?.usedPercent }, [10, 20])
     }
@@ -55,7 +55,7 @@ final class CodexUsageHistoryStorePersistenceTests: XCTestCase {
             }
         }
 
-        let loaded = await CodexUsageHistoryStore(fileURL: fileURL).load(now: finalNow)
+        let loaded = await CodexUsageHistoryStore(fileURL: fileURL).loadAll(now: finalNow)
         XCTAssertEqual(loaded.count, 16)
         XCTAssertEqual(Set(loaded.compactMap { $0.fiveHour?.usedPercent }), Set((1...16).map(Double.init)))
     }
@@ -91,7 +91,7 @@ final class CodexUsageHistoryStorePersistenceTests: XCTestCase {
         try handle.close()
         let store = CodexUsageHistoryStore(fileURL: fileURL)
 
-        let loaded = await store.load(now: Date(timeIntervalSince1970: 1_000_000))
+        let loaded = await store.loadAll(now: Date(timeIntervalSince1970: 1_000_000))
         let persistenceFailure = await store.persistenceFailure()
 
         XCTAssertTrue(loaded.isEmpty)
@@ -106,7 +106,7 @@ final class CodexUsageHistoryStorePersistenceTests: XCTestCase {
         CodexSnapshot(
             capturedAt: now,
             executablePath: "test",
-            account: CodexAccount(authType: "chatGPT", email: nil, planType: nil),
+            account: CodexAccount(authType: "chatGPT", email: "history-a@example.test", planType: nil),
             limits: [
                 CodexLimit(
                     id: "codex",

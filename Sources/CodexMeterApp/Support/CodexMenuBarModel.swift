@@ -148,14 +148,24 @@ final class CodexMenuBarModel {
         )
     }
     var shouldDimStatusItem: Bool { lastError != nil || isDataStale }
+    /// Observation age and reset expiry only; a refresh failure is reported separately by `lastError`.
+    var quotaFreshness: CodexQuotaFreshness {
+        CodexQuotaFreshness(
+            observedAt: lastUpdatedAt,
+            ageLimit: max(Double(refreshIntervalSeconds * 2 + 60), 15 * 60)
+        )
+    }
+    private var quotaResetDates: [Date?] {
+        let periods = snapshot?.codexLimit?.resolvedPeriods
+        return [periods?.fiveHour?.resetsAt, periods?.weekly?.resetsAt]
+    }
     var isDataStale: Bool {
         guard previewModeEnabled == false,
               isRefreshing == false,
-              let lastUpdatedAt else {
+              lastUpdatedAt != nil else {
             return false
         }
-        let staleSeconds = max(Double(refreshIntervalSeconds * 2 + 60), 15 * 60)
-        return staleDeadlineReached || clock.now().timeIntervalSince(lastUpdatedAt) > staleSeconds
+        return staleDeadlineReached || quotaFreshness.isStale(at: clock.now(), resetDates: quotaResetDates)
     }
     var popupSummary: PopupSummaryPresentation? {
         let fallback = PopupPresentation.summary(
@@ -606,7 +616,8 @@ final class CodexMenuBarModel {
                 try await service.signOut()
                 guard self.refreshCoordinator.isCurrent(generation), self.isSigningOut else { return }
                 CodexLog.auth.log("signOut complete")
-                dashboard.clearSnapshot(keepHistory: true)
+                // The active subscription series leaves the display; it stays on disk under its own scope.
+                dashboard.clearSnapshot(keepHistory: false)
                 authSession.apply(.signedOut("Signed out."))
                 scheduleStaleDeadline()
             } catch {
@@ -647,7 +658,7 @@ final class CodexMenuBarModel {
                 dashboard.setError(nil)
                 return
             }
-            dashboard.clearSnapshot(keepHistory: true)
+            dashboard.clearSnapshot(keepHistory: false)
             dashboard.setError(nil)
             authSession.apply(.signedOut(CodexAuthFlow.signedOutMessage(for: response)))
             scheduleStaleDeadline()
@@ -731,8 +742,10 @@ final class CodexMenuBarModel {
         staleDeadlineReached = false
         guard previewModeEnabled == false, let lastUpdatedAt else { return }
 
-        let staleSeconds = max(Double(refreshIntervalSeconds * 2 + 60), 15 * 60)
-        let deadline = lastUpdatedAt.addingTimeInterval(staleSeconds)
+        guard let deadline = quotaFreshness.nextDeadline(after: clock.now(), resetDates: quotaResetDates) else {
+            staleDeadlineReached = isDataStale
+            return
+        }
         let delay = deadline.timeIntervalSince(clock.now())
         guard delay > 0 else {
             staleDeadlineReached = true
@@ -766,13 +779,13 @@ final class CodexMenuBarModel {
             snapshot: snapshot,
             insights: dashboard.usageInsights,
             preferences: CodexQuotaNotificationPreferences(isEnabled: true),
-            receipts: settingsStore.quotaNotificationReceipts,
+            receipts: settingsStore.quotaNotificationReceipts.scoped(to: snapshot.accountScope),
             now: snapshot.capturedAt
         )
         guard plan.notifications.isEmpty == false else { return }
 
         let results = await notificationDelivery.deliver(plan.notifications)
-        var receipts = settingsStore.quotaNotificationReceipts
+        var receipts = settingsStore.quotaNotificationReceipts.scoped(to: snapshot.accountScope)
         for result in results where result.delivered {
             receipts = receipts.recording(result.notification)
         }

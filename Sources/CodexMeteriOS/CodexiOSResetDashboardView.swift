@@ -47,30 +47,29 @@ struct CodexiOSResetDashboardView: View {
 
     var body: some View {
         TimelineView(DashboardTimelineSchedule(retryAvailableAt: model.retryAvailableAt)) { context in
-            let activeFiveHourWindow = activeFiveHourWindow(now: context.date)
             let cooldown = Self.isRetryCoolingDown(until: model.retryAvailableAt, now: context.date)
-            let staleMessage = Self.staleMessage(capturedAt: snapshot.capturedAt, weeklyReset: weeklyWindow?.resetsAt, error: model.errorMessage, retryAvailableAt: model.retryAvailableAt, now: context.date)
+            let staleMessage = Self.staleMessage(capturedAt: snapshot.capturedAt, resetDates: [fiveHourWindow?.resetsAt, weeklyWindow?.resetsAt], error: model.errorMessage, retryAvailableAt: model.retryAvailableAt, now: context.date)
 
             VStack(alignment: .leading, spacing: 0) {
                 if let staleMessage {
-                    Label(dynamicTypeSize.isAccessibilitySize ? Self.staleSummary(capturedAt: snapshot.capturedAt) : staleMessage, systemImage: "exclamationmark.circle")
+                    Label(dynamicTypeSize.isAccessibilitySize ? Self.staleSummary(capturedAt: snapshot.capturedAt, now: context.date) : staleMessage, systemImage: "exclamationmark.circle")
                         .font(CodexiOSTheme.dashboardBody)
                         .fixedSize(horizontal: false, vertical: true)
                         .padding(.bottom, 24)
                 }
 
-                if let activeFiveHourWindow {
-                    allowancePeriod(activeFiveHourWindow, name: "5-hour", now: context.date)
+                if let fiveHourWindow {
+                    allowancePeriod(fiveHourWindow, name: "5-hour", now: context.date)
                 }
                 if let weeklyWindow {
                     allowancePeriod(weeklyWindow, name: "Weekly", now: context.date)
-                        .padding(.top, activeFiveHourWindow == nil ? 0 : CodexiOSTheme.dashboardSectionSpacing)
+                        .padding(.top, fiveHourWindow == nil ? 0 : CodexiOSTheme.dashboardSectionSpacing)
                 }
                 if let unknownPeriodWindow {
                     allowancePeriod(unknownPeriodWindow, name: "Allowance", now: context.date)
-                        .padding(.top, activeFiveHourWindow == nil && weeklyWindow == nil ? 0 : CodexiOSTheme.dashboardSectionSpacing)
+                        .padding(.top, fiveHourWindow == nil && weeklyWindow == nil ? 0 : CodexiOSTheme.dashboardSectionSpacing)
                 }
-                if activeFiveHourWindow == nil && weeklyWindow == nil && unknownPeriodWindow == nil {
+                if fiveHourWindow == nil && weeklyWindow == nil && unknownPeriodWindow == nil {
                     unavailableResetHero
                 }
 
@@ -86,7 +85,7 @@ struct CodexiOSResetDashboardView: View {
                         .padding(.top, CodexiOSTheme.dashboardSectionSpacing)
                 }
 
-                footer(isStale: staleMessage != nil, cooldown: cooldown)
+                footer(isStale: staleMessage != nil, cooldown: cooldown, now: context.date)
                     .padding(.top, CodexiOSTheme.dashboardSectionSpacing)
             }
             .padding(.horizontal, CodexiOSTheme.dashboardSectionSpacing)
@@ -168,13 +167,7 @@ struct CodexiOSResetDashboardView: View {
     }
 
     static func resetText(for date: Date?, now: Date) -> String {
-        guard let date else { return "Reset time unavailable" }
-        let formattedDate = date.formatted(.dateTime.weekday(.wide).day().month(.wide))
-        let time = date.formatted(date: .omitted, time: .shortened)
-        if date <= now {
-            return "Reset passed on \(date.formatted(date: .abbreviated, time: .shortened))"
-        }
-        return "Resets \(formattedDate) at \(time) · \(relativeReset(date, now: now))"
+        CodexTimeText.resetLine(CodexResetStatus(resetAt: date, now: now), now: now)
     }
 
     static func isRetryCoolingDown(until date: Date?, now: Date) -> Bool {
@@ -182,14 +175,15 @@ struct CodexiOSResetDashboardView: View {
         return date > now
     }
 
-    static func staleMessage(capturedAt: Date, weeklyReset: Date?, error: String?, retryAvailableAt: Date?, now: Date) -> String? {
-        let expired = weeklyReset.map { $0 <= now } ?? false
-        guard error != nil || expired else { return nil }
-        return "Showing allowance from the last check on \(capturedAt.formatted(date: .abbreviated, time: .shortened)). \(staleDetails(error: error, retryAvailableAt: retryAvailableAt, now: now))"
+    /// Shown on a refresh failure, an old observation, or a passed reset; the last check stays named.
+    static func staleMessage(capturedAt: Date, resetDates: [Date?], error: String?, retryAvailableAt: Date?, now: Date) -> String? {
+        let freshness = CodexQuotaFreshness(observedAt: capturedAt, refreshFailed: error != nil)
+        guard freshness.isStale(at: now, resetDates: resetDates) else { return nil }
+        return "Showing allowance from the last check. \(CodexTimeText.checkedText(capturedAt, now: now)). \(staleDetails(error: error, retryAvailableAt: retryAvailableAt, now: now))"
     }
 
-    static func staleSummary(capturedAt: Date) -> String {
-        "Last check: \(capturedAt.formatted(date: .abbreviated, time: .shortened))."
+    static func staleSummary(capturedAt: Date, now: Date) -> String {
+        "\(CodexTimeText.checkedText(capturedAt, now: now))."
     }
 
     static func staleDetails(error: String?, retryAvailableAt: Date?, now: Date) -> String {
@@ -214,16 +208,16 @@ struct CodexiOSResetDashboardView: View {
         }
     }
 
-    private func footer(isStale: Bool, cooldown: Bool) -> some View {
+    private func footer(isStale: Bool, cooldown: Bool, now: Date) -> some View {
         Group {
             if dynamicTypeSize.isAccessibilitySize {
                 VStack(alignment: .leading, spacing: 12) {
-                    if !isStale { footerStatus }
+                    if !isStale { footerStatus(now: now) }
                     refreshButton(cooldown: cooldown)
                 }
             } else {
                 HStack(spacing: 12) {
-                    if !isStale { footerStatus }
+                    if !isStale { footerStatus(now: now) }
                     Spacer(minLength: 8)
                     refreshButton(cooldown: cooldown)
                 }
@@ -232,17 +226,11 @@ struct CodexiOSResetDashboardView: View {
         .font(CodexiOSTheme.dashboardCaption)
     }
 
-    private var footerStatus: some View {
-        Group {
-            if let lastUpdatedAt = model.lastUpdatedAt {
-                Text("Checked \(lastUpdatedAt.formatted(date: .omitted, time: .shortened))")
-                    .foregroundStyle(CodexiOSTheme.dashboardSecondaryText)
-            } else {
-                Text("Not checked yet")
-                    .foregroundStyle(CodexiOSTheme.dashboardSecondaryText)
-            }
-        }
-        .fixedSize(horizontal: false, vertical: true)
+    private func footerStatus(now: Date) -> some View {
+        // The last check stays visible while an update runs.
+        Text(CodexTimeText.checkedText(model.lastUpdatedAt, now: now) + (model.isRefreshing ? " · Updating…" : ""))
+            .foregroundStyle(CodexiOSTheme.dashboardSecondaryText)
+            .fixedSize(horizontal: false, vertical: true)
     }
 
     private func refreshButton(cooldown: Bool) -> some View {
@@ -255,12 +243,6 @@ struct CodexiOSResetDashboardView: View {
         .tint(accent)
         .disabled(model.isRefreshing || cooldown)
         .accessibilityIdentifier("ios.dashboard.refreshFooter")
-    }
-
-    private func activeFiveHourWindow(now: Date) -> CodexQuotaWindow? {
-        guard let fiveHourWindow else { return nil }
-        guard let resetsAt = fiveHourWindow.resetsAt else { return fiveHourWindow }
-        return resetsAt > now ? fiveHourWindow : nil
     }
 
     private func displayedPercent(for window: CodexQuotaWindow) -> Double {
@@ -276,18 +258,5 @@ struct CodexiOSResetDashboardView: View {
             usedPercent: window.usedPercent,
             direction: CodexQuotaDisplayDirection(showsUsedQuota: showUsed)
         )
-    }
-
-    private static func relativeReset(_ date: Date, now: Date) -> String {
-        let minutes = max(0, Int(ceil(date.timeIntervalSince(now) / 60)))
-        if minutes <= 0 { return "now" }
-        if minutes >= 24 * 60 {
-            let days = minutes / (24 * 60)
-            return "in \(days) \(days == 1 ? "day" : "days")"
-        }
-        let hours = minutes / 60
-        let remainingMinutes = minutes % 60
-        if hours == 0 { return "in \(remainingMinutes)m" }
-        return "in \(hours)h \(String(format: "%02d", remainingMinutes))m"
     }
 }

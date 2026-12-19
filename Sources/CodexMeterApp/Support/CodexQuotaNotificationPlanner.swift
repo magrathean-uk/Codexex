@@ -49,11 +49,15 @@ struct CodexQuotaNotificationPreferences: Sendable, Equatable {
 
 struct CodexQuotaNotificationReceipts: Sendable, Equatable {
     static let empty = CodexQuotaNotificationReceipts(deliveredFingerprints: [:])
+    private static let accountKey = "account"
 
     let deliveredFingerprints: [CodexQuotaNotificationKind: String]
+    /// Opaque account scope the fingerprints belong to; nil for receipts written before scoping.
+    let accountScope: String?
 
-    init(deliveredFingerprints: [CodexQuotaNotificationKind: String]) {
+    init(deliveredFingerprints: [CodexQuotaNotificationKind: String], accountScope: String? = nil) {
         self.deliveredFingerprints = deliveredFingerprints
+        self.accountScope = accountScope
     }
 
     init(rawFingerprints: [String: String]) {
@@ -63,12 +67,24 @@ struct CodexQuotaNotificationReceipts: Sendable, Equatable {
             resolved[kind] = fingerprint
         }
         deliveredFingerprints = resolved
+        accountScope = rawFingerprints[Self.accountKey]
     }
 
     var rawFingerprints: [String: String] {
-        Dictionary(uniqueKeysWithValues: deliveredFingerprints.map { kind, fingerprint in
+        var raw = Dictionary(uniqueKeysWithValues: deliveredFingerprints.map { kind, fingerprint in
             (kind.rawValue, fingerprint)
         })
+        if let accountScope, raw.isEmpty == false { raw[Self.accountKey] = accountScope }
+        return raw
+    }
+
+    /// Receipts for another account (or unscoped ones) never suppress this account's reminders.
+    func scoped(to scope: CodexAccountScope?) -> CodexQuotaNotificationReceipts {
+        guard let scope else { return accountScope == nil ? self : .empty }
+        guard accountScope == scope.rawValue else {
+            return CodexQuotaNotificationReceipts(deliveredFingerprints: [:], accountScope: scope.rawValue)
+        }
+        return self
     }
 
     func hasDelivered(_ notification: CodexQuotaNotification) -> Bool {
@@ -78,7 +94,7 @@ struct CodexQuotaNotificationReceipts: Sendable, Equatable {
     func recording(_ notification: CodexQuotaNotification) -> CodexQuotaNotificationReceipts {
         var updated = deliveredFingerprints
         updated[notification.kind] = notification.fingerprint
-        return CodexQuotaNotificationReceipts(deliveredFingerprints: updated)
+        return CodexQuotaNotificationReceipts(deliveredFingerprints: updated, accountScope: accountScope)
     }
 }
 

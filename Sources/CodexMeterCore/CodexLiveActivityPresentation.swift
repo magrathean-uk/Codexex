@@ -158,8 +158,11 @@ public enum CodexLiveActivityPresentation {
         )
     }
 
-    public static func staleDate(capturedAt: Date, cadence: TimeInterval) -> Date {
-        capturedAt.addingTimeInterval(max(cadence * 2, minimumStaleInterval))
+    /// The earliest relevant deadline: the observation age limit or the next reset still ahead of the capture.
+    public static func staleDate(capturedAt: Date, cadence: TimeInterval, resetDates: [Date?] = []) -> Date {
+        let freshness = CodexQuotaFreshness(observedAt: capturedAt, ageLimit: max(cadence * 2, minimumStaleInterval))
+        return freshness.nextDeadline(after: capturedAt, resetDates: resetDates)
+            ?? capturedAt.addingTimeInterval(freshness.ageLimit)
     }
 }
 
