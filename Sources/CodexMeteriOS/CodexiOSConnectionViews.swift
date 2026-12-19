@@ -107,7 +107,9 @@ struct CodexiOSAPIConnectionView: View {
     var body: some View {
         Form {
             Section {
-                LabeledContent("Status", value: preview ? "Preview" : monitor.isRefreshing ? "Checking" : monitor.isValidated ? "Connected" : monitor.hasKey ? "Saved" : "Not connected")
+                LabeledContent("Status", value: preview ? "Preview" : monitor.connectionStatus.shortStatus)
+                if !preview, monitor.hasKey { Text(monitor.connectionStatus.headline).font(.subheadline) }
+                if !preview { ForEach(monitor.connectionStatus.capabilities, id: \.self) { Text($0.label).font(.footnote).foregroundStyle(.secondary) } }
                 NavigationLink("API key") { CodexiOSAPIKeySetupView(monitor: monitor, preview: preview) }
                     .accessibilityIdentifier("ios.api.keySetup")
                 NavigationLink {
@@ -120,7 +122,7 @@ struct CodexiOSAPIConnectionView: View {
                         Text("Prepaid balance")
                             .fixedSize(horizontal: false, vertical: true)
                         if !dynamicTypeSize.isAccessibilitySize { Spacer(minLength: 8) }
-                        Text(monitor.balance.map { $0.remainingUSD.formatted(.currency(code: "USD")) } ?? (monitor.unofficialBalanceEnabled ? "Unavailable" : "Off"))
+                        Text(monitor.balance.map { OpenAIAPIFormatting.currency($0.remainingUSD, code: "USD") } ?? (monitor.unofficialBalanceEnabled ? "Unavailable" : "Off"))
                             .foregroundStyle(.secondary)
                             .fixedSize(horizontal: false, vertical: true)
                     }
@@ -128,7 +130,7 @@ struct CodexiOSAPIConnectionView: View {
                 }.accessibilityIdentifier("ios.api.balanceSetup")
                 NavigationLink("Usage and costs") { CodexiOSAPIReportView(monitor: monitor, preview: preview) }
                     .accessibilityIdentifier("ios.api.reports")
-            } footer: { Text("API billing is separate from your ChatGPT subscription.") }
+            } footer: { Text("API billing is separate from your ChatGPT subscription and its credits. Continue stays unavailable until the latest check succeeds, so it never implies an unverified choice.") }
             if let error = monitor.error { Section { Label(error, systemImage: "exclamationmark.circle").font(.callout).foregroundStyle(.primary).fixedSize(horizontal: false, vertical: true) } }
         }
         .navigationTitle("OpenAI API").navigationBarTitleDisplayMode(.inline)
@@ -136,7 +138,7 @@ struct CodexiOSAPIConnectionView: View {
         .toolbar {
             if let onContinue {
                 ToolbarItem(placement: .confirmationAction) {
-                    Button("Continue", action: onContinue).disabled(!monitor.isValidated)
+                    Button("Continue", action: onContinue).disabled(!monitor.canContinue)
                         .accessibilityIdentifier("ios.api.continue")
                 }
             }
@@ -151,6 +153,7 @@ private struct CodexiOSAPIKeySetupView: View {
     @State private var key = ""
     @State private var kind: OpenAIAPIKeyKind = .regular
     @FocusState private var keyFocused: Bool
+    @State private var confirmingReplacement = false
     #if DEBUG
     init(monitor: OpenAIMonitorModel, preview: Bool, initialKey: String = "") {
         self.monitor = monitor
@@ -171,13 +174,20 @@ private struct CodexiOSAPIKeySetupView: View {
                     .focused($keyFocused).submitLabel(.done).onSubmit(saveKey)
                     .disabled(preview || monitor.isRefreshing)
                     .privacySensitive().accessibilityIdentifier("ios.api.key")
+                if let impact = monitor.replacementImpact(for: kind) { Text(impact).font(.footnote).foregroundStyle(.secondary) }
                 Button("Save and verify", action: saveKey)
+                    .confirmationDialog("Replace the saved connection?", isPresented: $confirmingReplacement, titleVisibility: .visible) {
+                        Button("Replace and verify") { commitSave() }
+                        Button("Cancel", role: .cancel) {}
+                    } message: { Text(monitor.replacementImpact(for: kind) ?? "") }
                     .buttonStyle(.borderedProminent).controlSize(.large).buttonSizing(.flexible)
                     .tint(CodexiOSTheme.prominentTint)
                     .disabled(!canSaveKey)
                     .accessibilityIdentifier("ios.api.saveKey")
-                if monitor.isRefreshing { ProgressView("Verifying…") }
-                else if monitor.isValidated { Label("Connected", systemImage: "checkmark.circle").foregroundStyle(.secondary) }
+                if monitor.isRefreshing {
+                    ProgressView(monitor.pendingReplacementKind.map { "Verifying \(OpenAIReplacementImpact.name($0)); the saved connection stays in use…" } ?? "Verifying…")
+                }
+                else if monitor.isValidated, monitor.error == nil { Label(monitor.connectionStatus.headline, systemImage: "checkmark.circle").foregroundStyle(.secondary) }
             } footer: { Text(kind == .admin ? "Use an Admin key for organization reports." : "Credentials stay in this device’s Keychain.") }
             if let error = monitor.error { Section {
                 Label(error == OpenAIAPIError.invalidKey.localizedDescription ? "Enter a valid OpenAI key." : error,
@@ -215,6 +225,10 @@ private struct CodexiOSAPIKeySetupView: View {
 
     private func saveKey() {
         guard canSaveKey else { return }
+        if monitor.hasKey { keyFocused = false; confirmingReplacement = true } else { commitSave() }
+    }
+
+    private func commitSave() {
         monitor.saveKey(key, kind: kind)
         if monitor.isRefreshing { keyFocused = false }
     }
@@ -229,14 +243,15 @@ private struct CodexiOSPrepaidBalanceView: View {
         Form {
             Section {
                 LabeledContent("Remaining") {
-                    Text(monitor.balance.map { $0.remainingUSD.formatted(.currency(code: "USD")) } ?? "Unavailable").monospacedDigit()
+                    Text(monitor.balance.map { OpenAIAPIFormatting.currency($0.remainingUSD, code: "USD") } ?? (monitor.unofficialBalanceEnabled ? "Unavailable" : "Off")).monospacedDigit()
                 }
-                if let balance = monitor.balance { LabeledContent("Updated", value: balance.fetchedAt.formatted(date: .abbreviated, time: .shortened)) }
+                if let balance = monitor.balance { LabeledContent("Balance checked", value: balance.fetchedAt.formatted(date: .abbreviated, time: .shortened)) }
+                else if let date = monitor.validatedAt { LabeledContent("Connection verified", value: date.formatted(date: .abbreviated, time: .shortened)) }
                 LabeledContent("Automatic balance", value: monitor.unofficialBalanceEnabled ? "On" : "Off")
-            } footer: { Text("Uses a separate billing sign-in.") }
+            } footer: { Text(monitor.unofficialBalanceEnabled ? "Uses a separate billing sign-in. A connection check time is not a balance check time." : "Balance monitoring is off by choice. This is not a failed check; API key access and reports work without it.") }
             Section {
                 Button("Connect billing account") {
-                    if monitor.unofficialBalanceEnabled { showingLogin = true }
+                    if monitor.unofficialBalanceEnabled { monitor.beginBillingSignIn(); showingLogin = true }
                     else { showingWarning = true }
                 }
                 .buttonStyle(.borderedProminent).controlSize(.large).buttonSizing(.flexible).disabled(preview)
@@ -245,6 +260,7 @@ private struct CodexiOSPrepaidBalanceView: View {
                 if monitor.unofficialBalanceEnabled {
                     Button("Refresh balance") { monitor.refresh() }.disabled(monitor.isRefreshing || preview)
                     if monitor.isRefreshing { ProgressView("Refreshing…") }
+                    if let notice = monitor.refreshNotice { Text(notice).font(.footnote).foregroundStyle(.secondary) }
                     Button("Disable automatic balance", role: .destructive) { showingLogin = false; monitor.setUnofficialBalanceEnabled(false) }.disabled(preview)
                 }
                 if !monitor.hasKey && !monitor.deletionPending {
@@ -262,13 +278,13 @@ private struct CodexiOSPrepaidBalanceView: View {
         .tint(CodexiOSTheme.actionTint)
         .alert("Enable unofficial balance access?", isPresented: $showingWarning) {
             Button("Cancel", role: .cancel) {}
-            Button("Enable unofficial balance") { monitor.setUnofficialBalanceEnabled(true); if monitor.unofficialBalanceEnabled { showingLogin = true } }
+            Button("Enable unofficial balance") { monitor.setUnofficialBalanceEnabled(true); if monitor.unofficialBalanceEnabled { monitor.beginBillingSignIn(); showingLogin = true } }
         } message: {
             Text("This is not an official or provider-approved method. It uses an undocumented billing endpoint and may breach account terms, resulting in account restrictions, suspension or a ban. Sign-in cookies persist in the app’s own browser storage across retries and restarts. Verified monitoring credentials stay in this device’s Keychain. Disable stops monitoring; Disconnect, Remove saved browser sign-in or Reset App also clears the browser login. Private endpoints may change or stop working. Enable only if you accept these risks.")
         }
         .sheet(isPresented: $showingLogin) {
             if monitor.unofficialBalanceEnabled && !preview {
-                OpenAIBillingLoginView(isAuthorized: { monitor.unofficialBalanceEnabled && !preview }) { session, organization in
+                OpenAIBillingLoginView(monitor: monitor, isAuthorized: { monitor.unofficialBalanceEnabled && !preview }) { session, organization in
                     guard monitor.unofficialBalanceEnabled else { return }
                     monitor.saveKey(session, kind: .billingSession, organizationID: organization)
                 }
@@ -284,36 +300,43 @@ private struct CodexiOSAPIReportView: View {
     var body: some View {
         Form {
             if let report = monitor.report {
+                let intervals = OpenAIReportIntervals(report: report)
+                if monitor.connectionStatus.phase == .retained {
+                    Section { Label("Previous result, checked \(report.fetchedAt.formatted(date: .abbreviated, time: .shortened)). The latest check failed.", systemImage: "clock.arrow.circlepath").font(.callout) }
+                }
                 Section {
-                    LabeledContent("Requests", value: report.usage.requests.formatted())
-                    LabeledContent("Input tokens", value: report.usage.inputTokens.formatted())
-                    LabeledContent("Cached input tokens", value: report.usage.cachedInputTokens.formatted())
-                    LabeledContent("Output tokens", value: report.usage.outputTokens.formatted())
+                    LabeledContent("Requests", value: OpenAIAPIFormatting.count(report.usage.requests))
+                    LabeledContent("Input tokens", value: OpenAIAPIFormatting.count(report.usage.inputTokens))
+                    LabeledContent("Cached input tokens", value: OpenAIAPIFormatting.cachedInputText(report.usage))
+                    LabeledContent("Output tokens", value: OpenAIAPIFormatting.count(report.usage.outputTokens))
                 } header: { Text("Usage") } footer: {
-                    Text("\(report.usageStart.formatted(date: .abbreviated, time: .omitted)) – \(report.end.formatted(date: .abbreviated, time: .omitted)). Input includes cached tokens.")
+                    Text("\(intervals.usage). Input includes cached tokens.")
                 }
                 if !report.usage.byModel.isEmpty {
                     Section("Requests by model") {
                         ForEach(report.usage.byModel.keys.sorted(), id: \.self) { name in
-                            LabeledContent(name, value: report.usage.byModel[name, default: 0].formatted())
+                            LabeledContent {
+                                Text(OpenAIAPIFormatting.count(report.usage.byModel[name, default: 0])).monospacedDigit()
+                            } label: { Text(name).lineLimit(3).truncationMode(.middle) }
                         }
                     }
                 }
                 Section {
-                    if report.costsByCurrency.isEmpty { Text("No cost entries reported.").foregroundStyle(.secondary) }
+                    if report.costsByCurrency.isEmpty { Text("No cost entries reported for this period.").foregroundStyle(.secondary) }
                     ForEach(report.costsByCurrency.keys.sorted(), id: \.self) { currency in
-                        LabeledContent("Cost (\(currency))", value: report.costsByCurrency[currency, default: 0].formatted(.currency(code: currency)))
+                        LabeledContent("Cost (\(currency))", value: OpenAIAPIFormatting.currency(report.costsByCurrency[currency, default: 0], code: currency))
                     }
-                    LabeledContent("Updated", value: report.fetchedAt.formatted(date: .abbreviated, time: .shortened))
+                    LabeledContent("Report checked", value: report.fetchedAt.formatted(date: .abbreviated, time: .shortened))
                 } header: { Text("Costs") } footer: {
-                    Text("\(report.costStart.formatted(date: .abbreviated, time: .omitted)) – \(report.end.formatted(date: .abbreviated, time: .omitted)). Reported spending may be delayed.")
+                    Text("\(intervals.costs). \(intervals.windowsDiffer ? "This window starts at a different time from usage. " : "")Reported spending may be delayed.")
                 }
             } else {
-                Section { Text("Connect an organization Admin key to view usage and cost reports.").foregroundStyle(.secondary) }
+                Section { Text("Connect an organization Admin key to view usage and cost reports. Standard keys verify access only.").foregroundStyle(.secondary) }
             }
             Section {
                 Button("Refresh reports") { monitor.refresh() }.disabled(!monitor.hasKey || monitor.isRefreshing || preview)
                 if monitor.isRefreshing { ProgressView("Refreshing…") }
+                if let notice = monitor.refreshNotice { Text(notice).font(.footnote).foregroundStyle(.secondary) }
                 Link("Open API usage", destination: URL(string: "https://platform.openai.com/usage")!)
             }
             if let error = monitor.error { Section { Label(error, systemImage: "exclamationmark.circle").font(.callout).foregroundStyle(.primary).fixedSize(horizontal: false, vertical: true) } }

@@ -10,6 +10,7 @@ struct OpenAIMonitorView: View {
     @State private var showingUnofficialWarning = false
     @State private var showingBillingLogin = false
     @State private var openLoginAfterConsent = false
+    @State private var confirmingReplacement = false
 
     var body: some View {
         Group {
@@ -26,7 +27,7 @@ struct OpenAIMonitorView: View {
             Button("Enable unofficial balance") {
                 monitor.setUnofficialBalanceEnabled(true)
                 guard monitor.unofficialBalanceEnabled else { return }
-                if openLoginAfterConsent { showingBillingLogin = true }
+                if openLoginAfterConsent { monitor.beginBillingSignIn(); showingBillingLogin = true }
                 else { monitor.refresh() }
                 openLoginAfterConsent = false
             }
@@ -35,7 +36,7 @@ struct OpenAIMonitorView: View {
         }
         .sheet(isPresented: $showingBillingLogin) {
             if monitor.unofficialBalanceEnabled && !preview {
-                OpenAIBillingLoginView(isAuthorized: { monitor.unofficialBalanceEnabled && !preview }) { session, organizationID in
+                OpenAIBillingLoginView(monitor: monitor, isAuthorized: { monitor.unofficialBalanceEnabled && !preview }) { session, organizationID in
                     guard monitor.unofficialBalanceEnabled else { return }
                     kind = .billingSession
                     monitor.saveKey(session, kind: .billingSession, organizationID: organizationID)
@@ -61,30 +62,40 @@ struct OpenAIMonitorView: View {
                             Text("Checked \(balance.fetchedAt.formatted(date: .abbreviated, time: .shortened))").font(.caption).foregroundStyle(.secondary)
                             Text(monitor.organizationID.map { "Organization: \($0)" } ?? "Default billing organization").font(.caption).foregroundStyle(.secondary)
                         } else {
-                            Text("$ —").font(.system(.largeTitle, design: .rounded, weight: .semibold))
-                            Text("remaining · balance unavailable").font(.subheadline).foregroundStyle(.secondary)
+                            let status = monitor.connectionStatus
+                            Text(status.headline).font(.title3.weight(.semibold))
+                            ForEach(status.capabilities, id: \.self) { capability in
+                                Text(capability.label).font(.subheadline).foregroundStyle(.secondary)
+                            }
                         }
                     }
                     if let error = monitor.balanceError { Text(error).font(.caption).foregroundStyle(.secondary) }
                     if configuration {
                     Label(monitor.isValidated ? (monitor.keyKind == .billingSession ? "Unofficial billing connection verified" : "Read-only API connection verified") : "Credential saved; connection not verified", systemImage: monitor.isValidated ? "checkmark.shield" : "key")
-                    if let date = monitor.validatedAt { Text("Checked \(date.formatted(date: .abbreviated, time: .shortened))").font(.caption).foregroundStyle(.secondary) }
+                    if let date = monitor.validatedAt { Text("Connection verified \(date.formatted(date: .abbreviated, time: .shortened)). This is not a balance check time.").font(.caption).foregroundStyle(.secondary) }
                     }
                     if let report = monitor.report {
                         Text("Organization text-generation usage").font(.subheadline.bold())
                         Text("Last successful report: \(report.fetchedAt.formatted(date: .abbreviated, time: .shortened))").font(.caption).foregroundStyle(.secondary)
-                        Text("\(report.usageStart.formatted(date: .abbreviated, time: .shortened)) – \(report.end.formatted(date: .abbreviated, time: .shortened))").font(.caption)
-                        LabeledContent("Requests", value: report.usage.requests.formatted())
-                        LabeledContent("Input tokens (includes cached)", value: report.usage.inputTokens.formatted())
-                        LabeledContent("Cached input tokens", value: report.usage.cachedInputTokens.formatted())
-                        LabeledContent("Output tokens", value: report.usage.outputTokens.formatted())
-                        ForEach(report.usage.byModel.keys.sorted(), id: \.self) { model in
-                            LabeledContent("\(model) requests", value: report.usage.byModel[model, default: 0].formatted())
+                        if monitor.connectionStatus.phase == .retained {
+                            Label("Previous result, checked \(report.fetchedAt.formatted(date: .abbreviated, time: .shortened)). The latest check failed.", systemImage: "clock.arrow.circlepath").font(.caption)
                         }
-                        Text("Organization costs: \(report.costStart.formatted(date: .abbreviated, time: .shortened)) – \(report.end.formatted(date: .abbreviated, time: .shortened))").font(.caption)
+                        let intervals = OpenAIReportIntervals(report: report)
+                        Text("Usage window: \(intervals.usage)").font(.caption)
+                        LabeledContent("Requests", value: OpenAIAPIFormatting.count(report.usage.requests))
+                        LabeledContent("Input tokens (includes cached)", value: OpenAIAPIFormatting.count(report.usage.inputTokens))
+                        LabeledContent("Cached input tokens", value: OpenAIAPIFormatting.cachedInputText(report.usage))
+                        LabeledContent("Output tokens", value: OpenAIAPIFormatting.count(report.usage.outputTokens))
+                        ForEach(report.usage.byModel.keys.sorted(), id: \.self) { model in
+                            LabeledContent {
+                                Text(OpenAIAPIFormatting.count(report.usage.byModel[model, default: 0])).monospacedDigit()
+                            } label: { Text("\(model) requests").lineLimit(2).truncationMode(.middle) }
+                        }
+                        Text("Cost window: \(intervals.costs)").font(.caption)
+                        if intervals.windowsDiffer { Text("The usage and cost windows start at different times; compare them with care.").font(.caption).foregroundStyle(.secondary) }
                         if report.costsByCurrency.isEmpty { Text("No cost entries reported for this period.").font(.caption) }
                         ForEach(report.costsByCurrency.keys.sorted(), id: \.self) { currency in
-                            LabeledContent("Reported cost (\(currency))", value: report.costsByCurrency[currency, default: 0].formatted(.currency(code: currency)))
+                            LabeledContent("Reported cost (\(currency))", value: OpenAIAPIFormatting.currency(report.costsByCurrency[currency, default: 0], code: currency))
                         }
                         Text("Reports may be delayed. Reported costs are spending, not dollars remaining.").font(.caption).foregroundStyle(.secondary)
                     } else if configuration {
@@ -92,20 +103,22 @@ struct OpenAIMonitorView: View {
                             .font(.caption).foregroundStyle(.secondary)
                     }
                     Button(monitor.isRefreshing ? "Checking…" : "Refresh") { monitor.refresh() }.disabled(monitor.isRefreshing)
+                    if let notice = monitor.refreshNotice { Text(notice).font(.caption).foregroundStyle(.secondary) }
                 }
                 if let error = monitor.error { Text(error).font(.caption).foregroundStyle(.red) }
                 Divider()
                 if monitor.unofficialBalanceEnabled {
                     Label("Unofficial balance access enabled", systemImage: "exclamationmark.triangle").font(.subheadline)
                     Text("Not an official or provider-approved method. Account restrictions, suspension or a ban are possible. Private billing endpoints can change.").font(.caption).foregroundStyle(.secondary)
-                    Button("Sign in for $ remaining") { showingBillingLogin = true }
+                    Button("Sign in for $ remaining") { monitor.beginBillingSignIn(); showingBillingLogin = true }
                     Button("Disable unofficial balance", role: .destructive) {
                         showingBillingLogin = false
                         monitor.setUnofficialBalanceEnabled(false)
                         if kind == .billingSession { kind = .regular }
                     }
                 } else {
-                    Text("$ remaining — unofficial monitoring off").font(.title3.weight(.semibold))
+                    Text("Balance monitoring off").font(.title3.weight(.semibold))
+                    Text("This is a choice, not a failed check. Usage reports and API access work without it.").font(.caption).foregroundStyle(.secondary)
                     Button("Review unofficial balance option") { openLoginAfterConsent = true; showingUnofficialWarning = true }
                     Text("Off by default. Review the account-risk warning before enabling this option.").font(.caption).foregroundStyle(.secondary)
                 }
@@ -122,8 +135,16 @@ struct OpenAIMonitorView: View {
                     SecureField(keyFieldTitle, text: $key, prompt: Text(keyFieldTitle))
                         .labelsHidden()
                         .textFieldStyle(.roundedBorder)
+                    if let impact = monitor.replacementImpact(for: kind) { Text(impact).font(.caption).foregroundStyle(.secondary) }
+                    if let kind = monitor.pendingReplacementKind { ProgressView("Verifying \(OpenAIReplacementImpact.name(kind)); the saved connection stays in use…").controlSize(.small) }
                     HStack {
-                        Button("Save and verify") { monitor.saveKey(key, kind: kind); key = "" }.disabled(key.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                        Button("Save and verify") {
+                            if monitor.hasKey && !monitor.isRefreshing { confirmingReplacement = true } else { monitor.saveKey(key, kind: kind); key = "" }
+                        }.disabled(key.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                        .confirmationDialog("Replace the saved connection?", isPresented: $confirmingReplacement, titleVisibility: .visible) {
+                            Button("Replace and verify") { monitor.saveKey(key, kind: kind); key = "" }
+                            Button("Cancel", role: .cancel) {}
+                        } message: { Text(monitor.replacementImpact(for: kind) ?? "") }
                         if monitor.hasKey || monitor.deletionPending { Button(monitor.deletionPending ? "Retry key removal" : "Disconnect", role: .destructive) {
                             showingBillingLogin = false
                             monitor.setUnofficialBalanceEnabled(false)
@@ -149,24 +170,29 @@ struct OpenAIMonitorView: View {
     }
 
     private var compactContent: some View {
-        VStack(alignment: .leading, spacing: 8) {
+        let status = monitor.connectionStatus
+        return VStack(alignment: .leading, spacing: 8) {
             Label("OpenAI API", systemImage: "chart.bar.xaxis")
                 .font(.headline)
-            Text(monitor.balance.map { $0.remainingUSD.formatted(.currency(code: "USD").locale(Locale(identifier: "en_US"))) + " remaining" } ?? "Balance unavailable")
-                .font(.title.weight(.semibold)).monospacedDigit()
-                .lineLimit(1).minimumScaleFactor(0.8)
-            Text(compactStatus).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+            Text(monitor.balance.map { OpenAIAPIFormatting.currency($0.remainingUSD, code: "USD") + " remaining" } ?? status.headline)
+                .font(.title3.weight(.semibold)).monospacedDigit()
+                .lineLimit(2).minimumScaleFactor(0.8)
+            Text(compactStatus).font(.caption).foregroundStyle(.secondary).lineLimit(2)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 
     private var compactStatus: String {
+        let status = monitor.connectionStatus
         let source = monitor.unofficialBalanceEnabled ? " · Unofficial" : ""
         if monitor.isRefreshing { return "Checking…" + source }
-        if monitor.error != nil || (monitor.unofficialBalanceEnabled && monitor.balanceError != nil) { return "Update failed · see Settings" + source }
-        if let date = monitor.balance?.fetchedAt ?? monitor.validatedAt {
-            return "Updated " + date.formatted(date: .omitted, time: .shortened) + source
+        if status.phase == .retained, let date = status.retainedCheckedAt ?? monitor.report?.fetchedAt {
+            return "Update failed · previous result from " + date.formatted(date: .abbreviated, time: .shortened) + source
         }
+        if monitor.error != nil || (monitor.unofficialBalanceEnabled && monitor.balanceError != nil) { return "Update failed · see Settings" + source }
+        if let balance = monitor.balance { return "Balance checked " + balance.fetchedAt.formatted(date: .omitted, time: .shortened) + source }
+        if let report = monitor.report { return "Report checked " + report.fetchedAt.formatted(date: .omitted, time: .shortened) + " · balance " + (monitor.unofficialBalanceEnabled ? "unavailable" : "off") }
+        if let date = monitor.validatedAt { return "Connection verified " + date.formatted(date: .omitted, time: .shortened) + " · balance " + (monitor.unofficialBalanceEnabled ? "unavailable" : "off") + source }
         return "Connection details in Settings" + source
     }
 }

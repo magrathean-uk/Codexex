@@ -1,5 +1,6 @@
 import SwiftUI
 import WebKit
+import CodexMeterCore
 
 @MainActor enum OpenAIBillingWebsiteData {
     private static let identifier = UUID(uuidString: "0844C977-8F32-48D0-B10E-9E677E93A834")!
@@ -10,7 +11,9 @@ import WebKit
 }
 
 /// Only instantiated after the user accepts the unofficial-monitoring disclosure.
+/// The sheet stays open after the browser hands off a session so validation progress and the outcome are visible.
 struct OpenAIBillingLoginView: View {
+    let monitor: OpenAIMonitorModel
     let isAuthorized: @MainActor () -> Bool
     let onSession: @MainActor (String, String?) -> Void
     @Environment(\.dismiss) private var dismiss
@@ -18,31 +21,64 @@ struct OpenAIBillingLoginView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
+            // Header stays outside any scrolling content so Close is always reachable.
             HStack {
                 Text("Unofficial OpenAI balance sign-in").font(.headline)
                 Spacer()
-                Button("Close") { dismiss() }
+                Button(received ? "Done" : "Close") {
+                    if !received { monitor.cancelBillingSignIn() }
+                    dismiss()
+                }
+                .keyboardShortcut(.cancelAction)
             }
-            Text("Not an official or provider-approved method. Account restrictions, suspension or a ban are possible. Your password is handled by OpenAI. Sign-in cookies stay in the app’s own browser storage across retries and restarts; verified monitoring credentials stay in this device’s Keychain.")
-                .font(.caption).foregroundStyle(.secondary)
-            if isAuthorized() {
+            // The warning stays prominent but scrolls on short screens instead of pushing the browser away.
+            ScrollView {
+                Text("Not an official or provider-approved method. Account restrictions, suspension or a ban are possible. Your password is handled by OpenAI. Sign-in cookies stay in the app’s own browser storage across retries and restarts; verified monitoring credentials stay in this device’s Keychain. This sign-in is optional: usage reports and API key access work without it.")
+                    .font(.callout).foregroundStyle(.primary)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .frame(maxHeight: 110)
+            if received {
+                outcomePanel
+            } else if isAuthorized() {
                 OpenAIBillingBrowser(isAuthorized: isAuthorized) { token, organizationID in
                     guard isAuthorized(), !received else { return }
                     received = true
                     onSession(token, organizationID)
-                    dismiss()
                 }
+                .frame(minHeight: 220)
             } else {
                 Text("Unofficial monitoring is disabled.")
             }
         }
         .padding()
         #if os(macOS)
-        .frame(minWidth: 680, minHeight: 600)
+        // Fits inside the 560 × 520 Welcome window.
+        .frame(minWidth: 480, minHeight: 380)
         #endif
         .onChange(of: isAuthorized()) { _, allowed in
             if !allowed { dismiss() }
         }
+    }
+
+    private var outcomePanel: some View {
+        let outcome = monitor.billingSignIn
+        return VStack(alignment: .leading, spacing: 10) {
+            switch outcome {
+            case .validating, .idle, .waitingForSignIn:
+                ProgressView(OpenAIBillingSignInOutcome.validating.title)
+            case .succeeded:
+                Label(outcome.title, systemImage: "checkmark.circle.fill").font(.headline)
+            case .failed:
+                Label(outcome.title, systemImage: "exclamationmark.triangle.fill").font(.headline)
+            case .cancelled:
+                Label(outcome.title, systemImage: "xmark.circle").font(.headline)
+            }
+            Text((outcome == .idle || outcome == .waitingForSignIn ? OpenAIBillingSignInOutcome.validating : outcome).detail ?? "")
+                .font(.callout).foregroundStyle(.secondary)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .accessibilityElement(children: .combine)
     }
 }
 

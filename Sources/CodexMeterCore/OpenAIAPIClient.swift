@@ -26,6 +26,15 @@ public struct OpenAIAPIUsage: Equatable, Sendable {
     public var cachedInputTokens: Int64 = 0
     public var outputTokens: Int64 = 0
     public var byModel: [String: Int64] = [:]
+    /// Usage rows returned, and how many of them carried a cached-input counter.
+    public var resultCount = 0
+    public var cachedInputResultCount = 0
+    public var cachedInputCoverage: OpenAICachedInputCoverage {
+        if resultCount == 0 { return .noUsage }
+        if cachedInputResultCount == 0 { return .notReported }
+        if cachedInputResultCount < resultCount { return .partial(reported: cachedInputResultCount, of: resultCount) }
+        return .complete
+    }
 }
 
 public struct OpenAIAPIReport: Equatable, Sendable {
@@ -98,7 +107,11 @@ public struct OpenAIAPIClient: Sendable {
             try Self.add(input, to: &usage.inputTokens)
             try Self.add(output, to: &usage.outputTokens)
             try Self.add(count, to: &usage.requests)
-            try Self.add(result.cachedInputTokens ?? 0, to: &usage.cachedInputTokens)
+            usage.resultCount += 1
+            if let cached = result.cachedInputTokens {
+                usage.cachedInputResultCount += 1
+                try Self.add(cached, to: &usage.cachedInputTokens)
+            }
             let model = result.model ?? "Unspecified"
             var modelCount = usage.byModel[model, default: 0]
             try Self.add(count, to: &modelCount)

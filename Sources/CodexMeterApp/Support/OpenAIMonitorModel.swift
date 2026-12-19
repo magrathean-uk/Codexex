@@ -16,6 +16,13 @@ final class OpenAIMonitorModel {
     private(set) var error: String?
     private(set) var validatedAt: Date?
     private(set) var unofficialBalanceEnabled = false
+    /// The kind being verified while a replacement is pending; the saved connection is unchanged until it succeeds.
+    private(set) var pendingReplacementKind: OpenAIAPIKeyKind?
+    /// Set when Refresh is pressed inside the 60-second guard.
+    private(set) var nextCheckAt: Date?
+    private(set) var refreshNotice: String?
+    private(set) var billingSignIn: OpenAIBillingSignInOutcome = .idle
+    private let clock: () -> Date
     private let client: OpenAIAPIClient
     private let loadCredential: () throws -> OpenAIAPICredential?
     private let persistCredential: (OpenAIAPICredential) throws -> Void
@@ -33,7 +40,9 @@ final class OpenAIMonitorModel {
          persist: ((OpenAIAPICredential) throws -> Void)? = nil,
          delete: (() throws -> Void)? = nil,
          loadConsent: (() -> Bool)? = nil,
-         persistConsent: ((Bool) throws -> Void)? = nil) {
+         persistConsent: ((Bool) throws -> Void)? = nil,
+         clock: @escaping () -> Date = Date.init) {
+        self.clock = clock
         self.client = client
         self.loadCredential = load ?? { try store.load() }
         self.persistCredential = persist ?? { try store.save($0) }
@@ -50,6 +59,21 @@ final class OpenAIMonitorModel {
             }
         } catch { self.error = error.localizedDescription }
     }
+    var connectionStatus: OpenAIConnectionStatus {
+        OpenAIConnectionStatus(.init(hasKey: hasKey, kind: keyKind, isValidated: isValidated, isRefreshing: isRefreshing,
+                                     hasReport: report != nil, hasBalance: balance != nil,
+                                     balanceMonitoringEnabled: unofficialBalanceEnabled, hasError: error != nil,
+                                     lastSuccessfulCheck: validatedAt))
+    }
+    /// Continue may only imply a verified choice when nothing is pending or failed.
+    var canContinue: Bool { isValidated && !isRefreshing && error == nil && pendingReplacementKind == nil }
+    /// Warning shown before saving a key of `kind` over the saved one.
+    func replacementImpact(for kind: OpenAIAPIKeyKind) -> String? {
+        OpenAIReplacementImpact.describe(current: hasKey ? keyKind : nil, new: kind)
+    }
+    func cancelBillingSignIn() { if !billingSignIn.isFinished && billingSignIn != .validating { billingSignIn = .cancelled } }
+    func beginBillingSignIn() { billingSignIn = .waitingForSignIn }
+
     func setPreview(_ enabled: Bool) {
         guard enabled != preview else { return }
         preview = enabled
@@ -73,7 +97,7 @@ final class OpenAIMonitorModel {
     }
     func saveKey(_ key: String, kind: OpenAIAPIKeyKind, organizationID: String? = nil) {
         guard !preview else { return }
-        guard kind != .billingSession || unofficialBalanceEnabled else { error = Self.balanceDisabledMessage; return }
+        guard kind != .billingSession || unofficialBalanceEnabled else { if kind == .billingSession { billingSignIn = .failed(Self.balanceDisabledMessage) }; error = Self.balanceDisabledMessage; return }
         let credential = OpenAIAPICredential(key: key.trimmingCharacters(in: .whitespacesAndNewlines), kind: kind, organizationID: organizationID)
         do {
             try OpenAIAPIClient.validateCredential(credential.key, kind: credential.kind)
@@ -84,8 +108,11 @@ final class OpenAIMonitorModel {
         refreshTask?.cancel()
         isRefreshing = true
         error = nil
+        refreshNotice = nil; nextCheckAt = nil
+        pendingReplacementKind = hasKey ? kind : nil
+        if kind == .billingSession { billingSignIn = .validating }
         let currentGeneration = generation
-        let now = Date()
+        let now = clock()
         let allowUnofficial = unofficialBalanceEnabled
         refreshTask = Task { [weak self, client] in
             do {
@@ -97,11 +124,17 @@ final class OpenAIMonitorModel {
                 self.hasKey = true; self.keyKind = kind; self.organizationID = credential.organizationID; self.isValidated = true; self.report = result.report
                 self.balance = result.balance; self.balanceError = result.balanceError
                 self.validatedAt = now; self.lastAttempt = now; self.isRefreshing = false
+                self.pendingReplacementKind = nil
+                if kind == .billingSession { self.billingSignIn = .succeeded }
             } catch {
                 guard let self, self.generation == currentGeneration, !self.preview, !Task.isCancelled else { return }
-                self.error = (error as? OpenAIAPIError)?.localizedDescription
+                var message = (error as? OpenAIAPIError)?.localizedDescription
                     ?? (error as? OpenAIAPICredentialStore.CredentialError)?.localizedDescription
                     ?? "The read-only API check failed. Try again later."
+                if self.hasKey { message += " " + OpenAIReplacementImpact.retainedNotice(current: self.keyKind) }
+                self.error = message
+                self.pendingReplacementKind = nil
+                if kind == .billingSession { self.billingSignIn = .failed(message) }
                 self.isRefreshing = false
             }
         }
@@ -155,8 +188,14 @@ final class OpenAIMonitorModel {
             } catch { return }
         }
         guard !preview, hasKey, !isRefreshing else { return }
-        let now = Date()
-        guard lastAttempt.map({ now.timeIntervalSince($0) >= 60 }) ?? true else { return }
+        let now = clock()
+        if let last = lastAttempt, now.timeIntervalSince(last) < 60 {
+            let next = last.addingTimeInterval(60)
+            nextCheckAt = next
+            refreshNotice = "Checked moments ago. Next check available at \(next.formatted(date: .omitted, time: .standard))."
+            return
+        }
+        nextCheckAt = nil; refreshNotice = nil
         let credential: OpenAIAPICredential
         do {
             guard let stored = try loadCredential() else { hasKey = false; return }
@@ -181,6 +220,7 @@ final class OpenAIMonitorModel {
             } catch {
                 guard let self, self.generation == currentGeneration, !Task.isCancelled else { return }
                 self.error = (error as? OpenAIAPIError)?.localizedDescription ?? "The read-only API check failed. Try again later."
+                // The previous report stays (with its own check time) so it is visibly retained, not silently dropped.
                 self.isValidated = false; self.balance = nil; self.balanceError = nil; self.isRefreshing = false
             }
         }
