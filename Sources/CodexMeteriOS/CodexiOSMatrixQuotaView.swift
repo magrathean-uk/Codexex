@@ -138,6 +138,15 @@ struct CodexiOSMatrixQuotaView: View {
                     .padding(.horizontal, 18)
                     .padding(.top, 52)
 
+                    if model.previewModeEnabled {
+                        CodexiOSSampleDataBanner {
+                            model.disablePreviewMode()
+                            onClose()
+                        }
+                        .padding(.horizontal, 18)
+                        .padding(.top, 10)
+                    }
+
                     HStack(alignment: .firstTextBaseline, spacing: 8) {
                         Text(percentText)
                             .font(.system(size: min(proxy.size.width * 0.24, 142), weight: .thin, design: .rounded))

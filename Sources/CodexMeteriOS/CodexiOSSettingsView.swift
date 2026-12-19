@@ -168,7 +168,7 @@ struct CodexiOSSettingsView: View {
                         LabeledContent(model.isLiveActivityRunning ? "Stop Live Activity" : "Start Live Activity",
                                        value: model.isLiveActivityTransitioning ? "Updating" : model.isLiveActivityRunning ? "On" : "Off")
                     }
-                    .disabled(model.isLiveActivityTransitioning || (!model.isLiveActivityRunning && (!model.hasCheckedLiveActivityAvailability || !model.isLiveActivityAvailable)))
+                    .disabled(model.isLiveActivityTransitioning || (!model.isLiveActivityRunning && (!model.canStartLiveActivity || !model.hasCheckedLiveActivityAvailability || !model.isLiveActivityAvailable)))
                     .accessibilityIdentifier("ios.settings.liveActivity")
                     if !model.previewModeEnabled {
                         NavigationLink("Background updates") { CodexiOSBackgroundUpdateSettingsView(model: model) }
@@ -229,6 +229,9 @@ struct CodexiOSSettingsView: View {
     }
 
     private var liveActivityFooter: String {
+        if !model.isLiveActivityRunning, let reason = model.liveActivityMessage ?? model.liveActivityStartUnavailableReason {
+            return reason
+        }
         if !model.isLiveActivityRunning && !model.hasCheckedLiveActivityAvailability {
             return "Checking Live Activity availability."
         }
@@ -271,7 +274,7 @@ private struct CodexiOSRefreshSettingsView: View {
                     Text("10 minutes").tag(600)
                     Text("1 hour").tag(3600)
                 }.disabled(!refreshWhenActive)
-            } footer: { Text("Applies while the app is open.") }
+            } footer: { Text("Opening the app checks every connected source if its last check is older than the interval. While the app stays open, the same interval repeats. Background updates are separate.") }
         }
         .navigationTitle("Refresh").navigationBarTitleDisplayMode(.inline)
     }
@@ -283,7 +286,9 @@ private struct CodexiOSBackgroundUpdateSettingsView: View {
         Form {
             Section {
                 LabeledContent("Registration", value: codexiOSSharedPushRegistrationManager.registrationState.title)
-                LabeledContent("Last update", value: codexiOSSharedPushRegistrationManager.lastWake?.summary ?? "Not received")
+                LabeledContent("Last wake", value: codexiOSSharedPushRegistrationManager.lastWake?.summary ?? "Not received")
+            } footer: {
+                Text("Registration, wake and test results describe delivery only. They do not show how fresh your allowance is.")
             }
             if model.isLiveActivityRunning {
                 Section {

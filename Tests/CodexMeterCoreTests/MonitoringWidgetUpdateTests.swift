@@ -1,0 +1,108 @@
+import Foundation
+import Testing
+@testable import CodexMeterCore
+
+@Suite struct MonitoringWidgetUpdateTests {
+    private let now = Date(timeIntervalSince1970: 1_800_000_000)
+
+    private func quota(at date: Date, weeklyUsed: Double = 30) -> CodexSnapshot {
+        CodexSnapshot(capturedAt: date, executablePath: "Synthetic",
+            account: .init(authType: "chatGPT", email: "sample@example.invalid", planType: "plus"),
+            limits: [.init(id: "codex", rawLimitName: nil, bucket: .codex,
+                           primary: .init(usedPercent: 10, windowDurationMinutes: 300, resetsAt: date.addingTimeInterval(3_600)),
+                           secondary: .init(usedPercent: weeklyUsed, windowDurationMinutes: 10_080, resetsAt: date.addingTimeInterval(86_400)),
+                           credits: nil)])
+    }
+
+    private func reading(_ date: Date, weeklyUsed: Double = 30, stale: Bool = false) -> MonitoringWidgetQuotaReading {
+        .init(snapshot: quota(at: date, weeklyUsed: weeklyUsed), isStale: stale)
+    }
+
+    private func api(_ amount: String, at date: Date, stale: Bool = false) -> MonitoringWidgetAPIReading {
+        .init(remainingUSD: Decimal(string: amount)!, observedAt: date, isStale: stale)
+    }
+
+    private func installed() -> MonitoringWidgetSnapshot {
+        MonitoringWidgetSnapshot.merged(current: nil, update: .init(
+            quota: .updated(reading(now.addingTimeInterval(-600), weeklyUsed: 30)),
+            api: .updated(api("2.37", at: now.addingTimeInterval(-1_200)))))
+    }
+
+    @Test func quotaOnlyWakeKeepsAPIAmountAndOriginalTimestamp() {
+        let before = installed()
+        let after = MonitoringWidgetSnapshot.merged(current: before, update: .init(quota: .updated(reading(now, weeklyUsed: 45))))
+        #expect(after.weeklyPercentLeft == 55)
+        #expect(after.quotaUpdatedAt == now)
+        #expect(after.apiRemainingUSD == Decimal(string: "2.37"))
+        #expect(after.apiUpdatedAt == now.addingTimeInterval(-1_200))
+        #expect(!after.apiStale)
+        #expect(after.isValid)
+        #expect(MonitoringWidgetSnapshot.changedKinds(from: before, to: after) == [MonitoringWidgetStore.quotaKind])
+    }
+
+    @Test func apiOnlySuccessKeepsQuotaAndItsAge() {
+        let before = installed()
+        let after = MonitoringWidgetSnapshot.merged(current: before, update: .init(api: .updated(api("1.10", at: now))))
+        #expect(after.apiRemainingUSD == Decimal(string: "1.10"))
+        #expect(after.weeklyPercentLeft == before.weeklyPercentLeft)
+        #expect(after.quotaUpdatedAt == before.quotaUpdatedAt)
+        #expect(after.weeklyResetAt == before.weeklyResetAt)
+        #expect(MonitoringWidgetSnapshot.changedKinds(from: before, to: after) == [MonitoringWidgetStore.apiKind])
+    }
+
+    @Test func genuineAPIFailureMarksRetainedBalanceStale() {
+        let before = installed()
+        let after = MonitoringWidgetSnapshot.merged(current: before, update: .init(api: .markedStale))
+        #expect(after.apiRemainingUSD == Decimal(string: "2.37"))
+        #expect(after.apiUpdatedAt == before.apiUpdatedAt)
+        #expect(after.apiStale)
+        #expect(after.quotaUpdatedAt == before.quotaUpdatedAt)
+    }
+
+    @Test func olderUpdateCannotReplaceNewerObservation() {
+        let before = installed()
+        let after = MonitoringWidgetSnapshot.merged(current: before, update: .init(
+            quota: .updated(reading(now.addingTimeInterval(-3_000), weeklyUsed: 90)),
+            api: .updated(api("9.99", at: now.addingTimeInterval(-3_000)))))
+        #expect(after == before)
+        #expect(MonitoringWidgetSnapshot.changedKinds(from: before, to: after).isEmpty)
+    }
+
+    @Test func unchangedSourcesRequestNoReload() {
+        let before = installed()
+        let after = MonitoringWidgetSnapshot.merged(current: before, update: .init())
+        #expect(after == before)
+        #expect(MonitoringWidgetSnapshot.changedKinds(from: before, to: after).isEmpty)
+    }
+
+    @Test func deliberateClearRemovesOnlyThatSource() {
+        let before = installed()
+        let noAPI = MonitoringWidgetSnapshot.merged(current: before, update: .init(api: .cleared))
+        #expect(noAPI.apiRemainingUSD == nil && noAPI.apiUpdatedAt == nil)
+        #expect(noAPI.weeklyPercentLeft == before.weeklyPercentLeft)
+        let noQuota = MonitoringWidgetSnapshot.merged(current: before, update: .init(quota: .cleared))
+        #expect(noQuota.weeklyPercentLeft == nil && noQuota.quotaUpdatedAt == nil)
+        #expect(noQuota.apiRemainingUSD == before.apiRemainingUSD)
+        #expect(MonitoringWidgetSnapshot.merged(current: before, update: .clearAll) == .empty)
+    }
+
+    @Test func previewTransitionsNeverCarryReadingsAcross() {
+        let live = installed()
+        let sample = MonitoringWidgetSnapshot.merged(current: live, update: .init(
+            quota: .updated(reading(now)), api: .unchanged, isPreview: true))
+        #expect(sample.isPreview)
+        #expect(sample.apiRemainingUSD == nil)
+        let back = MonitoringWidgetSnapshot.merged(current: sample, update: .init(api: .unchanged))
+        #expect(!back.isPreview)
+        #expect(back.weeklyPercentLeft == nil)
+        #expect(back.apiRemainingUSD == nil)
+    }
+
+    @Test func invalidStoredValueIsTreatedAsEmpty() {
+        let invalid = MonitoringWidgetSnapshot(apiRemainingUSD: 5, apiUpdatedAt: nil)
+        #expect(!invalid.isValid)
+        let after = MonitoringWidgetSnapshot.merged(current: invalid, update: .init(quota: .updated(reading(now))))
+        #expect(after.isValid)
+        #expect(after.apiRemainingUSD == nil)
+    }
+}

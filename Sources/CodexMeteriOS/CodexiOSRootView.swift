@@ -19,8 +19,10 @@ struct CodexiOSRootView: View {
         model.apiMonitor.hasKey && !model.previewModeEnabled
     }
 
+    /// A saved API connection never hides subscription loading, approval, expiry or retry.
+    /// Only a plain signed-out API-only dashboard leaves the sign-in prompt out.
     private var showsAccountSections: Bool {
-        !model.apiMonitor.hasKey || model.previewModeEnabled || model.liveAccountState == .unavailable
+        !model.apiMonitor.hasKey || model.previewModeEnabled || model.liveAccountState != .signedOut
     }
 
     var body: some View {
@@ -71,6 +73,12 @@ struct CodexiOSRootView: View {
     private func signedInContent(_ snapshot: CodexSnapshot) -> some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
+                if model.previewModeEnabled {
+                    CodexiOSSampleDataBanner { model.disablePreviewMode() }
+                        .padding(.horizontal, 20)
+                        .frame(maxWidth: 620)
+                        .frame(maxWidth: .infinity)
+                }
                 if showsAPIMonitor {
                     OpenAIMonitorView(monitor: model.apiMonitor, configuration: false)
                         .padding(.horizontal, 20)
@@ -232,7 +240,7 @@ struct CodexiOSRootView: View {
                     Label("Refresh", systemImage: "arrow.clockwise")
                 }
             }
-            .disabled(model.isRefreshing)
+            .disabled(model.isRefreshing || model.isRetryCoolingDown)
             .accessibilityIdentifier("ios.dashboard.refresh")
         }
     }
@@ -255,7 +263,9 @@ struct CodexiOSRootView: View {
             .disabled(
                 model.isLiveActivityTransitioning
                     || (model.isLiveActivityRunning == false
-                        && (model.hasCheckedLiveActivityAvailability == false || model.isLiveActivityAvailable == false))
+                        && (model.canStartLiveActivity == false
+                            || model.hasCheckedLiveActivityAvailability == false
+                            || model.isLiveActivityAvailable == false))
             )
             .accessibilityIdentifier("ios.dashboard.liveActivity")
             .accessibilityValue(
@@ -263,6 +273,14 @@ struct CodexiOSRootView: View {
                     ? "Updating"
                     : (model.isLiveActivityRunning ? "On" : "Off")
             )
+            // Live Activity problems belong to this control, not to the quota reading.
+            if model.isLiveActivityRunning == false,
+               let note = model.liveActivityMessage ?? model.liveActivityStartUnavailableReason {
+                Text(note)
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+                    .accessibilityIdentifier("ios.dashboard.liveActivityNote")
+            }
         }
     }
 
@@ -290,6 +308,7 @@ struct CodexiOSRootView: View {
         } else if model.isSignedIn {
             Group {
                 Button("Refresh quota") { Task { await model.refresh() } }
+                    .disabled(model.isRefreshing || model.isRetryCoolingDown)
                     .buttonStyle(.borderedProminent)
                     .tint(CodexiOSTheme.prominentTint)
                     .controlSize(.large)
@@ -307,7 +326,7 @@ struct CodexiOSRootView: View {
                 .tint(CodexiOSTheme.prominentTint)
                 .controlSize(.large)
                 .buttonSizing(.flexible)
-                .disabled(model.isRefreshing)
+                .disabled(model.isRefreshing || model.isRetryCoolingDown)
 
                 Button("Sign Out", role: .destructive) {
                     Task { await model.signOut() }
@@ -439,6 +458,10 @@ struct CodexiOSHistoryScreen: View {
 
     var body: some View {
         Form {
+            if model.previewModeEnabled {
+                Section { CodexiOSSampleDataBanner { model.disablePreviewMode() } }
+                    .listRowBackground(Color.clear)
+            }
             Section {
                 CodexiOSHistoryCard(
                     samples: model.usageHistory,

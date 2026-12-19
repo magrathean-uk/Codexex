@@ -37,11 +37,18 @@ struct PopupRootView: View {
             if displayMode == .live, !model.previewModeEnabled, presentedSnapshot == nil, model.apiMonitor.hasKey {
                 compactAPIPopup
             } else if let snapshot = presentedSnapshot {
-                PopupResetDashboardView(
-                    model: model,
-                    snapshot: snapshot,
-                    onOpenSettings: onOpenSettings
-                )
+                VStack(alignment: .leading, spacing: 0) {
+                    if model.previewModeEnabled, displayMode == .live {
+                        PopupSampleDataBanner { model.disablePreviewMode() }
+                            .padding(.horizontal, GlassTokens.pagePadding)
+                            .padding(.top, GlassTokens.pagePadding)
+                    }
+                    PopupResetDashboardView(
+                        model: model,
+                        snapshot: snapshot,
+                        onOpenSettings: onOpenSettings
+                    )
+                }
             } else {
                 popupContent
             }
@@ -456,4 +463,21 @@ struct PopupLoadingBar: View {
     }
 }
 
+
+/// Marks preview readings and gives an obvious way back to live monitoring.
+struct PopupSampleDataBanner: View {
+    let onExit: () -> Void
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Label("Sample data", systemImage: "testtube.2")
+                .font(.callout.weight(.semibold))
+            Spacer(minLength: 8)
+            Button("Leave sample data", action: onExit)
+                .controlSize(.small)
+                .accessibilityIdentifier("mac.popup.leaveSampleData")
+        }
+        .accessibilityElement(children: .contain)
+    }
+}
 #endif

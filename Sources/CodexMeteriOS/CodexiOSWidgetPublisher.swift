@@ -5,6 +5,8 @@ import CodexMeterCore
 @MainActor
 protocol CodexiOSWidgetPublishing {
     func publish(_ value: MonitoringWidgetSnapshot)
+    /// Merges one refresh into the stored value, touching only the sources it checked.
+    func publish(_ update: MonitoringWidgetUpdate)
     func clear()
     func hasInstalledWidgets() async -> Bool
     func currentSnapshot() -> MonitoringWidgetSnapshot?
@@ -12,6 +14,9 @@ protocol CodexiOSWidgetPublishing {
 
 extension CodexiOSWidgetPublishing {
     func currentSnapshot() -> MonitoringWidgetSnapshot? { nil }
+    func publish(_ update: MonitoringWidgetUpdate) {
+        publish(MonitoringWidgetSnapshot.merged(current: currentSnapshot(), update: update))
+    }
 }
 
 @MainActor
@@ -19,9 +24,15 @@ struct CodexiOSWidgetPublisher: CodexiOSWidgetPublishing {
     private let store = MonitoringWidgetStore()
 
     func publish(_ value: MonitoringWidgetSnapshot) {
-        guard store.load() != value, (try? store.save(value)) == true else { return }
-        WidgetCenter.shared.reloadTimelines(ofKind: MonitoringWidgetStore.quotaKind)
-        WidgetCenter.shared.reloadTimelines(ofKind: MonitoringWidgetStore.apiKind)
+        let current = store.load()
+        guard current != value, (try? store.save(value)) == true else { return }
+        for kind in MonitoringWidgetSnapshot.changedKinds(from: current, to: value) {
+            WidgetCenter.shared.reloadTimelines(ofKind: kind)
+        }
+    }
+
+    func publish(_ update: MonitoringWidgetUpdate) {
+        publish(MonitoringWidgetSnapshot.merged(current: store.load(), update: update))
     }
 
     func clear() { publish(.empty) }

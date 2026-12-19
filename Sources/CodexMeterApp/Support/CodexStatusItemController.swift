@@ -10,6 +10,8 @@ final class CodexStatusItemController: NSObject {
     private let statusItem: NSStatusItem
     private let popover = NSPopover()
     private let menu = NSMenu()
+    private let refreshMenuItem = NSMenuItem(title: "Refresh now", action: #selector(refreshNow), keyEquivalent: "")
+    private let leavePreviewMenuItem = NSMenuItem(title: CodexStatusItemController.leaveSampleDataTitle, action: #selector(leavePreviewFromMenu), keyEquivalent: "")
     private var hostingController: NSHostingController<PopupRootView>?
     private var globalEventMonitor: Any?
     private var localEventMonitor: Any?
@@ -55,14 +57,18 @@ final class CodexStatusItemController: NSObject {
     }
 
     private func configureMenu() {
-        let refresh = NSMenuItem(title: "Refresh now", action: #selector(refreshNow), keyEquivalent: "")
+        let refresh = refreshMenuItem
         let settings = NSMenuItem(title: "Settings", action: #selector(openSettingsMenu), keyEquivalent: "")
         let quit = NSMenuItem(title: "Quit Codexex", action: #selector(quitApp), keyEquivalent: "")
 
         refresh.target = self
         settings.target = self
         quit.target = self
+        leavePreviewMenuItem.target = self
+        leavePreviewMenuItem.isHidden = true
+        menu.delegate = self
 
+        menu.addItem(leavePreviewMenuItem)
         menu.addItem(refresh)
         menu.addItem(settings)
         menu.addItem(.separator())
@@ -83,6 +89,17 @@ final class CodexStatusItemController: NSObject {
         default:
             togglePopover(button)
         }
+    }
+
+    static let leaveSampleDataTitle = "Showing sample data — Leave"
+
+    /// Titles for the status menu: sample data is named so it cannot be mistaken for a live reading.
+    static func refreshMenuTitle(previewEnabled: Bool) -> String {
+        previewEnabled ? "Refresh (sample data)" : "Refresh now"
+    }
+
+    @objc private func leavePreviewFromMenu() {
+        model.disablePreviewMode()
     }
 
     @objc private func refreshNow() {
@@ -416,6 +433,14 @@ enum CodexPopoverSizing {
         return NSScreen.screens.first { screen in
             screen.frame.contains(anchorCenter)
         }
+    }
+}
+
+extension CodexStatusItemController: NSMenuDelegate {
+    func menuNeedsUpdate(_ menu: NSMenu) {
+        let preview = model.previewModeEnabled
+        leavePreviewMenuItem.isHidden = !preview
+        refreshMenuItem.title = Self.refreshMenuTitle(previewEnabled: preview)
     }
 }
 #endif
