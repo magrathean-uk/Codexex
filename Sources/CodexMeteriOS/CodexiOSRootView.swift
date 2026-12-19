@@ -10,6 +10,11 @@ struct CodexiOSRootView: View {
     @Bindable var model: CodexiOSModel
     @State private var isShowingMatrixQuota = false
     @State private var isShowingLiveActivityStartWarning = false
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+    @State private var containerWidth: CGFloat = 0
+    @State private var scrollPosition = ScrollPosition()
+    @State private var savedScrollOffset: CGFloat = 0
+    @State private var isDashboardVisible = false
 
     private var showFiveHourPresentation: Bool {
         model.snapshot?.showsFiveHourLimit ?? false
@@ -34,11 +39,18 @@ struct CodexiOSRootView: View {
                     noSnapshotList
                 }
             }
+            // The root owns the title and the bar actions; the dashboard content below adds none.
             .navigationTitle("Codexex")
+            .navigationSubtitle(model.snapshot == nil ? "" : "Your allowance")
             .toolbarTitleDisplayMode(.inlineLarge)
             .toolbar {
                 if model.snapshot == nil {
                     ToolbarItem(placement: .topBarTrailing) { settingsActionButton }
+                } else {
+                    ToolbarItemGroup(placement: .topBarTrailing) {
+                        settingsActionButton
+                        refreshToolbarButton
+                    }
                 }
             }
         }
@@ -52,6 +64,7 @@ struct CodexiOSRootView: View {
             isShowingMatrixQuota = enabled
         }
         .fullScreenCover(isPresented: $isShowingMatrixQuota) {
+            // Closing always turns the theme off, so the saved choice matches what is on screen.
             CodexiOSMatrixThemeHost(model: model) {
                 matrixThemeEnabled = false
                 isShowingMatrixQuota = false
@@ -66,51 +79,76 @@ struct CodexiOSRootView: View {
                 Task { await model.startLiveActivity() }
             }
         } message: {
-            Text("Codexex uses content-free wake notifications, then refreshes directly from OpenAI on your phone. Please do not manually close it from the app switcher.")
+            Text(CodexiOSDeviceCopy.liveActivityWarning(deviceName: deviceName))
         }
+    }
+
+    private var deviceName: String {
+        switch UIDevice.current.userInterfaceIdiom {
+        case .phone: CodexiOSDeviceCopy.name(for: .phone)
+        case .pad: CodexiOSDeviceCopy.name(for: .pad)
+        default: CodexiOSDeviceCopy.name(for: .other)
+        }
+    }
+
+    private var usesTwoColumns: Bool {
+        CodexiOSDashboardLayout.usesTwoColumns(
+            isRegularWidth: horizontalSizeClass == .regular,
+            availableWidth: containerWidth
+        )
     }
 
     private func signedInContent(_ snapshot: CodexSnapshot) -> some View {
         ScrollViewReader { proxy in
         ScrollView {
-            VStack(alignment: .leading, spacing: 16) {
-                if model.previewModeEnabled {
-                    CodexiOSSampleDataBanner { model.disablePreviewMode() }
-                        .padding(.horizontal, 20)
-                        .frame(maxWidth: 620)
-                        .frame(maxWidth: .infinity)
-                }
-                if showsAPIMonitor {
-                    OpenAIMonitorView(monitor: model.apiMonitor, configuration: false)
-                        .padding(.horizontal, 20)
-                        .padding(.vertical, 16)
-                        .frame(maxWidth: 760, alignment: .leading)
-                        .frame(maxWidth: .infinity)
-                        .id(Self.apiSourceID)
-                }
-                CodexiOSResetDashboardView(
-                    model: model,
-                    snapshot: snapshot,
-                    onMatrixThemeEnabled: { isShowingMatrixQuota = true }
-                )
-                .id(Self.subscriptionSourceID)
-                if showHistory {
-                    NavigationLink {
-                        CodexiOSHistoryScreen(model: model)
-                    } label: {
-                        Label("Usage history", systemImage: "chart.xyaxis.line")
+            Group {
+                if usesTwoColumns {
+                    // Allowances and history side by side; both share the top edge and the page insets.
+                    HStack(alignment: .top, spacing: CodexiOSDashboardLayout.columnSpacing) {
+                        allowanceColumn(snapshot)
+                            .frame(maxWidth: CodexiOSDashboardLayout.singleColumnMaxWidth, alignment: .leading)
+                        if showHistory {
+                            historyColumn
+                                .frame(maxWidth: .infinity, alignment: .topLeading)
+                        }
                     }
-                    .buttonStyle(.bordered)
-                    .controlSize(.large)
-                    .buttonSizing(.flexible)
-                    .accessibilityIdentifier("ios.dashboard.history")
-                    .padding(.horizontal, 24)
-                    .frame(maxWidth: 620)
-                    .frame(maxWidth: .infinity)
-                    .padding(.bottom, 24)
+                } else {
+                    VStack(alignment: .leading, spacing: CodexiOSTheme.dashboardSectionSpacing) {
+                        allowanceColumn(snapshot)
+                        if showHistory {
+                            NavigationLink {
+                                CodexiOSHistoryScreen(model: model)
+                            } label: {
+                                Label("Usage history", systemImage: "chart.xyaxis.line")
+                            }
+                            .buttonStyle(.bordered)
+                            .controlSize(.large)
+                            .buttonSizing(.flexible)
+                            .accessibilityIdentifier("ios.dashboard.history")
+                        }
+                    }
+                    .frame(maxWidth: CodexiOSDashboardLayout.singleColumnMaxWidth, alignment: .leading)
                 }
             }
+            // One set of insets for every section.
+            .padding(.horizontal, CodexiOSTheme.dashboardSectionSpacing)
+            .padding(.top, CodexiOSTheme.dashboardSpacing)
+            .padding(.bottom, CodexiOSTheme.dashboardSectionSpacing)
+            .frame(maxWidth: .infinity, alignment: .top)
         }
+        .scrollPosition($scrollPosition)
+        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { containerWidth = $0 }
+        .onScrollGeometryChange(for: CGFloat.self) { $0.contentOffset.y + $0.contentInsets.top } action: { _, offset in
+            if isDashboardVisible { savedScrollOffset = offset }
+        }
+        .onAppear {
+            isDashboardVisible = true
+            // Coming back from Settings or history keeps the place the reader had.
+            if savedScrollOffset > 1 {
+                scrollPosition.scrollTo(y: savedScrollOffset)
+            }
+        }
+        .onDisappear { isDashboardVisible = false }
         // A widget tap selects its own source on the dashboard.
         .onChange(of: model.requestedWidgetLink, initial: true) { _, link in
             guard let link, !link.isConnectionRecovery else { return }
@@ -118,6 +156,55 @@ struct CodexiOSRootView: View {
             model.clearWidgetLink()
         }
         }
+    }
+
+    /// The primary allowance first, then the API balance; the same column and edges for both.
+    private func allowanceColumn(_ snapshot: CodexSnapshot) -> some View {
+        VStack(alignment: .leading, spacing: CodexiOSTheme.dashboardSectionSpacing) {
+            if model.previewModeEnabled {
+                CodexiOSSampleDataBanner { model.disablePreviewMode() }
+            }
+            CodexiOSResetDashboardView(model: model, snapshot: snapshot)
+                .id(Self.subscriptionSourceID)
+            if showsAPIMonitor {
+                OpenAIMonitorView(monitor: model.apiMonitor, configuration: false)
+                    .id(Self.apiSourceID)
+            }
+        }
+    }
+
+    private var historyColumn: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("Usage history")
+                .font(.title2.weight(.semibold))
+            // The period lives in the saved setting, so it survives collapsing to the stacked layout.
+            CodexiOSHistoryCard(
+                samples: model.usageHistory,
+                mode: selectedHistoryMode,
+                showFiveHour: showFiveHourPresentation,
+                showsTitle: false,
+                failure: model.usageHistoryFailure,
+                isDetailed: true,
+                onModeChange: { defaultHistoryMode = $0.rawValue }
+            )
+        }
+        .accessibilityIdentifier("ios.dashboard.historyColumn")
+    }
+
+    private var refreshToolbarButton: some View {
+        Button {
+            Task { await model.refresh() }
+        } label: {
+            if model.isRefreshing {
+                ProgressView()
+            } else {
+                Label("Refresh", systemImage: "arrow.clockwise")
+            }
+        }
+        .keyboardShortcut("r", modifiers: .command)
+        .disabled(model.isRefreshing || model.isRetryCoolingDown)
+        .accessibilityLabel(model.isRefreshing ? "Refreshing quota" : "Refresh quota")
+        .accessibilityIdentifier("ios.dashboard.refresh")
     }
 
     private static let apiSourceID = "dashboard.source.api"

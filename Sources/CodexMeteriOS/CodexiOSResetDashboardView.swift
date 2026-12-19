@@ -22,7 +22,6 @@ struct CodexiOSResetDashboardView: View {
 
     @Bindable var model: CodexiOSModel
     let snapshot: CodexSnapshot
-    let onMatrixThemeEnabled: () -> Void
 
     private var accent: Color {
         colorScheme == .dark
@@ -47,7 +46,6 @@ struct CodexiOSResetDashboardView: View {
 
     var body: some View {
         TimelineView(DashboardTimelineSchedule(retryAvailableAt: model.retryAvailableAt)) { context in
-            let cooldown = Self.isRetryCoolingDown(until: model.retryAvailableAt, now: context.date)
             let staleMessage = Self.staleMessage(capturedAt: snapshot.capturedAt, resetDates: [fiveHourWindow?.resetsAt, weeklyWindow?.resetsAt], error: model.errorMessage, retryAvailableAt: model.retryAvailableAt, now: context.date)
 
             VStack(alignment: .leading, spacing: 0) {
@@ -73,6 +71,13 @@ struct CodexiOSResetDashboardView: View {
                     unavailableResetHero
                 }
 
+                // The age of the reading stays with the allowance, ahead of secondary detail.
+                if staleMessage == nil {
+                    footerStatus(now: context.date)
+                        .font(CodexiOSTheme.dashboardCaption)
+                        .padding(.top, CodexiOSTheme.dashboardSectionSpacing)
+                }
+
                 if let credits = CodexQuotaPresentationRules.visibleCredits(snapshot.codexLimit?.credits) {
                     creditsRow(credits)
                         .padding(.top, CodexiOSTheme.dashboardSectionSpacing)
@@ -84,21 +89,11 @@ struct CodexiOSResetDashboardView: View {
                         .fixedSize(horizontal: false, vertical: true)
                         .padding(.top, CodexiOSTheme.dashboardSectionSpacing)
                 }
-
-                footer(isStale: staleMessage != nil, cooldown: cooldown, now: context.date)
-                    .padding(.top, CodexiOSTheme.dashboardSectionSpacing)
             }
-            .padding(.horizontal, CodexiOSTheme.dashboardSectionSpacing)
-            .padding(.top, CodexiOSTheme.dashboardSpacing)
-            .padding(.bottom, 32)
-            .frame(maxWidth: 620, alignment: .leading)
-            .frame(maxWidth: .infinity, alignment: .top)
-            .toolbar { navigationActions(cooldown: cooldown) }
+            // Edges, width and insets belong to the parent so every section shares them.
+            .frame(maxWidth: .infinity, alignment: .leading)
         }
         .foregroundStyle(CodexiOSTheme.dashboardText)
-        .navigationTitle("Codexex")
-        .navigationSubtitle("Your allowance")
-        .toolbarTitleDisplayMode(.inlineLarge)
     }
 
     private func creditsRow(_ credits: CodexCredits) -> some View {
@@ -110,30 +105,6 @@ struct CodexiOSResetDashboardView: View {
         .font(CodexiOSTheme.dashboardBody)
         .accessibilityElement(children: .combine)
         .accessibilityIdentifier("ios.dashboard.codexCredits")
-    }
-
-    private func navigationActions(cooldown: Bool) -> some ToolbarContent {
-        ToolbarItemGroup(placement: .topBarTrailing) {
-            NavigationLink {
-                CodexiOSSettingsView(model: model, onMatrixThemeEnabled: onMatrixThemeEnabled)
-            } label: {
-                Label("Settings", systemImage: "gearshape")
-            }
-            .accessibilityIdentifier("ios.dashboard.settings")
-
-            Button {
-                Task { await model.refresh() }
-            } label: {
-                if model.isRefreshing {
-                    ProgressView()
-                } else {
-                    Label("Refresh", systemImage: "arrow.clockwise")
-                }
-            }
-            .disabled(model.isRefreshing || cooldown)
-            .accessibilityLabel(model.isRefreshing ? "Refreshing quota" : "Refresh quota")
-            .accessibilityIdentifier("ios.dashboard.refresh")
-        }
     }
 
     private func allowancePeriod(_ window: CodexQuotaWindow, name: String, now: Date) -> some View {
@@ -208,41 +179,11 @@ struct CodexiOSResetDashboardView: View {
         }
     }
 
-    private func footer(isStale: Bool, cooldown: Bool, now: Date) -> some View {
-        Group {
-            if dynamicTypeSize.isAccessibilitySize {
-                VStack(alignment: .leading, spacing: 12) {
-                    if !isStale { footerStatus(now: now) }
-                    refreshButton(cooldown: cooldown)
-                }
-            } else {
-                HStack(spacing: 12) {
-                    if !isStale { footerStatus(now: now) }
-                    Spacer(minLength: 8)
-                    refreshButton(cooldown: cooldown)
-                }
-            }
-        }
-        .font(CodexiOSTheme.dashboardCaption)
-    }
-
     private func footerStatus(now: Date) -> some View {
         // The last check stays visible while an update runs.
         Text(CodexTimeText.checkedText(model.lastUpdatedAt, now: now) + (model.isRefreshing ? " · Updating…" : ""))
             .foregroundStyle(CodexiOSTheme.dashboardSecondaryText)
             .fixedSize(horizontal: false, vertical: true)
-    }
-
-    private func refreshButton(cooldown: Bool) -> some View {
-        Button {
-            Task { await model.refresh() }
-        } label: {
-            Text("Refresh")
-        }
-        .buttonStyle(.bordered)
-        .tint(accent)
-        .disabled(model.isRefreshing || cooldown)
-        .accessibilityIdentifier("ios.dashboard.refreshFooter")
     }
 
     private func displayedPercent(for window: CodexQuotaWindow) -> Double {

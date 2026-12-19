@@ -116,6 +116,7 @@
 		6D858EAFD7F1BEFFE1039843 /* CodexLocalUsageAggregator.swift in Sources */ = {isa = PBXBuildFile; fileRef = DE3DF6C43EAD9B9663EFCD58 /* CodexLocalUsageAggregator.swift */; };
 		6D93623D89F956BE7F21AD9B /* MacLifecycleAndSourceTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3400431BE84492918EA5F777 /* MacLifecycleAndSourceTests.swift */; };
 		6E5C01E077ACA8C5A75C1DF3 /* CodexLocalUsageIndex.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5D189A266835AA0CBBB09BD0 /* CodexLocalUsageIndex.swift */; };
+		716B7AF5F2046CE75797FDF9 /* CodexiOSMatrixPresentation.swift in Sources */ = {isa = PBXBuildFile; fileRef = 041DA933F4D8CE4E4E346625 /* CodexiOSMatrixPresentation.swift */; };
 		716C2E176279DDAD9C47DB32 /* CodexQuotaPeriodAndFormatterTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6F8FB1425C67C354ECA17211 /* CodexQuotaPeriodAndFormatterTests.swift */; };
 		71B3E39977240A141201FC7A /* CodexPreviewData.swift in Sources */ = {isa = PBXBuildFile; fileRef = A0F373CE46619902781235BE /* CodexPreviewData.swift */; };
 		7305C2F98649F08FE80D04A0 /* CodexHelperSession.swift in Sources */ = {isa = PBXBuildFile; fileRef = C9B6AEA0C51A476054836FAF /* CodexHelperSession.swift */; };
@@ -123,6 +124,7 @@
 		7340F5E13BD54E00F55F4A20 /* PopupAppKitButton.swift in Sources */ = {isa = PBXBuildFile; fileRef = D85320EC804D1E5A66FA96B1 /* PopupAppKitButton.swift */; };
 		7449C60C9161BC32E0F0F068 /* CodexModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0F5C3585137CA0195CDC7B3A /* CodexModels.swift */; };
 		748A7BC5EBA0AC0F58D41E6D /* DiscreetAndSurfacePresentationTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = B3F2EE96728A899F8DBF5DFA /* DiscreetAndSurfacePresentationTests.swift */; };
+		752EBC781AA94031A1378142 /* CodexiOSMatrixGeometryTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0B0BB1C699FCEC5618101E32 /* CodexiOSMatrixGeometryTests.swift */; };
 		7655AE11DB9284899BCC37F9 /* CodexiOSSourceIsolationTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 38B5ECA531858EAA11FDAAA1 /* CodexiOSSourceIsolationTests.swift */; };
 		778BC2C6D3D41AA5BD30D259 /* CodexQuotaPercentFormatter.swift in Sources */ = {isa = PBXBuildFile; fileRef = F72FEC69EB00972385B12651 /* CodexQuotaPercentFormatter.swift */; };
 		793126B7D2F34940D69D183C /* OpenAIAPIPresentation.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4CF4471870C59F7A5A3E70CB /* OpenAIAPIPresentation.swift */; };
@@ -212,6 +214,7 @@
 		CD116997DA122E934905992A /* CodexSnapshotParityTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7DA33B4078836DE67FB6AA58 /* CodexSnapshotParityTests.swift */; };
 		CEE4985DD8572A0B9246B722 /* CodexLocalUsageProvider.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4D187F6ECC6612A4EF701460 /* CodexLocalUsageProvider.swift */; };
 		CFD2828F9157EDDA0FBA989E /* CodexFormatting.swift in Sources */ = {isa = PBXBuildFile; fileRef = 28C8C0A190E2CBBFBD0F5242 /* CodexFormatting.swift */; };
+		D03B95E534468696AF9EC204 /* CodexiOSMatrixGeometry.swift in Sources */ = {isa = PBXBuildFile; fileRef = 017BB0EEA0DAE7C9198FB0CF /* CodexiOSMatrixGeometry.swift */; };
 		D0601B1770B3774D75FCD071 /* OpenAIAPIPresentation.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4CF4471870C59F7A5A3E70CB /* OpenAIAPIPresentation.swift */; };
 		D109D19106EA8272B9D7A6D1 /* CodexQuotaNotificationPlanner.swift in Sources */ = {isa = PBXBuildFile; fileRef = 12859210F9737A253371CADC /* CodexQuotaNotificationPlanner.swift */; };
 		D5885DC8C68FD255414CBC9F /* CodexLiveActivityPresentationTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = DF4843FCF7F84A94F22875FB /* CodexLiveActivityPresentationTests.swift */; };
@@ -444,9 +447,12 @@
 
 /* Begin PBXFileReference section */
 		00DEADCC4A6A1910F07EC9CC /* main.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = main.swift; sourceTree = "<group>"; };
+		017BB0EEA0DAE7C9198FB0CF /* CodexiOSMatrixGeometry.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CodexiOSMatrixGeometry.swift; sourceTree = "<group>"; };
+		041DA933F4D8CE4E4E346625 /* CodexiOSMatrixPresentation.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CodexiOSMatrixPresentation.swift; sourceTree = "<group>"; };
 		05CCE50FE148626A7EEABCA7 /* Bundle+CodexVersion.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Bundle+CodexVersion.swift"; sourceTree = "<group>"; };
 		09D48D6D0C2F5DFF9E8CD72F /* CodexiOSOnboardingView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CodexiOSOnboardingView.swift; sourceTree = "<group>"; };
 		0A6E3A9F28BCC97FDAEAA476 /* CodexMeterCoreTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = CodexMeterCoreTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
+		0B0BB1C699FCEC5618101E32 /* CodexiOSMatrixGeometryTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CodexiOSMatrixGeometryTests.swift; sourceTree = "<group>"; };
 		0D15D66529D9E2B5CCB5D169 /* PopupSummaryCardView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PopupSummaryCardView.swift; sourceTree = "<group>"; };
 		0E38C10501C5C72133474E3D /* CodexiOSSettingsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CodexiOSSettingsView.swift; sourceTree = "<group>"; };
 		0ED6238B4705D79E0C6562B9 /* CodexLocalUsageDirectoryReader.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CodexLocalUsageDirectoryReader.swift; sourceTree = "<group>"; };
@@ -860,6 +866,8 @@
 				524C063FEACA5B657FD8841D /* CodexiOSConnectionViews.swift */,
 				A55F19807CCB95D24A252FBC /* CodexiOSCredentialStore.swift */,
 				67971912B9EC671915157EBB /* CodexiOSLiveActivity.swift */,
+				017BB0EEA0DAE7C9198FB0CF /* CodexiOSMatrixGeometry.swift */,
+				041DA933F4D8CE4E4E346625 /* CodexiOSMatrixPresentation.swift */,
 				411B69AF5441D8514617C5B4 /* CodexiOSMatrixQuotaView.swift */,
 				BDAD19C107E25B335856C22D /* CodexiOSModel.swift */,
 				09D48D6D0C2F5DFF9E8CD72F /* CodexiOSOnboardingView.swift */,
@@ -1021,6 +1029,7 @@
 				9EA9608437403B5F6BEC1FC2 /* CodexiOSBackgroundRefreshTests.swift */,
 				9BEF8CE905AE0EFC05C3B95E /* CodexiOSCredentialStoreTests.swift */,
 				F7AD65D6DEC390846F69F4CA /* CodexiOSDesignRenderTests.swift */,
+				0B0BB1C699FCEC5618101E32 /* CodexiOSMatrixGeometryTests.swift */,
 				A092CDBC525B474DC8DEE8D4 /* CodexiOSMatrixSpeedTests.swift */,
 				C56D6F6EAAF8E18B5234FE95 /* CodexiOSModelTests.swift */,
 				B99D28DCEF73F61E20CA25CA /* CodexiOSPresentationTests.swift */,
@@ -1605,6 +1614,7 @@
 				32B46407E8879120A0236062 /* CodexiOSBackgroundRefreshTests.swift in Sources */,
 				AF21208C40A331F1D014D124 /* CodexiOSCredentialStoreTests.swift in Sources */,
 				C53D42FDFE7B397CCFACC811 /* CodexiOSDesignRenderTests.swift in Sources */,
+				752EBC781AA94031A1378142 /* CodexiOSMatrixGeometryTests.swift in Sources */,
 				2E9FDA240C252B85DD619C6C /* CodexiOSMatrixSpeedTests.swift in Sources */,
 				AB2FE6A4B740DD6D70A380AF /* CodexiOSModelTests.swift in Sources */,
 				1FB1CD389834B848B7FF7A63 /* CodexiOSPresentationTests.swift in Sources */,
@@ -1633,6 +1643,8 @@
 				60A9278E8541D23BD820137F /* CodexiOSConnectionViews.swift in Sources */,
 				F7A80FF943E572469F8A0761 /* CodexiOSCredentialStore.swift in Sources */,
 				BA0E6FA856252F6B706A853A /* CodexiOSLiveActivity.swift in Sources */,
+				D03B95E534468696AF9EC204 /* CodexiOSMatrixGeometry.swift in Sources */,
+				716B7AF5F2046CE75797FDF9 /* CodexiOSMatrixPresentation.swift in Sources */,
 				137ADD0ED54B9BEAB08EC276 /* CodexiOSMatrixQuotaView.swift in Sources */,
 				ECE1E26B378C4F8589E8B65B /* CodexiOSModel.swift in Sources */,
 				ADB34CDE2C32FD957D47CB0F /* CodexiOSOnboardingView.swift in Sources */,

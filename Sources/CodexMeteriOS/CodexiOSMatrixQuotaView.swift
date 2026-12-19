@@ -1,5 +1,6 @@
 import CoreMotion
 import SwiftUI
+import UIKit
 import CodexMeterCore
 
 @MainActor
@@ -17,12 +18,25 @@ final class CodexiOSMatrixMotion {
         manager.stopDeviceMotionUpdates()
     }
 
+    /// Tilt in the axes of the screen being looked at, so landscape and iPad windows follow the display.
     func currentTilt() -> (horizontal: Double, vertical: Double) {
         guard let gravity = manager.deviceMotion?.gravity else { return (0, 0) }
+        let screen = matrixScreenGravity(x: gravity.x, y: gravity.y, orientation: Self.interfaceOrientation())
         return (
-            matrixHorizontalTilt(for: gravity.x),
-            clamp((gravity.y + 0.35) * 1.35, lower: -1, upper: 1)
+            matrixHorizontalTilt(for: screen.x),
+            clamp((screen.y + 0.35) * 1.35, lower: -1, upper: 1)
         )
+    }
+
+    private static func interfaceOrientation() -> MatrixInterfaceOrientation {
+        let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+        let scene = scenes.first { $0.activationState == .foregroundActive } ?? scenes.first
+        switch scene?.effectiveGeometry.interfaceOrientation {
+        case .portraitUpsideDown: return .portraitUpsideDown
+        case .landscapeLeft: return .landscapeLeft
+        case .landscapeRight: return .landscapeRight
+        default: return .portrait
+        }
     }
 }
 
@@ -30,6 +44,7 @@ struct CodexiOSMatrixQuotaView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.scenePhase) private var scenePhase
     @Bindable var model: CodexiOSModel
+    /// Close always turns the Matrix theme off (see `CodexiOSMatrixClosePolicy`).
     let onClose: () -> Void
     let onOpenSettings: () -> Void
     @State private var motion = CodexiOSMatrixMotion()
@@ -38,27 +53,28 @@ struct CodexiOSMatrixQuotaView: View {
     @State private var dragStartSpeed = matrixDefaultSpeedMultiplier
     @State private var density = matrixDefaultDensity
     @State private var dragStartDensity = matrixDefaultDensity
+    @State private var dragAxis: MatrixDragAxis?
+    @State private var phaseAnchor = MatrixPhaseAnchor(
+        time: Date().timeIntervalSinceReferenceDate,
+        basePhase: 0,
+        speed: matrixDefaultSpeedMultiplier
+    )
+    /// False once this view is closed or covered (for example by Settings).
+    @State private var isVisible = false
     @State private var isLowPowerModeEnabled = ProcessInfo.processInfo.isLowPowerModeEnabled
 
-    private var weeklyWindow: CodexQuotaWindow? {
-        guard let snapshot = model.snapshot else { return nil }
-        guard let limit = CodexQuotaPresentationRules.orderedLimits(snapshot.limits).first(where: { $0.bucket == .codex }) else {
-            return nil
-        }
-        return CodexiOSQuotaPresentation.weeklyWindow(for: limit)
+    private var currentReading: CodexiOSMatrixReading {
+        CodexiOSMatrixReading.resolve(
+            snapshot: model.snapshot,
+            showUsedQuota: showUsedQuota,
+            error: model.errorMessage,
+            isSample: model.previewModeEnabled
+        )
     }
 
-    private var weeklyPercent: Double? {
-        weeklyWindow.map { CodexiOSQuotaDisplay.percent(for: $0, showUsedQuota: showUsedQuota) }
-    }
-
-    private var percentText: String {
-        guard let weeklyPercent else { return "--" }
-        return "\(Int(weeklyPercent.rounded()))"
-    }
-
-    private var isAnimationActive: Bool {
-        reduceMotion == false && scenePhase == .active
+    /// Nothing animates for an unavailable reading, a hidden view, a background scene or Reduce Motion.
+    private func isAnimating(_ reading: CodexiOSMatrixReading) -> Bool {
+        reading.isAvailable && reduceMotion == false && scenePhase == .active && isVisible
     }
 
     private var activeRenderInterval: TimeInterval {
@@ -66,51 +82,13 @@ struct CodexiOSMatrixQuotaView: View {
     }
 
     var body: some View {
+        let reading = currentReading
+        let animating = isAnimating(reading)
         GeometryReader { proxy in
-            ZStack {
-                TimelineView(
-                    .animation(
-                        minimumInterval: activeRenderInterval,
-                        paused: isAnimationActive == false
-                    )
-                ) { timeline in
-                    Canvas(opaque: true, colorMode: .nonLinear, rendersAsynchronously: true) { context, size in
-                        let tilt = isAnimationActive ? motion.currentTilt() : (0.0, 0.0)
-                        drawMatrix(
-                            context: &context,
-                            size: size,
-                            date: timeline.date,
-                            fillPercent: weeklyPercent,
-                            horizontalTilt: tilt.0,
-                            verticalTilt: tilt.1,
-                            speedMultiplier: speedMultiplier,
-                            density: density,
-                            reduceMotion: reduceMotion
-                        )
-                    }
-                    .accessibilityHidden(true)
-                    .contentShape(Rectangle())
-                    .gesture(
-                        DragGesture(minimumDistance: 4)
-                            .onChanged { value in
-                                if abs(value.translation.width) > abs(value.translation.height) {
-                                    density = matrixDensity(
-                                        from: dragStartDensity,
-                                        horizontalTranslation: value.translation.width
-                                    )
-                                } else {
-                                    speedMultiplier = matrixSpeedMultiplier(
-                                        from: dragStartSpeed,
-                                        verticalTranslation: value.translation.height
-                                    )
-                                }
-                            }
-                            .onEnded { _ in
-                                dragStartSpeed = speedMultiplier
-                                dragStartDensity = density
-                            }
-                    )
-                }
+            ZStack(alignment: .top) {
+                art(reading: reading, animating: animating)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .ignoresSafeArea()
 
                 VStack(spacing: 0) {
                     HStack {
@@ -120,7 +98,8 @@ struct CodexiOSMatrixQuotaView: View {
                         .buttonStyle(.glass)
                         .buttonBorderShape(.circle)
                         .controlSize(.large)
-                        .accessibilityLabel("Close Matrix theme")
+                        .accessibilityLabel(CodexiOSMatrixClosePolicy.closeAccessibilityLabel)
+                        .accessibilityHint(CodexiOSMatrixClosePolicy.closeAccessibilityHint)
 
                         Spacer()
 
@@ -133,10 +112,9 @@ struct CodexiOSMatrixQuotaView: View {
                         .buttonStyle(.glass)
                         .buttonBorderShape(.circle)
                         .controlSize(.large)
-
                     }
                     .padding(.horizontal, 18)
-                    .padding(.top, 52)
+                    .padding(.top, 8)
 
                     if model.previewModeEnabled {
                         CodexiOSSampleDataBanner {
@@ -147,73 +125,180 @@ struct CodexiOSMatrixQuotaView: View {
                         .padding(.top, 10)
                     }
 
-                    HStack(alignment: .firstTextBaseline, spacing: 8) {
-                        Text(percentText)
-                            .font(.system(size: min(proxy.size.width * 0.24, 142), weight: .thin, design: .rounded))
-                            .monospacedDigit()
-                            .foregroundStyle(Color(red: 0.64, green: 1, blue: 0.68))
-                            .shadow(color: .green.opacity(0.85), radius: 18)
-                            .shadow(color: .green.opacity(0.58), radius: 42)
-                        Text("%")
-                            .font(.system(size: min(proxy.size.width * 0.15, 88), weight: .thin, design: .rounded))
-                            .foregroundStyle(Color(red: 0.64, green: 1, blue: 0.68))
-                            .shadow(color: .green.opacity(0.85), radius: 18)
+                    TimelineView(.everyMinute) { timeline in
+                        label(CodexiOSMatrixLabel.make(reading, now: timeline.date), width: proxy.size.width)
                     }
-                    .accessibilityElement(children: .combine)
-                    .accessibilityLabel(
-                        weeklyWindow.map {
-                            CodexiOSQuotaDisplay.accessibilityValue(for: $0, showUsedQuota: showUsedQuota)
-                        } ?? "Weekly quota unavailable"
-                    )
-                    .padding(.top, 50)
+                    .padding(.top, 16)
 
-                    Spacer()
+                    Spacer(minLength: 0)
                 }
             }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
-        .ignoresSafeArea()
+        .background(Color.black.ignoresSafeArea())
+        .toolbar(.hidden, for: .navigationBar)
         .preferredColorScheme(.dark)
-        .task(id: isAnimationActive) {
-            if isAnimationActive {
+        .onAppear { isVisible = true }
+        .onDisappear {
+            isVisible = false
+            motion.stop()
+        }
+        .task(id: animating) {
+            if animating {
                 motion.start()
             } else {
                 motion.stop()
             }
         }
-        .onDisappear {
-            motion.stop()
+        .onChange(of: speedMultiplier) { _, newSpeed in
+            phaseAnchor = phaseAnchor.changingSpeed(to: newSpeed, at: Date().timeIntervalSinceReferenceDate)
+        }
+        .onChange(of: animating) { _, nowAnimating in
+            // Freeze the pattern while paused and resume from the same phase.
+            let now = Date().timeIntervalSinceReferenceDate
+            if nowAnimating {
+                phaseAnchor.time = now
+            } else {
+                phaseAnchor = phaseAnchor.changingSpeed(to: speedMultiplier, at: now)
+            }
         }
         .onReceive(NotificationCenter.default.publisher(for: .NSProcessInfoPowerStateDidChange)) { _ in
             isLowPowerModeEnabled = ProcessInfo.processInfo.isLowPowerModeEnabled
         }
+    }
+
+    @ViewBuilder
+    private func art(reading: CodexiOSMatrixReading, animating: Bool) -> some View {
+        if let fillPercent = reading.displayPercent {
+            // The timeline is paused (not removed) whenever nothing should move, so it draws once and stops.
+            TimelineView(.animation(minimumInterval: activeRenderInterval, paused: animating == false)) { timeline in
+                let time = reduceMotion ? 0 : timeline.date.timeIntervalSinceReferenceDate
+                let phase = reduceMotion ? phaseAnchor.basePhase : phaseAnchor.phase(at: timeline.date.timeIntervalSinceReferenceDate)
+                let tilt = animating ? motion.currentTilt() : (horizontal: 0.0, vertical: 0.0)
+                Canvas(opaque: true, colorMode: .nonLinear, rendersAsynchronously: true) { context, size in
+                    drawMatrix(
+                        context: &context,
+                        size: size,
+                        time: time,
+                        rowPhase: phase,
+                        fillPercent: fillPercent,
+                        horizontalTilt: tilt.horizontal,
+                        verticalTilt: tilt.vertical,
+                        density: density,
+                        reduceMotion: reduceMotion
+                    )
+                }
+                .accessibilityHidden(true)
+                .contentShape(Rectangle())
+                .gesture(dragGesture)
+            }
+        } else {
+            // No weekly reading: a static black field, no canvas, timeline or motion.
+            Color.black
+        }
+    }
+
+    private var dragGesture: some Gesture {
+        DragGesture(minimumDistance: 4)
+            .onChanged { value in
+                // One parameter per gesture: the first movement picks the axis and a diagonal drag keeps it.
+                let axis = dragAxis ?? MatrixDragAxis.dominant(for: value.translation)
+                dragAxis = axis
+                switch axis {
+                case .horizontal:
+                    density = matrixDensity(from: dragStartDensity, horizontalTranslation: value.translation.width)
+                case .vertical:
+                    speedMultiplier = matrixSpeedMultiplier(from: dragStartSpeed, verticalTranslation: value.translation.height)
+                }
+            }
+            .onEnded { _ in
+                dragAxis = nil
+                dragStartSpeed = speedMultiplier
+                dragStartDensity = density
+            }
+    }
+
+    private let matrixGreen = Color(red: 0.64, green: 1, blue: 0.68)
+
+    @ViewBuilder
+    private func label(_ label: CodexiOSMatrixLabel, width: CGFloat) -> some View {
+        VStack(spacing: 6) {
+            if let amount = label.amount {
+                Text("Weekly allowance")
+                    .font(.footnote.weight(.semibold))
+                    .textCase(.uppercase)
+                    .foregroundStyle(matrixGreen.opacity(0.85))
+                Text(amount)
+                    .font(.system(size: min(width * 0.17, 84), weight: .light, design: .rounded))
+                    .monospacedDigit()
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.5)
+                    .foregroundStyle(matrixGreen)
+                    .shadow(color: .green.opacity(0.35), radius: 8)
+                Text(label.reset)
+                    .font(.subheadline)
+                    .foregroundStyle(matrixGreen.opacity(0.9))
+                Text(label.freshness)
+                    .font(.footnote)
+                    .foregroundStyle(matrixGreen.opacity(0.7))
+                if label.badges.isEmpty == false {
+                    Text(label.badges.joined(separator: " · "))
+                        .font(.caption.weight(.semibold))
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 3)
+                        .overlay(Capsule().stroke(matrixGreen.opacity(0.7), lineWidth: 1))
+                        .foregroundStyle(matrixGreen)
+                }
+            } else {
+                Text(label.title)
+                    .font(.title2.weight(.semibold))
+                    .foregroundStyle(matrixGreen)
+                if let explanation = label.unavailableExplanation {
+                    Text(explanation)
+                        .font(.subheadline)
+                        .foregroundStyle(matrixGreen.opacity(0.85))
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                Button("Return to dashboard") { onClose() }
+                    .buttonStyle(.glassProminent)
+                    .controlSize(.large)
+                    .padding(.top, 6)
+            }
+        }
+        .multilineTextAlignment(.center)
+        .padding(.horizontal, 20)
+        .padding(.vertical, 12)
+        .frame(maxWidth: 560)
+        .background(Color.black.opacity(0.55), in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+        .padding(.horizontal, 18)
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel(label.accessibilitySummary)
     }
 }
 
 private func drawMatrix(
     context: inout GraphicsContext,
     size: CGSize,
-    date: Date,
-    fillPercent: Double?,
+    time: TimeInterval,
+    rowPhase: Double,
+    fillPercent: Double,
     horizontalTilt: Double,
     verticalTilt: Double,
-    speedMultiplier: Double,
     density: Double,
     reduceMotion: Bool
 ) {
     context.fill(Path(CGRect(origin: .zero, size: size)), with: .color(.black))
 
-    guard let fillPercent else { return }
-
-    let time = reduceMotion ? 0 : date.timeIntervalSinceReferenceDate
-    let clampedFillPercent = clamp(fillPercent, lower: 0, upper: 100)
-    let baseSurface = size.height * (1 - clampedFillPercent / 100)
+    let baseSurface = matrixBaseSurface(height: size.height, fillPercent: fillPercent)
     let fontSize = max(13, min(17, size.width / 26))
     let lineHeight = fontSize * 1.4
     let maximumColumnCount = max(1, Int(size.width / (fontSize * 1.2)))
     let columnCount = matrixColumnCount(maximum: maximumColumnCount, density: density)
     let columnWidth = columnCount > 0 ? size.width / CGFloat(columnCount) : 0
     let rowCount = Int(ceil(size.height / lineHeight)) + 2
-    let wave = matrixWaterLine(
+
+    // One sampled boundary serves the stroke, the clip and the row culling.
+    let boundary = MatrixWaveBoundary(
         size: size,
         baseSurface: baseSurface,
         time: time,
@@ -221,29 +306,41 @@ private func drawMatrix(
         verticalTilt: verticalTilt,
         reduceMotion: reduceMotion
     )
-    let waterClip = matrixWaterFill(
-        size: size,
-        baseSurface: baseSurface,
-        time: time,
-        horizontalTilt: horizontalTilt,
-        verticalTilt: verticalTilt,
-        reduceMotion: reduceMotion
-    )
+    var wave = Path()
+    wave.addLines(boundary.points)
+    var waterClip = wave
+    waterClip.addLine(to: CGPoint(x: size.width, y: size.height))
+    waterClip.addLine(to: CGPoint(x: 0, y: size.height))
+    waterClip.closeSubpath()
 
     var glyphContext = context
     glyphContext.clip(to: waterClip)
+
+    // The glyph palette is fixed (glyph x lead/body), so the cache is bounded by construction.
+    var glyphCache = MatrixBoundedCache<Int, GraphicsContext.ResolvedText>(capacity: matrixGlyphs.count * 2)
+    let font = matrixGlyphFont(size: fontSize)
+    let leadColor = Color(red: 0.9, green: 1, blue: 0.92)
+    let bodyColor = Color(red: 0.03, green: 0.94, blue: 0.16)
 
     for column in 0..<columnCount {
         let x = (CGFloat(column) + 0.5) * columnWidth
         let trackLength = 8 + Int(seeded(Double(column) * 1.7) * 8)
         let trackGap = matrixTrackGapRows(trackLength: trackLength, density: density)
         let patternLength = trackLength + trackGap
-        let rowsTravelled = time / matrixGIFDropInterval * speedMultiplier
-            + seeded(Double(column) * 0.7) * Double(patternLength)
+        let rowsTravelled = rowPhase + seeded(Double(column) * 0.7) * Double(patternLength)
         let completedRows = Int(rowsTravelled.rounded(.down))
         let rowOffset = CGFloat(rowsTravelled - floor(rowsTravelled)) * lineHeight
 
-        for row in -1...rowCount {
+        guard let rows = matrixVisibleRows(
+            surfaceTop: boundary.minY,
+            canvasHeight: size.height,
+            lineHeight: lineHeight,
+            rowOffset: rowOffset,
+            margin: fontSize,
+            candidateRows: -1...rowCount
+        ) else { continue }
+
+        for row in rows {
             let patternRow = positiveModulo(row - completedRows, by: patternLength)
             guard patternRow >= trackGap else { continue }
 
@@ -255,24 +352,21 @@ private func drawMatrix(
             let opacity = min(0.98, max(0.10, (0.28 + distance * 0.70) * (isGlow ? 1 : 0.78)))
             let glyphIndex = positiveModulo(column * 31 + (row - completedRows) * 17, by: matrixGlyphs.count)
 
-            glyphContext.draw(
-                Text(matrixGlyphs[glyphIndex])
-                    .font(matrixGlyphFont(size: fontSize))
-                    .foregroundStyle(
-                        isLead
-                            ? Color(red: 0.9, green: 1, blue: 0.92).opacity(opacity)
-                            : Color(red: 0.03, green: 0.94, blue: 0.16).opacity(opacity)
-                    ),
-                at: CGPoint(x: x, y: y),
-                anchor: .topLeading
-            )
+            let resolved = glyphCache.value(for: glyphIndex * 2 + (isLead ? 1 : 0)) {
+                glyphContext.resolve(
+                    Text(matrixGlyphs[glyphIndex]).font(font).foregroundStyle(isLead ? leadColor : bodyColor)
+                )
+            }
+            glyphContext.opacity = opacity
+            // Centred on the track so the glyph sits inside its column.
+            glyphContext.draw(resolved, at: CGPoint(x: x, y: y), anchor: .top)
         }
     }
 
     context.stroke(
         wave,
-        with: .color(Color.green.opacity(0.24)),
-        style: StrokeStyle(lineWidth: 7, lineCap: .round, lineJoin: .round)
+        with: .color(Color.green.opacity(0.16)),
+        style: StrokeStyle(lineWidth: 5, lineCap: .round, lineJoin: .round)
     )
     context.stroke(
         wave,
@@ -289,74 +383,6 @@ private func drawMatrix(
 private func seeded(_ value: Double) -> Double {
     let raw = sin(value * 12.9898 + 78.233) * 43758.5453
     return raw - floor(raw)
-}
-
-private func matrixWaterLine(
-    size: CGSize,
-    baseSurface: CGFloat,
-    time: TimeInterval,
-    horizontalTilt: Double,
-    verticalTilt: Double,
-    reduceMotion: Bool
-) -> Path {
-    var wave = Path()
-    let samples = 36
-    for sample in 0...samples {
-        let xRatio = CGFloat(sample) / CGFloat(samples)
-        let x = xRatio * size.width
-        let y = matrixSurfaceY(
-            xRatio: xRatio,
-            size: size,
-            baseSurface: baseSurface,
-            time: time,
-            horizontalTilt: horizontalTilt,
-            verticalTilt: verticalTilt,
-            reduceMotion: reduceMotion
-        )
-        if sample == 0 {
-            wave.move(to: CGPoint(x: x, y: y))
-        } else {
-            wave.addLine(to: CGPoint(x: x, y: y))
-        }
-    }
-    return wave
-}
-
-private func matrixWaterFill(
-    size: CGSize,
-    baseSurface: CGFloat,
-    time: TimeInterval,
-    horizontalTilt: Double,
-    verticalTilt: Double,
-    reduceMotion: Bool
-) -> Path {
-    var fill = matrixWaterLine(
-        size: size,
-        baseSurface: baseSurface,
-        time: time,
-        horizontalTilt: horizontalTilt,
-        verticalTilt: verticalTilt,
-        reduceMotion: reduceMotion
-    )
-    fill.addLine(to: CGPoint(x: size.width, y: size.height))
-    fill.addLine(to: CGPoint(x: 0, y: size.height))
-    fill.closeSubpath()
-    return fill
-}
-
-private func matrixSurfaceY(
-    xRatio: CGFloat,
-    size: CGSize,
-    baseSurface: CGFloat,
-    time: TimeInterval,
-    horizontalTilt: Double,
-    verticalTilt: Double,
-    reduceMotion: Bool
-) -> CGFloat {
-    baseSurface
-        + (reduceMotion ? 0 : sin(time * 1.35 + Double(xRatio) * 8) * matrixWaveAmplitude)
-        + horizontalTilt * (xRatio - 0.5) * size.width * 0.115
-        + verticalTilt * 8
 }
 
 private func matrixGlyphFont(size: CGFloat) -> Font {
