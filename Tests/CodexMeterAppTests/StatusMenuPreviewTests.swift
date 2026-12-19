@@ -7,6 +7,6 @@ final class StatusMenuPreviewTests: XCTestCase {
         XCTAssertEqual(CodexStatusItemController.refreshMenuTitle(previewEnabled: false), "Refresh now")
         XCTAssertNotEqual(CodexStatusItemController.refreshMenuTitle(previewEnabled: true), "Refresh now")
         XCTAssertTrue(CodexStatusItemController.refreshMenuTitle(previewEnabled: true).contains("sample"))
-        XCTAssertTrue(CodexStatusItemController.leaveSampleDataTitle.contains("sample data"))
+        XCTAssertTrue(CodexStatusItemController.leaveSampleDataTitle.localizedCaseInsensitiveContains("sample data"))
     }
 }

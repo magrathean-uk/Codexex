@@ -1,6 +1,6 @@
 import XCTest
 import CodexMeterCore
-@testable import CodexMeteriOS
+@testable import Codexex
 
 @MainActor
 private final class IsolationWidgetRecorder: CodexiOSWidgetPublishing {

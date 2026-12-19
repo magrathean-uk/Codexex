@@ -91,7 +91,7 @@ final class CodexStatusItemController: NSObject {
         }
     }
 
-    static let leaveSampleDataTitle = "Showing sample data — Leave"
+    static let leaveSampleDataTitle = "Leave Sample Data"
 
     /// Titles for the status menu: sample data is named so it cannot be mistaken for a live reading.
     static func refreshMenuTitle(previewEnabled: Bool) -> String {
