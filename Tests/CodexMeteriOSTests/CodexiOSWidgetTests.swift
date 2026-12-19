@@ -58,7 +58,9 @@ import CodexMeterCore
         #expect(model.isCheckingSavedAccount)
         #expect(published.weeklyPercentLeft == 32)
         #expect(published.quotaUpdatedAt == observedAt)
-        #expect(published.apiStale)
+        // No balance was held, so there is nothing to mark stale; the API part stays empty.
+        #expect(published.apiRemainingUSD == nil)
+        #expect(!published.apiStale)
     }
 
     @Test func coldUnavailableDoesNotRetainPreviewQuota() async throws {

@@ -317,14 +317,13 @@ final class CodexiOSModelTests: XCTestCase {
         XCTAssertFalse(model.statusMessage.contains("access_token"))
     }
 
-    func testLaunchRecoversExistingActivityAndPreviewRefreshUpdatesIt() async {
+    func testLaunchRecoversExistingActivityAndRefreshUpdatesIt() async {
         let defaults = makeDefaults()
-        defaults.set(true, forKey: CodexiOSSettingsKeys.previewModeEnabled)
         let liveActivity = StubCodexiOSLiveActivityManager(
             state: .init(isAvailable: true, activityID: "existing")
         )
         let model = CodexiOSModel(
-            service: StubCodexiOSService(),
+            service: makeSignedInService(),
             defaults: defaults,
             liveActivityManager: liveActivity,
             apiMonitor: makeIsolatedMonitor(),
@@ -351,7 +350,6 @@ final class CodexiOSModelTests: XCTestCase {
 
     func testAuthorizationDeniedDoesNotClaimLiveActivityStarted() async {
         let defaults = makeDefaults()
-        defaults.set(true, forKey: CodexiOSSettingsKeys.previewModeEnabled)
         let unavailable = CodexiOSLiveActivityRuntimeState(
             isAvailable: false,
             activityID: nil
@@ -361,7 +359,7 @@ final class CodexiOSModelTests: XCTestCase {
             startState: unavailable
         )
         let model = CodexiOSModel(
-            service: StubCodexiOSService(),
+            service: makeSignedInService(),
             defaults: defaults,
             liveActivityManager: liveActivity,
             apiMonitor: makeIsolatedMonitor(),
@@ -383,14 +381,13 @@ final class CodexiOSModelTests: XCTestCase {
 
     func testRapidStartRequestsAreSerialized() async {
         let defaults = makeDefaults()
-        defaults.set(true, forKey: CodexiOSSettingsKeys.previewModeEnabled)
         let liveActivity = StubCodexiOSLiveActivityManager(
             state: .init(isAvailable: true, activityID: nil),
             startState: .init(isAvailable: true, activityID: "started"),
             startDelay: .milliseconds(100)
         )
         let model = CodexiOSModel(
-            service: StubCodexiOSService(),
+            service: makeSignedInService(),
             defaults: defaults,
             liveActivityManager: liveActivity,
             apiMonitor: makeIsolatedMonitor(),
@@ -527,14 +524,13 @@ final class CodexiOSModelTests: XCTestCase {
 
     func testSignOutWinsOverAnInFlightStart() async {
         let defaults = makeDefaults()
-        defaults.set(true, forKey: CodexiOSSettingsKeys.previewModeEnabled)
         let liveActivity = StubCodexiOSLiveActivityManager(
             state: .init(isAvailable: true, activityID: nil),
             startState: .init(isAvailable: true, activityID: "orphan"),
             startDelay: .milliseconds(100)
         )
         let model = CodexiOSModel(
-            service: StubCodexiOSService(),
+            service: makeSignedInService(),
             defaults: defaults,
             liveActivityManager: liveActivity,
             apiMonitor: makeIsolatedMonitor(),
@@ -661,6 +657,38 @@ final class CodexiOSModelTests: XCTestCase {
     }
 
     func testUsedQuotaPresentationUpdatesRunningLiveActivityImmediately() async {
+        let liveActivity = StubCodexiOSLiveActivityManager(
+            state: .init(isAvailable: true, activityID: "existing")
+        )
+        let model = CodexiOSModel(
+            service: StubCodexiOSService(
+                fetchHandler: {
+                    CodexServiceSnapshotResponse(
+                        authMode: .chatGPT,
+                        snapshot: CodexiOSPreviewData.snapshot(),
+                        errorMessage: nil
+                    )
+                }
+            ),
+            defaults: makeDefaults(),
+            liveActivityManager: liveActivity,
+            apiMonitor: makeIsolatedMonitor(),
+            openURLAction: { _ in true },
+            copyTextAction: { _ in }
+        )
+        await model.start()
+        await liveActivity.resetCalls()
+
+        await model.updateLiveActivityPresentation(showFiveHour: false, showUsedQuota: true)
+
+        XCTAssertTrue(model.isLiveActivityRunning)
+        let calls = await liveActivity.recordedCalls()
+        let showUsedQuotaValues = await liveActivity.recordedShowUsedQuota()
+        XCTAssertEqual(calls, [.update(showFiveHour: false)])
+        XCTAssertEqual(showUsedQuotaValues, [true])
+    }
+
+    func testSampleModeNeverDrivesTheLiveActivity() async {
         let defaults = makeDefaults()
         defaults.set(true, forKey: CodexiOSSettingsKeys.previewModeEnabled)
         let liveActivity = StubCodexiOSLiveActivityManager(
@@ -679,11 +707,8 @@ final class CodexiOSModelTests: XCTestCase {
 
         await model.updateLiveActivityPresentation(showFiveHour: false, showUsedQuota: true)
 
-        XCTAssertTrue(model.isLiveActivityRunning)
         let calls = await liveActivity.recordedCalls()
-        let showUsedQuotaValues = await liveActivity.recordedShowUsedQuota()
-        XCTAssertEqual(calls, [.update(showFiveHour: false)])
-        XCTAssertEqual(showUsedQuotaValues, [true])
+        XCTAssertEqual(calls, [])
     }
 
     func testBackgroundRefreshUpdatesRecoveredLiveActivity() async {
@@ -1023,11 +1048,16 @@ final class CodexiOSModelTests: XCTestCase {
         model.enablePreviewMode()
         let previewSnapshot = model.snapshot
         await recoverGate.release()
-        while await liveActivity.recordedCalls().contains(.update(showFiveHour: true)) == false {
+        await start.value
+        var spins = 0
+        while await liveActivity.recordedCalls().contains(.stop) == false, spins < 10_000 {
+            spins += 1
             await Task.yield()
         }
-        await start.value
         let pollCount = await service.pollCallCount()
+        let calls = await liveActivity.recordedCalls()
+        XCTAssertFalse(calls.contains(.update(showFiveHour: true)), "Sample readings must never reach a live activity")
+        XCTAssertTrue(calls.contains(.stop), "Entering samples ends the recovered live activity")
 
         XCTAssertTrue(model.previewModeEnabled)
         XCTAssertEqual(model.snapshot, previewSnapshot)
@@ -1036,9 +1066,12 @@ final class CodexiOSModelTests: XCTestCase {
         XCTAssertEqual(pollCount, 0)
 
         await updateGate.release()
-        while model.isLiveActivityTransitioning {
+        spins = 0
+        while model.isLiveActivityTransitioning, spins < 10_000 {
+            spins += 1
             await Task.yield()
         }
+        XCTAssertFalse(model.isLiveActivityTransitioning)
     }
 
     func testModelsUseOneProcessHistoryWriterByDefault() {
@@ -1424,6 +1457,19 @@ final class CodexiOSModelTests: XCTestCase {
             throw OpenAIAPIError.unavailable
         }), load: { nil }, persist: { _ in }, delete: {},
             loadConsent: { false }, persistConsent: { _ in })
+    }
+
+    /// A signed-in subscription service; Live Activity tests need live readings because samples never reach an activity.
+    private func makeSignedInService() -> StubCodexiOSService {
+        StubCodexiOSService(
+            fetchHandler: {
+                CodexServiceSnapshotResponse(
+                    authMode: .chatGPT,
+                    snapshot: CodexiOSPreviewData.snapshot(),
+                    errorMessage: nil
+                )
+            }
+        )
     }
 
     private func makeDefaults() -> UserDefaults {

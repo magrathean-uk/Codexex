@@ -284,13 +284,14 @@ final class CodexiOSModel {
             publishWidgetData()
             scheduleBackgroundLiveActivityRefreshIfNeeded()
         }
-        // Each source loads on its own. The API check starts first but runs in its own task,
-        // so a slow or failed API never delays the subscription reading (and the inverse).
-        if includeAPIMonitor { apiMonitor.refresh() }
+        // Each source loads on its own: the API check runs in its own task, so a slow or failed
+        // API never delays the subscription reading (and the inverse). In the foreground both start
+        // together; a short background budget reads the subscription first, then the API.
+        if includeAPIMonitor && !prioritizeQuota { apiMonitor.refresh() }
         await refreshSubscription(generation: generation)
         guard !Task.isCancelled, generation == accountOperationGeneration, !previewModeEnabled else { return }
-        // Only background work must finish the API check before its short budget ends.
         if includeAPIMonitor && prioritizeQuota {
+            apiMonitor.refresh()
             await apiMonitor.waitForPendingRequest()
         }
     }

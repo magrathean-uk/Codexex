@@ -182,7 +182,7 @@ final class CodexiOSPresentationTests: XCTestCase {
         XCTAssertNil(CodexiOSHistoryPresentation.emptyMessage(samples: [fiveHourOnly], mode: .dailyPeaks, showFiveHour: true, now: now))
         XCTAssertEqual(
             CodexiOSHistoryPresentation.emptyMessage(samples: [fiveHourOnly], mode: .dailyPeaks, showFiveHour: false, now: now),
-            "No weekly observations yet. History builds as quota is checked. Return to quota and tap Refresh to check now."
+            "No weekly observations in the last 30 days. History builds as quota is checked. Return to quota and tap Refresh to check now."
         )
         XCTAssertNotNil(CodexiOSHistoryPresentation.emptyMessage(samples: [fiveHourOnly], mode: .monthly, showFiveHour: true, now: now))
         let old = historySample(at: now.addingTimeInterval(-31 * 86_400), used: 30)
