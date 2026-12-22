@@ -777,7 +777,9 @@ enum CodexUsageHistoryAnalytics {
             currentPercent: currentPercent,
             elapsedFraction: elapsedFraction,
             rawPaceProjection: rawPaceProjectedPercentAtReset,
-            upperLimit: max(projectedPercentAtReset, patternProjection?.projectedPercent ?? 0),
+            // This week's own pace, not the one pulled towards earlier weeks: when those differ
+            // widely, that one would cut a correct high prediction.
+            upperLimit: max(rawPaceProjectedPercentAtReset, patternProjection?.projectedPercent ?? 0),
             modelReadiness: modelReadiness
         )
         if let mlProjection {

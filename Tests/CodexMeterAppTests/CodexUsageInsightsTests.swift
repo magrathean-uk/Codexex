@@ -333,6 +333,16 @@ final class CodexUsageInsightsTests: XCTestCase {
         }
     }
 
+    func testHighWeekAfterVeryDifferentWeeksIsNotCalledSafe() {
+        let earlier = makeEarlierWeeks(finals: [30, 40, 50, 80, 95]) { end, hour in end * hour / 168 }
+        let current = makeWeek(through: 48) { 110 * $0 / 168 }
+
+        let forecast = CodexUsageHistoryAnalytics.forecast(from: earlier + current, series: .weekly)
+
+        XCTAssertGreaterThan(forecast.projectedPercentAtReset ?? 0, 95)
+        XCTAssertNotEqual(forecast.tone, .safe)
+    }
+
     func testOrdinaryWeekBelowEarlierWeeksStaysSafeNearTheReset() {
         let earlier = makeEarlierWeeks(finals: [90, 95, 100]) { end, hour in end * hour / 168 }
         let current = makeWeek(through: 165.5) { 60 * $0 / 168 }

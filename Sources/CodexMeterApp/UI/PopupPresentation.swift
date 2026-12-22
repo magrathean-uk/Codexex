@@ -83,6 +83,7 @@ enum CodexQuotaSeverity: Int, Equatable {
 /// What a summary warns about. It stays the same while the figures in the text move.
 enum PopupSummaryKind: String {
     case weekly
+    case weeklyUsedUp
     case fiveHour
     case localActivity
 }

@@ -198,6 +198,18 @@ final class CodexLocalIntelligenceTests: XCTestCase {
         XCTAssertNotEqual(CodexSummarySnooze.fingerprint(for: activity), CodexSummarySnooze.fingerprint(for: snoozed))
     }
 
+    func testSnoozedForecastDoesNotHideAUsedUpWeek() throws {
+        func popup(upper: Double, current: Double) throws -> PopupSummaryPresentation {
+            let insights = makeInsights(tone: .danger, lower: 100, upper: upper, current: current)
+            return try XCTUnwrap(CodexLocalIntelligence.popupSummary(insights: insights, localUsage: nil, fallback: nil))
+        }
+        let forecast = try popup(upper: 112, current: 80)
+        let usedUp = try popup(upper: 100, current: 100)
+
+        XCTAssertEqual(forecast.severity, usedUp.severity)
+        XCTAssertNotEqual(CodexSummarySnooze.fingerprint(for: forecast), CodexSummarySnooze.fingerprint(for: usedUp))
+    }
+
     func testSnoozeDoesNotReachAnotherAccount() throws {
         func fingerprint(email: String) throws -> String {
             let summary = popupSummary(weeklyUsed: 1, fiveHourUsed: 95, elapsedHours: 1, email: email)

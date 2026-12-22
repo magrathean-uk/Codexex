@@ -72,7 +72,7 @@ enum CodexLocalIntelligence {
             supportingLabel: "",
             supportingValue: supportingValue(rangeText: rangeText, weekly: weekly, burnSignal: burnSignal),
             supportingDetail: burnSignal?.detail ?? weekly?.detail,
-            kind: severity == forecastSeverity ? .weekly : .localActivity
+            kind: severity != forecastSeverity ? .localActivity : (weekly?.isUsedUp == true ? .weeklyUsedUp : .weekly)
         )
     }
 

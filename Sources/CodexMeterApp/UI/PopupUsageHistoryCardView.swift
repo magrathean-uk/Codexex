@@ -129,10 +129,8 @@ struct UsageHistoryCardView: View {
         switch forecast.confidence {
         case .tooEarly, .learning, .estimatedFromHistory:
             return Color.primary.opacity(0.84)
-        case .patternMatched, .machineLearned, .stable:
+        case .patternMatched, .machineLearned, .stable, .volatile:
             return forecast.tone.color.opacity(0.95)
-        case .volatile:
-            return CodexMeterDesign.Tone.attention.color
         }
     }
 
