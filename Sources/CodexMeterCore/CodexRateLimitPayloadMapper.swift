@@ -91,10 +91,8 @@ public enum CodexRateLimitPayloadMapper {
         capturedAt: Date
     ) -> CodexRawQuotaWindow? {
         guard let payload, let usedPercent = payload.usedPercent, usedPercent.isFinite else { return nil }
-        // Beyond the year 9999 the value is no date, and the text that shows it could not be built.
-        let resetAt = payload.resetAt
-            .flatMap { (0 ... 253_402_300_799).contains($0) ? Date(timeIntervalSince1970: $0) : nil }
-            ?? payload.resetAfterSeconds.map { capturedAt.addingTimeInterval(TimeInterval($0)) }
+        let resetAt = payload.resetAt.flatMap { displayableDate(Date(timeIntervalSince1970: $0)) }
+            ?? payload.resetAfterSeconds.flatMap { displayableDate(capturedAt.addingTimeInterval(TimeInterval($0))) }
         let durationMinutes = payload.limitWindowSeconds.flatMap { seconds -> Int? in
             guard seconds > 0 else { return nil }
             return Int(ceil(Double(seconds) / 60.0))
@@ -105,6 +103,11 @@ public enum CodexRateLimitPayloadMapper {
             windowDurationMinutes: durationMinutes,
             resetsAt: resetAt
         )
+    }
+
+    /// Beyond the year 9999 the value is no date, and the text that shows it could not be built.
+    private static func displayableDate(_ date: Date) -> Date? {
+        (0 ... 253_402_300_799).contains(date.timeIntervalSince1970) ? date : nil
     }
 }
 

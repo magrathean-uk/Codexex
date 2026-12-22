@@ -191,6 +191,30 @@ final class CodexiOSPresentationTests: XCTestCase {
         }
     }
 
+    func testImpossibleRelativeResetIsUnknownAndKeepsTheReading() throws {
+        let captured = Date(timeIntervalSince1970: 1_800_000_000)
+        // With and without an absolute time that is itself out of range.
+        for absoluteReset in ["", "\"reset_at\": 1000000000000000,"] {
+            let payload = """
+            {"rate_limit": {
+                "primary_window": {"used_percent": 20, "limit_window_seconds": 18000, "reset_after_seconds": 3600},
+                "secondary_window": {"used_percent": 40, "limit_window_seconds": 604800, \(absoluteReset)
+                    "reset_after_seconds": 1000000000000000000}
+            }}
+            """
+            let snapshot = try CodexRateLimitPayloadMapper.snapshot(
+                from: Data(payload.utf8),
+                capturedAt: captured,
+                account: CodexAccount(authType: "chatgpt", email: nil, planType: "PRO")
+            )
+
+            let weekly = try XCTUnwrap(snapshot.codexLimit?.weeklyWindow)
+            XCTAssertEqual(weekly.usedPercent, 40)
+            XCTAssertNil(weekly.resetsAt)
+            XCTAssertEqual(snapshot.codexLimit?.fiveHourWindow?.resetsAt, captured.addingTimeInterval(3_600))
+        }
+    }
+
     func testHistoryEmptyStatesExplainObservationsAndRefresh() {
         for mode in CodexiOSHistoryMode.allCases {
             let message = CodexiOSHistoryPresentation.emptyMessage(samples: [], mode: mode, showFiveHour: true)
