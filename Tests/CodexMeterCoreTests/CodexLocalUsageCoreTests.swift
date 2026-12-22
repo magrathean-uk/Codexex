@@ -444,6 +444,33 @@ final class CodexLocalUsageCoreTests: XCTestCase {
         XCTAssertTrue(completed.summary.coverage.isComplete)
     }
 
+    func testIndexedFileThatBecomesUnreadableKeepsItsRowsAndContinuesLater() throws {
+        let root = try makeTemporaryDirectory(prefix: "CodexLocalUsageLaterUnreadable")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let blocked = root.appending(path: "blocked.jsonl")
+        try makePayload(session: "readable", total: 10).write(to: root.appending(path: "readable.jsonl"))
+        try makePayload(session: "blocked", total: 20).write(to: blocked)
+        let first = try CodexLocalUsageDirectoryReader.incrementalSummary(in: root, previous: nil)
+        XCTAssertEqual(first.summary.total.totalTokens, 30)
+
+        let handle = try FileHandle(forWritingTo: blocked)
+        try handle.seekToEnd()
+        try handle.write(contentsOf: Data("\n{\"timestamp\":\"2026-05-06T09:02:10.000Z\",\"type\":\"event_msg\",\"payload\":{\"type\":\"token_count\",\"info\":{\"last_token_usage\":{\"total_tokens\":5}}}}\n".utf8))
+        try handle.close()
+        try setPermissions(0o000, at: blocked)
+
+        let partial = try CodexLocalUsageDirectoryReader.incrementalSummary(in: root, previous: first.index)
+        XCTAssertEqual(partial.summary.total.totalTokens, 30)
+        XCTAssertFalse(partial.summary.coverage.isComplete)
+        XCTAssertEqual(partial.summary.coverage.label, "Indexing 1 of latest 2 files")
+
+        try setPermissions(0o600, at: blocked)
+        let completed = try CodexLocalUsageDirectoryReader.incrementalSummary(in: root, previous: partial.index)
+        XCTAssertEqual(completed.summary.total.totalTokens, 35)
+        XCTAssertEqual(completed.summary.total.entryCount, 3)
+        XCTAssertTrue(completed.summary.coverage.isComplete)
+    }
+
     func testCutOffLastLineCountsAsIndexedAndIsReadWhenItIsCompleted() throws {
         let root = try makeTemporaryDirectory(prefix: "CodexLocalUsageCutOff")
         defer { try? FileManager.default.removeItem(at: root) }
@@ -907,6 +934,40 @@ final class CodexLocalUsageCoreTests: XCTestCase {
 
         XCTAssertEqual(relaunched.coverage.bytesRead, 0)
         XCTAssertEqual(relaunched.total.totalTokens, 160)
+    }
+
+    func testForkIdentityAndCommandsSurviveTheSavedIndex() async throws {
+        let root = try makeTemporaryDirectory(prefix: "CodexLocalUsageForkRelaunch")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let sessions = root.appending(path: "Sessions", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: sessions, withIntermediateDirectories: true)
+        let file = sessions.appending(path: "fork.jsonl")
+        let started = [
+            #"{"timestamp":"2026-05-06T09:00:00.000Z","type":"session_meta","payload":{"id":"fork","cwd":"/Users/me/Fork"}}"#,
+            #"{"type":"event_msg","payload":{"type":"exec_command_end","turn_id":"turn-1","cwd":"/Users/me/Helper"}}"#
+        ].joined(separator: "\n") + "\n"
+        try Data(started.utf8).write(to: file)
+        let indexURL = root.appending(path: "index.json")
+        _ = try await CodexLocalUsageIndexStore(fileURL: indexURL).summary(in: sessions)
+
+        // The parent's header arrives only after the index was saved.
+        let tokens = #"{"timestamp":"2026-05-06T09:01:10.000Z","type":"event_msg","payload":{"type":"token_count","info":{"last_token_usage":{"total_tokens":42}}}}"#
+        let appended = Data(([
+            #"{"timestamp":"2026-05-06T08:00:00.000Z","type":"session_meta","payload":{"id":"parent","cwd":"/Users/me/Parent"}}"#,
+            tokens, tokens
+        ].joined(separator: "\n") + "\n").utf8)
+        let handle = try FileHandle(forWritingTo: file)
+        try handle.seekToEnd()
+        try handle.write(contentsOf: appended)
+        try handle.close()
+
+        let relaunched = try await CodexLocalUsageIndexStore(fileURL: indexURL).summary(in: sessions)
+
+        XCTAssertEqual(relaunched.coverage.bytesRead, UInt64(appended.count))
+        XCTAssertEqual(relaunched.sessions.map(\.id), ["fork"])
+        XCTAssertEqual(relaunched.projects.map(\.displayName), ["Fork"])
+        XCTAssertEqual(relaunched.sessions.first?.commandCount, 1)
+        XCTAssertEqual(relaunched.total.totalTokens, 84)
     }
 
     func testUnreadableSessionsFolderFailsAndKeepsTheSavedIndex() async throws {
