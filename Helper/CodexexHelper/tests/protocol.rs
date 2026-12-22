@@ -1,3 +1,7 @@
+// The library ignores the overrides that isolate these tests in such a build.
+#[cfg(not(any(debug_assertions, feature = "internal-env-overrides")))]
+compile_error!("Run these tests with debug assertions, or they use the real sign-in and service.");
+
 use base64::Engine;
 use chrono::Utc;
 use codex_login::token_data::parse_chatgpt_jwt_claims;
@@ -121,6 +125,12 @@ fn response_round_trips() {
 #[test]
 #[serial]
 fn fetch_snapshot_without_auth_returns_signed_out_payload() {
+    let _guard = EnvGuard::new();
+    let temp_dir = TempDir::new().unwrap();
+    EnvGuard::set(
+        "CODEXEX_HELPER_STATE_DIR",
+        temp_dir.path().display().to_string(),
+    );
     let response = protocol::handle_request(HelperRequest::FetchSnapshot);
 
     match response {
@@ -136,9 +146,39 @@ fn fetch_snapshot_without_auth_returns_signed_out_payload() {
 #[test]
 #[serial]
 fn quota_fetch_snapshot_returns_snapshot_variant() {
+    let _guard = EnvGuard::new();
+    let temp_dir = TempDir::new().unwrap();
+    EnvGuard::set(
+        "CODEXEX_HELPER_STATE_DIR",
+        temp_dir.path().display().to_string(),
+    );
     let response = quota::fetch_snapshot().unwrap();
 
     assert!(matches!(response, HelperResponse::Snapshot { .. }));
+}
+
+#[test]
+#[serial]
+fn fetch_snapshot_names_a_saved_sign_in_that_cannot_be_read() {
+    let _guard = EnvGuard::new();
+    let temp_dir = TempDir::new().unwrap();
+    EnvGuard::set(
+        "CODEXEX_HELPER_STATE_DIR",
+        temp_dir.path().display().to_string(),
+    );
+    fs::write(temp_dir.path().join("auth.json"), "not-json").unwrap();
+
+    match quota::fetch_snapshot().unwrap() {
+        HelperResponse::Snapshot { payload_json } => {
+            let value: Value = serde_json::from_str(&payload_json).unwrap();
+            assert_eq!(value["authMode"], Value::Null);
+            assert_eq!(
+                value["errorMessage"],
+                "Your saved sign-in could not be read. Refresh to try again, or sign in again."
+            );
+        }
+        other => panic!("expected snapshot payload, got {other:?}"),
+    }
 }
 
 #[test]
@@ -253,6 +293,8 @@ fn fetch_snapshot_recovers_unauthorized_access_token_and_retries_quota_once() {
     assert!(value["snapshot"].is_object());
     let stored_auth = fs::read_to_string(temp_dir.path().join("auth.json")).unwrap();
     assert!(stored_auth.contains("access-token-refreshed"));
+    assert!(stored_auth.contains("refresh-token-refreshed"));
+    assert!(!stored_auth.contains("refresh-token-123"));
     runtime.block_on(server.verify());
 }
 
@@ -315,13 +357,31 @@ fn fetch_snapshot_maps_permanent_refresh_rejection_to_expired_sign_in() {
 #[test]
 #[serial]
 fn fetch_snapshot_keeps_auth_on_forbidden_quota_response() {
-    let value = snapshot_payload_for_usage_status(403);
+    let value = snapshot_payload_for_usage(ResponseTemplate::new(403).set_body_string("denied"));
 
     assert_eq!(value["authMode"], "chatGPT");
     assert_eq!(value["snapshot"], Value::Null);
     assert_eq!(
         value["errorMessage"],
         "Quota access is unavailable for this account. Your ChatGPT sign-in is still active."
+    );
+}
+
+#[test]
+#[serial]
+fn fetch_snapshot_does_not_treat_credits_without_a_balance_as_a_reading() {
+    let usage = serde_json::json!({
+        "plan_type": "pro",
+        "rate_limit": null,
+        "credits": { "has_credits": true, "unlimited": false, "balance": null }
+    });
+    let value = snapshot_payload_for_usage(ResponseTemplate::new(200).set_body_json(usage));
+
+    assert_eq!(value["authMode"], "chatGPT");
+    assert_eq!(value["snapshot"], Value::Null);
+    assert_eq!(
+        value["errorMessage"],
+        "Signed in, but no quota windows were returned for this account."
     );
 }
 
@@ -429,6 +489,12 @@ fn unsupported_protocol_version_returns_error_with_request_id() {
 #[test]
 #[serial]
 fn poll_device_auth_does_not_succeed_for_random_flow_id() {
+    let _guard = EnvGuard::new();
+    let temp_dir = TempDir::new().unwrap();
+    EnvGuard::set(
+        "CODEXEX_HELPER_STATE_DIR",
+        temp_dir.path().display().to_string(),
+    );
     let error = auth::poll_device_auth("flow-123").unwrap_err();
 
     assert_eq!(error.to_string(), "Sign-in code expired. Start again.");
@@ -456,20 +522,14 @@ fn sign_out_returns_signed_out() {
 }
 
 #[test]
-fn malformed_input_becomes_error_response() {
-    let response = codexex_helper::protocol::handle_line("not-json");
-
-    assert!(matches!(
-        response,
-        HelperResponse::Error {
-            message
-        } if message.starts_with("invalid request:")
-    ));
-}
-
-#[test]
 #[serial]
 fn stream_continues_after_invalid_line() {
+    let _guard = EnvGuard::new();
+    let temp_dir = TempDir::new().unwrap();
+    EnvGuard::set(
+        "CODEXEX_HELPER_STATE_DIR",
+        temp_dir.path().display().to_string(),
+    );
     let input = Cursor::new(
         br#"not-json
 {"protocolVersion":1,"requestId":"request-2","method":"signOut"}
@@ -678,6 +738,10 @@ fn retryable_device_auth_failure_preserves_flow_until_success() {
     let first_error = auth::poll_device_auth(&flow_id).unwrap_err();
     assert!(first_error.to_string().contains("temporarily failed"));
     std::thread::sleep(Duration::from_secs(1));
+    assert!(matches!(
+        auth::poll_device_auth(&flow_id).unwrap(),
+        HelperResponse::DeviceAuthPending { .. }
+    ));
     assert_eq!(
         auth::poll_device_auth(&flow_id).unwrap(),
         HelperResponse::SignedIn
@@ -787,6 +851,9 @@ fn slow_down_response_defers_an_immediate_second_transport_poll() {
 
     assert!(matches!(first, HelperResponse::DeviceAuthPending { .. }));
     assert_eq!(second, first);
+    // The issuer's interval of one second, and the five seconds that slow_down adds.
+    let flow = stored_flow(temp_dir.path(), &flow_id);
+    assert_eq!(flow["poll_interval_secs"], 6);
     runtime.block_on(server.verify());
 }
 
@@ -835,6 +902,9 @@ fn retry_after_response_defers_an_immediate_second_transport_poll() {
 
     assert!(matches!(first, HelperResponse::DeviceAuthPending { .. }));
     assert_eq!(second, first);
+    let flow = stored_flow(temp_dir.path(), &flow_id);
+    let started_at = flow["created_at_unix_secs"].as_u64().unwrap();
+    assert!(flow["next_poll_at_unix_secs"].as_u64().unwrap() >= started_at + 30);
     runtime.block_on(server.verify());
 }
 
@@ -984,6 +1054,9 @@ fn device_auth_flow_persists_login_and_fetches_live_snapshot() {
         other => panic!("expected device auth start, got {other:?}"),
     };
 
+    // The approval and the token exchange take one check each.
+    let approval = auth::poll_device_auth(&flow_id).unwrap();
+    assert!(matches!(approval, HelperResponse::DeviceAuthPending { .. }));
     let completion = auth::poll_device_auth(&flow_id).unwrap();
     assert_eq!(completion, HelperResponse::SignedIn);
 
@@ -1000,7 +1073,7 @@ fn device_auth_flow_persists_login_and_fetches_live_snapshot() {
     }
 }
 
-fn snapshot_payload_for_usage_status(status: u16) -> Value {
+fn snapshot_payload_for_usage(response: ResponseTemplate) -> Value {
     let _guard = EnvGuard::new();
     let temp_dir = TempDir::new().unwrap();
     let runtime = tokio::runtime::Builder::new_multi_thread()
@@ -1018,7 +1091,7 @@ fn snapshot_payload_for_usage_status(status: u16) -> Value {
             .and(path("/api/codex/usage"))
             .and(header("authorization", "Bearer access-token-123"))
             .and(header("chatgpt-account-id", "account-123"))
-            .respond_with(ResponseTemplate::new(status).set_body_string("denied"))
+            .respond_with(response)
             .expect(1)
             .mount(&server)
             .await;
@@ -1033,6 +1106,11 @@ fn snapshot_payload_for_usage_status(status: u16) -> Value {
     };
     runtime.block_on(server.verify());
     payload
+}
+
+fn stored_flow(state_dir: &std::path::Path, flow_id: &str) -> Value {
+    let state = fs::read(state_dir.join("pending-device-auth.json")).unwrap();
+    serde_json::from_slice::<Value>(&state).unwrap()["flows"][flow_id].take()
 }
 
 fn sample_usage_payload() -> Value {

@@ -156,10 +156,10 @@ pub fn poll_device_auth(flow_id: &str) -> Result<HelperResponse> {
                     Ok(pending_response())
                 }
                 PollOutcome::Approved(code) => {
-                    if !flow_registry::mark_approved(trimmed, claim, code.clone())? {
-                        return Ok(pending_response());
-                    }
-                    exchange_and_finish(trimmed, claim, &opts, code)
+                    // The next check exchanges the code. Both calls in one request can outlast
+                    // the caller's time limit, and the code works only once.
+                    flow_registry::mark_approved(trimmed, claim, code)?;
+                    Ok(pending_response())
                 }
                 PollOutcome::RetryableFailure {
                     message,

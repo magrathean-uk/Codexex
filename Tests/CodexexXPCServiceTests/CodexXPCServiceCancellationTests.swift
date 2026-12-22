@@ -23,6 +23,22 @@ final class CodexXPCServiceCancellationTests: XCTestCase {
         XCTAssertEqual(try process.send("helper lookup succeeded"), "helper lookup succeeded")
     }
 
+    func testHelperDoesNotInheritVariablesOfTheCodexLibrary() throws {
+        let name = "CODEX_REFRESH_TOKEN_URL_OVERRIDE"
+        setenv(name, "https://example.invalid/token", 1)
+        defer { unsetenv(name) }
+        let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let helperURL = directory.appending(path: "codexex-helper")
+        try Data("#!/bin/sh\nread line\necho \"${\(name):-absent} ${HOME:+home}\"\n".utf8).write(to: helperURL)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: helperURL.path)
+
+        let process = CodexHelperProcess(helperURLProvider: { helperURL })
+
+        XCTAssertEqual(try process.send("{}"), "absent home")
+    }
+
     func testPersistedDeviceAuthCancellationUsesTypedHelperRequest() async {
         let helper = CancelRecordingHelperSession()
         let service = CodexXPCService(helper: helper)
@@ -155,6 +171,66 @@ final class CodexXPCServiceCancellationTests: XCTestCase {
         XCTAssertNotNil(outcome.error)
         XCTAssertEqual(try process.send("second"), "second")
         process.reset()
+    }
+
+    func testCancelLetsTheHelperFinishItsRequestBeforeTheNextOneStarts() async throws {
+        let helperURL = try makeHelper(#"sleep 0.5; : > "$0.saved"; echo "$request""#)
+        defer { try? FileManager.default.removeItem(at: helperURL.deletingLastPathComponent()) }
+        let process = CodexHelperProcess(helperURLProvider: { helperURL })
+        let (outcome, sendFinished) = try await startSend(to: process, helperURL: helperURL)
+
+        process.reset()
+
+        XCTAssertTrue(FileManager.default.fileExists(atPath: helperURL.path + ".saved"))
+        await fulfillment(of: [sendFinished], timeout: 3)
+        XCTAssertEqual(outcome.value, "request")
+        XCTAssertEqual(try process.send("next"), "next")
+    }
+
+    func testCancelStopsAHelperThatDoesNotEndAndInterruptsTheBlockedRead() async throws {
+        let helperURL = try makeHelper("exec sleep 60")
+        defer { try? FileManager.default.removeItem(at: helperURL.deletingLastPathComponent()) }
+        let process = CodexHelperProcess(helperURLProvider: { helperURL }, terminationGrace: 0.2)
+        let (outcome, sendFinished) = try await startSend(to: process, helperURL: helperURL)
+
+        process.reset()
+
+        await fulfillment(of: [sendFinished], timeout: 3)
+        XCTAssertNotNil(outcome.error)
+    }
+
+    /// A helper that marks a request as received before it runs `script`.
+    private func makeHelper(_ script: String) throws -> URL {
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        let helperURL = directory.appendingPathComponent("codexex-helper")
+        let contents = "#!/bin/sh\nread -r request\n: > \"$0.received\"\n\(script)\n"
+        try Data(contents.utf8).write(to: helperURL)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: helperURL.path)
+        return helperURL
+    }
+
+    /// Returns when the helper has the request and the send waits for its answer.
+    private func startSend(
+        to process: CodexHelperProcess,
+        helperURL: URL
+    ) async throws -> (LockedSendOutcome, XCTestExpectation) {
+        let outcome = LockedSendOutcome()
+        let finished = expectation(description: "interrupted send finishes")
+        DispatchQueue.global().async {
+            do {
+                outcome.record(value: try process.send("request"))
+            } catch {
+                outcome.record(error: error)
+            }
+            finished.fulfill()
+        }
+        let deadline = Date().addingTimeInterval(5)
+        while FileManager.default.fileExists(atPath: helperURL.path + ".received") == false, Date() < deadline {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        return (outcome, finished)
     }
 }
 

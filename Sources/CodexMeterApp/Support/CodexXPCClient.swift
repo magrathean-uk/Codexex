@@ -36,6 +36,8 @@ final class CodexXPCClient: CodexServiceClient, @unchecked Sendable {
     private let queue = DispatchQueue(label: "Codexex.xpc.client")
     private let serviceName = "com.magrathean.CodexexApp.CodexexXPCService"
     private var connection: NSXPCConnection?
+    /// Counts the connections, so that a late failure of an earlier one leaves the current one open.
+    private var connectionID: UInt64 = 0
 
     deinit {
         connection?.invalidate()
@@ -76,12 +78,14 @@ final class CodexXPCClient: CodexServiceClient, @unchecked Sendable {
 
     func cancelPendingOperations() {
         queue.async { [weak self] in
-            guard let self else { return }
-            guard let service = self.connection?.remoteObjectProxyWithErrorHandler({ error in
+            // Without a connection there is nothing to cancel.
+            guard let self, let connection = self.connection else { return }
+            let connectionID = self.connectionID
+            guard let service = connection.remoteObjectProxyWithErrorHandler({ error in
                 CodexLog.helper.error("xpc cancel failed message=\(error.localizedDescription, privacy: .public)")
-                self.invalidateConnection()
+                self.invalidateConnection(connectionID)
             }) as? CodexXPCServiceProtocol else {
-                self.invalidateConnection()
+                self.invalidateConnection(connectionID)
                 return
             }
             // Keep the XPC connection alive. The service serializes this reset
@@ -107,7 +111,6 @@ final class CodexXPCClient: CodexServiceClient, @unchecked Sendable {
                 do {
                     let service = try self.serviceProxyLocked { error in
                         reply.resume(throwing: error)
-                        self.invalidateConnection()
                     }
                     operation(service) { data, message in
                         if let message {
@@ -141,7 +144,6 @@ final class CodexXPCClient: CodexServiceClient, @unchecked Sendable {
                 do {
                     let service = try self.serviceProxyLocked { error in
                         reply.resume(throwing: error)
-                        self.invalidateConnection()
                     }
                     operation(service) { message in
                         if let message {
@@ -159,7 +161,11 @@ final class CodexXPCClient: CodexServiceClient, @unchecked Sendable {
 
     private func serviceProxyLocked(errorHandler: @escaping @Sendable (Error) -> Void) throws -> CodexXPCServiceProtocol {
         let connection = connectionLocked()
-        guard let service = connection.remoteObjectProxyWithErrorHandler(errorHandler) as? CodexXPCServiceProtocol else {
+        let connectionID = self.connectionID
+        guard let service = connection.remoteObjectProxyWithErrorHandler({ error in
+            errorHandler(error)
+            self.invalidateConnection(connectionID)
+        }) as? CodexXPCServiceProtocol else {
             throw Self.helperError("XPC service proxy is unavailable.")
         }
         return service
@@ -170,23 +176,25 @@ final class CodexXPCClient: CodexServiceClient, @unchecked Sendable {
             return connection
         }
 
+        self.connectionID &+= 1
+        let connectionID = self.connectionID
         let connection = NSXPCConnection(serviceName: serviceName)
         connection.remoteObjectInterface = NSXPCInterface(with: CodexXPCServiceProtocol.self)
         connection.interruptionHandler = { [weak self] in
             CodexLog.helper.error("xpc connection interrupted")
-            self?.invalidateConnection()
+            self?.invalidateConnection(connectionID)
         }
         connection.invalidationHandler = { [weak self] in
-            self?.invalidateConnection()
+            self?.invalidateConnection(connectionID)
         }
         connection.resume()
         self.connection = connection
         return connection
     }
 
-    private func invalidateConnection() {
+    private func invalidateConnection(_ failedID: UInt64) {
         queue.async { [weak self] in
-            guard let self else { return }
+            guard let self, self.connectionID == failedID else { return }
             self.connection?.invalidate()
             self.connection = nil
         }

@@ -249,15 +249,6 @@ fn dispatch_request(request: HelperRequest) -> anyhow::Result<HelperResponse> {
     }
 }
 
-pub fn handle_line(line: &str) -> HelperResponse {
-    match serde_json::from_str::<HelperRequest>(line) {
-        Ok(request) => handle_request(request),
-        Err(err) => HelperResponse::Error {
-            message: format!("invalid request: {err}"),
-        },
-    }
-}
-
 pub fn handle_wire_line(line: &str) -> HelperResponseEnvelope {
     match serde_json::from_str::<HelperRequestEnvelope>(line) {
         Ok(envelope) => {
