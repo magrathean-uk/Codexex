@@ -35,17 +35,23 @@ public enum CodexLocalUsageTranscriptParser {
 }
 
 private extension CodexLocalUsageParserState {
+    static let decoder = JSONDecoder()
+    static let fractionalISO8601 = Date.ISO8601FormatStyle(includingFractionalSeconds: true)
+    static let plainISO8601 = Date.ISO8601FormatStyle(includingFractionalSeconds: false)
+
     mutating func consume(
         lineData: Data,
         sourcePath: String,
         lineNumber: Int
     ) -> CodexLocalUsageEntry? {
-        guard let raw = try? JSONDecoder().decode(RawLine.self, from: lineData) else {
+        guard let raw = try? Self.decoder.decode(RawLine.self, from: lineData) else {
             return nil
         }
 
         if raw.type == "session_meta" {
-            sessionID = raw.payload.id?.boundedNonEmpty(maxCharacters: 512) ?? sessionID
+            // A forked session starts with its own header; the history it copies repeats the parent's.
+            guard sessionID == nil else { return nil }
+            sessionID = raw.payload.id?.boundedNonEmpty(maxCharacters: 512)
             projectPath = raw.payload.cwd?.boundedNonEmpty(maxCharacters: 1_024) ?? projectPath
             return nil
         }
@@ -68,7 +74,6 @@ private extension CodexLocalUsageParserState {
                 currentTurnCommandCount = 0
             }
             currentTurnCommandCount = codexSaturatingNonnegativeAdd(currentTurnCommandCount, 1)
-            projectPath = raw.payload.cwd?.boundedNonEmpty(maxCharacters: 1_024) ?? projectPath
             return nil
         }
 
@@ -86,10 +91,15 @@ private extension CodexLocalUsageParserState {
             ?? "\(sourcePath)#\(lineNumber)"
         let entryProjectPath = raw.payload.cwd?.boundedNonEmpty(maxCharacters: 1_024) ?? projectPath
         let entryModel = raw.payload.model?.boundedNonEmpty(maxCharacters: 256) ?? model ?? "unknown"
-        let commandCount = entryTurnID == turnID ? currentTurnCommandCount : 0
+        var commandCount = 0
+        if entryTurnID == turnID {
+            // The summaries add up all rows, so a command belongs to one row only.
+            commandCount = currentTurnCommandCount
+            currentTurnCommandCount = 0
+        }
         let contextWindowPercent = raw.payload.info?.modelContextWindow.flatMap { window -> Double? in
             guard window > 0 else { return nil }
-            return min(100, (Double(usage.tokens.totalTokens) / Double(window)) * 100)
+            return min(100, (Double(usage.contextTokens) / Double(window)) * 100)
         }
 
         let rawRateLimits = raw.payload.rateLimits ?? raw.rateLimits
@@ -120,13 +130,7 @@ private extension CodexLocalUsageParserState {
 
     private func parseDate(_ value: String?) -> Date? {
         guard let value else { return nil }
-        let fractionalISO8601 = ISO8601DateFormatter()
-        fractionalISO8601.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-        if let date = fractionalISO8601.date(from: value) {
-            return date
-        }
-        let plainISO8601 = ISO8601DateFormatter()
-        return plainISO8601.date(from: value)
+        return (try? Self.fractionalISO8601.parse(value)) ?? (try? Self.plainISO8601.parse(value))
     }
 
 }
@@ -213,13 +217,18 @@ private struct RawTokenUsage: Decodable {
     let totalTokens: Int?
 
     var hasAnyTokens: Bool {
-        tokens.totalTokens > 0
+        contextTokens > 0
+    }
+
+    var contextTokens: Int {
+        max(0, totalTokens ?? codexSaturatingNonnegativeAdd(inputTokens ?? 0, outputTokens ?? 0))
     }
 
     var tokens: CodexLocalTokenUsage {
         let output = outputTokens ?? 0
         let input = inputTokens ?? 0
-        let total = totalTokens ?? codexSaturatingNonnegativeAdd(input, output)
+        // After a compaction the total only estimates the remaining context, with no input and no output.
+        let total = inputTokens == 0 && outputTokens == 0 ? 0 : contextTokens
         return CodexLocalTokenUsage(
             inputTokens: input,
             cachedInputTokens: cachedInputTokens ?? 0,
@@ -282,7 +291,10 @@ private struct RawRateLimitWindow: Decodable {
 private extension String {
     func boundedNonEmpty(maxCharacters: Int) -> String? {
         let trimmed = trimmingCharacters(in: .whitespacesAndNewlines)
-        guard trimmed.isEmpty == false, trimmed.count <= maxCharacters else { return nil }
+        // One character can carry any number of combining marks, so the bytes are limited as well.
+        guard trimmed.isEmpty == false,
+              trimmed.utf8.count <= maxCharacters * 4,
+              trimmed.count <= maxCharacters else { return nil }
         return trimmed
     }
 }

@@ -5,29 +5,29 @@ repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 codex_home="${CODEX_HOME:-$HOME/.codex}"
 hooks_path="$codex_home/hooks.json"
 config_path="$codex_home/config.toml"
+# The hooks run outside the sandbox at every event, so they use a copy that a branch
+# checked out later cannot change.
+hook_script="$codex_home/codexex-hook-event.sh"
 mkdir -p "$codex_home"
 
 if [[ -f "$hooks_path" ]]; then
   cp "$hooks_path" "$hooks_path.codexex-backup-$(date +%Y%m%d%H%M%S)"
 fi
-if [[ -f "$config_path" ]] && ! grep -q '^codex_hooks *= *true' "$config_path"; then
-  cp "$config_path" "$config_path.codexex-backup-$(date +%Y%m%d%H%M%S)"
-fi
 
-python3 - "$hooks_path" "$repo_root" <<'PY'
+python3 -I - "$hooks_path" "$hook_script" <<'PY'
 import json
+import shlex
 import sys
 from pathlib import Path
 
 hooks_path = Path(sys.argv[1])
-repo_root = Path(sys.argv[2])
-command = str(repo_root / "Scripts" / "codexex-hook-event.sh")
+command = shlex.quote(sys.argv[2])
 
 if hooks_path.exists():
     try:
         data = json.loads(hooks_path.read_text(encoding="utf-8"))
-    except Exception:
-        data = {}
+    except ValueError as error:
+        sys.exit(f"{hooks_path} is not valid JSON and was left unchanged: {error}")
 else:
     data = {}
 
@@ -48,12 +48,20 @@ for event in ["SessionStart", "PermissionRequest", "PostToolUse", "Stop"]:
 hooks_path.write_text(json.dumps(data, indent=2, sort_keys=True) + "\n", encoding="utf-8")
 PY
 
-if [[ -f "$config_path" ]]; then
-  if ! grep -q '^\[features\]' "$config_path"; then
-    printf '\n[features]\ncodex_hooks = true\n' >> "$config_path"
-  elif ! grep -q '^codex_hooks *= *true' "$config_path"; then
-    printf '\ncodex_hooks = true\n' >> "$config_path"
-  fi
-fi
+install -m 755 "$repo_root/Scripts/codexex-hook-event.sh" "$hook_script"
 
-echo "Codexex companions installed in $hooks_path"
+echo "Codexex companions installed in $hooks_path. The hook script is a copy, so run this again after an update."
+
+if [[ ! -f "$config_path" ]]; then
+  echo "There is no $config_path. The hooks run only when it contains:"
+  printf '\n[features]\ncodex_hooks = true\n'
+elif grep -Eq '^[[:space:]]*(\[[[:space:]]*"?features"?[[:space:]]*[].]|"?features"?[[:space:]]*[.=])' "$config_path"; then
+  # An appended key would belong to the last table, and a second features table is invalid.
+  echo "$config_path already sets features and was left unchanged. The hooks run only when its features include:"
+  printf '\ncodex_hooks = true\n'
+else
+  config_backup="$config_path.codexex-backup-$(date +%Y%m%d%H%M%S)"
+  cp "$config_path" "$config_backup"
+  printf '\n[features]\ncodex_hooks = true\n' >> "$config_path"
+  echo "Enabled codex_hooks in $config_path. The previous version is $config_backup"
+fi

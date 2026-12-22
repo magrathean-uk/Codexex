@@ -61,15 +61,7 @@ struct CodexLocalUsageProvider: CodexLocalUsageProviding {
             return .unavailable("Codex sessions folder is unavailable. Choose the folder to enable local usage.")
         }
         do {
-            let summary = try await indexStore.summary(
-                in: resolvedSessionsURL,
-                hooksInstalled: FileManager.default.fileExists(
-                    atPath: FileManager.default.homeDirectoryForCurrentUser
-                        .appending(path: ".codex", directoryHint: .isDirectory)
-                        .appending(path: "hooks.json")
-                        .path
-                )
-            )
+            let summary = try await indexStore.summary(in: resolvedSessionsURL)
             CodexLog.refresh.log(
                 "local usage read success sessions=\(summary.sessions.count, privacy: .public) projects=\(summary.projects.count, privacy: .public) entries=\(summary.total.entryCount, privacy: .public) files=\(summary.coverage.indexedFileCount, privacy: .public)/\(summary.coverage.discoveredFileCount, privacy: .public) bytes=\(summary.coverage.bytesRead, privacy: .public)"
             )

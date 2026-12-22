@@ -1,7 +1,7 @@
 import Foundation
 
 public enum CodexLocalUsageIndex {
-    public static let currentVersion = 5
+    public static let currentVersion = 6
 
     public static func plan(
         previous: CodexLocalUsageFileState?,
@@ -14,7 +14,8 @@ public enum CodexLocalUsageIndex {
             guard previous.appendFingerprint != nil else { return .fullRead }
             return .append(fromOffset: previous.size)
         }
-        if current.modifiedAt != previous.modifiedAt { return .fullRead }
+        // The saved index rounds dates by a fraction of a microsecond, so an equal date can differ slightly.
+        if abs(current.modifiedAt.timeIntervalSince(previous.modifiedAt)) > 0.001 { return .fullRead }
         return .skip
     }
 }
@@ -83,7 +84,6 @@ public actor CodexLocalUsageIndexStore {
         in rootURL: URL,
         capturedAt: Date = Date(),
         calendar: Calendar = .autoupdatingCurrent,
-        hooksInstalled: Bool = false,
         maximumFiles: Int = CodexLocalUsageDirectoryReader.defaultMaximumFiles,
         maximumBytes: UInt64 = CodexLocalUsageDirectoryReader.defaultMaximumBytesPerScan,
         maximumRetainedEntries: Int = CodexLocalUsageDirectoryReader.defaultMaximumRetainedEntries
@@ -96,7 +96,6 @@ public actor CodexLocalUsageIndexStore {
             previous: previous,
             capturedAt: capturedAt,
             calendar: calendar,
-            hooksInstalled: hooksInstalled,
             maximumFiles: maximumFiles,
             maximumBytes: maximumBytes,
             maximumRetainedEntries: maximumRetainedEntries
@@ -109,11 +108,14 @@ public actor CodexLocalUsageIndexStore {
            result.index.omittedEntryCountsByFile == previous.omittedEntryCountsByFile {
             return result.summary
         }
-        try save(result.index)
+        // The figures are complete even when the index cannot be saved; the next launch then reads the files again.
+        try? save(result.index)
         return result.summary
     }
 
     public func save(_ snapshot: CodexLocalUsageIndexSnapshot) throws {
+        cachedSnapshot = snapshot
+        didAttemptLoad = true
         let data = try encoder.encode(snapshot)
         guard data.count <= Self.maximumIndexBytes else {
             throw NSError(
@@ -127,8 +129,6 @@ public actor CodexLocalUsageIndexStore {
             to: fileURL,
             secureParentDirectory: secureParentDirectory
         )
-        cachedSnapshot = snapshot
-        didAttemptLoad = true
     }
 
     private let decoder: JSONDecoder = {

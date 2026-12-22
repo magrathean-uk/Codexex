@@ -16,45 +16,11 @@ public enum CodexLocalUsageDirectoryReader {
         public let index: CodexLocalUsageIndexSnapshot
     }
 
-    public static func entries(
-        in rootURL: URL,
-        maximumFiles: Int? = nil
-    ) throws -> [CodexLocalUsageEntry] {
-        try incrementalSummary(
-            in: rootURL,
-            previous: nil,
-            maximumFiles: maximumFiles ?? Int.max,
-            maximumBytes: .max,
-            maximumRetainedEntries: .max
-        ).index.entries
-    }
-
-    public static func summary(
-        in rootURL: URL,
-        capturedAt: Date = Date(),
-        calendar: Calendar = .autoupdatingCurrent,
-        hooksInstalled: Bool = false,
-        maximumFiles: Int? = nil
-    ) throws -> CodexLocalUsageSummary {
-        let result = try incrementalSummary(
-            in: rootURL,
-            previous: nil,
-            capturedAt: capturedAt,
-            calendar: calendar,
-            hooksInstalled: hooksInstalled,
-            maximumFiles: maximumFiles ?? Int.max,
-            maximumBytes: .max,
-            maximumRetainedEntries: .max
-        )
-        return result.summary
-    }
-
     public static func incrementalSummary(
         in rootURL: URL,
         previous: CodexLocalUsageIndexSnapshot?,
         capturedAt: Date = Date(),
         calendar: Calendar = .autoupdatingCurrent,
-        hooksInstalled: Bool = false,
         maximumFiles: Int = defaultMaximumFiles,
         maximumBytes: UInt64 = defaultMaximumBytesPerScan,
         maximumRetainedEntries: Int = defaultMaximumRetainedEntries
@@ -71,9 +37,23 @@ public enum CodexLocalUsageDirectoryReader {
         var nextEntries: [CodexLocalUsageEntry] = []
         var nextOmittedEntryCounts: [String: Int] = [:]
         var bytesRead: UInt64 = 0
+        var pendingPaths: Set<String> = []
+        var readError: (any Error)?
 
-        for candidate in selected {
-            try Task.checkCancellation()
+        // Carries over what an earlier scan read from a file that this scan does not read.
+        func keepPreviousRead(of path: String) {
+            guard let oldFile = previous?.files[path] else { return }
+            nextFiles[path] = oldFile
+            nextParserStates[path] = previous?.parserStates[path] ?? CodexLocalUsageParserState()
+            nextEntries.append(contentsOf: previousEntries[path] ?? [])
+            carryOmittedEntryCount(
+                from: previous,
+                path: path,
+                into: &nextOmittedEntryCounts
+            )
+        }
+
+        func scan(_ candidate: SessionFileCandidate) throws {
             let path = candidate.url.path
             let oldFile = previous?.files[path]
             let oldParserState = previous?.parserStates[path] ?? CodexLocalUsageParserState()
@@ -83,17 +63,14 @@ public enum CodexLocalUsageDirectoryReader {
 
             switch plan {
             case .skip:
-                nextFiles[path] = oldFile
-                nextParserStates[path] = oldParserState
-                nextEntries.append(contentsOf: oldEntries)
-                carryOmittedEntryCount(
-                    from: previous,
-                    path: path,
-                    into: &nextOmittedEntryCounts
-                )
+                keepPreviousRead(of: path)
 
             case .fullRead:
-                guard remainingBudget > 0 else { continue }
+                guard remainingBudget > 0 else {
+                    keepPreviousRead(of: path)
+                    pendingPaths.insert(path)
+                    return
+                }
                 let read = try streamEntries(
                     from: candidate.url,
                     startingAt: 0,
@@ -119,17 +96,8 @@ public enum CodexLocalUsageDirectoryReader {
 
             case .append(let offset):
                 guard remainingBudget > 0 else {
-                    if let oldFile {
-                        nextFiles[path] = oldFile
-                        nextParserStates[path] = oldParserState
-                        nextEntries.append(contentsOf: oldEntries)
-                        carryOmittedEntryCount(
-                            from: previous,
-                            path: path,
-                            into: &nextOmittedEntryCounts
-                        )
-                    }
-                    continue
+                    keepPreviousRead(of: path)
+                    return
                 }
                 let read: StreamReadResult
                 do {
@@ -179,6 +147,22 @@ public enum CodexLocalUsageDirectoryReader {
             }
         }
 
+        for candidate in selected {
+            try Task.checkCancellation()
+            do {
+                try scan(candidate)
+            } catch let error as CancellationError {
+                throw error
+            } catch {
+                // One file that cannot be read must not hide the others.
+                keepPreviousRead(of: candidate.url.path)
+                pendingPaths.insert(candidate.url.path)
+                readError = error
+            }
+        }
+        // When no file at all could be read, the usage is unavailable and not zero.
+        if nextFiles.isEmpty, let readError { throw readError }
+
         nextEntries = nextEntries
             .filter { selectedPaths.contains($0.sourcePath) }
             .sorted { lhs, rhs in
@@ -195,10 +179,12 @@ public enum CodexLocalUsageDirectoryReader {
         }
 
         let indexedFileCount = selected.reduce(into: 0) { count, candidate in
-            if let state = nextFiles[candidate.url.path],
-               let parserState = nextParserStates[candidate.url.path],
-               state.size >= candidate.state.size,
-               parserState.pendingLineByteCount == 0,
+            let path = candidate.url.path
+            if pendingPaths.contains(path) == false,
+               let state = nextFiles[path],
+               let parserState = nextParserStates[path],
+               // An unfinished last line has been read as well, even if nothing ever completes it.
+               state.size + UInt64(max(0, parserState.pendingLineByteCount)) >= candidate.state.size,
                parserState.isDiscardingOversizedLine == false {
                 count += 1
             }
@@ -214,7 +200,8 @@ public enum CodexLocalUsageDirectoryReader {
         let latestActivityAt = nextEntries.map(\.timestamp).max()
         let configReport = CodexLocalConfigDoctor.report(
             hasSessionData: nextEntries.isEmpty == false,
-            hooksInstalled: hooksInstalled,
+            // Never claim that hooks are missing: the sandbox hides the hooks file, and the app reads no hook events.
+            hooksInstalled: true,
             configPath: defaultConfigURL().path,
             sessionsPath: rootURL.path,
             latestSessionActivityAt: latestActivityAt,
@@ -244,16 +231,14 @@ public enum CodexLocalUsageDirectoryReader {
         maximumFiles: Int
     ) throws -> SessionFileSelection {
         let fileManager = FileManager.default
+        // The enumerator passes over a folder that it cannot list, which would look like an empty one.
+        _ = try fileManager.contentsOfDirectory(atPath: rootURL.path)
         guard let enumerator = fileManager.enumerator(
             at: rootURL,
             includingPropertiesForKeys: [.isRegularFileKey, .contentModificationDateKey, .fileSizeKey],
             options: [.skipsHiddenFiles]
         ) else {
-            return SessionFileSelection(
-                selected: [],
-                discoveredFileCount: 0,
-                peakRetainedCandidateCount: 0
-            )
+            throw sessionFileError("Sessions folder could not be listed.")
         }
 
         var candidates = SessionFileCandidateHeap(limit: max(0, maximumFiles))
@@ -266,12 +251,11 @@ public enum CodexLocalUsageDirectoryReader {
                   fileInfo.st_mode & mode_t(S_IFMT) == mode_t(S_IFREG) else {
                 continue
             }
-            let values = try fileURL.resourceValues(forKeys: [
+            guard let values = try? fileURL.resourceValues(forKeys: [
                 .isRegularFileKey,
                 .contentModificationDateKey,
                 .fileSizeKey
-            ])
-            guard values.isRegularFile == true else { continue }
+            ]), values.isRegularFile == true else { continue }
             let state = CodexLocalUsageFileState(
                 path: fileURL.path,
                 inode: UInt64(fileInfo.st_ino),
@@ -320,6 +304,7 @@ public enum CodexLocalUsageDirectoryReader {
         )
         parserState.pendingLineByteCount = 0
         var buffer = Data()
+        var searchedByteCount = 0
         var streamOffset = offset
         var committedOffset = offset
         var physicalBytesRead: UInt64 = 0
@@ -365,17 +350,18 @@ public enum CodexLocalUsageDirectoryReader {
                 buffer.append(chunkToProcess)
             }
 
-            while let newline = buffer.firstIndex(of: 0x0A) {
-                let lineByteCount = buffer.distance(from: buffer.startIndex, to: newline)
-                let afterNewline = buffer.index(after: newline)
-                let consumed = buffer.distance(from: buffer.startIndex, to: afterNewline)
-                if lineByteCount >= maximumBufferedLineBytes {
+            var lineStart = buffer.startIndex
+            var searchStart = buffer.index(lineStart, offsetBy: searchedByteCount)
+            while let newline = buffer[searchStart...].firstIndex(of: 0x0A) {
+                let lineRange = lineStart..<newline
+                lineStart = buffer.index(after: newline)
+                searchStart = lineStart
+                committedOffset += UInt64(lineRange.count + 1)
+                if lineRange.count >= maximumBufferedLineBytes {
                     parserState.parsedLineCount += 1
-                    buffer = Data(buffer[afterNewline...])
-                    committedOffset += UInt64(consumed)
                     continue
                 }
-                var line = Data(buffer[..<newline])
+                var line = Data(buffer[lineRange])
                 if line.last == 0x0D { line.removeLast() }
                 if let entry = CodexLocalUsageTranscriptParser.consume(
                     lineData: line,
@@ -389,15 +375,16 @@ public enum CodexLocalUsageDirectoryReader {
                         omittedEntryCount: &omittedEntryCount
                     )
                 }
-                buffer = Data(buffer[afterNewline...])
-                committedOffset += UInt64(consumed)
             }
+            buffer.removeSubrange(..<lineStart)
 
             if buffer.count >= maximumBufferedLineBytes {
                 buffer.removeAll(keepingCapacity: false)
                 parserState.isDiscardingOversizedLine = true
                 committedOffset = streamOffset
             }
+            // The bytes that are left hold no line end, so the next chunk is searched from its own start.
+            searchedByteCount = buffer.count
         }
 
         if parserState.isDiscardingOversizedLine == false,
