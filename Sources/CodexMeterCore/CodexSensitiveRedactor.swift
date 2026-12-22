@@ -41,7 +41,8 @@ public enum CodexSensitiveRedactor: Sendable {
     private static let sensitiveQueryValue = #"(?i)([?&](?:access_token|refresh_token|id_token|authorization_code|code|code_verifier|device_auth_id|account_id|chatgpt_account_id|user_code|flow_id)=)[^&#\s]+"#
 
     /// A folder name may contain spaces, so a space ends the path only after its last slash.
-    private static let absolutePath = #"(?:file://|(?<![\w.~%/>-]))/(?:[^\s/:,"'][^/:,"'\n]*/)*[^\s/:,"']+"#
+    /// Periods and closing parentheses at the end belong to the sentence around the path.
+    private static let absolutePath = #"(?:file://|(?<![\w.~%/>-]))/(?:[^\s/:,"'][^/:,"'\n]*/)*[^\s/:,"']*[^\s/:,"'.)]"#
 
     private static let rules: [Rule] = [
         Rule(#"(?i)\bBearer\s+[A-Za-z0-9._~+/=-]{12,}"#, replacement: "Bearer <redacted>"),

@@ -39,4 +39,13 @@ final class CodexSensitiveRedactorTests: XCTestCase {
             "failed to open <path>: denied. Checked: <path>, <path> and https://example.invalid/help"
         )
     }
+
+    func testKeepsSentencePunctuationAfterAnAbsolutePath() {
+        XCTAssertEqual(CodexSensitiveRedactor.redacted("failed (/Users/person/x)"), "failed (<path>)")
+        XCTAssertEqual(CodexSensitiveRedactor.redacted("failed (see /Users/person/x.)"), "failed (see <path>.)")
+        XCTAssertEqual(
+            CodexSensitiveRedactor.redacted("Could not open /Users/person/notes(1).txt. Try again."),
+            "Could not open <path>. Try again."
+        )
+    }
 }

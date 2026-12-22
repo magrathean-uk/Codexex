@@ -84,6 +84,48 @@ final class CodexXPCServiceCancellationTests: XCTestCase {
         XCTAssertEqual(helper.methods, [.pollDeviceAuth, .signOut])
     }
 
+    func testCancelSignsOutWhenAnUnansweredPollHadFinishedTheSignIn() async {
+        let helper = UnansweredPollHelperSession(
+            laterPoll: .init(type: .error, message: "Sign-in code expired. Start again.")
+        )
+
+        let cancelError = await cancelAfterAnUnansweredPoll(helper)
+
+        XCTAssertNil(cancelError)
+        XCTAssertEqual(helper.methods, [.pollDeviceAuth, .pollDeviceAuth, .signOut])
+    }
+
+    func testCancelKeepsAnEarlierSignInWhenAnUnansweredPollLeftTheFlowPending() async {
+        let helper = UnansweredPollHelperSession(laterPoll: .init(type: .deviceAuthPending))
+
+        let cancelError = await cancelAfterAnUnansweredPoll(helper)
+
+        XCTAssertNil(cancelError)
+        XCTAssertEqual(helper.methods, [.pollDeviceAuth, .pollDeviceAuth, .cancelDeviceAuth])
+    }
+
+    func testCancelFailsWhileTheOutcomeOfAPollStaysUnknown() async {
+        let helper = UnansweredPollHelperSession(laterPoll: nil)
+
+        let cancelError = await cancelAfterAnUnansweredPoll(helper)
+
+        XCTAssertNotNil(cancelError)
+        XCTAssertEqual(helper.methods, [.pollDeviceAuth, .pollDeviceAuth])
+    }
+
+    /// Returns the error of a cancel that follows a poll without an answer.
+    private func cancelAfterAnUnansweredPoll(_ helper: UnansweredPollHelperSession) async -> String? {
+        let service = CodexXPCService(helper: helper)
+        let flowID = "abcdefghijklmnopqrstuvwxyzABCDEFGH123456789"
+        let pollError = await withCheckedContinuation { (continuation: CheckedContinuation<String?, Never>) in
+            service.completeChatGPTSignIn(flowID: flowID) { _, error in continuation.resume(returning: error) }
+        }
+        XCTAssertNotNil(pollError)
+        return await withCheckedContinuation { (continuation: CheckedContinuation<String?, Never>) in
+            service.cancelChatGPTSignIn(flowID: flowID) { error in continuation.resume(returning: error) }
+        }
+    }
+
     func testCancelInterruptsBlockedSendDrainsBeforeNextSendAndKeepsSessionReusable() async throws {
         let helper = BlockingHelperSession()
         let service = CodexXPCService(helper: helper)
@@ -298,6 +340,54 @@ private final class SignedInHelperSession: CodexHelperSession, @unchecked Sendab
         return CodexHelperResponseEnvelope(
             requestID: request.requestID,
             type: request.method == .pollDeviceAuth ? .signedIn : .signedOut
+        )
+    }
+
+    func reset() {}
+
+    var methods: [CodexHelperRequestMethod] {
+        lock.lock()
+        defer { lock.unlock() }
+        return storedMethods
+    }
+}
+
+/// Leaves the first poll without an answer, as a helper does that ends after its time limit.
+private final class UnansweredPollHelperSession: CodexHelperSession, @unchecked Sendable {
+    struct Answer {
+        let type: CodexHelperResponseType
+        var message: String?
+    }
+
+    private let lock = NSLock()
+    private let laterPoll: Answer?
+    private var storedMethods: [CodexHelperRequestMethod] = []
+
+    /// Without an answer for them, the later polls time out too.
+    init(laterPoll: Answer?) {
+        self.laterPoll = laterPoll
+    }
+
+    func send(_ request: CodexHelperRequest) throws -> CodexHelperResponseEnvelope {
+        lock.lock()
+        let isFirst = storedMethods.isEmpty
+        storedMethods.append(request.method)
+        lock.unlock()
+
+        let answer: Answer
+        switch request.method {
+        case .pollDeviceAuth:
+            guard isFirst == false, let laterPoll else { throw FakeHelperError.timedOut }
+            answer = laterPoll
+        case .signOut:
+            answer = Answer(type: .signedOut)
+        default:
+            answer = Answer(type: .deviceAuthCancelled)
+        }
+        return CodexHelperResponseEnvelope(
+            requestID: request.requestID,
+            type: answer.type,
+            message: answer.message
         )
     }
 

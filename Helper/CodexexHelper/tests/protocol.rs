@@ -746,6 +746,11 @@ fn retryable_device_auth_failure_preserves_flow_until_success() {
         auth::poll_device_auth(&flow_id).unwrap(),
         HelperResponse::SignedIn
     );
+    // The service compares this text to learn that a poll without an answer finished the flow.
+    assert_eq!(
+        auth::poll_device_auth(&flow_id).unwrap_err().to_string(),
+        "Sign-in code expired. Start again."
+    );
     assert_eq!(attempts.load(Ordering::SeqCst), 2);
     assert!(!temp_dir.path().join("pending-device-auth.json").exists());
     runtime.block_on(server.verify());
