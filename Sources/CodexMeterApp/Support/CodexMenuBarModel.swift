@@ -911,6 +911,9 @@ final class CodexMenuBarModel {
         if let scope = snapshot.accountScope,
            settingsStore.quotaNotificationReceipts.belongsToOtherAccount(than: scope) {
             notificationDelivery.removeAllDelivered()
+            // The receipts leave with their notices, also when nothing is delivered below. Otherwise each later
+            // reading repeats the removal, and a reading without a scope is recorded for the previous account.
+            settingsStore.setQuotaNotificationReceipts(quotaNotificationReceipts(for: snapshot))
         }
         guard quotaNotificationsEnabled,
               previewModeEnabled == false else {

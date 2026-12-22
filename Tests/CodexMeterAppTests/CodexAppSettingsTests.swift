@@ -59,6 +59,25 @@ final class CodexAppSettingsTests: XCTestCase {
         XCTAssertTrue(store.quotaNotificationReceipts.deliveredFingerprints.isEmpty)
     }
 
+    func testEmptyReceiptsForNextAccountReplaceThePreviousAccount() {
+        let store = CodexAppSettingsStore(defaults: makeDefaults())
+        store.setQuotaNotificationReceipts(CodexQuotaNotificationReceipts(
+            deliveredFingerprints: [.fiveHourPressure: "fiveHourPressure|1800007200"],
+            accountScope: "synthetic-account-a"
+        ))
+        XCTAssertEqual(store.quotaNotificationReceipts.accountScope, "synthetic-account-a")
+        XCTAssertTrue(store.quotaNotificationReceipts.belongsToOtherAccount(than: nil))
+
+        // What a confirmed switch stores when the next account has nothing to deliver.
+        store.setQuotaNotificationReceipts(CodexQuotaNotificationReceipts(
+            deliveredFingerprints: [:],
+            accountScope: "synthetic-account-b"
+        ))
+
+        XCTAssertEqual(store.quotaNotificationReceipts, .empty)
+        XCTAssertFalse(store.quotaNotificationReceipts.belongsToOtherAccount(than: nil))
+    }
+
     func testCodexSessionsPathPersistsAndClears() {
         let store = CodexAppSettingsStore(defaults: makeDefaults())
 
