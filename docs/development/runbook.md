@@ -90,7 +90,7 @@ It can surface:
 - heavy shell/tool loops
 - expensive max-model turns with small output
 - local reset-window, plan, and context-window pressure hints when present in session logs
-- missing local sessions or missing hook setup
+- missing local sessions
 
 ## Companion commands
 
