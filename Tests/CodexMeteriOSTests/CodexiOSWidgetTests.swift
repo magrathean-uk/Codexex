@@ -44,6 +44,53 @@ import CodexMeterCore
         #expect(widgets.published.allSatisfy { $0.weeklyPercentLeft == 32 && $0.quotaUpdatedAt == observedAt })
     }
 
+    @Test func refusedQuotaRequestKeepsCachedQuotaAndRegularChecks() async throws {
+        let observedAt = Date(timeIntervalSince1970: 1_800_000_000)
+        let cached = MonitoringWidgetSnapshot(snapshot: CodexiOSPreviewData.snapshot(now: observedAt))
+        let service = StubCodexiOSService(outcomeHandler: { .unavailable(
+            message: "OpenAI denied access to quota data. Try again later.", hasStoredCredentials: true,
+            retry: .init(retryAfter: nil, isTransient: false)
+        ) })
+        let (model, widgets, _, _) = makeModel(installed: true, service: service, cached: cached)
+
+        await model.refresh()
+        let published = try #require(widgets.last)
+        #expect(published.weeklyPercentLeft == 32)
+        #expect(published.quotaUpdatedAt == observedAt)
+        #expect(published.quotaStale)
+        #expect(model.canAutoRefresh)
+    }
+
+    @Test func unreadableSignInAtLaunchKeepsCachedQuotaAsStale() async throws {
+        let observedAt = Date(timeIntervalSince1970: 1_800_000_000)
+        let cached = MonitoringWidgetSnapshot(snapshot: CodexiOSPreviewData.snapshot(now: observedAt))
+        let service = StubCodexiOSService(recoverHandler: {
+            throw CodexiOSError.secureStoreFailure("The Keychain is locked.")
+        })
+        let (model, widgets, _, _) = makeModel(installed: true, service: service, cached: cached)
+
+        await model.start()
+        // The widget follows a change of the model in a later turn of the main actor.
+        let deadline = Date().addingTimeInterval(3)
+        while widgets.last?.quotaStale != true, Date() < deadline {
+            try await Task.sleep(for: .milliseconds(5))
+        }
+        let published = try #require(widgets.last)
+        #expect(model.liveAccountState == .unavailable)
+        #expect(published.weeklyPercentLeft == 32)
+        #expect(published.quotaUpdatedAt == observedAt)
+        #expect(published.quotaStale)
+    }
+
+    @Test func failedWakeWithOnlyAQuotaWidgetKeepsItsSchedule() async {
+        let cached = MonitoringWidgetSnapshot(snapshot: CodexiOSPreviewData.snapshot())
+        let (model, _, scheduler, _) = makeModel(installed: true,
+            service: StubCodexiOSService(fetchHandler: { throw CodexiOSError.requestFailed(500) }), cached: cached)
+
+        #expect(await model.refreshLiveActivityInBackground() == false)
+        #expect(!scheduler.scheduledCadences.isEmpty)
+    }
+
     @Test func apiObservationWhileCheckingRetainsCachedQuota() async throws {
         let observedAt = Date(timeIntervalSince1970: 1_800_000_000)
         let cached = MonitoringWidgetSnapshot(snapshot: CodexiOSPreviewData.snapshot(now: observedAt))

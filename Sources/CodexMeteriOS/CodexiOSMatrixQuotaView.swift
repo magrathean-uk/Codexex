@@ -1,3 +1,4 @@
+import Combine
 import CoreMotion
 import SwiftUI
 import UIKit
@@ -162,7 +163,8 @@ struct CodexiOSMatrixQuotaView: View {
                 phaseAnchor = phaseAnchor.changingSpeed(to: speedMultiplier, at: now)
             }
         }
-        .onReceive(NotificationCenter.default.publisher(for: .NSProcessInfoPowerStateDidChange)) { _ in
+        // iOS posts this notification on a background queue.
+        .onReceive(NotificationCenter.default.publisher(for: .NSProcessInfoPowerStateDidChange).receive(on: DispatchQueue.main)) { _ in
             isLowPowerModeEnabled = ProcessInfo.processInfo.isLowPowerModeEnabled
         }
     }

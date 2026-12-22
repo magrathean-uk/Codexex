@@ -151,6 +151,46 @@ final class CodexiOSPresentationTests: XCTestCase {
         XCTAssertTrue(CodexiOSResetDashboardView.staleDetails(error: "Rate limited.", retryAvailableAt: retry, now: retry).contains("Use Refresh"))
     }
 
+    func testLiveActivityTextStaysTrueAfterMidnightAndDatesAnOldReading() throws {
+        let utc = try XCTUnwrap(TimeZone(identifier: "UTC"))
+        let locale = Locale(identifier: "en_GB")
+        let evening = try XCTUnwrap(ISO8601DateFormatter().date(from: "2026-12-19T22:00:00Z"))
+        let state = CodexLiveActivityAttributes.ContentState(
+            weeklyPercentLeft: 68, weeklyUsedFraction: 0.32, weeklyResetAt: evening.addingTimeInterval(12 * 3_600),
+            fiveHourPercentLeft: nil, fiveHourResetAt: nil, isStale: false, lastUpdatedAt: evening
+        )
+        func display(at now: Date, isStale: Bool = false) -> CodexLiveActivityDisplay {
+            CodexLiveActivityDisplay(state: state, isStale: isStale, now: now, timeZone: utc, locale: locale)
+        }
+
+        let before = try XCTUnwrap(display(at: evening).rows.first?.resetText)
+        XCTAssertEqual(before, display(at: evening.addingTimeInterval(3 * 3_600)).rows.first?.resetText)
+        XCTAssertTrue(before.contains("20"), before)
+        XCTAssertNil(display(at: evening).staleText)
+        XCTAssertEqual(display(at: evening, isStale: true).staleText, "Update needed · Checked 22:00")
+    }
+
+    func testRedrawnActivityKeepsItsReadingAndOnlyALaterFailureMakesItStale() {
+        let checked = Date(timeIntervalSince1970: 1_800_000_000)
+        let state = CodexLiveActivityAttributes.ContentState(
+            weeklyPercentLeft: 68, weeklyUsedFraction: 0.32, weeklyResetAt: checked.addingTimeInterval(86_400),
+            fiveHourPercentLeft: 90, fiveHourResetAt: checked.addingTimeInterval(3_600), isStale: false,
+            lastUpdatedAt: checked, fiveHourUsedFraction: 0.1
+        )
+
+        XCTAssertEqual(state.redrawn(showsUsedQuota: false, discreet: false), state)
+        let discreet = state.redrawn(showsUsedQuota: true, discreet: true)
+        XCTAssertTrue(discreet.discreetEnabled && discreet.displaysUsedQuota)
+        XCTAssertFalse(discreet.isStale)
+        for (offset, isStale) in [(-5.0, false), (5.0, true)] {
+            let redrawn = state.redrawn(
+                showsUsedQuota: false, discreet: false, failedCheckStartedAt: checked.addingTimeInterval(offset)
+            )
+            XCTAssertEqual(redrawn.isStale, isStale)
+            XCTAssertEqual(redrawn.lastUpdatedAt, checked)
+        }
+    }
+
     func testHistoryEmptyStatesExplainObservationsAndRefresh() {
         for mode in CodexiOSHistoryMode.allCases {
             let message = CodexiOSHistoryPresentation.emptyMessage(samples: [], mode: mode, showFiveHour: true)

@@ -1,3 +1,4 @@
+import CodexMeterCore
 import Foundation
 import UIKit
 import Observation
@@ -22,7 +23,8 @@ struct CodexiOSPushWakeReceipt: Codable, Equatable {
     let appState: String?
     let protectedDataAvailable: Bool?
 
-    var summary: String {
+    /// The receipt outlives launches and Live Activities, so the text names the day and the age.
+    func summary(now: Date = .now) -> String {
         let label = switch outcome {
         case "refreshed": "Refreshed"
         case "received": "Received"
@@ -31,7 +33,8 @@ struct CodexiOSPushWakeReceipt: Codable, Equatable {
         case "timed-out": "Timed out"
         default: "Refresh failed"
         }
-        return "\(label) · \(Date(timeIntervalSince1970: recordedAt).formatted(date: .omitted, time: .shortened))"
+        let recorded = Date(timeIntervalSince1970: recordedAt)
+        return "\(label) · \(CodexTimeText.dayAndClock(recorded, now: now)) · \(CodexTimeText.relativeDuration(from: now, to: recorded))"
     }
 }
 
@@ -114,6 +117,9 @@ final class CodexiOSPushRegistrationManager: CodexiOSPushRegistering {
     private let registrationRetryDelay: Duration
     private var operationTail: Task<Void, Never>?
     private var retryTask: Task<Void, Never>?
+    private var registrationFailureCount = 0
+    /// The relay's Retry-After. Opening the app or a new device token does not register before it.
+    private var registrationRetryNotBefore: Date?
     /// Kept in memory only. The keychain record deliberately contains only the
     /// opaque installation credential, never the APNs token.
     private var pendingDeviceToken: String?
@@ -171,13 +177,14 @@ final class CodexiOSPushRegistrationManager: CodexiOSPushRegistering {
     }
 
     func disable() async {
-        desiredStateVersion &+= 1
+        // A repeated removal keeps the version. A new one would make the first removal forget to clear
+        // the record, and the relay would receive the same request again.
+        if defaults.bool(forKey: Self.enabledKey) { desiredStateVersion &+= 1 }
         defaults.set(false, forKey: Self.enabledKey)
         setRegistrationState(.disabled)
         testWakeStatus = nil
         pendingDeviceToken = nil
-        retryTask?.cancel()
-        retryTask = nil
+        endRegistrationRetries()
         let stateVersion = desiredStateVersion
         await enqueueOperation { [weak self] in
             guard let self,
@@ -368,7 +375,8 @@ final class CodexiOSPushRegistrationManager: CodexiOSPushRegistering {
         await enqueueOperation { [weak self] in
             guard let self,
                   self.desiredStateVersion == stateVersion,
-                  self.defaults.bool(forKey: Self.enabledKey)
+                  self.defaults.bool(forKey: Self.enabledKey),
+                  self.registrationRetryNotBefore.map({ $0 <= Date() }) ?? true
             else {
                 return
             }
@@ -396,31 +404,46 @@ final class CodexiOSPushRegistrationManager: CodexiOSPushRegistering {
                 self.registeredAt = Date()
                 self.defaults.set(self.registeredAt, forKey: Self.registeredAtKey)
                 self.publishDiagnostics()
-                self.retryTask?.cancel()
-                self.retryTask = nil
+                self.endRegistrationRetries()
             } catch {
                 guard self.desiredStateVersion == stateVersion,
                       self.defaults.bool(forKey: Self.enabledKey),
                       self.pendingDeviceToken == token else {
                     return
                 }
-                self.scheduleRegistrationRetry()
+                self.scheduleRegistrationRetry(after: error)
                 self.setRegistrationState(.pending)
             }
         }
     }
 
-    private func scheduleRegistrationRetry() {
+    /// Waits twice as long after each failure, up to an hour, and at least as long as the relay asks.
+    /// After a permanent refusal only a foreground entry or a new device token tries again.
+    private func scheduleRegistrationRetry(after error: any Error) {
         retryTask?.cancel()
-        let delay = registrationRetryDelay
+        retryTask = nil
+        let refusal = error as? RegistrationRefusal
+        registrationRetryNotBefore = refusal?.retryAfter
+        guard refusal?.isPermanent != true else { return }
+        let backoff = min(registrationRetryDelay * (1 << registrationFailureCount), Duration.seconds(3_600))
+        registrationFailureCount = min(registrationFailureCount + 1, 7)
+        let delay = max(backoff, Duration.seconds(refusal?.retryAfter?.timeIntervalSinceNow ?? 0))
         retryTask = Task { @MainActor [weak self] in
             do {
                 try await Task.sleep(for: delay)
             } catch {
                 return
             }
+            self?.registrationRetryNotBefore = nil
             await self?.retryPendingRegistration()
         }
+    }
+
+    private func endRegistrationRetries() {
+        retryTask?.cancel()
+        retryTask = nil
+        registrationFailureCount = 0
+        registrationRetryNotBefore = nil
     }
 
     private func enqueueOperation(_ operation: @escaping @MainActor () async -> Void) async {
@@ -446,8 +469,19 @@ final class CodexiOSPushRegistrationManager: CodexiOSPushRegistering {
         recordRequest(method: "PUT", response: nil)
         let (_, response) = try await session.data(for: request)
         recordRequest(method: "PUT", response: response)
-        guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode) else {
-            throw URLError(.badServerResponse)
+        guard let http = response as? HTTPURLResponse else { throw URLError(.badServerResponse) }
+        guard (200..<300).contains(http.statusCode) else {
+            throw RegistrationRefusal(status: http.statusCode, retryAfter: CodexiOSService.retryAfter(from: http))
+        }
+    }
+
+    private struct RegistrationRefusal: Error {
+        let status: Int
+        let retryAfter: Date?
+
+        /// The same request cannot succeed later, unlike after a time-out or a rate limit.
+        var isPermanent: Bool {
+            (400..<500).contains(status) && [408, 425, 429].contains(status) == false
         }
     }
 

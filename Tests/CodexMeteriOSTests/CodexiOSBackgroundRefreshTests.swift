@@ -21,6 +21,17 @@ final class CodexiOSBackgroundRefreshTests: XCTestCase {
         )
     }
 
+    func testFrequentWakesDoNotPostponeAPendingBackgroundCheck() {
+        let requested = Date(timeIntervalSince1970: 10_000)
+
+        for pending in [requested.addingTimeInterval(-3_600), requested, nil] {
+            XCTAssertTrue(CodexiOSBackgroundRefreshPolicy.keepsPending(earliestBeginDate: pending, insteadOf: requested))
+        }
+        XCTAssertFalse(CodexiOSBackgroundRefreshPolicy.keepsPending(
+            earliestBeginDate: requested.addingTimeInterval(1), insteadOf: requested
+        ))
+    }
+
     func testLiveActivityStaysFreshPastEarliestBackgroundRefresh() {
         let now = Date(timeIntervalSince1970: 1_000)
         let cadence: TimeInterval = 300

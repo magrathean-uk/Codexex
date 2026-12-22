@@ -1,5 +1,6 @@
 import XCTest
 import UIKit
+import CodexMeterCore
 @testable import Codexex
 
 @MainActor
@@ -192,6 +193,61 @@ final class CodexiOSPushRegistrationTests: XCTestCase {
         XCTAssertNil(try store.load())
     }
 
+    func testOverlappingRemovalsSendOneRequest() async throws {
+        let store = CodexiOSPushRegistrationStore(backend: InMemorySecureDataStore())
+        try store.save(CodexiOSPushRegistrationRecord(installationID: "installation", installationSecret: "secret"))
+        let deletionStarted = expectation(description: "DELETE started")
+        var requestMethods: [String] = []
+        CodexiOSPushURLProtocolStub.handler = { request in
+            requestMethods.append(request.httpMethod ?? "")
+            guard requestMethods.count == 1 else { return Self.response(for: request, status: 204) }
+            deletionStarted.fulfill()
+            return nil
+        }
+        let manager = CodexiOSPushRegistrationManager(
+            store: store, defaults: makeDefaults(), session: makeSession(), diagnosticsFileURL: nil,
+            registerForRemoteNotifications: {}
+        )
+        await manager.enable()
+
+        let first = Task { await manager.disable() }
+        await fulfillment(of: [deletionStarted], timeout: 1)
+        let second = Task { await manager.disable() }
+        try await Task.sleep(for: .milliseconds(50))
+        CodexiOSPushURLProtocolStub.completeNextPendingRequest(status: 204)
+        await first.value
+        await second.value
+
+        XCTAssertEqual(requestMethods, ["DELETE"])
+        XCTAssertNil(try store.load())
+    }
+
+    func testPermanentRefusalAndRetryAfterStopAutomaticRegistration() async throws {
+        let replies: [(status: Int, headers: [String: String]?)] = [(400, nil), (429, ["Retry-After": "600"])]
+        for (status, headers) in replies {
+            var requestCount = 0
+            CodexiOSPushURLProtocolStub.handler = { request in
+                requestCount += 1
+                return Self.response(for: request, status: status, headers: headers)
+            }
+            let manager = CodexiOSPushRegistrationManager(
+                store: CodexiOSPushRegistrationStore(backend: InMemorySecureDataStore()),
+                defaults: makeDefaults(), session: makeSession(), diagnosticsFileURL: nil,
+                registrationRetryDelay: .milliseconds(1), registerForRemoteNotifications: {}
+            )
+
+            await manager.enable()
+            await manager.didRegister(deviceToken: Data([1, 2, 3]))
+            try await Task.sleep(for: .milliseconds(50))
+            XCTAssertEqual(requestCount, 1, "Status \(status)")
+
+            // Opening the app honours the time that the relay asked for.
+            await manager.retryPendingRegistration()
+            XCTAssertEqual(requestCount, headers == nil ? 2 : 1, "Status \(status)")
+            XCTAssertEqual(manager.registrationState, .pending)
+        }
+    }
+
     func testTransientRegistrationFailureRetriesWithInMemoryTokenOnly() async throws {
         let backend = InMemorySecureDataStore()
         let store = CodexiOSPushRegistrationStore(backend: backend)
@@ -325,6 +381,19 @@ final class CodexiOSPushRegistrationTests: XCTestCase {
         let restored = CodexiOSPushRegistrationManager(defaults: defaults,
             session: makeSession(), diagnosticsFileURL: nil, registerForRemoteNotifications: {})
         XCTAssertEqual(restored.lastWake, manager.lastWake)
+    }
+
+    func testLastWakeNamesTheDayAndTheAge() {
+        let recorded = Date(timeIntervalSince1970: 1_800_000_000)
+        let now = recorded.addingTimeInterval(3 * 24 * 60 * 60)
+        let receipt = CodexiOSPushWakeReceipt(
+            receivedAt: recorded.timeIntervalSince1970, recordedAt: recorded.timeIntervalSince1970,
+            outcome: "refreshed", snapshotCapturedAt: nil, appState: nil, protectedDataAvailable: nil
+        )
+
+        XCTAssertEqual(
+            receipt.summary(now: now), "Refreshed · \(CodexTimeText.dayAndClock(recorded, now: now)) · 3 d ago"
+        )
     }
 
     func testBackgroundTestPostsOnlyToOwnInstallationWithEmptyBody() async throws {
@@ -465,19 +534,22 @@ final class CodexiOSPushRegistrationTests: XCTestCase {
         return URLSession(configuration: configuration)
     }
 
-    private static func response(for request: URLRequest, status: Int) -> (HTTPURLResponse, Data) {
+    private static func response(
+        for request: URLRequest, status: Int, headers: [String: String]? = nil
+    ) -> (HTTPURLResponse, Data) {
         (
             HTTPURLResponse(
                 url: request.url!,
                 statusCode: status,
                 httpVersion: "HTTP/1.1",
-                headerFields: nil
+                headerFields: headers
             )!,
             Data()
         )
     }
 
-    private static func bodyData(from request: URLRequest) -> Data? {
+    /// Also used by the service tests.
+    nonisolated static func bodyData(from request: URLRequest) -> Data? {
         if let body = request.httpBody { return body }
         guard let stream = request.httpBodyStream else { return nil }
         stream.open()

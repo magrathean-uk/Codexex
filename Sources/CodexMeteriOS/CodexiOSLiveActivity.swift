@@ -25,6 +25,8 @@ protocol CodexiOSLiveActivityManaging: Sendable {
     func start(snapshot: CodexSnapshot, showFiveHour: Bool, showUsedQuota: Bool, cadence: TimeInterval) async throws -> CodexiOSLiveActivityRuntimeState
     func update(snapshot: CodexSnapshot, showFiveHour: Bool, showUsedQuota: Bool, cadence: TimeInterval) async -> CodexiOSLiveActivityRuntimeState
     func markStale(snapshot: CodexSnapshot, showFiveHour: Bool, showUsedQuota: Bool, cadence: TimeInterval) async -> CodexiOSLiveActivityRuntimeState
+    /// Publishes the running activity's own reading again with the current settings, for a caller that holds no reading.
+    func redraw(showUsedQuota: Bool, failedCheckStartedAt: Date?) async -> CodexiOSLiveActivityRuntimeState
     func stop() async -> CodexiOSLiveActivityRuntimeState
 }
 
@@ -110,6 +112,15 @@ actor CodexiOSLiveActivitySerialManager: CodexiOSLiveActivityManaging {
             cadence: cadence
         )
         record(snapshot)
+        latestRuntimeState = state
+        return state
+    }
+
+    func redraw(showUsedQuota: Bool, failedCheckStartedAt: Date?) async -> CodexiOSLiveActivityRuntimeState {
+        await acquire()
+        defer { release() }
+        guard Task.isCancelled == false else { return latestRuntimeState }
+        let state = await manager.redraw(showUsedQuota: showUsedQuota, failedCheckStartedAt: failedCheckStartedAt)
         latestRuntimeState = state
         return state
     }
@@ -242,6 +253,25 @@ struct CodexiOSLiveActivity: CodexiOSLiveActivityManaging, Sendable {
         )
     }
 
+    func redraw(showUsedQuota: Bool, failedCheckStartedAt: Date?) async -> CodexiOSLiveActivityRuntimeState {
+        let recovered = await recover()
+        guard let activityID = recovered.activityID,
+              let activity = Activity<CodexLiveActivityAttributes>.activities.first(where: { $0.id == activityID }) else {
+            return recovered
+        }
+
+        let current = activity.content
+        await activity.update(ActivityContent(
+            state: current.state.redrawn(
+                showsUsedQuota: showUsedQuota,
+                discreet: CodexDiscreetPreference.isEnabled(),
+                failedCheckStartedAt: failedCheckStartedAt
+            ),
+            staleDate: current.staleDate
+        ))
+        return runtimeState(activityID: activityID)
+    }
+
     func stop() async -> CodexiOSLiveActivityRuntimeState {
         let activityIDs = Activity<CodexLiveActivityAttributes>.activities.map(\.id)
         for activityID in activityIDs {
@@ -266,7 +296,8 @@ struct CodexiOSLiveActivity: CodexiOSLiveActivityManaging, Sendable {
             stale: stale,
             discreet: CodexDiscreetPreference.isEnabled()
         ) else {
-            return await stop()
+            // One reply without a weekly period does not end the activity; its last reading stays, marked as old.
+            return await redraw(showUsedQuota: showUsedQuota, failedCheckStartedAt: snapshot.capturedAt)
         }
 
         let recovered = await recover()

@@ -209,7 +209,7 @@ private extension KeyedDecodingContainer {
             return value
         }
         if let value = try? decode(Double.self, forKey: key) {
-            return Int(value)
+            return Int(exactly: value.rounded(.towardZero))
         }
         if let value = try? decode(String.self, forKey: key) {
             return Int(value)

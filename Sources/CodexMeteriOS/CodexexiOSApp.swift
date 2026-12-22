@@ -1,6 +1,7 @@
 import SwiftUI
 import UIKit
 import OSLog
+import UserNotifications
 
 @MainActor
 final class CodexiOSAppDelegate: NSObject, UIApplicationDelegate {
@@ -9,12 +10,15 @@ final class CodexiOSAppDelegate: NSObject, UIApplicationDelegate {
         category: "APNs registration"
     )
     private static let silentPushWakeThrottle = CodexiOSSilentPushWakeThrottle()
+    /// The notification centre holds its delegate weakly.
+    private let notificationPresenter = CodexiOSNotificationPresenter()
 
     func application(
         _ application: UIApplication,
         didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil
     ) -> Bool {
         CodexiOSBackgroundRefresh.register()
+        UNUserNotificationCenter.current().delegate = notificationPresenter
         return true
     }
 
@@ -74,6 +78,8 @@ final class CodexiOSAppDelegate: NSObject, UIApplicationDelegate {
             // Silent wakes have a short execution budget. Subscription quota
             // takes priority; API widgets use the separately scheduled BG task.
             let success = await model.refreshLiveActivityInBackground(refreshAPIWidgets: false)
+            // Only the deadline cancels this work, and it has already recorded "timed-out".
+            guard Task.isCancelled == false else { return .failed }
             let updated = success && model.lastUpdatedAt != nil
             Self.logger.notice("Background wake completed; refreshed: \(updated, privacy: .public)")
             Self.recordWake(
@@ -211,7 +217,6 @@ struct CodexexiOSApp: App {
     @Environment(\.scenePhase) private var scenePhase
 
     init() {
-        CodexexTelemetry.start()
         #if DEBUG
         // Hosted tests inject their own models and never start the saved account.
         if ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil
@@ -220,6 +225,7 @@ struct CodexexiOSApp: App {
             return
         }
         #endif
+        CodexexTelemetry.start()
         _model = State(initialValue: CodexiOSModel())
     }
 
@@ -230,10 +236,15 @@ struct CodexexiOSApp: App {
                     .onChange(of: scenePhase, initial: true) { _, phase in
                         guard phase == .active else { return }
                         CodexexTelemetry.sceneBecameActive()
-                        CodexexTelemetry.recordSetup(
-                            signedIn: model.isSignedIn, apiKey: model.apiMonitor.hasKey,
-                            liveActivity: model.liveActivityID != nil,
-                            refreshSeconds: UserDefaults.standard.object(forKey: CodexiOSSettingsKeys.refreshIntervalSeconds) as? Int ?? 300)
+                        Task {
+                            await model.start()
+                            // Until a check has succeeded, a signed-in person would be counted as API only.
+                            guard ![.checking, .unavailable].contains(model.liveAccountState) else { return }
+                            CodexexTelemetry.recordSetup(
+                                signedIn: model.isSignedIn, apiKey: model.apiMonitor.hasKey,
+                                liveActivity: model.liveActivityID != nil,
+                                refreshSeconds: UserDefaults.standard.object(forKey: CodexiOSSettingsKeys.refreshIntervalSeconds) as? Int ?? 300)
+                        }
                     }
             } else {
                 Color.clear

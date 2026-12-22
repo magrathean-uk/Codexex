@@ -35,7 +35,7 @@ public struct CodexLiveActivityDisplay: Equatable, Sendable {
     public let isDiscreet: Bool
     public let level: CodexDiscreetLevel
     public let treatment: Treatment
-    /// The single age cue: "Update needed", "Reset passed" or nil while live.
+    /// The age cue: "Update needed", "Reset passed" or nil while live.
     public let staleCue: String?
     public let checkedText: String?
     public let showsUsedQuota: Bool
@@ -57,7 +57,8 @@ public struct CodexLiveActivityDisplay: Equatable, Sendable {
             case .unavailable: text = "Reset unknown"
             case .passed: text = "Reset passed"
             case .upcoming(let date):
-                text = "Resets \(MonitoringWidgetSnapshot.resetClock(date, now: now, timeZone: timeZone, locale: locale))"
+                // Always the weekday and date: iOS does not redraw an activity at midnight, so "Tomorrow" would be wrong then.
+                text = "Resets \(CodexTimeText.dayAndClock(date, now: .distantPast, timeZone: timeZone, locale: locale))"
             }
             return Row(
                 period: period, name: name, shortName: short,
@@ -91,6 +92,11 @@ public struct CodexLiveActivityDisplay: Equatable, Sendable {
         }
         checkedText = state.lastUpdatedAt.map { "Checked \(CodexTimeText.clock($0, timeZone: timeZone, locale: locale))" }
         showsUsedQuota = state.displaysUsedQuota
+    }
+
+    /// "Update needed · Checked 14:32", or nil while live. An old reading keeps the time it was taken.
+    public var staleText: String? {
+        staleCue.map { cue in [cue, checkedText].compactMap { $0 }.joined(separator: " · ") }
     }
 
     /// Symbol for compact and minimal slots where no text fits. Needle follows the used share of
