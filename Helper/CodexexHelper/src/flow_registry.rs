@@ -300,11 +300,21 @@ impl FlowRegistry {
         })
     }
 
-    fn remove(&self, flow_id: &str, now: u64) -> Result<()> {
+    /// Removes a flow. `discard_sign_in` gets the tokens of a flow that may already have stored
+    /// them. If it fails, the flow stays, so that the cancel can be repeated.
+    fn remove(
+        &self,
+        flow_id: &str,
+        now: u64,
+        discard_sign_in: impl FnOnce(&TokenExchangeResp) -> Result<()>,
+    ) -> Result<()> {
         validate_flow_id(flow_id)?;
         self.with_lock(|| {
             let mut state = self.load(now)?;
-            state.flows.remove(flow_id);
+            let removed_flow = state.flows.remove(flow_id);
+            if let Some(tokens) = removed_flow.and_then(|flow| flow.exchanged_tokens) {
+                discard_sign_in(&tokens)?;
+            }
             self.save(&state)
         })
     }
@@ -567,8 +577,11 @@ pub(crate) fn finish_if_claimed(
     FlowRegistry::helper()?.finish_if_claimed(flow_id, claim, now_unix_secs()?, operation)
 }
 
-pub(crate) fn remove(flow_id: &str) -> Result<()> {
-    FlowRegistry::helper()?.remove(flow_id, now_unix_secs()?)
+pub(crate) fn remove(
+    flow_id: &str,
+    discard_sign_in: impl FnOnce(&TokenExchangeResp) -> Result<()>,
+) -> Result<()> {
+    FlowRegistry::helper()?.remove(flow_id, now_unix_secs()?, discard_sign_in)
 }
 
 pub(crate) fn clear_all_with(operation: impl FnOnce() -> Result<()>) -> Result<()> {
@@ -981,9 +994,45 @@ mod tests {
         let registry = FlowRegistry::new(temp_dir.path());
         let flow_id = registry.insert(sample_code(3), 100).unwrap();
 
-        registry.remove(&flow_id, 101).unwrap();
+        registry
+            .remove(&flow_id, 101, |_| bail!("this flow has no tokens"))
+            .unwrap();
 
         assert!(registry.begin_poll(&flow_id, 101).is_err());
+    }
+
+    #[test]
+    fn flow_stays_when_its_stored_sign_in_cannot_be_discarded() {
+        let temp_dir = tempfile::tempdir().unwrap();
+        let registry = FlowRegistry::new(temp_dir.path());
+        let flow_id = registry.insert(sample_code(1), 100).unwrap();
+        let claim = poll_claim(registry.begin_poll(&flow_id, 100).unwrap());
+        assert!(
+            registry
+                .mark_approved(&flow_id, claim, approved_code(), 100)
+                .unwrap()
+        );
+        let claim = exchange_claim(registry.begin_poll(&flow_id, 100).unwrap());
+        assert!(
+            registry
+                .mark_exchanged(&flow_id, claim, exchanged_tokens(), 100)
+                .unwrap()
+        );
+
+        assert!(
+            registry
+                .remove(&flow_id, 101, |_| bail!("simulated logout failure"))
+                .is_err()
+        );
+        assert!(registry.state_path().exists());
+
+        registry
+            .remove(&flow_id, 102, |tokens| {
+                assert_eq!(tokens, &exchanged_tokens());
+                Ok(())
+            })
+            .unwrap();
+        assert!(!registry.state_path().exists());
     }
 
     #[test]
@@ -1190,7 +1239,7 @@ mod tests {
                 .mark_exchanged(&flow_id, claim, exchanged_tokens(), 100)
                 .unwrap()
         );
-        registry.remove(&flow_id, 101).unwrap();
+        registry.remove(&flow_id, 101, |_| Ok(())).unwrap();
 
         let operation_ran = Cell::new(false);
         let finished = registry

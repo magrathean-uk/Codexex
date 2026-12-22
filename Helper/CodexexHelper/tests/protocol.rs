@@ -667,6 +667,57 @@ fn cancel_device_auth_removes_persisted_flow_without_deleting_valid_auth() {
 
 #[test]
 #[serial]
+fn cancel_device_auth_removes_only_a_sign_in_that_the_same_flow_stored() {
+    let _guard = EnvGuard::new();
+    let temp_dir = TempDir::new().unwrap();
+    let runtime = tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    let server = runtime.block_on(async {
+        let server = MockServer::start().await;
+        EnvGuard::set(
+            "CODEXEX_HELPER_STATE_DIR",
+            temp_dir.path().display().to_string(),
+        );
+        EnvGuard::set("CODEXEX_HELPER_ISSUER", server.uri());
+
+        Mock::given(method("POST"))
+            .and(path("/api/accounts/deviceauth/usercode"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                "device_auth_id": "device-auth-123",
+                "user_code": "CODE-12345",
+                "interval": "3"
+            })))
+            .mount(&server)
+            .await;
+        server
+    });
+    let auth_path = temp_dir.path().join("auth.json");
+
+    // The saved sign-in has "refresh-token-123". A helper that ends between storing the sign-in
+    // and removing the flow leaves the same token in both files.
+    for (flow_refresh_token, keeps_sign_in) in
+        [("refresh-token-other", true), ("refresh-token-123", false)]
+    {
+        persist_chatgpt_auth(temp_dir.path());
+        let flow_id = match auth::begin_device_auth().unwrap() {
+            HelperResponse::DeviceAuthStarted { flow_id, .. } => flow_id,
+            other => panic!("expected device auth start, got {other:?}"),
+        };
+        store_exchanged_tokens(temp_dir.path(), &flow_id, flow_refresh_token);
+
+        let response = auth::cancel_device_auth(&flow_id).unwrap();
+
+        assert_eq!(response, HelperResponse::DeviceAuthCancelled);
+        assert!(!temp_dir.path().join("pending-device-auth.json").exists());
+        assert_eq!(auth_path.exists(), keeps_sign_in);
+    }
+    drop(server);
+}
+
+#[test]
+#[serial]
 fn retryable_device_auth_failure_preserves_flow_until_success() {
     let _guard = EnvGuard::new();
     let temp_dir = TempDir::new().unwrap();
@@ -1116,6 +1167,24 @@ fn snapshot_payload_for_usage(response: ResponseTemplate) -> Value {
 fn stored_flow(state_dir: &std::path::Path, flow_id: &str) -> Value {
     let state = fs::read(state_dir.join("pending-device-auth.json")).unwrap();
     serde_json::from_slice::<Value>(&state).unwrap()["flows"][flow_id].take()
+}
+
+/// Moves a stored flow to the stage in which the helper saves the sign-in.
+fn store_exchanged_tokens(state_dir: &std::path::Path, flow_id: &str, refresh_token: &str) {
+    let state_path = state_dir.join("pending-device-auth.json");
+    let mut state: Value = serde_json::from_slice(&fs::read(&state_path).unwrap()).unwrap();
+    let flow = &mut state["flows"][flow_id];
+    flow["approved_code"] = serde_json::json!({
+        "authorization_code": "poll-code-123",
+        "code_challenge": "code-challenge-123",
+        "code_verifier": "code-verifier-123"
+    });
+    flow["exchanged_tokens"] = serde_json::json!({
+        "id_token": "id-token-123",
+        "access_token": "access-token-123",
+        "refresh_token": refresh_token
+    });
+    fs::write(&state_path, serde_json::to_vec(&state).unwrap()).unwrap();
 }
 
 fn sample_usage_payload() -> Value {
