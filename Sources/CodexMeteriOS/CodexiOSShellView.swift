@@ -149,7 +149,8 @@ struct CodexiOSShellView: View {
             try? await Task.sleep(for: .seconds(Double(max(refreshIntervalSeconds, 300))))
             guard Task.isCancelled == false else { return }
             if model.canAutoRefresh {
-                await model.refresh()
+                // A phase change ends this timer, but not a check that has started.
+                await Task { await model.refresh() }.value
             }
         }
     }

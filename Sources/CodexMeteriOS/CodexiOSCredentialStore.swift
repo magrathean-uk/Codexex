@@ -301,11 +301,11 @@ private actor CodexiOSTokenRefreshSingleFlight {
 
 /// Asks iOS not to suspend the app between a token request and the Keychain save that follows it.
 @MainActor
-private final class CodexiOSBackgroundAssertion {
+final class CodexiOSBackgroundAssertion {
     private var identifier = UIBackgroundTaskIdentifier.invalid
 
-    init() {
-        identifier = UIApplication.shared.beginBackgroundTask(withName: "Token refresh") { [weak self] in
+    init(name: String) {
+        identifier = UIApplication.shared.beginBackgroundTask(withName: name) { [weak self] in
             self?.end()
         }
     }
@@ -391,7 +391,7 @@ final class CodexiOSCredentialCoordinator: @unchecked Sendable {
         store: CodexiOSTokenStore,
         operation: @escaping @Sendable (CodexiOSTokens) async throws -> CodexiOSTokens
     ) async throws -> CodexiOSCredentialRefreshResult {
-        let assertion = await CodexiOSBackgroundAssertion()
+        let assertion = await CodexiOSBackgroundAssertion(name: "Token refresh")
         defer { Task { await assertion.end() } }
 
         let mayRefresh = try lock.withLock {

@@ -61,6 +61,8 @@ enum CodexiOSBackgroundRefresh {
         let beginDate = CodexiOSBackgroundRefreshPolicy.earliestBeginDate(cadence: cadence)
         scheduleVersion += 1
         let version = scheduleVersion
+        // A background wake ends directly after this call, and iOS could then suspend the app before the answer.
+        let assertion = CodexiOSBackgroundAssertion(name: "Schedule refresh")
         // iOS answers on its own queue, so the closure must not be isolated to the main actor.
         BGTaskScheduler.shared.getPendingTaskRequests { @Sendable [identifier] requests in
             let keepsPending = requests.contains {
@@ -68,10 +70,10 @@ enum CodexiOSBackgroundRefresh {
                     earliestBeginDate: $0.earliestBeginDate, insteadOf: beginDate
                 )
             }
-            guard keepsPending == false else { return }
             Task { @MainActor in
+                defer { assertion.end() }
                 // A later schedule or cancel has the last word.
-                guard version == scheduleVersion else { return }
+                guard keepsPending == false, version == scheduleVersion else { return }
                 submit(earliestBeginDate: beginDate)
             }
         }
@@ -100,13 +102,29 @@ enum CodexiOSBackgroundRefresh {
         // before the check has finished. The model then keeps, replaces or cancels it.
         let cadence = UserDefaults.standard.object(forKey: CodexiOSSettingsKeys.refreshIntervalSeconds) as? Int ?? 300
         submit(earliestBeginDate: CodexiOSBackgroundRefreshPolicy.earliestBeginDate(cadence: TimeInterval(cadence)))
+        let completion = Completion(task)
         let refreshOperation = Task { @MainActor in
-            let model = CodexiOSModel()
-            let success = await model.refreshLiveActivityInBackground()
-            task.setTaskCompleted(success: success)
+            completion.finish(success: await CodexiOSModel().refreshLiveActivityInBackground())
         }
-        task.expirationHandler = {
+        task.expirationHandler = { @Sendable in
             refreshOperation.cancel()
+            // A token request does not react to the cancel, and iOS may end an app that keeps an expired task open.
+            Task { @MainActor in completion.finish(success: false) }
+        }
+    }
+
+    /// Completes a task once, at its end or when it expires.
+    @MainActor
+    private final class Completion {
+        private var task: BGAppRefreshTask?
+
+        init(_ task: BGAppRefreshTask) {
+            self.task = task
+        }
+
+        func finish(success: Bool) {
+            task?.setTaskCompleted(success: success)
+            task = nil
         }
     }
 }

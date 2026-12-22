@@ -1002,6 +1002,9 @@ final class CodexiOSModel {
     /// Last in a background wake, because the relay may use up the time that the quota check needs.
     private func removeEndedPushRegistration() async {
         guard !Task.isCancelled, !isLiveActivityRunning || previewModeEnabled else { return }
+        // The open app may have started an activity since this wake began.
+        let state = await liveActivityManager.recover()
+        guard !Task.isCancelled, !state.isRunning || previewModeEnabled else { return }
         await pushRegistrationManager.disable()
     }
 
