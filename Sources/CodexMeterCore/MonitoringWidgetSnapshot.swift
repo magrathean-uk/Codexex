@@ -86,7 +86,7 @@ public struct MonitoringWidgetSnapshot: Codable, Equatable, Sendable {
               weeklyPercentLeft == nil || quotaUpdatedAt != nil,
               fiveHourPercentLeft == nil || quotaUpdatedAt != nil else { return false }
         if let amount = apiRemainingUSD {
-            return !amount.isNaN && amount >= 0 && apiUpdatedAt != nil
+            return !amount.isNaN && apiUpdatedAt != nil
         }
         return true
     }

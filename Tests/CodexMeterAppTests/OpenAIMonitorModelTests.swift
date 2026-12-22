@@ -172,7 +172,7 @@ struct OpenAIMonitorLifecycleTests {
         }, load: { saved }, persist: { saved = $0 }, delete: {
             if failDeletion { throw OpenAIAPICredentialStore.CredentialError.unavailable }
             saved = nil
-        }, loadConsent: { false }, persistConsent: { _ in })
+        }, loadConsent: { false }, persistConsent: { _ in }, loadDeletionPending: { false }, persistDeletionPending: { _ in })
         monitor.disconnect()
         monitor.refresh()
         await monitor.waitForPendingRequest()
@@ -287,6 +287,135 @@ struct OpenAIMonitorLifecycleTests {
         #expect(!monitor.unofficialBalanceEnabled)
         #expect(monitor.balance == nil && !monitor.isValidated)
     }
+
+    @Test func savedAPIKeyNeverReachesThePrivateBillingEndpoint() async {
+        let monitor = OpenAIMonitorModel(client: OpenAIAPIClient { request in
+            #expect(request.url?.path == "/v1/models")
+            return modelsResponse(request)
+        }, load: { .init(key: "sk-test-fixture", kind: .regular) }, persist: { _ in }, delete: {}, loadConsent: { true }, persistConsent: { _ in })
+        monitor.refresh()
+        await monitor.waitForPendingRequest()
+        #expect(monitor.isValidated && monitor.error == nil)
+        #expect(monitor.balance == nil && monitor.balanceError?.contains("billing sign-in") == true)
+    }
+
+    @Test func billingSignInAsksOnlyBeforeReplacingAnotherKindOfKey() {
+        func impact(saved: OpenAIAPIKeyKind?) -> String? {
+            OpenAIMonitorModel(load: { saved.map { .init(key: "test-fixture", kind: $0) } }, persist: { _ in }, delete: {},
+                               loadConsent: { true }, persistConsent: { _ in }).billingSignInImpact
+        }
+        #expect(impact(saved: .admin)?.contains("Organization Admin key") == true)
+        #expect(impact(saved: .regular)?.contains("Standard API key") == true)
+        #expect(impact(saved: .billingSession) == nil)
+        #expect(impact(saved: nil) == nil)
+    }
+
+    @Test func failedCheckKeepsTheLastBalanceUntilTheSessionIsRejected() async {
+        var now = Date(timeIntervalSince1970: 1_800_000_000)
+        let offline = RefreshFailFlag(), rejected = RefreshFailFlag()
+        let monitor = OpenAIMonitorModel(client: OpenAIAPIClient { request in
+            if offline.value { throw OpenAIAPIError.unavailable }
+            return (Data(#"{"total_available":2.37}"#.utf8), HTTPURLResponse(url: request.url!, statusCode: rejected.value ? 401 : 200, httpVersion: nil, headerFields: nil)!)
+        }, load: { .init(key: "sess-test-fixture", kind: .billingSession) }, persist: { _ in }, delete: {}, loadConsent: { true }, persistConsent: { _ in }, clock: { now })
+        monitor.refresh()
+        await monitor.waitForPendingRequest()
+        offline.value = true
+        now.addTimeInterval(300)
+        monitor.refresh()
+        await monitor.waitForPendingRequest()
+        #expect(monitor.balance?.remainingUSD == Decimal(string: "2.37"))
+        #expect(monitor.connectionStatus.phase == .retained)
+        offline.value = false
+        rejected.value = true
+        now.addTimeInterval(300)
+        monitor.refresh()
+        await monitor.waitForPendingRequest()
+        #expect(monitor.balance == nil)
+        #expect(monitor.error == OpenAIAPIError.unauthorized.localizedDescription)
+    }
+
+    @Test(.timeLimit(.minutes(1))) func cancellingTheWaitStopsTheRequest() async {
+        let monitor = OpenAIMonitorModel(client: OpenAIAPIClient { _ in
+            try await Task.sleep(for: .seconds(3_600))
+            throw OpenAIAPIError.unavailable
+        }, load: { .init(key: "sk-test-fixture", kind: .regular) }, persist: { _ in }, delete: {}, loadConsent: { false }, persistConsent: { _ in })
+        monitor.refresh()
+        let wait = Task { await monitor.waitForPendingRequest() }
+        wait.cancel()
+        await wait.value
+        #expect(!monitor.isRefreshing)
+    }
+
+    @Test func disconnectDuringAReplacementEndsItsVerifyingState() async {
+        let gate = OpenAIMonitorTestGate()
+        let monitor = OpenAIMonitorModel(client: OpenAIAPIClient { request in
+            _ = await gate.responseData()
+            return modelsResponse(request)
+        }, load: { .init(key: "sk-test-fixture", kind: .regular) }, persist: { _ in Issue.record("A cancelled replacement was saved") }, delete: {}, loadConsent: { false }, persistConsent: { _ in })
+        monitor.saveKey("sk-test-replacement", kind: .regular)
+        await gate.waitForRequest()
+        #expect(monitor.pendingReplacementKind == .regular)
+        monitor.disconnect()
+        #expect(monitor.pendingReplacementKind == nil)
+        await gate.complete()
+        await monitor.waitForPendingRequest()
+    }
+
+    @Test func leavingSampleDataChecksAgainAtOnce() async {
+        let counter = OpenAIMonitorRequestCounter()
+        let monitor = OpenAIMonitorModel(client: OpenAIAPIClient { request in
+            await counter.increment()
+            return modelsResponse(request)
+        }, load: { .init(key: "sk-test-fixture", kind: .regular) }, persist: { _ in }, delete: {}, loadConsent: { false }, persistConsent: { _ in })
+        monitor.refresh()
+        await monitor.waitForPendingRequest()
+        monitor.setPreview(true)
+        monitor.setPreview(false)
+        monitor.refresh()
+        await monitor.waitForPendingRequest()
+        #expect(await counter.count == 2)
+        #expect(monitor.isValidated)
+    }
+
+    @Test func failedKeyRemovalIsFinishedAtTheNextLaunch() async {
+        var pending = false
+        var failDeletion = true
+        var saved: OpenAIAPICredential? = OpenAIAPICredential(key: "sk-test-fixture", kind: .regular)
+        func launch() -> OpenAIMonitorModel {
+            OpenAIMonitorModel(client: OpenAIAPIClient { _ in
+                Issue.record("A disconnected key reached the network")
+                throw OpenAIAPIError.unavailable
+            }, load: { saved }, persist: { _ in }, delete: {
+                if failDeletion { throw OpenAIAPICredentialStore.CredentialError.unavailable }
+                saved = nil
+            }, loadConsent: { false }, persistConsent: { _ in }, loadDeletionPending: { pending }, persistDeletionPending: { pending = $0 })
+        }
+        launch().disconnect()
+        let locked = launch()
+        locked.refresh()
+        await locked.waitForPendingRequest()
+        #expect(!locked.hasKey && locked.deletionPending)
+        failDeletion = false
+        let unlocked = launch()
+        #expect(!unlocked.hasKey && !unlocked.deletionPending)
+        #expect(saved == nil && !pending)
+    }
+
+    @Test func newKeySurvivesTheNextLaunchAfterAFailedRemoval() async {
+        var pending = true
+        var saved: OpenAIAPICredential?
+        let monitor = OpenAIMonitorModel(client: OpenAIAPIClient { request in modelsResponse(request) },
+            load: { saved }, persist: { saved = $0 }, delete: { throw OpenAIAPICredentialStore.CredentialError.unavailable },
+            loadConsent: { false }, persistConsent: { _ in }, loadDeletionPending: { pending }, persistDeletionPending: { pending = $0 })
+        #expect(monitor.deletionPending)
+        monitor.saveKey("sk-test-fixture", kind: .regular)
+        await monitor.waitForPendingRequest()
+        #expect(saved != nil && !pending && !monitor.deletionPending)
+    }
+}
+
+private func modelsResponse(_ request: URLRequest) -> (Data, HTTPURLResponse) {
+    (Data(#"{"data":[]}"#.utf8), HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!)
 }
 
 private actor OpenAIMonitorRequestCounter {
@@ -326,14 +455,46 @@ struct OpenAIMonitorRefreshGuardTests {
         monitor.refresh()
         #expect(monitor.nextCheckAt == Date(timeIntervalSince1970: 1_800_000_060))
         #expect(monitor.refreshNotice?.contains("Next check") == true)
-        // A failed replacement keeps the saved connection and says so; Continue is not offered.
+        // A failed replacement keeps the saved connection and says so without marking it as failed; Continue is not offered.
         fail.value = true
         monitor.saveKey("sk-test-replacement", kind: .admin)
         #expect(monitor.pendingReplacementKind == .admin)
         await monitor.waitForPendingRequest()
         #expect(monitor.keyKind == .regular && saved?.kind == .regular)
-        #expect(monitor.error?.contains("Standard API key saved earlier is still connected") == true)
+        #expect(monitor.replacementError?.contains("Standard API key saved earlier is still connected") == true)
+        #expect(monitor.error == nil && monitor.connectionStatus.phase == .connected)
         #expect(!monitor.canContinue && monitor.pendingReplacementKind == nil)
+    }
+
+    @Test func automaticCheckInsideGuardGivesNoNoticeAndAClockSetBackDoesNotBlock() async {
+        var now = Date(timeIntervalSince1970: 1_800_000_000)
+        let monitor = OpenAIMonitorModel(client: OpenAIAPIClient { request in modelsResponse(request) },
+            load: { .init(key: "sk-test-fixture", kind: .regular) }, persist: { _ in }, delete: {}, loadConsent: { false }, persistConsent: { _ in }, clock: { now })
+        monitor.refresh()
+        await monitor.waitForPendingRequest()
+        monitor.refresh(automatic: true)
+        #expect(!monitor.isRefreshing && monitor.refreshNotice == nil)
+        now.addTimeInterval(-7_200)
+        monitor.refresh()
+        #expect(monitor.isRefreshing)
+        await monitor.waitForPendingRequest()
+        #expect(monitor.validatedAt == now)
+    }
+
+    @Test func callerIsToldOnlyAboutAKeyThatWasStored() async {
+        let fail = RefreshFailFlag(), stored = RefreshFailFlag()
+        fail.value = true
+        let monitor = OpenAIMonitorModel(client: OpenAIAPIClient { request in
+            if fail.value { throw OpenAIAPIError.unavailable }
+            return modelsResponse(request)
+        }, load: { nil }, persist: { _ in }, delete: {}, loadConsent: { false }, persistConsent: { _ in })
+        monitor.saveKey("sk-test-fixture", kind: .regular) { stored.value = true }
+        await monitor.waitForPendingRequest()
+        #expect(!stored.value)
+        fail.value = false
+        monitor.saveKey("sk-test-fixture", kind: .regular) { stored.value = true }
+        await monitor.waitForPendingRequest()
+        #expect(stored.value)
     }
 }
 

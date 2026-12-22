@@ -11,6 +11,7 @@ struct OpenAIMonitorView: View {
     @State private var showingBillingLogin = false
     @State private var openLoginAfterConsent = false
     @State private var confirmingReplacement = false
+    @State private var confirmingBillingSignIn = false
 
     var body: some View {
         Group {
@@ -18,7 +19,7 @@ struct OpenAIMonitorView: View {
             else { compactContent }
         }
         .buttonStyle(.bordered)
-        .onAppear { if !preview { kind = monitor.keyKind == .billingSession && !monitor.unofficialBalanceEnabled ? .regular : monitor.keyKind; monitor.refresh() } }
+        .onAppear { if !preview { kind = monitor.keyKind == .billingSession && !monitor.unofficialBalanceEnabled ? .regular : monitor.keyKind; monitor.refresh(automatic: true) } }
         .onChange(of: monitor.unofficialBalanceEnabled) { _, enabled in
             if !enabled { showingBillingLogin = false; if kind == .billingSession { kind = .regular } }
         }
@@ -27,12 +28,12 @@ struct OpenAIMonitorView: View {
             Button("Enable unofficial balance") {
                 monitor.setUnofficialBalanceEnabled(true)
                 guard monitor.unofficialBalanceEnabled else { return }
-                if openLoginAfterConsent { monitor.beginBillingSignIn(); showingBillingLogin = true }
+                if openLoginAfterConsent { openBillingSignIn() }
                 else { monitor.refresh() }
                 openLoginAfterConsent = false
             }
         } message: {
-            Text("This is not an official or provider-approved method. It uses an undocumented billing endpoint and may breach account terms, resulting in account restrictions, suspension or a ban. Sign-in cookies persist in the app’s own browser storage across retries and restarts. Verified monitoring credentials stay in this device’s Keychain. Disable stops monitoring; Disconnect, Remove saved browser sign-in or Reset App also clears the browser login. Private endpoints may change or stop working. Enable only if you accept these risks.")
+            Text("This is not an official or provider-approved method. It uses an undocumented billing endpoint and may breach account terms, resulting in account restrictions, suspension or a ban. Codexex copies the session token that the billing page uses. This token gives access to your OpenAI account and stays in this device’s Keychain until you replace it or disconnect. Sign-in cookies persist in the app’s own browser storage across retries and restarts. Disable stops monitoring; Disconnect, Remove saved browser sign-in or Reset App also clears the browser login. Private endpoints may change or stop working. Enable only if you accept these risks." + (monitor.billingSignInImpact.map { "\n\n" + $0 } ?? ""))
         }
         .sheet(isPresented: $showingBillingLogin) {
             if monitor.unofficialBalanceEnabled && !preview {
@@ -43,6 +44,14 @@ struct OpenAIMonitorView: View {
                 }
             }
         }
+    }
+
+    private func openBillingSignIn() { monitor.beginBillingSignIn(); showingBillingLogin = true }
+
+    /// The field keeps a refused key, and anything typed since, so that it can be corrected or tried again.
+    private func saveKey() {
+        let entered = key
+        monitor.saveKey(entered, kind: kind) { if key == entered { key = "" } }
     }
 
     private var expandedContent: some View {
@@ -56,10 +65,10 @@ struct OpenAIMonitorView: View {
                 if monitor.hasKey {
                     VStack(alignment: .leading, spacing: 4) {
                         if let balance = monitor.balance {
-                            Text(balance.remainingUSD.formatted(.currency(code: "USD").locale(Locale(identifier: "en_US"))))
+                            Text(OpenAIAPIFormatting.currency(balance.remainingUSD, code: "USD"))
                                 .font(.system(.largeTitle, design: .rounded, weight: .semibold)).monospacedDigit()
                             Text("remaining · unofficial balance source").font(.subheadline).foregroundStyle(.secondary)
-                            Text("Checked \(balance.fetchedAt.formatted(date: .abbreviated, time: .shortened))").font(.caption).foregroundStyle(.secondary)
+                            Text("Checked \(balance.fetchedAt.formatted(date: .abbreviated, time: .shortened))\(monitor.connectionStatus.phase == .retained ? ". The latest check failed." : "")").font(.caption).foregroundStyle(.secondary)
                             Text(monitor.organizationID.map { "Organization: \($0)" } ?? "Default billing organization").font(.caption).foregroundStyle(.secondary)
                         } else {
                             let status = monitor.connectionStatus
@@ -72,7 +81,7 @@ struct OpenAIMonitorView: View {
                     if let error = monitor.balanceError { Text(error).font(.caption).foregroundStyle(.secondary) }
                     if configuration {
                     Label(monitor.isValidated ? (monitor.keyKind == .billingSession ? "Unofficial billing connection verified" : "Read-only API connection verified") : "Credential saved; connection not verified", systemImage: monitor.isValidated ? "checkmark.shield" : "key")
-                    if let date = monitor.validatedAt { Text("Connection verified \(date.formatted(date: .abbreviated, time: .shortened)). This is not a balance check time.").font(.caption).foregroundStyle(.secondary) }
+                    if let date = monitor.validatedAt { Text("\(monitor.isValidated ? "Connection verified" : "Last verified") \(date.formatted(date: .abbreviated, time: .shortened)). This is not a balance check time.").font(.caption).foregroundStyle(.secondary) }
                     }
                     if let report = monitor.report {
                         Text("Organization text-generation usage").font(.subheadline.bold())
@@ -110,7 +119,13 @@ struct OpenAIMonitorView: View {
                 if monitor.unofficialBalanceEnabled {
                     Label("Unofficial balance access enabled", systemImage: "exclamationmark.triangle").font(.subheadline)
                     Text("Not an official or provider-approved method. Account restrictions, suspension or a ban are possible. Private billing endpoints can change.").font(.caption).foregroundStyle(.secondary)
-                    Button("Sign in for $ remaining") { monitor.beginBillingSignIn(); showingBillingLogin = true }
+                    Button("Sign in for $ remaining") {
+                        if monitor.billingSignInImpact == nil { openBillingSignIn() } else { confirmingBillingSignIn = true }
+                    }
+                    .confirmationDialog("Replace the saved connection?", isPresented: $confirmingBillingSignIn, titleVisibility: .visible) {
+                        Button("Continue to sign-in") { openBillingSignIn() }
+                        Button("Cancel", role: .cancel) {}
+                    } message: { Text(monitor.billingSignInImpact ?? "") }
                     Button("Disable unofficial balance", role: .destructive) {
                         showingBillingLogin = false
                         monitor.setUnofficialBalanceEnabled(false)
@@ -129,7 +144,7 @@ struct OpenAIMonitorView: View {
                         Text("Organization Admin key").tag(OpenAIAPIKeyKind.admin)
                         if monitor.unofficialBalanceEnabled { Text("Billing session token").tag(OpenAIAPIKeyKind.billingSession) }
                     }
-                    Text(kind == .billingSession ? "Use your OpenAI billing session token (sess-). It grants account access, stays in this device’s Keychain, and may expire. This balance route is unofficial." : "Standard keys verify Models access. Select Admin only for an organization Admin API key with reporting permission. Balance requests run only after explicit consent to unofficial access.").font(.caption).foregroundStyle(.secondary)
+                    Text(kind == .billingSession ? "Use your OpenAI billing session token (sess-). It grants account access, stays in this device’s Keychain, and may expire. This balance route is unofficial." : "Standard keys verify Models access. Select Admin only for an organization Admin API key with reporting permission.\(kind == .admin ? " An Admin key can manage the whole organization, so create a separate key that can only read usage and costs." : "") API keys are never sent to the private billing endpoint.").font(.caption).foregroundStyle(.secondary)
                     let keyFieldTitle = kind == .billingSession ? "Billing session token" : "API key"
                     // A hidden label lets the field span its row inside a grouped settings form.
                     SecureField(keyFieldTitle, text: $key, prompt: Text(keyFieldTitle))
@@ -137,12 +152,13 @@ struct OpenAIMonitorView: View {
                         .textFieldStyle(.roundedBorder)
                     if let impact = monitor.replacementImpact(for: kind) { Text(impact).font(.caption).foregroundStyle(.secondary) }
                     if let kind = monitor.pendingReplacementKind { ProgressView("Verifying \(OpenAIReplacementImpact.name(kind)); the saved connection stays in use…").controlSize(.small) }
+                    if let error = monitor.replacementError { Text(error).font(.caption).foregroundStyle(.red) }
                     HStack {
                         Button("Save and verify") {
-                            if monitor.hasKey && !monitor.isRefreshing { confirmingReplacement = true } else { monitor.saveKey(key, kind: kind); key = "" }
+                            if monitor.hasKey { confirmingReplacement = true } else { saveKey() }
                         }.disabled(key.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                         .confirmationDialog("Replace the saved connection?", isPresented: $confirmingReplacement, titleVisibility: .visible) {
-                            Button("Replace and verify") { monitor.saveKey(key, kind: kind); key = "" }
+                            Button("Replace and verify") { saveKey() }
                             Button("Cancel", role: .cancel) {}
                         } message: { Text(monitor.replacementImpact(for: kind) ?? "") }
                         if monitor.hasKey || monitor.deletionPending { Button(monitor.deletionPending ? "Retry key removal" : "Disconnect", role: .destructive) {
@@ -153,13 +169,7 @@ struct OpenAIMonitorView: View {
                         } }
                     }
                     Text("API credentials stay in this device’s Keychain. Billing sign-in cookies stay in the app’s own browser storage. Neither is synced or sent to Magrathean.").font(.caption).foregroundStyle(.secondary)
-                    if !monitor.hasKey && !monitor.deletionPending {
-                        Button("Remove saved browser sign-in", role: .destructive) {
-                            showingBillingLogin = false
-                            monitor.setUnofficialBalanceEnabled(false)
-                            Task { await OpenAIBillingWebsiteData.clear() }
-                        }
-                    }
+                    Button("Remove saved browser sign-in", role: .destructive) { Task { await OpenAIBillingWebsiteData.clear() } }
                 }
             }
             Link("Open API usage dashboard", destination: URL(string: "https://platform.openai.com/usage")!)
@@ -178,6 +188,7 @@ struct OpenAIMonitorView: View {
                 .font(.title3.weight(.semibold)).monospacedDigit()
                 .lineLimit(2).minimumScaleFactor(0.8)
             Text(compactStatus).font(.caption).foregroundStyle(.secondary).lineLimit(2)
+            if let notice = monitor.refreshNotice { Text(notice).font(.caption).foregroundStyle(.secondary) }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
     }
@@ -189,7 +200,7 @@ struct OpenAIMonitorView: View {
         if status.phase == .retained, let date = status.retainedCheckedAt ?? monitor.report?.fetchedAt {
             return "Update failed · previous result from " + date.formatted(date: .abbreviated, time: .shortened) + source
         }
-        if monitor.error != nil || (monitor.unofficialBalanceEnabled && monitor.balanceError != nil) { return "Update failed · see Settings" + source }
+        if monitor.error != nil { return "Update failed · see Settings" + source }
         if let balance = monitor.balance { return "Balance checked " + balance.fetchedAt.formatted(date: .omitted, time: .shortened) + source }
         if let report = monitor.report { return "Report checked " + report.fetchedAt.formatted(date: .omitted, time: .shortened) + " · balance " + (monitor.unofficialBalanceEnabled ? "unavailable" : "off") }
         if let date = monitor.validatedAt { return "Connection verified " + date.formatted(date: .omitted, time: .shortened) + " · balance " + (monitor.unofficialBalanceEnabled ? "unavailable" : "off") + source }

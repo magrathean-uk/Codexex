@@ -31,9 +31,25 @@ import Testing
         #expect(zero.apiRemainingUSD == 0)
         #expect(!zero.apiIsStale(at: now.addingTimeInterval(1799)))
         #expect(zero.apiIsStale(at: now.addingTimeInterval(1800)))
-        #expect(MonitoringWidgetSnapshot(apiRemainingUSD: -1, apiUpdatedAt: now).isValid == false)
+        #expect(MonitoringWidgetSnapshot(apiRemainingUSD: -1, apiUpdatedAt: now).isValid)
         #expect(MonitoringWidgetSnapshot(apiRemainingUSD: .nan, apiUpdatedAt: now).isValid == false)
         #expect(MonitoringWidgetSnapshot(apiRemainingUSD: 5).isValid == false)
+    }
+
+    @Test func signOutClearsTheStoredQuotaWhileTheBalanceIsNegative() throws {
+        let directory = URL.temporaryDirectory.appendingPathComponent("widget-test-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let store = MonitoringWidgetStore(directory: directory)
+        let quota = CodexSnapshot(capturedAt: now, executablePath: "Synthetic", account: .init(authType: "chatGPT", email: nil, planType: "plus"),
+            limits: [.init(id: "codex", rawLimitName: nil, bucket: .codex,
+                          primary: .init(usedPercent: 12, windowDurationMinutes: 300, resetsAt: now.addingTimeInterval(60)),
+                          secondary: nil, credits: nil)])
+        let signedIn = MonitoringWidgetSnapshot(snapshot: quota, apiRemainingUSD: Decimal(string: "-0.25"), apiUpdatedAt: now)
+        #expect(try store.save(signedIn))
+        #expect(store.load()?.fiveHourPercentLeft == 88)
+        #expect(try store.save(.merged(current: store.load(), update: .init(quota: .cleared))))
+        #expect(store.load()?.fiveHourPercentLeft == nil)
+        #expect(store.load()?.apiRemainingUSD == Decimal(string: "-0.25"))
     }
 
     @Test func atomicStoreClearsOldValuesAndRejectsUnknownSchema() throws {
