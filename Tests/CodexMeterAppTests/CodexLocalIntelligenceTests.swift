@@ -98,6 +98,116 @@ final class CodexLocalIntelligenceTests: XCTestCase {
         XCTAssertEqual(summary?.severity, .risk)
     }
 
+    // MARK: First readings and used-up weeks, from the reading to the popup
+
+    private func popupSummary(
+        weeklyUsed: Double,
+        fiveHourUsed: Double = 20,
+        elapsedHours: Double,
+        recorded: Bool = true,
+        localUsage: CodexLocalUsageSummary? = nil,
+        email: String = "person@example.invalid"
+    ) -> PopupSummaryPresentation? {
+        let weekly = CodexQuotaWindow(
+            usedPercent: weeklyUsed,
+            windowDurationMinutes: 10_080,
+            resetsAt: now.addingTimeInterval((168 - elapsedHours) * 3_600)
+        )
+        let snapshot = CodexSnapshot(
+            capturedAt: now,
+            executablePath: "/Applications/Codexex.app",
+            account: CodexAccount(authType: "chatGPT", email: email, planType: "PRO"),
+            limits: [
+                CodexLimit(
+                    id: "codex",
+                    rawLimitName: "Codex",
+                    bucket: .codex,
+                    primary: CodexQuotaWindow(
+                        usedPercent: fiveHourUsed,
+                        windowDurationMinutes: 300,
+                        resetsAt: now.addingTimeInterval(2 * 3_600)
+                    ),
+                    secondary: weekly
+                )
+            ]
+        )
+        let sample = CodexUsageHistorySample(
+            capturedAt: now,
+            fiveHour: nil,
+            weekly: CodexUsageHistoryWindow(from: weekly)
+        )
+        let insights = CodexUsageHistoryAnalytics.insights(
+            snapshot: snapshot,
+            samples: recorded ? [sample] : [],
+            now: now
+        )
+        return CodexLocalIntelligence.popupSummary(
+            insights: insights,
+            localUsage: localUsage,
+            fallback: PopupPresentation.summary(
+                snapshot: snapshot,
+                insights: insights,
+                previewModeEnabled: false,
+                hasRefreshIssue: false,
+                showFiveHour: true
+            )
+        )
+    }
+
+    func testLearningAWeekRaisesNoSeverity() {
+        XCTAssertEqual(popupSummary(weeklyUsed: 1, elapsedHours: 1)?.severity, .tooEarly)
+        XCTAssertEqual(popupSummary(weeklyUsed: 30, elapsedHours: 72)?.severity, .tooEarly)
+        XCTAssertEqual(popupSummary(weeklyUsed: 30, elapsedHours: 72, recorded: false)?.severity, .tooEarly)
+        XCTAssertEqual(
+            popupSummary(weeklyUsed: 30, elapsedHours: 72, localUsage: makeLocalUsage(signal: .heavySession))?.severity,
+            .tooEarly
+        )
+    }
+
+    func testFiveHourPressureShowsWhileTheWeekIsStillLearning() {
+        let summary = popupSummary(weeklyUsed: 1, fiveHourUsed: 95, elapsedHours: 1)
+
+        XCTAssertEqual(summary?.severity, .risk)
+        XCTAssertEqual(summary?.kind, .fiveHour)
+        XCTAssertEqual(summary?.supportingValue, "95% used")
+    }
+
+    func testUsedUpWeekIsNamedInsteadOfForecast() {
+        let summary = popupSummary(weeklyUsed: 100, elapsedHours: 72)
+
+        XCTAssertEqual(summary?.severity, .risk)
+        XCTAssertEqual(summary?.popupHeaderText, PopupSummaryHeaderText(primary: "Weekly allowance is used up.", secondary: ""))
+    }
+
+    // MARK: Snooze
+
+    func testSnoozeLastsWhileTheRangeMovesAndEndsForAnotherWarning() throws {
+        func popup(
+            _ insights: CodexUsageInsights,
+            localUsage: CodexLocalUsageSummary? = nil
+        ) throws -> PopupSummaryPresentation {
+            try XCTUnwrap(CodexLocalIntelligence.popupSummary(insights: insights, localUsage: localUsage, fallback: nil))
+        }
+        let snoozed = try popup(makeInsights(tone: .caution, lower: 84, upper: 98))
+        let moved = try popup(makeInsights(tone: .caution, lower: 85, upper: 99))
+        let activity = try popup(makeInsights(tone: .safe, lower: 42, upper: 58), localUsage: makeLocalUsage(signal: .heavySession))
+
+        XCTAssertNotEqual(snoozed.message, moved.message)
+        XCTAssertEqual(CodexSummarySnooze.fingerprint(for: snoozed), CodexSummarySnooze.fingerprint(for: moved))
+        XCTAssertEqual(activity.severity, snoozed.severity)
+        XCTAssertNotEqual(CodexSummarySnooze.fingerprint(for: activity), CodexSummarySnooze.fingerprint(for: snoozed))
+    }
+
+    func testSnoozeDoesNotReachAnotherAccount() throws {
+        func fingerprint(email: String) throws -> String {
+            let summary = popupSummary(weeklyUsed: 1, fiveHourUsed: 95, elapsedHours: 1, email: email)
+            return CodexSummarySnooze.fingerprint(for: try XCTUnwrap(summary))
+        }
+
+        XCTAssertEqual(try fingerprint(email: "person@example.invalid"), try fingerprint(email: "person@example.invalid"))
+        XCTAssertNotEqual(try fingerprint(email: "person@example.invalid"), try fingerprint(email: "other@example.invalid"))
+    }
+
     private func makeInsights(
         tone: CodexUsageForecast.Tone,
         lower: Double,

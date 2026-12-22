@@ -183,13 +183,17 @@ enum CodexQuotaNotificationPlanner {
 
     // MARK: Wording
 
-    /// "4:40 PM" when the reset is on the same local day as `reference`, otherwise "Tomorrow 9:00 AM" / "Fri 19 Dec 9:00 AM".
+    /// "4:40 PM" when the reset is on the same local day as `reference`, otherwise "Fri 19 Dec 9:00 AM".
+    /// Never "Tomorrow", which would name the wrong day when the reminder is read after midnight.
     static func resetTime(_ date: Date, reference: Date, formatting: Formatting) -> String {
+        let clock = CodexTimeText.clock(date, timeZone: formatting.timeZone, locale: formatting.locale)
         let calendar = CodexTimeText.calendar(timeZone: formatting.timeZone)
-        if calendar.isDate(date, inSameDayAs: reference) {
-            return CodexTimeText.clock(date, timeZone: formatting.timeZone, locale: formatting.locale)
-        }
-        return CodexTimeText.dayAndClock(date, now: reference, timeZone: formatting.timeZone, locale: formatting.locale)
+        if calendar.isDate(date, inSameDayAs: reference) { return clock }
+        let day = DateFormatter()
+        day.locale = formatting.locale
+        day.timeZone = formatting.timeZone
+        day.setLocalizedDateFormatFromTemplate("EEE d MMM")
+        return "\(day.string(from: date)) \(clock)"
     }
 
     private static func resetSentence(_ resetAt: Date?, reference: Date, formatting: Formatting) -> String {
@@ -234,7 +238,7 @@ enum CodexQuotaNotificationPlanner {
             title = CodexDiscreetPreference.notificationTitle(for: .runningLow)
             body = "5-hour allowance is running low. \(reset)"
         } else {
-            title = "5-hour allowance running low"
+            title = window.clampedUsedPercent >= 100 ? "5-hour allowance used up" : "5-hour allowance running low"
             body = "5-hour window was \(measuredUse(window)) used \(lastCheck(snapshot.capturedAt, reference: now, formatting: formatting)). \(reset)"
         }
         return CodexQuotaNotification(id: fingerprint, kind: .fiveHourPressure, title: title, body: body, fingerprint: fingerprint)
@@ -347,7 +351,7 @@ enum CodexQuotaNotificationPlanner {
 
     /// A projection is an estimate and needs current evidence: a known account, a fresh reading, a
     /// weekly window with an upcoming reset, and a forecast built for that same cycle. A missing or old
-    /// weekly window never yields forecast risk.
+    /// weekly window never yields forecast risk. An allowance that is measured as used up needs no forecast.
     private static func weeklyForecastNotification(
         snapshot: CodexSnapshot,
         limit: CodexLimit,
@@ -358,22 +362,17 @@ enum CodexQuotaNotificationPlanner {
         formatting: Formatting
     ) -> CodexQuotaNotification? {
         guard enabled,
-              let forecast = insights?.weeklyPace,
-              forecast.evidence == .currentCycle,
               snapshot.accountScope != nil,
               CodexQuotaFreshness(observedAt: snapshot.capturedAt).observationIsExpired(at: now) == false,
               let weekly = limit.weeklyWindow,
               let weeklyReset = weekly.resetsAt,
-              weeklyReset > now,
-              let forecastReset = forecast.resetAt,
-              abs(forecastReset.timeIntervalSince(weeklyReset)) <= cycleTolerance else {
+              weeklyReset > now else {
             return nil
         }
 
-        let projection = forecast.projectedPercentAtReset
-        guard forecast.tone == .danger || (projection ?? 0) >= weeklyProjectionThreshold else {
-            return nil
-        }
+        let isUsedUp = weekly.clampedUsedPercent >= 100
+        let forecast = isUsedUp ? nil : riskForecast(insights?.weeklyPace, weeklyReset: weeklyReset)
+        guard isUsedUp || forecast != nil else { return nil }
 
         let fingerprint = fingerprint(kind: .weeklyForecastRisk, resetAt: weeklyReset)
         let reset = resetTime(weeklyReset, reference: now, formatting: formatting)
@@ -383,13 +382,30 @@ enum CodexQuotaNotificationPlanner {
             title = "Codexex: Weekly check suggested"
             body = "Estimate: weekly pace may run ahead of the allowance before it resets \(reset). Open Codexex for detail."
         } else {
-            title = "Weekly pace estimate: may run out"
-            body = weeklyRiskBody(
-                forecast: forecast, weekly: weekly, resetText: reset,
-                lastCheck: lastCheck(snapshot.capturedAt, reference: now, formatting: formatting)
-            )
+            let lastCheck = lastCheck(snapshot.capturedAt, reference: now, formatting: formatting)
+            if let forecast {
+                title = "Weekly pace estimate: may run out"
+                body = weeklyRiskBody(forecast: forecast, weekly: weekly, resetText: reset, lastCheck: lastCheck)
+            } else {
+                title = "Weekly allowance used up"
+                body = "Weekly window was \(measuredUse(weekly)) used \(lastCheck). Resets \(reset)."
+            }
         }
         return CodexQuotaNotification(id: fingerprint, kind: .weeklyForecastRisk, title: title, body: body, fingerprint: fingerprint)
+    }
+
+    /// The forecast when it supports a risk notice for this cycle. An estimate from earlier weeks alone
+    /// does not: it would use up the only weekly notice before anything was used.
+    private static func riskForecast(_ forecast: CodexUsageForecast?, weeklyReset: Date) -> CodexUsageForecast? {
+        guard let forecast,
+              forecast.evidence == .currentCycle,
+              forecast.confidence != .estimatedFromHistory,
+              let forecastReset = forecast.resetAt,
+              abs(forecastReset.timeIntervalSince(weeklyReset)) <= cycleTolerance,
+              forecast.tone == .danger || (forecast.projectedPercentAtReset ?? 0) >= weeklyProjectionThreshold else {
+            return nil
+        }
+        return forecast
     }
 
     private static func weeklyRiskBody(
@@ -404,7 +420,8 @@ enum CodexQuotaNotificationPlanner {
         } else {
             sentence += "weekly use is on pace to outrun the allowance before it resets \(resetText)"
         }
-        if let lower = forecast.likelyLowerPercent, let upper = forecast.likelyUpperPercent {
+        if let lower = forecast.likelyLowerPercent, let upper = forecast.likelyUpperPercent,
+           Int(upper.rounded()) - Int(lower.rounded()) >= 2 {
             sentence += ", likely \(Int(lower.rounded()))-\(Int(upper.rounded()))%"
         }
         sentence += ". \(measuredUse(weekly)) used \(lastCheck) · Forecast: \(forecast.confidence.label)."
