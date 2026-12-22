@@ -64,7 +64,7 @@ App Store screenshots for 2027.1.0 (framed and raw) are in
 
 Before and after captures of the main screens are in `before/` and `after/` (downscaled). Full
 sets (about 250 iOS and 25 Mac captures per phase, iPhone, narrow iPhone, iPad landscape,
-accessibility text size 3, light and dark) are in `~/dev/work/design-ios27/codexex/`.
+accessibility text size 3, light and dark) are not part of the repository.
 
 Checks on the final tree:
 

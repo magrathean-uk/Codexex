@@ -148,38 +148,50 @@ if ! rustdoc_bin="$("$rustup_bin" which --toolchain "$rustup_toolchain" rustdoc 
 fi
 (
   cd "$repo_root/Helper/CodexexHelper"
-  # Pin the selected toolchain and keep test output in the routed build directory.
+  # Pin the selected toolchain and keep test output outside the checkout.
   release_cargo_directory="$(dirname "$cargo_bin")"
   PATH="$release_cargo_directory:$PATH" RUSTC="$rustc_bin" RUSTDOC="$rustdoc_bin" \
-    CARGO_TARGET_DIR="${CLEAN_DEV_BUILDS:?source dev/machine/env.zsh}/codexex-release-smoke-cargo" \
+    CARGO_TARGET_DIR="${CLEAN_DEV_BUILDS:-${TMPDIR:-/tmp}}/codexex-release-smoke-cargo" \
     cargo test --locked --manifest-path Cargo.toml
 )
 
 if command -v xcodebuild >/dev/null 2>&1; then
-  xcodebuild -project CodexMeter.xcodeproj \
-    -scheme CodexMeterApp \
-    -configuration Debug \
-    -destination 'platform=macOS' \
-    -showBuildSettings >/dev/null
-  xcodebuild -project CodexMeter.xcodeproj \
-    -scheme CodexMeteriOS \
-    -configuration Release \
-    -sdk iphoneos \
-    -showBuildSettings -json | python3 -c '
+  # An archive takes its numbers from the generated project, which can be older than project.yml.
+  check_versions() {
+    python3 -c '
 import json, re, sys
+spec = open("project.yml").read()
 targets = {row["target"]: row["buildSettings"] for row in json.load(sys.stdin)}
 pairs = []
-for name in ("CodexMeteriOS", "CodexMeterWidgets"):
+for name in sys.argv[1:]:
     settings = targets.get(name, {})
     version = settings.get("MARKETING_VERSION", "")
     build = settings.get("CURRENT_PROJECT_VERSION", "")
     if not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", version) or not re.fullmatch(r"[1-9][0-9]*", build):
         raise SystemExit(f"release-smoke: invalid Release version for {name}")
+    # A target without its own number uses the first one in the file, which is the shared setting.
+    block = re.search(rf"(?ms)^  {name}:\n(.*?)^  \w", spec).group(1)
+    for key, actual in (("MARKETING_VERSION", version), ("CURRENT_PROJECT_VERSION", build)):
+        expected = (re.search(rf"{key}: (\S+)", block) or re.search(rf"{key}: (\S+)", spec)).group(1)
+        if actual != expected:
+            raise SystemExit(f"release-smoke: {name} has {key} {actual} but project.yml has {expected}; regenerate the Xcode project")
     pairs.append((version, build))
-if pairs[0] != pairs[1]:
+if len(set(pairs)) != 1:
     raise SystemExit("release-smoke: iOS app and widget versions differ")
-print(f"release-smoke: iOS app and widget Release version {pairs[0][0]} ({pairs[0][1]})")
-'
+names = " and ".join(sys.argv[1:])
+print(f"release-smoke: {names} Release version {version} ({build})")
+' "$@"
+  }
+  xcodebuild -project CodexMeter.xcodeproj \
+    -scheme CodexMeterApp \
+    -configuration Release \
+    -destination 'platform=macOS' \
+    -showBuildSettings -json | check_versions CodexMeterApp
+  xcodebuild -project CodexMeter.xcodeproj \
+    -scheme CodexMeteriOS \
+    -configuration Release \
+    -sdk iphoneos \
+    -showBuildSettings -json | check_versions CodexMeteriOS CodexMeterWidgets
 else
   echo "release-smoke: xcodebuild unavailable; skipped Xcode build-settings smoke"
 fi

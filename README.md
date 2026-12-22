@@ -8,14 +8,20 @@
 
 <p align="center">
   <a href="https://magrathean.uk/solutions/codexex/">Website</a> ·
+  <a href="https://apps.apple.com/gb/app/codexex/id6762058457">App Store</a> ·
   <a href="https://github.com/magrathean-uk/Codexex/tree/main/docs">Documentation</a> ·
   <a href="https://magrathean.uk/solutions/codexex/privacy/">Privacy</a>
 </p>
 
 - Native **macOS** menu bar app with an iPhone and iPad companion, written in Swift and SwiftUI.
 - A bundled **Rust** helper handles sign-in and quota requests behind a sandboxed XPC service.
-- Tokens, quota history and local session analysis stay on the device, with credentials in the Keychain.
+- Tokens, quota history and local session analysis stay on the device. The Keychain holds saved API credentials and the iPhone and iPad sign-in; the Mac app keeps its ChatGPT sign-in in an owner-only file inside its sandbox container.
 - Talks to ChatGPT and the OpenAI API. The optional iOS Live Activity registers an encrypted push token with `push.magrathean.uk`, which receives no account, quota or usage data; see [PRIVACY.md](PRIVACY.md).
+
+## Getting the app
+
+Codexex is on the [App Store](https://apps.apple.com/gb/app/codexex/id6762058457) for Mac,
+iPhone and iPad. It needs macOS 26, iOS 26 or iPadOS 26, or a later version.
 
 ## Documentation
 
@@ -24,7 +30,7 @@ notices and the [privacy notes](PRIVACY.md). [Usage and data handling](docs/usag
 covers sign-in modes, local activity and the optional companion scripts.
 [Architecture](docs/architecture.md) holds the repository map and widget behaviour.
 
-Getting started, from the repository root:
+To test the code and regenerate the Xcode project, run from the repository root:
 
 ```bash
 swift test
@@ -42,10 +48,10 @@ is in [.github/CONTRIBUTING.md](.github/CONTRIBUTING.md) and support in
 - Extra-usage credits shown next to subscription quota when a balance is reported.
 - Native iPhone and iPad quota views, Preview Mode and an optional Live Activity.
 - Home Screen widgets for quota and API balance.
-- On-device usage history and forecasts on iPhone and iPad.
+- On-device usage history and forecasts on Mac, iPhone and iPad.
 - Local session analysis on macOS: token burn, project and model activity, context-window pressure.
 - Sign in with a ChatGPT subscription (device-code flow) or with OpenAI API access.
-- Notifications, appearance and launch-at-login settings on macOS.
+- Optional quota notifications and appearance settings on Mac, iPhone and iPad, and launch at login on macOS.
 
 Quota and forecast values are informational and can be delayed, rounded or unavailable.
 
