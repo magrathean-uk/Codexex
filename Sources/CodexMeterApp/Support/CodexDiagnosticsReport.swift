@@ -126,7 +126,7 @@ extension CodexMenuBarModel {
         case .loading: return "indexing"
         case .recent: return "recent sessions indexed"
         case .complete: return "all sessions indexed"
-        case .noSessions: return "no sessions found"
+        case .noSessions(let filesFound): return filesFound ? "no token usage found" : "no sessions found"
         case .unavailable: return CodexDiagnosticsReport.unavailable
         }
     }
