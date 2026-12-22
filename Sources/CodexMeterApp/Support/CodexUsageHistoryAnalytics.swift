@@ -1046,7 +1046,9 @@ enum CodexUsageHistoryAnalytics {
         return "Need \(missing.joined(separator: " and "))"
     }
 
-    /// The readings of each earlier cycle that has the same length as the current one.
+    /// The readings of each earlier cycle that has the same length as the current one. As in the
+    /// current cycle, reset times that differ only by the tolerated skew belong to one cycle;
+    /// otherwise one week would count several times or lose its end.
     private static func priorCycles(
         in observations: [Observation],
         excludingResetAt currentResetAt: Date,
@@ -1057,7 +1059,17 @@ enum CodexUsageHistoryAnalytics {
                 && resetTimesMatch(observation.resetsAt, currentResetAt) == false
                 && observation.windowDurationMinutes == durationMinutes
         }
-        return Array(Dictionary(grouping: prior, by: \.resetsAt).values)
+        .sorted { ($0.resetsAt ?? .distantPast, $0.date) < ($1.resetsAt ?? .distantPast, $1.date) }
+
+        var cycles: [[Observation]] = []
+        for observation in prior {
+            if let cycleReset = cycles.last?.first?.resetsAt, resetTimesMatch(observation.resetsAt, cycleReset) {
+                cycles[cycles.count - 1].append(observation)
+            } else {
+                cycles.append([observation])
+            }
+        }
+        return cycles
     }
 
     /// A cycle that was last seen early says nothing about its end, unless it was already full.

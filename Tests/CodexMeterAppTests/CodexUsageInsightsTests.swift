@@ -403,6 +403,38 @@ final class CodexUsageInsightsTests: XCTestCase {
         XCTAssertEqual(projection(earlier: fullEarly) ?? -1, 116, accuracy: 0.001)
     }
 
+    func testEarlierWeekWithASlightlySkewedResetStaysOneWeek() {
+        func earlierWeek(_ weeksAgo: Int, end: Double, skew: (Double) -> TimeInterval) -> [CodexUsageHistorySample] {
+            let resetAt = cycleReset.addingTimeInterval(-Double(weeksAgo) * 168 * 3_600)
+            return stride(from: 0.0, through: 167.5, by: 0.5).map { hour in
+                makeSample(
+                    at: resetAt.addingTimeInterval((hour - 168) * 3_600),
+                    fiveHour: 10,
+                    weekly: end * hour / 168,
+                    weeklyReset: resetAt.addingTimeInterval(skew(hour))
+                )
+            }
+        }
+
+        // The reset alternates by 20 seconds: still a single earlier week, too few to slow the pace.
+        let single = earlierWeek(1, end: 70) { $0.truncatingRemainder(dividingBy: 1) == 0 ? 0 : 20 }
+        let hot = makeWeek(from: 46, through: 48) { 40 * $0 / 48 }
+        let hotForecast = CodexUsageHistoryAnalytics.forecast(from: single + hot, series: .weekly)
+        XCTAssertEqual(hotForecast.projectedPercentAtReset ?? -1, 140, accuracy: 0.001)
+
+        // The reset moves by 20 seconds halfway: the first half still belongs to a finished week.
+        let quiet = makeWeek(from: 46, through: 48) { 20 * $0 / 48 }
+        func quietForecast(skew: @escaping (Double) -> TimeInterval) -> CodexUsageForecast {
+            let earlier = earlierWeek(1, end: 88, skew: skew) + earlierWeek(2, end: 95, skew: skew)
+            return CodexUsageHistoryAnalytics.forecast(from: earlier + quiet, series: .weekly)
+        }
+        let exact = quietForecast { _ in 0 }
+        let moved = quietForecast { $0 < 84 ? 0 : 20 }
+        XCTAssertEqual(exact.confidence, .patternMatched)
+        XCTAssertEqual(moved.confidence, .patternMatched)
+        XCTAssertEqual(moved.projectedPercentAtReset ?? -1, exact.projectedPercentAtReset ?? -2, accuracy: 0.001)
+    }
+
     func testEarlierWeeksDoNotReplaceTheOwnPaceLateInTheWeek() {
         let earlier = makeEarlierWeeks(finals: [70, 70]) { end, hour in end * hour / 168 }
         let current = makeWeek(from: 71.5, through: 72) { 140 * $0 / 168 }

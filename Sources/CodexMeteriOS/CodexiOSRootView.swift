@@ -766,7 +766,9 @@ private struct CodexiOSHistoryGraph: View {
         guard let latest else { return "\(name) data unavailable" }
         let peak = points.map(\.usedPercent).max() ?? latest.usedPercent
         let range: String
-        if let first = points.first, first.date != latest.date {
+        // A daily point sits at the start of its day, the latest reading at its own instant.
+        if let first = points.first,
+           Calendar.autoupdatingCurrent.isDate(first.date, inSameDayAs: latest.date) == false {
             range = "\(first.date.formatted(date: .abbreviated, time: .omitted)) to \(latest.date.formatted(date: .abbreviated, time: .omitted))"
         } else {
             range = latest.date.formatted(date: .abbreviated, time: .omitted)
