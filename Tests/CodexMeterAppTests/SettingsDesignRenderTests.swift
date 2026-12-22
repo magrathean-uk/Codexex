@@ -10,15 +10,16 @@ final class SettingsDesignRenderTests: XCTestCase {
         let suite = "SettingsDesignRenderTests.\(UUID().uuidString)"
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
-        let model = CodexMenuBarModel(settingsStore: CodexAppSettingsStore(defaults: defaults))
+        let model = makeIsolatedModel(
+            provider: QueuedLocalUsageProvider(), settingsStore: CodexAppSettingsStore(defaults: defaults))
         model.apiMonitor.setPreview(true)
         for appearance in [CodexAppearanceMode.light, .dark] {
             model.setAppearanceMode(appearance)
             for section in SettingsSection.allCases {
-                try capture(SettingsRootView(model: model, initialSection: section), name: "codexex-settings-\(section.rawValue)-\(appearance.rawValue)", appearance: appearance, width: 820, height: 540)
+                try capture(SettingsRootView(model: model, initialSection: section).defaultAppStorage(defaults), name: "codexex-settings-\(section.rawValue)-\(appearance.rawValue)", appearance: appearance, width: 820, height: 540)
             }
             for destination in [SettingsAccountDestination.subscription, .api] {
-                try capture(SettingsRootView(model: model, initialAccount: destination), name: "codexex-account-\(destination)-\(appearance.rawValue)", appearance: appearance, width: 820, height: 540)
+                try capture(SettingsRootView(model: model, initialAccount: destination).defaultAppStorage(defaults), name: "codexex-account-\(destination)-\(appearance.rawValue)", appearance: appearance, width: 820, height: 540)
             }
             for step in [OnboardingStep.welcome, .subscription, .api] {
                 try capture(OnboardingRootView(model: model, onDismiss: {}, initialStep: step), name: "codexex-onboarding-\(step)-\(appearance.rawValue)", appearance: appearance, width: 720, height: 620)

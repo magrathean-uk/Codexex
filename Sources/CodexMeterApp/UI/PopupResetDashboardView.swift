@@ -11,8 +11,6 @@ struct PopupResetDashboardView: View {
     let snapshot: CodexSnapshot
     let onOpenSettings: () -> Void
 
-    private var accent: Color { CodexMeterDesign.Tone.allowance.color }
-
     /// Pace is a menu bar mode; plain readings in the popup are shown as used under it,
     /// matching the menu bar's latest-reading figure.
     private var direction: CodexQuotaDisplayDirection {
@@ -64,7 +62,8 @@ struct PopupResetDashboardView: View {
     }
 
     private func allowanceRow(_ row: PopupAllowanceRow) -> some View {
-        VStack(alignment: .leading, spacing: 4) {
+        let accent = row.isExhausted ? CodexMeterDesign.Tone.exhausted.color : CodexMeterDesign.Tone.allowance.color
+        return VStack(alignment: .leading, spacing: 4) {
             HStack(alignment: .firstTextBaseline, spacing: 8) {
                 Text(row.title)
                     .font(.callout.weight(.semibold))

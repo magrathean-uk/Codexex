@@ -16,6 +16,8 @@ struct CodexStatusItemViewState: Equatable {
     let apiError: String?
     let apiIsValidated: Bool
     let apiKeyKind: OpenAIAPIKeyKind?
+    /// What VoiceOver reads when nothing is wrong. "Live" is kept for a current, real reading.
+    let sourceStatus: String
 
     var accessibilityValue: String {
         let status: String
@@ -23,14 +25,14 @@ struct CodexStatusItemViewState: Equatable {
         else if hasError { status = "Issue" }
         else if isStale { status = "Stale" }
         else if let severity { status = severity.title }
-        else { status = "Live" }
+        else { status = sourceStatus }
         return "\(title), \(status)"
     }
 
     @MainActor
     init(model: CodexMenuBarModel, now: Date = Date()) {
         let signedOut = !model.previewModeEnabled && model.hasResolvedAuthState && !model.isSignedIn && model.snapshot == nil
-        if !model.previewModeEnabled, !model.isSignedIn, model.apiMonitor.hasKey {
+        if !model.previewModeEnabled, model.hasResolvedAuthState, !model.isSignedIn, model.apiMonitor.hasKey {
             let monitor = model.apiMonitor
             let balance = monitor.unofficialBalanceEnabled ? monitor.balance : nil
             let rawTitle = balance.map { $0.remainingUSD.formatted(.currency(code: "USD").locale(Locale(identifier: "en_US"))) }
@@ -46,18 +48,23 @@ struct CodexStatusItemViewState: Equatable {
             apiError = monitor.error ?? balanceError
             apiIsValidated = monitor.isValidated
             apiKeyKind = monitor.keyKind
+            sourceStatus = monitor.isValidated ? (balance == nil ? "Verified" : "Live") : "Not verified"
             var lines = ["Codexex API", monitor.keyKind == .billingSession ? "Unofficial billing session" : "API key connection"]
             if let balance {
                 lines.append("\(rawTitle) remaining · checked \(CodexTimeText.dayAndClock(balance.fetchedAt, now: now))")
             }
             lines.append(monitor.isValidated ? "Connection verified" : "Connection not verified")
             if let apiError { lines.append("Last check failed: \(apiError)") }
+            if let expired = model.expiredSignInMessage { lines.append(expired) }
             tooltip = lines.joined(separator: "\n")
             return
         }
         apiError = nil
         apiIsValidated = false
         apiKeyKind = nil
+        sourceStatus = model.previewModeEnabled ? "Sample data"
+            : signedOut ? "Not signed in"
+            : model.snapshot == nil ? "No reading" : "Live"
         hasError = model.lastError != nil
         showsOpenAILogo = true
         let baseTitle = StatusBarLabel.makeTitle(
@@ -70,13 +77,14 @@ struct CodexStatusItemViewState: Equatable {
             insights: model.usageInsights,
             isSignedOut: signedOut
         )
+        let sourcedTitle = model.previewModeEnabled ? "Sample " + baseTitle : baseTitle
         // A failed check with a reading on screen is marked in the title, not by swapping the logo.
-        title = StatusBarLabel.boundedTitle(hasError && model.snapshot != nil ? baseTitle + " !" : baseTitle)
+        title = StatusBarLabel.boundedTitle(hasError && model.snapshot != nil ? sourcedTitle + " !" : sourcedTitle)
         isRefreshing = model.isRefreshing
         isStale = model.isDataStale
         severity = hasError || model.isRefreshing ? nil : model.popupSummary?.severity
         shouldDim = model.shouldDimStatusItem
-        tooltip = StatusBarLabel.tooltip(
+        let details = StatusBarLabel.tooltip(
             snapshot: model.snapshot,
             direction: model.menuBarDisplayMode.displayDirection,
             displayMode: model.menuBarDisplayMode,
@@ -88,6 +96,7 @@ struct CodexStatusItemViewState: Equatable {
             isSignedOut: signedOut,
             now: now
         )
+        tooltip = model.previewModeEnabled ? "Sample data\n" + details : details
     }
 }
 

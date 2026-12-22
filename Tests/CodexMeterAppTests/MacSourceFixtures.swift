@@ -96,11 +96,31 @@ enum SyntheticSnapshots {
     }
 }
 
+/// Reads no Keychain item or preference and reaches no network. A saved key validates only when `isAccepted` is true.
+@MainActor
+func makeIsolatedAPIMonitor(savedKey: Bool = false, isAccepted: Bool = false) -> OpenAIMonitorModel {
+    OpenAIMonitorModel(
+        client: OpenAIAPIClient { request in
+            guard isAccepted else { throw OpenAIAPIError.unavailable }
+            let response = HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!
+            return (Data(#"{"data":[]}"#.utf8), response)
+        },
+        load: { savedKey ? OpenAIAPICredential(key: "sk-test-fixture", kind: .regular) : nil },
+        persist: { _ in }, delete: {}, loadConsent: { false }, persistConsent: { _ in })
+}
+
+/// Settings, history, API connection and notices of its own; nothing here belongs to the person who runs the tests.
 @MainActor
 func makeIsolatedModel(
     service: any CodexServiceClient = ScriptedService(),
     provider: any CodexLocalUsageProviding,
-    suite: String = UUID().uuidString
+    suite: String = UUID().uuidString,
+    settingsStore: CodexAppSettingsStore? = nil,
+    notificationDelivery: any CodexQuotaNotificationDelivering = CodexNoopQuotaNotificationDelivery(),
+    deviceAuthPollingConfiguration: CodexDeviceAuthPollingConfiguration = .production,
+    clock: CodexMenuBarClock = .live,
+    apiMonitor: OpenAIMonitorModel? = nil,
+    openURL: @escaping @MainActor (URL) -> Bool = { _ in true }
 ) -> CodexMenuBarModel {
     let defaults = UserDefaults(suiteName: "MacSourceTests.\(suite)")!
     defaults.removePersistentDomain(forName: "MacSourceTests.\(suite)")
@@ -108,7 +128,11 @@ func makeIsolatedModel(
     return CodexMenuBarModel(
         service: service,
         localUsageProvider: provider,
-        settingsStore: CodexAppSettingsStore(defaults: defaults),
+        settingsStore: settingsStore ?? CodexAppSettingsStore(defaults: defaults),
         historyRepository: CodexHistoryRepository(store: CodexUsageHistoryStore(fileURL: history)),
-        openURL: { _ in true })
+        notificationDelivery: notificationDelivery,
+        deviceAuthPollingConfiguration: deviceAuthPollingConfiguration,
+        clock: clock,
+        apiMonitor: apiMonitor ?? makeIsolatedAPIMonitor(),
+        openURL: openURL)
 }

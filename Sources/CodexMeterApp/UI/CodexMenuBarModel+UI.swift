@@ -23,6 +23,22 @@ extension CodexMenuBarModel {
         authFlowID != nil && previewModeEnabled == false && isAuthBusy == false
     }
 
+    /// Nothing is connected yet. An API key that is already saved counts as a finished setup.
+    var needsSetup: Bool {
+        hasCompletedOnboarding == false && apiMonitor.hasKey == false
+    }
+
+    /// Without a ChatGPT sign-in, the popup's Refresh checks the saved API connection. A ChatGPT check that failed
+    /// or has not been answered is tried again instead.
+    var refreshesAPIOnly: Bool {
+        previewModeEnabled == false
+            && snapshot == nil
+            && isSignedIn == false
+            && hasResolvedAuthState
+            && lastError == nil
+            && apiMonitor.hasKey
+    }
+
     var shouldShowStatusCard: Bool {
         if previewModeEnabled,
            snapshot != nil,
@@ -59,6 +75,9 @@ extension CodexMenuBarModel {
         if snapshot == nil {
             return "Waiting for quota data"
         }
+        if lastError != nil {
+            return "Last check failed"
+        }
         return "Account"
     }
 
@@ -72,7 +91,7 @@ extension CodexMenuBarModel {
         if let lastError {
             return userFacingStatusMessage(for: lastError)
         }
-        if isRefreshing, snapshot == nil, isSignedIn {
+        if isRefreshing, snapshot == nil, isSignedIn || hasResolvedAuthState == false {
             return "Reading current limits."
         }
         return authStatusMessage

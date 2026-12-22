@@ -10,12 +10,16 @@ struct CodexQuotaNotificationDeliveryResult: Sendable, Equatable {
 protocol CodexQuotaNotificationDelivering: Sendable {
     func deliver(_ notifications: [CodexQuotaNotification]) async -> [CodexQuotaNotificationDeliveryResult]
     func authorizationState(requestIfNeeded: Bool) async -> CodexNotificationAuthorizationState
+    /// Notices describe one account, so they leave Notification Centre with it.
+    func removeAllDelivered()
 }
 
 extension CodexQuotaNotificationDelivering {
     func authorizationState(requestIfNeeded: Bool) async -> CodexNotificationAuthorizationState {
         .authorized
     }
+
+    func removeAllDelivered() {}
 }
 
 struct CodexNoopQuotaNotificationDelivery: CodexQuotaNotificationDelivering {
@@ -76,8 +80,13 @@ final class CodexUserNotificationDelivery: CodexQuotaNotificationDelivering, @un
         }
     }
 
+    func removeAllDelivered() {
+        centerProvider().removeAllDeliveredNotifications()
+    }
+
+    /// Never asks: an unanswered prompt would hold the refresh that waits for this delivery.
     private func canDeliver(center: UNUserNotificationCenter) async -> Bool {
-        await authorizationState(requestIfNeeded: true) == .authorized
+        await authorizationState(requestIfNeeded: false) == .authorized
     }
 
     private func authorizationStatus(center: UNUserNotificationCenter) async -> UNAuthorizationStatus {

@@ -9,6 +9,9 @@ import CodexMeterCore
 @Observable
 final class CodexMenuBarModel {
     private static let maxLocalUsageScansPerRefresh = 8
+    /// The check for the approval does not start by itself after this failure, so the text says how to start it.
+    private static let browserUnavailableMessage =
+        CodexSignInApprovalOutcome.browserUnavailable.message + " After you approve, choose Check status."
 
     private final class Lifecycle {
         var refreshLoopTask: Task<Void, Never>?
@@ -26,33 +29,34 @@ final class CodexMenuBarModel {
 
     private(set) var dashboard = CodexDashboardState()
     private(set) var authSession = CodexAuthSession()
-    private(set) var autoRefreshEnabled = CodexAppSettings.autoRefreshEnabled
-    private(set) var refreshIntervalSeconds = CodexAppSettings.refreshIntervalSeconds
-    private(set) var launchAtLoginEnabled = CodexAppSettings.launchAtLoginEnabled
+    private(set) var autoRefreshEnabled: Bool
+    private(set) var refreshIntervalSeconds: Int
+    private(set) var launchAtLoginEnabled: Bool
     private(set) var launchAtLoginStatusMessage: String?
-    private(set) var showHistoryEnabled = CodexAppSettings.showHistoryEnabled
-    private(set) var showHistoryChartEnabled = CodexAppSettings.showHistoryChartEnabled
-    private(set) var showInsightsEnabled = CodexAppSettings.showInsightsEnabled
-    private(set) var defaultHistoryMode = CodexAppSettings.defaultHistoryMode
-    private(set) var showPaceConfidence = CodexAppSettings.showPaceConfidence
-    private(set) var hideIdleSecondaryLimits = CodexAppSettings.hideIdleSecondaryLimits
-    private(set) var quotaNotificationsEnabled = CodexAppSettings.quotaNotificationsEnabled
+    private(set) var launchAtLoginNeedsApproval = false
+    private(set) var showHistoryEnabled: Bool
+    private(set) var showHistoryChartEnabled: Bool
+    private(set) var showInsightsEnabled: Bool
+    private(set) var defaultHistoryMode: PopupHistoryMode
+    private(set) var showPaceConfidence: Bool
+    private(set) var hideIdleSecondaryLimits: Bool
+    private(set) var quotaNotificationsEnabled: Bool
     private(set) var quotaNotificationAuthorizationState: CodexNotificationAuthorizationState = .unknown
-    private(set) var codexSessionsPath = CodexAppSettings.codexSessionsPath
-    private(set) var showWeeklyInMenubar = CodexAppSettings.showWeeklyInMenubar
-    private(set) var menuBarDisplayMode = CodexAppSettings.menuBarDisplayMode
-    private(set) var resetDisplayStyle = CodexAppSettings.resetDisplayStyle
-    private(set) var appearanceMode = CodexAppSettings.appearanceMode
+    private(set) var codexSessionsPath: String?
+    private(set) var showWeeklyInMenubar: Bool
+    private(set) var menuBarDisplayMode: CodexMenuBarDisplayMode
+    private(set) var resetDisplayStyle: CodexResetDisplayStyle
+    private(set) var appearanceMode: CodexAppearanceMode
     private(set) var diagnosticsStatusMessage: String?
     private(set) var diagnosticsCopyFailed = false
-    private(set) var hasCompletedOnboarding = CodexAppSettings.hasCompletedOnboarding
-    private(set) var previewModeEnabled = CodexAppSettings.previewModeEnabled
+    private(set) var hasCompletedOnboarding: Bool
+    private(set) var previewModeEnabled: Bool
     private(set) var reduceMotionEnabled = false
     private(set) var staleDeadlineReached = false
-    private var summarySnoozeFingerprint = CodexAppSettings.summarySnoozeFingerprint
-    private var summarySnoozeExpiresAt = CodexAppSettings.summarySnoozeExpiresAt
+    private var summarySnoozeFingerprint: String?
+    private var summarySnoozeExpiresAt: Date?
 
-    let apiMonitor = OpenAIMonitorModel()
+    let apiMonitor: OpenAIMonitorModel
 
     private let service: any CodexServiceClient
     private let localUsageProvider: any CodexLocalUsageProviding
@@ -69,6 +73,8 @@ final class CodexMenuBarModel {
     private var refreshBackoff = CodexRefreshBackoff()
     private var localUsageGeneration = 0
     private var notificationPermissionGeneration = 0
+    /// The generation that waits for an answer to the macOS permission prompt.
+    private var openPermissionRequest: Int?
 
     init(
         service: any CodexServiceClient = CodexXPCClient(),
@@ -78,6 +84,7 @@ final class CodexMenuBarModel {
         notificationDelivery: any CodexQuotaNotificationDelivering = CodexUserNotificationDelivery(),
         deviceAuthPollingConfiguration: CodexDeviceAuthPollingConfiguration = .production,
         clock: CodexMenuBarClock = .live,
+        apiMonitor: OpenAIMonitorModel? = nil,
         openURL: @escaping @MainActor (URL) -> Bool = { NSWorkspace.shared.open($0) }
     ) {
         self.service = service
@@ -87,6 +94,7 @@ final class CodexMenuBarModel {
         self.notificationDelivery = notificationDelivery
         self.deviceAuthPollingConfiguration = deviceAuthPollingConfiguration
         self.clock = clock
+        self.apiMonitor = apiMonitor ?? OpenAIMonitorModel()
         self.openURL = openURL
         let settings = settingsStore.snapshot()
         autoRefreshEnabled = settings.autoRefreshEnabled
@@ -99,17 +107,16 @@ final class CodexMenuBarModel {
         showPaceConfidence = settings.showPaceConfidence
         hideIdleSecondaryLimits = settings.hideIdleSecondaryLimits
         quotaNotificationsEnabled = settings.quotaNotificationsEnabled
-        codexSessionsPath = settings.codexSessionsPath
         showWeeklyInMenubar = settings.showWeeklyInMenubar
         menuBarDisplayMode = settings.menuBarDisplayMode
         resetDisplayStyle = settings.resetDisplayStyle
         appearanceMode = settings.appearanceMode
         hasCompletedOnboarding = settings.hasCompletedOnboarding
         previewModeEnabled = settings.previewModeEnabled
+        codexSessionsPath = settings.codexSessionsPath
         summarySnoozeFingerprint = settings.summarySnoozeFingerprint
         summarySnoozeExpiresAt = settings.summarySnoozeExpiresAt
-        launchAtLoginEnabled = CodexLaunchAtLoginManager.syncStoredState()
-        apiMonitor.setPreview(previewModeEnabled)
+        self.apiMonitor.setPreview(previewModeEnabled)
     }
 
     var snapshot: CodexSnapshot? { dashboard.snapshot }
@@ -127,6 +134,8 @@ final class CodexMenuBarModel {
     var isAuthBusy: Bool { authSession.isBusy }
     var isSignedIn: Bool { authSession.isSignedIn }
     var hasResolvedAuthState: Bool { authSession.hasResolvedState }
+    /// Why the saved sign-in ended by itself, until the next sign-in or sign-out.
+    var expiredSignInMessage: String? { authSession.expiredSignInMessage }
     var usageHistory: [CodexUsageHistorySample] { dashboard.usageHistory }
     var usageHistoryFailure: String? { dashboard.usageHistoryFailure }
     var usageInsights: CodexUsageInsights? { dashboard.usageInsights }
@@ -171,11 +180,7 @@ final class CodexMenuBarModel {
         return [periods?.fiveHour?.resetsAt, periods?.weekly?.resetsAt]
     }
     var isDataStale: Bool {
-        guard previewModeEnabled == false,
-              isRefreshing == false,
-              lastUpdatedAt != nil else {
-            return false
-        }
+        guard previewModeEnabled == false, lastUpdatedAt != nil else { return false }
         return staleDeadlineReached || quotaFreshness.isStale(at: clock.now(), resetDates: quotaResetDates)
     }
     var popupSummary: PopupSummaryPresentation? {
@@ -203,7 +208,8 @@ final class CodexMenuBarModel {
         CodexLog.ui.log(
             "model start onboarding=\(self.hasCompletedOnboarding, privacy: .public) preview=\(self.previewModeEnabled, privacy: .public)"
         )
-        refreshNotificationAuthorization(requestIfNeeded: false)
+        // Alerts that are on without an answer from macOS ask once here, never inside a refresh.
+        refreshNotificationAuthorization(requestIfNeeded: quotaNotificationsEnabled)
 
         if previewModeEnabled {
             authSession.apply(.previewEnabled)
@@ -282,7 +288,8 @@ final class CodexMenuBarModel {
         }
     }
 
-    func startChatGPTSignIn() {
+    /// The popup passes false: opening the page closes the popup, and with it the code that the page asks for.
+    func startChatGPTSignIn(opensBrowser: Bool = true) {
         guard canStartChatGPTSignIn else { return }
         if let cooldownMessage = authSession.cooldownMessage {
             CodexLog.auth.log("startChatGPTSignIn blocked cooldown")
@@ -316,10 +323,8 @@ final class CodexMenuBarModel {
                 self.dashboard.setError(nil)
                 self.authSession.apply(.beginSucceeded(context))
                 CodexLog.auth.log("device code ready flow=\(auth.flowID, privacy: .private(mask: .hash))")
-                if self.openURL(auth.verificationURL) == false {
-                    self.authSession.apply(
-                        .pollingFailed(CodexSignInApprovalOutcome.browserUnavailable.message)
-                    )
+                if opensBrowser, self.openURL(auth.verificationURL) == false {
+                    self.authSession.apply(.pollingFailed(Self.browserUnavailableMessage))
                     return
                 }
                 self.startDeviceAuthPolling(flowID: auth.flowID, generation: generation, pollImmediately: false)
@@ -382,7 +387,8 @@ final class CodexMenuBarModel {
     }
 
     func checkPendingChatGPTSignIn() {
-        guard let authFlowID, isCancellingPendingSignIn == false else { return }
+        // A running check keeps its result: the helper reports a completed sign-in only once.
+        guard let authFlowID, isCancellingPendingSignIn == false, isSigningIn == false else { return }
         CodexLog.auth.log("poll pending sign-in flow=\(authFlowID, privacy: .private(mask: .hash))")
         let generation = refreshCoordinator.token()
         startDeviceAuthPolling(flowID: authFlowID, generation: generation, pollImmediately: true)
@@ -392,9 +398,7 @@ final class CodexMenuBarModel {
         guard let authVerificationURL, isCancellingPendingSignIn == false else { return }
         CodexLog.auth.log("opening browser for device auth")
         guard openURL(authVerificationURL) else {
-            authSession.apply(
-                .pollingFailed(CodexSignInApprovalOutcome.browserUnavailable.message)
-            )
+            authSession.apply(.pollingFailed(Self.browserUnavailableMessage))
             return
         }
         checkPendingChatGPTSignIn()
@@ -410,10 +414,22 @@ final class CodexMenuBarModel {
     func setLaunchAtLoginEnabled(_ enabled: Bool) {
         let result = CodexLaunchAtLoginManager.setEnabled(enabled)
         launchAtLoginEnabled = result.isEnabled
+        launchAtLoginNeedsApproval = result.requiresApproval
 
-        if let errorMessage = result.errorMessage, result.isEnabled != enabled {
+        if result.requiresApproval {
+            launchAtLoginStatusMessage = "Allow Codexex under Login Items in System Settings."
+        } else if let errorMessage = result.errorMessage, result.isEnabled != enabled {
             launchAtLoginStatusMessage = "Could not update launch at login. \(errorMessage)"
         } else {
+            launchAtLoginStatusMessage = nil
+        }
+    }
+
+    /// The login item can be allowed or removed in System Settings.
+    func refreshLaunchAtLoginStatus() {
+        launchAtLoginEnabled = CodexLaunchAtLoginManager.syncStoredState()
+        if launchAtLoginEnabled {
+            launchAtLoginNeedsApproval = false
             launchAtLoginStatusMessage = nil
         }
     }
@@ -471,12 +487,14 @@ final class CodexMenuBarModel {
             return
         }
 
+        openPermissionRequest = generation
         quotaNotificationAuthorizationState = .notDetermined
         quotaNotificationsEnabled = false
         settingsStore.setQuotaNotificationsEnabled(false)
         Task { @MainActor [weak self, notificationDelivery] in
             let state = await notificationDelivery.authorizationState(requestIfNeeded: true)
             guard let self, self.notificationPermissionGeneration == generation else { return }
+            self.openPermissionRequest = nil
             self.quotaNotificationAuthorizationState = state
             let granted = state == .authorized
             self.quotaNotificationsEnabled = granted
@@ -596,6 +614,10 @@ final class CodexMenuBarModel {
         CodexLog.ui.log("enable preview mode")
         completeOnboarding()
         invalidateRefreshResults(cancelHelper: true)
+        // A scan that is still running must not write real projects under the sample label.
+        lifecycle.localUsageTask?.cancel()
+        lifecycle.localUsageTask = nil
+        localUsageGeneration += 1
         settingsStore.setPreviewModeEnabled(true)
         previewModeEnabled = true
         apiMonitor.setPreview(true)
@@ -645,6 +667,7 @@ final class CodexMenuBarModel {
                 // The active subscription series leaves the display; it stays on disk under its own scope.
                 dashboard.clearSnapshot(keepHistory: false)
                 authSession.apply(.signedOut("Signed out."))
+                notificationDelivery.removeAllDelivered()
                 scheduleStaleDeadline()
             } catch {
                 guard self.refreshCoordinator.isCurrent(generation), self.isSigningOut else { return }
@@ -692,14 +715,17 @@ final class CodexMenuBarModel {
 
     var isAppResetInProgress: Bool { isResetInProgress }
 
-    func clearHelperStateForAppReset() async -> String? {
+    func clearHelperStateForAppReset(
+        clearWebsiteData: @MainActor () async -> Void = { await OpenAIBillingWebsiteData.clear() }
+    ) async -> String? {
         apiMonitor.setUnofficialBalanceEnabled(false)
-        await OpenAIBillingWebsiteData.clear()
+        await clearWebsiteData()
         CodexLog.auth.log("reset helper sign-out start")
         invalidateRefreshResults(cancelHelper: true)
         do {
             try await service.signOut()
             CodexLog.auth.log("reset helper sign-out complete")
+            notificationDelivery.removeAllDelivered()
             return nil
         } catch {
             CodexLog.auth.error(
@@ -723,7 +749,7 @@ final class CodexMenuBarModel {
             }
             dashboard.clearSnapshot(keepHistory: false)
             dashboard.setError(nil)
-            authSession.apply(.signedOut(CodexAuthFlow.signedOutMessage(for: response)))
+            authSession.apply(CodexAuthFlow.signedOutEvent(for: response))
             scheduleStaleDeadline()
             return
         }
@@ -783,9 +809,9 @@ final class CodexMenuBarModel {
 
         lifecycle.refreshLoopTask = Task { @MainActor [weak self, clock] in
             while Task.isCancelled == false {
-                guard let interval = self?.refreshIntervalSeconds else { return }
+                guard let delay = self?.automaticRefreshDelay else { return }
                 do {
-                    try await clock.sleep(TimeInterval(interval))
+                    try await clock.sleep(delay)
                 } catch {
                     return
                 }
@@ -798,6 +824,10 @@ final class CodexMenuBarModel {
                 await self.refreshNow()
             }
         }
+    }
+
+    private var automaticRefreshDelay: TimeInterval {
+        refreshBackoff.automaticRefreshDelay(interval: TimeInterval(refreshIntervalSeconds), now: clock.now())
     }
 
     private func scheduleStaleDeadline() {
@@ -834,6 +864,9 @@ final class CodexMenuBarModel {
     }
 
     private func deliverQuotaNotificationsIfNeeded(snapshot: CodexSnapshot) async {
+        if settingsStore.quotaNotificationReceipts.belongsToOtherAccount(than: snapshot.accountScope) {
+            notificationDelivery.removeAllDelivered()
+        }
         guard quotaNotificationsEnabled,
               previewModeEnabled == false else {
             return
@@ -842,7 +875,8 @@ final class CodexMenuBarModel {
         let plan = CodexQuotaNotificationPlanner.plan(
             snapshot: snapshot,
             insights: dashboard.usageInsights,
-            preferences: CodexQuotaNotificationPreferences(isEnabled: true),
+            preferences: CodexQuotaNotificationPreferences(
+                isEnabled: true, discreet: settingsStore.discreetSummariesEnabled),
             receipts: settingsStore.quotaNotificationReceipts.scoped(to: snapshot.accountScope),
             now: snapshot.capturedAt
         )
@@ -856,12 +890,16 @@ final class CodexMenuBarModel {
         settingsStore.setQuotaNotificationReceipts(receipts)
     }
 
-    private func refreshNotificationAuthorization(requestIfNeeded: Bool) {
+    func refreshNotificationAuthorization(requestIfNeeded: Bool = false) {
+        // The answer to an open prompt is newer than anything read now.
+        guard openPermissionRequest != notificationPermissionGeneration else { return }
         notificationPermissionGeneration += 1
         let generation = notificationPermissionGeneration
+        if requestIfNeeded { openPermissionRequest = generation }
         Task { @MainActor [weak self, notificationDelivery] in
             let state = await notificationDelivery.authorizationState(requestIfNeeded: requestIfNeeded)
             guard let self, self.notificationPermissionGeneration == generation else { return }
+            self.openPermissionRequest = nil
             self.quotaNotificationAuthorizationState = state
             if state == .denied, self.quotaNotificationsEnabled {
                 self.quotaNotificationsEnabled = false

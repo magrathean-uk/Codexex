@@ -29,7 +29,8 @@ final class MacStoreCaptureTests: XCTestCase {
         let suite = "MacStoreCaptureTests.\(UUID().uuidString)"
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
-        let model = CodexMenuBarModel(settingsStore: CodexAppSettingsStore(defaults: defaults))
+        let model = makeIsolatedModel(
+            provider: QueuedLocalUsageProvider(), settingsStore: CodexAppSettingsStore(defaults: defaults))
         model.setAppearanceMode(.dark)
         model.setMenuBarDisplayMode(.remaining)
         model.enablePreviewMode()
@@ -47,9 +48,9 @@ final class MacStoreCaptureTests: XCTestCase {
                            name: "01-quota", screen: screen, output: output)
         try capturePopover(PopupResetDashboardView(model: model, snapshot: pro, onOpenSettings: {}),
                            name: "02-weekly", screen: screen, output: output, height: 420)
-        try captureWindow(SettingsRootView(model: model, initialSection: .general), title: "General",
+        try captureWindow(SettingsRootView(model: model, initialSection: .general).defaultAppStorage(defaults), title: "General",
                           size: NSSize(width: 820, height: 540), name: "03-settings", screen: screen, output: output)
-        try captureWindow(SettingsRootView(model: model, initialSection: .appearance), title: "Appearance",
+        try captureWindow(SettingsRootView(model: model, initialSection: .appearance).defaultAppStorage(defaults), title: "Appearance",
                           size: NSSize(width: 820, height: 540), name: "04-appearance", screen: screen, output: output)
         try captureWindow(OnboardingRootView(model: model, onDismiss: {}, initialStep: .welcome), title: "Welcome",
                           size: NSSize(width: 640, height: 340), name: "05-onboarding", screen: screen, output: output)

@@ -367,7 +367,7 @@ final class CodexQuotaNotificationPlannerTests: XCTestCase {
         // The reminder was turned off.
         XCTAssertFalse(CodexQuotaNotificationPlanner.pendingResetReminderIsCurrent(
             snapshot: snapshot,
-            preferences: CodexQuotaNotificationPreferences(isEnabled: true, resetReminderEnabled: false),
+            preferences: CodexQuotaNotificationPreferences(isEnabled: true, resetReminderEnabled: false, discreet: false),
             receipts: receipts, now: now
         ))
         // The reset has passed.

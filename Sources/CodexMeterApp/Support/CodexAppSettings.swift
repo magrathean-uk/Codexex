@@ -423,6 +423,7 @@ enum CodexAppSettings {
     }
 
     static func codexSessionsSecurityScopedURL(
+        bookmark: Data? = CodexAppSettings.codexSessionsBookmark,
         resolver: (Data, inout Bool) throws -> URL = { bookmark, isStale in
             try URL(
                 resolvingBookmarkData: bookmark,
@@ -432,7 +433,7 @@ enum CodexAppSettings {
             )
         }
     ) -> URL? {
-        guard let bookmark = codexSessionsBookmark else { return nil }
+        guard let bookmark else { return nil }
         var isStale = false
         guard let url = try? resolver(bookmark, &isStale), isStale == false else { return nil }
         return url
@@ -521,6 +522,10 @@ struct CodexAppSettingsStore {
 
     var hasCompletedOnboarding: Bool {
         defaults.bool(forKey: CodexAppSettings.Key.hasCompletedOnboarding)
+    }
+
+    var discreetSummariesEnabled: Bool {
+        CodexDiscreetPreference.isEnabled(defaults)
     }
 
     var previewModeEnabled: Bool {

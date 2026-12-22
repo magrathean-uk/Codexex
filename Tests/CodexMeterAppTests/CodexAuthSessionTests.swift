@@ -36,6 +36,20 @@ final class CodexAuthSessionTests: XCTestCase {
         XCTAssertEqual(session.statusMessage, "Signed in with ChatGPT.")
     }
 
+    func testExpiredSignInIsRememberedUntilSignInOrSignOut() {
+        for ending in [CodexAuthSessionEvent.signedIn, .signOutRequested] {
+            var session = CodexAuthSession()
+            session.apply(.signInExpired("Sign in again."))
+            session.apply(.signedOut("Not signed in."))
+            XCTAssertEqual(session.statusMessage, "Sign in again.")
+
+            session.apply(ending)
+            session.apply(.signedOut("Not signed in."))
+            XCTAssertNil(session.expiredSignInMessage)
+            XCTAssertEqual(session.statusMessage, "Not signed in.")
+        }
+    }
+
     func testPollingFailureKeepsRecoveryContext() {
         let now = Date(timeIntervalSince1970: 1_800_000_000)
         let context = CodexDeviceCodeContext(

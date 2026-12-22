@@ -17,8 +17,10 @@ final class CodexUsageHistoryStorePersistenceTests: XCTestCase {
     }
 
     func testLoadReloadsChangesWrittenByAnotherStoreInstance() async throws {
-        let fileURL = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".json")
-        defer { try? FileManager.default.removeItem(at: fileURL.deletingLastPathComponent()) }
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("CodexHistoryReload-\(UUID().uuidString)", isDirectory: true)
+        let fileURL = root.appendingPathComponent("usage-history.json")
+        defer { try? FileManager.default.removeItem(at: root) }
         let firstStore = CodexUsageHistoryStore(fileURL: fileURL)
         let secondStore = CodexUsageHistoryStore(fileURL: fileURL)
         let now = Date(timeIntervalSince1970: 1_000_000)

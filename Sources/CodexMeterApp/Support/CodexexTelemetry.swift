@@ -10,9 +10,19 @@ enum CodexexTelemetry {
     /// The Umami website for `codexex` on data.magrathean.uk.
     static let websiteID = "5a786220-9acd-42b9-bd87-f6f49b400319"
 
+    /// Whether this process hosts unit tests, on the Mac or iOS. A test run reports nothing.
+    static var isHostingTests: Bool {
+        #if DEBUG
+        return ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil
+            || NSClassFromString("XCTestCase") != nil
+        #else
+        return false
+        #endif
+    }
+
     @MainActor
     static func start() {
-        removeRetiredCrashStore()
+        guard isHostingTests == false else { return }
         Telemetry.start(.init(
             app: "codexex", crashDSN: crashDSN,
             usage: .init(app: "codexex", appName: "Codexex", websiteID: websiteID)))
@@ -24,9 +34,16 @@ enum CodexexTelemetry {
         Telemetry.shared?.sceneBecameActive()
     }
 
+    /// Reads Magrathean's remote switch again without counting a day of use.
+    @MainActor
+    static func refreshSwitch() async {
+        await Telemetry.shared?.refresh()
+    }
+
     // MARK: Usage events (catalogue: stats-collector/catalogue.yaml)
 
-    /// How the app is set up, once a day. Never accounts, usage numbers or balances.
+    /// How the app is set up, once a day. Never accounts, usage numbers or balances. No refresh interval means that
+    /// automatic refresh is off.
     @MainActor
     static func recordSetup(signedIn: Bool, apiKey: Bool, liveActivity: Bool?, refreshSeconds: Int?) {
         let mode: String
@@ -43,20 +60,12 @@ enum CodexexTelemetry {
         data["platform"] = "ios"
         #endif
         if let liveActivity { data["live_activity"] = .bool(liveActivity) }
-        if let refreshSeconds {
-            let refresh = [60: "1m", 300: "5m", 900: "15m", 1800: "30m", 3600: "60m"][refreshSeconds] ?? "manual"
-            data["refresh"] = .string(refresh)
-        }
+        data["refresh"] = .string(refreshLabel(refreshSeconds))
         Telemetry.daily("setup", data)
     }
 
-    /// Before the crash backend, development builds kept MetricKit payloads in Application Support. Nothing reads
-    /// them any more, so they are deleted once.
-    private static func removeRetiredCrashStore() {
-        let flag = "magrathean.telemetry.retiredCrashStoreRemoved"
-        guard !UserDefaults.standard.bool(forKey: flag) else { return }
-        if let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first {
-            try? FileManager.default.removeItem(at: support.appendingPathComponent("CrashDiagnostics", isDirectory: true))
-        }
+    static func refreshLabel(_ seconds: Int?) -> String {
+        let labels = [60: "1m", 300: "5m", 600: "10m", 900: "15m", 1800: "30m", 3600: "60m"]
+        return seconds.flatMap { labels[$0] } ?? "manual"
     }
 }

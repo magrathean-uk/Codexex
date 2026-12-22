@@ -7,6 +7,7 @@ import SwiftUI
 final class CodexStatusItemController: NSObject {
     private let model: CodexMenuBarModel
     private let openSettingsAction: () -> Void
+    private let popupOpened: () -> Void
     private let statusItem: NSStatusItem
     private let popover = NSPopover()
     private let menu = NSMenu()
@@ -32,9 +33,10 @@ final class CodexStatusItemController: NSObject {
         }
     )
 
-    init(model: CodexMenuBarModel, openSettings: @escaping () -> Void) {
+    init(model: CodexMenuBarModel, openSettings: @escaping () -> Void, popupOpened: @escaping () -> Void) {
         self.model = model
         self.openSettingsAction = openSettings
+        self.popupOpened = popupOpened
         self.statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
         super.init()
         configureStatusItem()
@@ -158,6 +160,7 @@ final class CodexStatusItemController: NSObject {
     private func presentPopover(from button: NSStatusBarButton) {
         fitCoordinator.willPresent()
         showPopover(from: button)
+        popupOpened()
     }
 
     private func showPopover(from button: NSStatusBarButton) {

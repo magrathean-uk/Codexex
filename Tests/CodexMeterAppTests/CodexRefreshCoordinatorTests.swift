@@ -78,6 +78,59 @@ final class CodexRefreshCoordinatorTests: XCTestCase {
         XCTAssertTrue(model.isDataStale)
     }
 
+    func testPassedResetMarksTheReadingOutOfDate() async throws {
+        for windowMinutes in [300, 10_080] {
+            let driver = TestMenuBarClockDriver(now: Date(timeIntervalSince1970: 1_900_000_000))
+            let window = CodexQuotaWindow(
+                usedPercent: 40, windowDurationMinutes: windowMinutes,
+                resetsAt: driver.currentDate.addingTimeInterval(120))
+            let service = CountingSnapshotService(snapshot: schedulerSnapshot(at: driver.currentDate, window: window))
+            let (model, defaults) = schedulerModel(
+                service: service, driver: driver, autoRefreshEnabled: false, interval: 300)
+            defer { defaults.removePersistentDomain(forName: defaultsSuiteName(defaults)) }
+
+            await model.start()
+            XCTAssertFalse(model.isDataStale)
+            try await waitUntil { driver.recordedDurations.contains(120) }
+
+            driver.advance(by: 120)
+            try await waitUntil { model.staleDeadlineReached }
+            XCTAssertTrue(model.isDataStale)
+        }
+    }
+
+    func testOutOfDateReadingStaysMarkedDuringARefresh() async throws {
+        let driver = TestMenuBarClockDriver(now: Date(timeIntervalSince1970: 1_900_000_000))
+        let service = CountingSnapshotService(
+            snapshot: schedulerSnapshot(at: driver.currentDate), holdsLaterFetches: true)
+        let (model, defaults) = schedulerModel(
+            service: service, driver: driver, autoRefreshEnabled: false, interval: 300)
+        defer { defaults.removePersistentDomain(forName: defaultsSuiteName(defaults)) }
+        await model.start()
+        driver.advance(by: 900)
+
+        let refresh = Task { await model.refreshNow(manual: true) }
+        try await waitUntil { await service.fetchCount == 2 }
+        XCTAssertTrue(model.isRefreshing)
+        XCTAssertTrue(model.isDataStale)
+
+        await service.releaseHeldFetch()
+        await refresh.value
+    }
+
+    func testUnreachableServiceIsTriedAgainBeforeTheNextInterval() async throws {
+        let driver = TestMenuBarClockDriver(now: Date(timeIntervalSince1970: 1_900_000_000))
+        let service = CountingSnapshotService(snapshot: nil)
+        let (model, defaults) = schedulerModel(
+            service: service, driver: driver, autoRefreshEnabled: true, interval: 3_600)
+        defer { defaults.removePersistentDomain(forName: defaultsSuiteName(defaults)) }
+
+        await model.start()
+        try await waitUntil { driver.activeWaiterDurations.contains(52) }
+        driver.advance(by: 52)
+        try await waitUntil { await service.fetchCount == 2 }
+    }
+
     private func schedulerModel(
         service: CountingSnapshotService,
         driver: TestMenuBarClockDriver,
@@ -98,7 +151,8 @@ final class CodexRefreshCoordinatorTests: XCTestCase {
             settingsStore: settings,
             historyRepository: CodexHistoryRepository(store: CodexUsageHistoryStore(fileURL: historyURL)),
             notificationDelivery: CodexNoopQuotaNotificationDelivery(),
-            clock: driver.clock
+            clock: driver.clock,
+            apiMonitor: makeIsolatedAPIMonitor()
         )
         return (model, defaults)
     }
@@ -107,12 +161,14 @@ final class CodexRefreshCoordinatorTests: XCTestCase {
         defaults.string(forKey: "test-suite-name")!
     }
 
-    private func schedulerSnapshot(at date: Date) -> CodexSnapshot {
+    private func schedulerSnapshot(at date: Date, window: CodexQuotaWindow? = nil) -> CodexSnapshot {
         CodexSnapshot(
             capturedAt: date,
             executablePath: "/tmp/helper",
             account: CodexAccount(authType: "chatGPT", email: nil, planType: "PRO"),
-            limits: []
+            limits: window.map {
+                [CodexLimit(id: "codex", rawLimitName: "Codex", bucket: .codex, primary: $0, secondary: nil)]
+            } ?? []
         )
     }
 
@@ -136,16 +192,29 @@ private struct SchedulerLocalUsageProvider: CodexLocalUsageProviding {
 }
 
 private actor CountingSnapshotService: CodexServiceClient {
-    let snapshot: CodexSnapshot
+    /// Without a snapshot the service answers that it is unavailable.
+    let snapshot: CodexSnapshot?
+    private let holdsLaterFetches: Bool
+    private var heldFetch: CheckedContinuation<Void, Never>?
     private(set) var fetchCount = 0
 
-    init(snapshot: CodexSnapshot) {
+    init(snapshot: CodexSnapshot?, holdsLaterFetches: Bool = false) {
         self.snapshot = snapshot
+        self.holdsLaterFetches = holdsLaterFetches
+    }
+
+    func releaseHeldFetch() {
+        heldFetch?.resume()
+        heldFetch = nil
     }
 
     func fetchSnapshotResponse() async throws -> CodexServiceSnapshotResponse {
         fetchCount += 1
-        return CodexServiceSnapshotResponse(authMode: .chatGPT, snapshot: snapshot, errorMessage: nil)
+        if holdsLaterFetches, fetchCount > 1 {
+            await withCheckedContinuation { heldFetch = $0 }
+        }
+        return CodexServiceSnapshotResponse(
+            authMode: .chatGPT, snapshot: snapshot, errorMessage: snapshot == nil ? "server unavailable 503" : nil)
     }
 
     func beginChatGPTSignIn() async throws -> CodexDeviceAuthStart { throw SchedulerUnusedError() }

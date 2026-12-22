@@ -4,6 +4,8 @@ import ServiceManagement
 struct CodexLaunchAtLoginChangeResult {
     let isEnabled: Bool
     let errorMessage: String?
+    /// macOS keeps the login item off until the person allows it in System Settings.
+    var requiresApproval = false
 }
 
 enum CodexLaunchAtLoginManager {
@@ -23,7 +25,9 @@ enum CodexLaunchAtLoginManager {
 
         let actual = isEnabled
         CodexAppSettings.launchAtLoginEnabled = actual
-        return CodexLaunchAtLoginChangeResult(isEnabled: actual, errorMessage: errorMessage)
+        return CodexLaunchAtLoginChangeResult(
+            isEnabled: actual, errorMessage: errorMessage,
+            requiresApproval: enabled && SMAppService.mainApp.status == .requiresApproval)
     }
 
     @discardableResult
@@ -31,6 +35,10 @@ enum CodexLaunchAtLoginManager {
         let actual = isEnabled
         CodexAppSettings.launchAtLoginEnabled = actual
         return actual
+    }
+
+    static func openLoginItemsSettings() {
+        SMAppService.openSystemSettingsLoginItems()
     }
 
     static var isEnabled: Bool {

@@ -208,6 +208,14 @@ final class PopupAllowancePresentationTests: XCTestCase {
         XCTAssertEqual(summary.rows[0].resetText, CodexTimeText.resetPassed)
     }
 
+    func testUsedUpAllowanceIsMarkedUntilItsResetPasses() {
+        let summary = make(snapshot(fiveHour: (100, 25 * 60), weekly: (99, 7200)), direction: .left)
+        XCTAssertEqual(summary.rows.map(\.isExhausted), [true, false])
+
+        let passed = make(snapshot(fiveHour: (100, -60), weekly: nil))
+        XCTAssertEqual(passed.rows.map(\.isExhausted), [false])
+    }
+
     func testDirectionFollowsTheDisplayMode() {
         let summary = make(snapshot(fiveHour: (13, 3600), weekly: nil), direction: .left)
         XCTAssertEqual(summary.rows.first?.amountText, "87% left")

@@ -21,4 +21,19 @@ final class CodexRefreshBackoffTests: XCTestCase {
         backoff.recordFailure(.other, now: now)
         XCTAssertTrue(backoff.allowsAutomaticRefresh(now: now))
     }
+
+    func testOnlyAnUnreachableServiceShortensTheNextWait() {
+        let now = Date(timeIntervalSince1970: 100)
+        let expected: [(CodexRefreshBackoff.FailureClass, TimeInterval)] = [
+            (.serverUnavailable, 52), (.rateLimited, 300), (.other, 300),
+        ]
+        for (failure, delay) in expected {
+            var backoff = CodexRefreshBackoff()
+            backoff.recordFailure(failure, now: now)
+            XCTAssertEqual(backoff.automaticRefreshDelay(interval: 300, now: now), delay)
+
+            backoff.recordSuccess()
+            XCTAssertEqual(backoff.automaticRefreshDelay(interval: 300, now: now), 300)
+        }
+    }
 }
