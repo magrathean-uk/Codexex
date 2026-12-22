@@ -48,4 +48,25 @@ final class CodexSensitiveRedactorTests: XCTestCase {
             "Could not open <path>. Try again."
         )
     }
+
+    func testRedactsAFolderWithASpaceBeforeATrailingSlash() {
+        XCTAssertEqual(
+            CodexSensitiveRedactor.redacted("failed to open /Users/person/Library/Application Support/: denied"),
+            "failed to open <path>: denied"
+        )
+        XCTAssertEqual(CodexSensitiveRedactor.redacted("Checked: /Volumes/Example Disk/"), "Checked: <path>")
+    }
+
+    func testRedactsAPathWithAnApostropheInAName() {
+        XCTAssertEqual(
+            CodexSensitiveRedactor.redacted(
+                "Checked: /Volumes/Person's Disk/Codexex.app/Contents/Helpers/codexex-helper, /Users/person/O'Example"
+            ),
+            "Checked: <path>, <path>"
+        )
+        XCTAssertEqual(
+            CodexSensitiveRedactor.redacted("can't move '/Users/person/a' and '/Users/person/b'"),
+            "can't move '<path>' and '<path>'"
+        )
+    }
 }

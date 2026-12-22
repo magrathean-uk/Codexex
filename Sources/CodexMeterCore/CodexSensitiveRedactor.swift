@@ -42,7 +42,11 @@ public enum CodexSensitiveRedactor: Sendable {
 
     /// A folder name may contain spaces, so a space ends the path only after its last slash.
     /// Periods and closing parentheses at the end belong to the sentence around the path.
-    private static let absolutePath = #"(?:file://|(?<![\w.~%/>-]))/(?:[^\s/:,"'][^/:,"'\n]*/)*[^\s/:,"']*[^\s/:,"'.)]"#
+    /// An apostrophe between two letters belongs to a name, any other one is a quotation mark.
+    private static let folderInPath = #"[^\s/:,"'][^/:,"'\n]*(?:(?<=\w)'(?=\w)[^/:,"'\n]*)*/"#
+    private static let lastNameInPath = #"[^\s/:,"']*(?:(?<=\w)'(?=\w)[^\s/:,"']*)*[^\s/:,"'.)]"#
+    private static let absolutePath =
+        #"(?:file://|(?<![\w.~%/>-]))/(?:(?:\#(folderInPath))+(?:\#(lastNameInPath))?|\#(lastNameInPath))"#
 
     private static let rules: [Rule] = [
         Rule(#"(?i)\bBearer\s+[A-Za-z0-9._~+/=-]{12,}"#, replacement: "Bearer <redacted>"),

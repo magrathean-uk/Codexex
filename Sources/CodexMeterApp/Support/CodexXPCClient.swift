@@ -163,8 +163,9 @@ final class CodexXPCClient: CodexServiceClient, @unchecked Sendable {
         let connection = connectionLocked()
         let connectionID = self.connectionID
         guard let service = connection.remoteObjectProxyWithErrorHandler({ error in
-            errorHandler(error)
+            // Queue this first, so that a retry by the caller does not use the failed connection.
             self.invalidateConnection(connectionID)
+            errorHandler(error)
         }) as? CodexXPCServiceProtocol else {
             throw Self.helperError("XPC service proxy is unavailable.")
         }
