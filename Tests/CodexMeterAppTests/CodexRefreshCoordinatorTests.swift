@@ -96,6 +96,8 @@ final class CodexRefreshCoordinatorTests: XCTestCase {
             driver.advance(by: 120)
             try await waitUntil { model.staleDeadlineReached }
             XCTAssertTrue(model.isDataStale)
+            // Later deadlines are still watched, because each reset changes what the forecast can say.
+            try await waitUntil { driver.recordedDurations.contains(780) }
         }
     }
 

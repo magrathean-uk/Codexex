@@ -847,19 +847,26 @@ final class CodexMenuBarModel {
         }
 
         lifecycle.staleDeadlineTask = Task { @MainActor [weak self, clock] in
-            do {
-                try await clock.sleep(delay)
-            } catch {
-                return
+            var next: Date? = deadline
+            while let deadline = next {
+                do {
+                    try await clock.sleep(max(0, deadline.timeIntervalSince(clock.now())))
+                } catch {
+                    return
+                }
+                guard let self else { return }
+                guard Task.isCancelled == false,
+                      self.lastUpdatedAt == lastUpdatedAt,
+                      self.previewModeEnabled == false else {
+                    return
+                }
+                self.staleDeadlineReached = true
+                // A reset ends the window that the forecast describes, so each later one is judged as well.
+                self.dashboard.refreshInsights(now: clock.now())
+                next = self.quotaFreshness.nextDeadline(
+                    after: max(deadline, clock.now()), resetDates: self.quotaResetDates)
             }
-            guard let self else { return }
-            guard Task.isCancelled == false,
-                  self.lastUpdatedAt == lastUpdatedAt,
-                  self.previewModeEnabled == false else {
-                return
-            }
-            self.staleDeadlineReached = true
-            self.lifecycle.staleDeadlineTask = nil
+            self?.lifecycle.staleDeadlineTask = nil
         }
     }
 
