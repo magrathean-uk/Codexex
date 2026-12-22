@@ -812,6 +812,52 @@ final class CodexiOSModelTests: XCTestCase {
         XCTAssertTrue(model.isLiveActivityStale)
     }
 
+    func testBackgroundReadingWithoutAWeeklyPeriodReportsSuccessUntilACheckFails() async {
+        let fiveHourOnly = CodexSnapshot(
+            capturedAt: Date(),
+            executablePath: "Codexex iOS Tests",
+            account: CodexAccount(authType: "chatgpt", email: nil, planType: "pro"),
+            limits: [
+                CodexLimit(
+                    id: "codex",
+                    rawLimitName: "Codex",
+                    bucket: .codex,
+                    primary: CodexQuotaWindow(usedPercent: 20, windowDurationMinutes: 300, resetsAt: nil),
+                    secondary: nil
+                )
+            ]
+        )
+        let sequence = FetchSequence([
+            .success(CodexiOSPreviewData.snapshot()), .success(fiveHourOnly), .failure(500)
+        ])
+        let model = CodexiOSModel(
+            service: StubCodexiOSService(fetchHandler: { try await sequence.next() }),
+            defaults: makeDefaults(),
+            liveActivityManager: StubCodexiOSLiveActivityManager(
+                state: .init(isAvailable: true, activityID: "running")
+            ),
+            backgroundRefreshScheduler: StubBackgroundRefreshScheduler(),
+            pushRegistrationManager: RecordingWakeRegistration(),
+            widgetPublisher: ResetTestWidgetPublisher(),
+            apiMonitor: makeIsolatedMonitor(),
+            openURLAction: { _ in true }, copyTextAction: { _ in }
+        )
+        await model.refresh()
+        XCTAssertFalse(model.isLiveActivityStale)
+
+        let fetched = await model.refreshLiveActivityInBackground()
+
+        XCTAssertTrue(fetched)
+        XCTAssertEqual(model.snapshot, fiveHourOnly)
+        XCTAssertTrue(model.isLiveActivityRunning)
+        XCTAssertTrue(model.isLiveActivityStale)
+
+        let failed = await model.refreshLiveActivityInBackground()
+
+        XCTAssertFalse(failed)
+        XCTAssertTrue(model.isLiveActivityStale)
+    }
+
     func testSampleModeNeverDrivesTheLiveActivity() async {
         let defaults = makeDefaults()
         defaults.set(true, forKey: CodexiOSSettingsKeys.previewModeEnabled)

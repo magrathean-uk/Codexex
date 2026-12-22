@@ -992,7 +992,12 @@ final class CodexiOSModel {
         }
 
         await refresh(includeAPIMonitor: refreshAPIWidgets && hasInstalledWidgets, prioritizeQuota: true)
-        let quotaFresh = errorMessage == nil && snapshot != nil && (!isLiveActivityRunning || !isLiveActivityStale)
+        // A reading without a weekly period leaves the activity stale, but the quota check itself succeeded.
+        let lacksWeeklyPeriod = snapshot.map {
+            CodexLiveActivityPresentation.state(snapshot: $0, showFiveHour: false) == nil
+        } ?? false
+        let quotaFresh = errorMessage == nil && snapshot != nil
+            && (!isLiveActivityRunning || !isLiveActivityStale || lacksWeeklyPeriod)
         let balanceFresh = apiMonitor.balance != nil && apiMonitor.error == nil && apiMonitor.balanceError == nil
         let succeeded = !Task.isCancelled && (quotaFresh || (hasInstalledWidgets && balanceFresh))
         await removeEndedPushRegistration()
