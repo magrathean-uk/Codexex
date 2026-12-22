@@ -85,7 +85,8 @@ script, sessions = sys.argv[1], Path(sys.argv[2])
 sessions.mkdir()
 
 
-def event(kind, stamp="2026-05-06T09:00:00.000Z", limits=None, **payload):
+# The fixed rows are from a past year, so they never fall on the day of the test.
+def event(kind, stamp="2020-05-06T09:00:00.000Z", limits=None, **payload):
     return json.dumps({"timestamp": stamp, "type": kind, "payload": payload, "rate_limits": limits})
 
 
@@ -101,7 +102,7 @@ older = sessions / "older.jsonl"
 older.write_bytes("\n".join([
     "[]",
     '{"payload": [1]}',
-    tokens("2026-05-06T08:00:00.000Z", 1, 0, 1, 90),
+    tokens("2020-05-06T08:00:00.000Z", 1, 0, 1, 90),
     tokens((midnight - timedelta(seconds=1)).isoformat(), 1, 0, 1),
     tokens(midnight.isoformat(), 2, 0, 2),
 ]).encode() + b"\n\xff\n")
@@ -112,10 +113,10 @@ command = event("event_msg", type="exec_command_end", turn_id="turn", cwd="/tmp/
     event("session_meta", id="parent", cwd="/tmp/Other"),
     event("turn_context", turn_id="turn", model="demo"),
     command,
-    tokens("2026-05-06T09:01:00.000Z", 90, 10, 100, 20),
+    tokens("2020-05-06T09:01:00.000Z", 90, 10, 100, 20),
     command,
-    tokens("2026-05-06T09:02:00.000Z", 90, 10, 100, 21),
-    tokens("2026-05-06T09:03:00.000Z", 0, 0, 500, 22),
+    tokens("2020-05-06T09:02:00.000Z", 90, 10, 100, 21),
+    tokens("2020-05-06T09:03:00.000Z", 0, 0, 500, 22),
 ]))
 
 # The older reading stays the older one, also in a file that was changed last.
@@ -129,9 +130,9 @@ for changed_at in (1, datetime.now().timestamp() + 60):
     assert status["totalTokens"] == 204, status
     assert status["todayTokens"] == 2, status
     assert status["resetWindows"]["primary"]["usedPercent"] == 22, status
-    assert status["limitsObservedAt"] == "2026-05-06T09:03:00.000Z", status
+    assert status["limitsObservedAt"] == "2020-05-06T09:03:00.000Z", status
     assert status["contextWindowPercent"] == 50, status
-    assert status["contextWindowObservedAt"] == "2026-05-06T09:03:00.000Z", status
+    assert status["contextWindowObservedAt"] == "2020-05-06T09:03:00.000Z", status
 PY
 
 checkout="$tmp_dir/check out"
@@ -174,5 +175,25 @@ if install_companions >/dev/null 2>&1; then
   exit 1
 fi
 diff <(printf '{"hooks": {},}\n') "$codex_home/hooks.json"
+
+# A size limit stands in for a full disk: the compact file and its backup fit, the indented result does not.
+linked_hooks="$tmp_dir/dotfiles/hooks.json"
+mkdir "$tmp_dir/dotfiles"
+python3 -c 'print("{\"demo\":[" + "0," * 12000 + "0]}")' >"$linked_hooks"
+chmod 640 "$linked_hooks"
+cp "$linked_hooks" "$tmp_dir/hooks-before.json"
+ln -sf "$linked_hooks" "$codex_home/hooks.json"
+if (ulimit -f 64 && install_companions) >/dev/null 2>&1; then
+  echo "The installer reported success after an incomplete write" >&2
+  exit 1
+fi
+cmp "$tmp_dir/hooks-before.json" "$linked_hooks"
+test "$(ls "$tmp_dir/dotfiles")" = "hooks.json"
+
+# With enough space again, a retry succeeds and keeps the link and the permissions.
+install_companions >/dev/null
+test -L "$codex_home/hooks.json"
+grep -qF "codexex-hook-event.sh" "$linked_hooks"
+test -n "$(find "$linked_hooks" -perm 640)"
 
 echo "Codexex companion checks passed"

@@ -18,8 +18,11 @@ fi
 
 python3 -I - "$hooks_path" "$hook_script" <<'PY'
 import json
+import os
 import shlex
+import shutil
 import sys
+import tempfile
 from pathlib import Path
 
 hooks_path = Path(sys.argv[1])
@@ -47,7 +50,19 @@ def entry(event):
 for event in ["SessionStart", "PermissionRequest", "PostToolUse", "Stop"]:
     hooks[event] = entry(event)
 
-hooks_path.write_text(json.dumps(data, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+# A write can fail halfway, for example on a full disk, so the active file is replaced only
+# after a complete write. A linked file is replaced at its target, so the link stays.
+active_path = hooks_path.resolve()
+descriptor, replacement = tempfile.mkstemp(dir=active_path.parent, prefix=f"{active_path.name}.codexex-new-")
+try:
+    with open(descriptor, "w", encoding="utf-8") as handle:
+        handle.write(json.dumps(data, indent=2, sort_keys=True) + "\n")
+    if active_path.exists():
+        shutil.copymode(active_path, replacement)
+    os.replace(replacement, active_path)
+except BaseException:
+    os.unlink(replacement)
+    raise
 PY
 
 install -m 755 "$repo_root/Scripts/codexex-hook-event.sh" "$hook_script"
