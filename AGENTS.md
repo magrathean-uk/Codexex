@@ -36,10 +36,10 @@ cargo deny --manifest-path Helper/CodexexHelper/Cargo.toml check licenses bans s
 # After any change to project.yml, or to the list of files in a target
 xcodegen generate --spec project.yml
 
-# Mac app, XPC service and embedded helper
+# Mac app, XPC service and embedded helper (this also builds the helper)
 xcodebuild -project CodexMeter.xcodeproj -scheme CodexMeterApp -destination 'platform=macOS' build
 
-# iPhone, iPad and widgets; use an installed simulator
+# iPhone, iPad and widgets; use an installed simulator, or `build` instead of `test` to compile only
 xcodebuild -project CodexMeter.xcodeproj -scheme CodexMeteriOS -destination 'platform=iOS Simulator,name=<device>' test
 
 # After a change to a companion script; works in a temporary folder
