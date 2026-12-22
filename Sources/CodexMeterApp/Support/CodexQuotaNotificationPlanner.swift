@@ -79,7 +79,8 @@ struct CodexQuotaNotificationReceipts: Sendable, Equatable {
         var raw = Dictionary(uniqueKeysWithValues: deliveredFingerprints.map { kind, fingerprint in
             (kind.rawValue, fingerprint)
         })
-        if let accountScope, raw.isEmpty == false { raw[Self.accountKey] = accountScope }
+        // Kept without fingerprints too: a later reading without a scope still belongs to this account.
+        if let accountScope { raw[Self.accountKey] = accountScope }
         return raw
     }
 

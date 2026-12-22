@@ -413,6 +413,41 @@ final class CodexMenuBarModelAuthRestoreTests: XCTestCase {
         XCTAssertEqual(settingsStore.quotaNotificationReceipts.accountScope, other.accountScope?.rawValue)
     }
 
+    func testAnAccountWithoutNoticesStillOwnsALaterReadingWithoutAnAccount() async throws {
+        let suiteName = "CodexMenuBarModelNotifications.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let settingsStore = CodexAppSettingsStore(defaults: defaults)
+        settingsStore.setQuotaNotificationsEnabled(true)
+        let delivery = RecordingQuotaNotificationDelivery()
+        let first = makeHighPressureSnapshot()
+        let quietOther = makeHighPressureSnapshot(email: "other@example.com", isQuiet: true)
+        let unscoped = makeHighPressureSnapshot(email: nil)
+        let model = makeIsolatedModel(
+            service: SequenceSnapshotService(responses: [first, quietOther, unscoped, first].map {
+                CodexServiceSnapshotResponse(authMode: .chatGPT, snapshot: $0, errorMessage: nil)
+            }),
+            provider: StaticLocalUsageProvider(summary: nil),
+            settingsStore: settingsStore,
+            notificationDelivery: delivery
+        )
+
+        for _ in 0..<2 { await model.refreshNow(manual: true) }
+        XCTAssertEqual(delivery.removalCount, 1)
+        XCTAssertTrue(settingsStore.quotaNotificationReceipts.deliveredFingerprints.isEmpty)
+        XCTAssertEqual(settingsStore.quotaNotificationReceipts.accountScope, quietOther.accountScope?.rawValue)
+
+        await model.refreshNow(manual: true)
+        XCTAssertEqual(delivery.removalCount, 1)
+        XCTAssertEqual(settingsStore.quotaNotificationReceipts.accountScope, quietOther.accountScope?.rawValue)
+
+        await model.refreshNow(manual: true)
+        let delivered = await delivery.deliveredNotifications()
+        XCTAssertEqual(delivered.map(\.kind), [.fiveHourPressure, .fiveHourPressure, .fiveHourPressure])
+        XCTAssertEqual(delivery.removalCount, 2, "The notice of the other account leaves when the first one returns.")
+        XCTAssertEqual(settingsStore.quotaNotificationReceipts.accountScope, first.accountScope?.rawValue)
+    }
+
     func testNotificationEnableReflectsDeniedSystemPermission() async throws {
         let suiteName = "CodexNotificationPermission.\(UUID().uuidString)"
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
@@ -693,7 +728,10 @@ final class CodexMenuBarModelAuthRestoreTests: XCTestCase {
         )
     }
 
-    private func makeHighPressureSnapshot(email: String? = "user@example.com") -> CodexSnapshot {
+    private func makeHighPressureSnapshot(
+        email: String? = "user@example.com",
+        isQuiet: Bool = false
+    ) -> CodexSnapshot {
         let now = Date(timeIntervalSince1970: 1_800_000_000)
         return CodexSnapshot(
             capturedAt: now,
@@ -709,7 +747,7 @@ final class CodexMenuBarModelAuthRestoreTests: XCTestCase {
                     rawLimitName: "Codex",
                     bucket: .codex,
                     primary: CodexQuotaWindow(
-                        usedPercent: 92,
+                        usedPercent: isQuiet ? 10 : 92,
                         windowDurationMinutes: 300,
                         resetsAt: now.addingTimeInterval(2 * 60 * 60)
                     ),
