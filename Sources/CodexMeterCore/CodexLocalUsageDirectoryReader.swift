@@ -160,8 +160,8 @@ public enum CodexLocalUsageDirectoryReader {
                 readError = error
             }
         }
-        // When no file at all could be read, the usage is unavailable and not zero.
-        if nextFiles.isEmpty, let readError { throw readError }
+        // When the readable files hold no usage, the usage is unavailable and not zero.
+        if nextEntries.isEmpty, let readError { throw readError }
 
         nextEntries = nextEntries
             .filter { selectedPaths.contains($0.sourcePath) }

@@ -89,10 +89,11 @@ def event(kind, stamp="2026-05-06T09:00:00.000Z", limits=None, **payload):
     return json.dumps({"timestamp": stamp, "type": kind, "payload": payload, "rate_limits": limits})
 
 
-def tokens(stamp, given, output, total, percent):
+def tokens(stamp, given, output, total, percent=None):
     usage = {"input_tokens": given, "output_tokens": output, "total_tokens": total}
-    info = {"last_token_usage": usage, "model_context_window": 1000}
-    return event("event_msg", stamp, {"primary": {"used_percent": percent}}, type="token_count", info=info)
+    info = {"last_token_usage": usage, "model_context_window": 1000 if percent else None}
+    limits = {"primary": {"used_percent": percent}} if percent else None
+    return event("event_msg", stamp, limits, type="token_count", info=info)
 
 
 midnight = datetime.now().replace(hour=0, minute=0, second=0, microsecond=0).astimezone(timezone.utc)
@@ -100,10 +101,10 @@ older = sessions / "older.jsonl"
 older.write_bytes("\n".join([
     "[]",
     '{"payload": [1]}',
-    tokens((midnight - timedelta(seconds=1)).isoformat(), 1, 0, 1, 90),
-    tokens(midnight.isoformat(), 2, 0, 2, 90),
+    tokens("2026-05-06T08:00:00.000Z", 1, 0, 1, 90),
+    tokens((midnight - timedelta(seconds=1)).isoformat(), 1, 0, 1),
+    tokens(midnight.isoformat(), 2, 0, 2),
 ]).encode() + b"\n\xff\n")
-os.utime(older, (1, 1))
 
 command = event("event_msg", type="exec_command_end", turn_id="turn", cwd="/tmp/App/Helper")
 (sessions / "fork.jsonl").write_text("\n".join([
@@ -117,17 +118,20 @@ command = event("event_msg", type="exec_command_end", turn_id="turn", cwd="/tmp/
     tokens("2026-05-06T09:03:00.000Z", 0, 0, 500, 22),
 ]))
 
-status = json.loads(subprocess.run(
-    [script], check=True, stdout=subprocess.PIPE, env={**os.environ, "CODEXEX_SESSIONS_DIR": str(sessions)}
-).stdout)
-fork = status["sessionAutopsies"][0]
-assert (fork["id"], fork["project"], fork["commandCount"], fork["totalTokens"]) == ("fork", "App", 2, 200), fork
-assert status["totalTokens"] == 203, status
-assert status["todayTokens"] == 2, status
-assert status["resetWindows"]["primary"]["usedPercent"] == 22, status
-assert status["limitsObservedAt"] == "2026-05-06T09:03:00.000Z", status
-assert status["contextWindowPercent"] == 50, status
-assert status["contextWindowObservedAt"] == "2026-05-06T09:03:00.000Z", status
+# The older reading stays the older one, also in a file that was changed last.
+for changed_at in (1, datetime.now().timestamp() + 60):
+    os.utime(older, (changed_at, changed_at))
+    status = json.loads(subprocess.run(
+        [script], check=True, stdout=subprocess.PIPE, env={**os.environ, "CODEXEX_SESSIONS_DIR": str(sessions)}
+    ).stdout)
+    fork = status["sessionAutopsies"][0]
+    assert (fork["id"], fork["project"], fork["commandCount"], fork["totalTokens"]) == ("fork", "App", 2, 200), fork
+    assert status["totalTokens"] == 204, status
+    assert status["todayTokens"] == 2, status
+    assert status["resetWindows"]["primary"]["usedPercent"] == 22, status
+    assert status["limitsObservedAt"] == "2026-05-06T09:03:00.000Z", status
+    assert status["contextWindowPercent"] == 50, status
+    assert status["contextWindowObservedAt"] == "2026-05-06T09:03:00.000Z", status
 PY
 
 checkout="$tmp_dir/check out"
@@ -137,6 +141,10 @@ cp -R "$repo_root/Scripts" "$checkout/"
 install_companions() {
   CODEX_HOME="$codex_home" "$checkout/Scripts/install-codexex-companions.sh"
 }
+
+# A relative folder must not end up in a command that runs in every project.
+(cd "$tmp_dir" && CODEX_HOME=relative "$checkout/Scripts/install-codexex-companions.sh" >/dev/null)
+grep -qF "$(cd "$tmp_dir/relative" && pwd)/codexex-hook-event.sh" "$tmp_dir/relative/hooks.json"
 
 printf 'model = "demo"\n' >"$codex_home/config.toml"
 install_companions >/dev/null

@@ -61,8 +61,7 @@ for base, _, files in os.walk(root):
 
 paths.sort(key=lambda item: (item[0], item[1], item[2]), reverse=True)
 
-# Read the oldest file first, so that the newest reading is the one that remains.
-for _, _, path in reversed(paths[:max_files]):
+for _, _, path in paths[:max_files]:
     has_session_header = False
     cwd = None
     model = None
@@ -114,18 +113,21 @@ for _, _, path in reversed(paths[:max_files]):
                 totals["inputTokens"] += input_tokens
                 totals["cachedInputTokens"] += cached_input_tokens
                 totals["outputTokens"] += output_tokens
+                # A resumed session is the newest file while its readings are still old, so the time
+                # of the reading decides. Codex writes it in one form that sorts as text.
+                stamp = str(event.get("timestamp") or "")
                 info = payload.get("info") or {}
                 context_window = info.get("model_context_window")
-                if context_window:
+                if context_window and stamp >= (latest_context_window_at or ""):
                     try:
                         latest_context_window_percent = min(100, (context_tokens / float(context_window)) * 100)
-                        latest_context_window_at = event.get("timestamp")
+                        latest_context_window_at = stamp
                     except Exception:
                         pass
                 rate_limits = payload.get("rate_limits") or event.get("rate_limits")
-                if isinstance(rate_limits, dict):
+                if isinstance(rate_limits, dict) and stamp >= (latest_rate_limits_at or ""):
                     latest_rate_limits = rate_limits
-                    latest_rate_limits_at = event.get("timestamp")
+                    latest_rate_limits_at = stamp
                 entry_turn = payload.get("turn_id") or turn_id
                 # The session adds up all rows, so a command belongs to one row only.
                 command_count = command_counts_by_turn.pop(entry_turn, 0)

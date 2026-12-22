@@ -3,12 +3,14 @@ set -euo pipefail
 
 repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 codex_home="${CODEX_HOME:-$HOME/.codex}"
+mkdir -p "$codex_home"
+# Hooks run in the folder of the open project, so a relative path would point into it.
+codex_home="$(cd "$codex_home" && pwd)"
 hooks_path="$codex_home/hooks.json"
 config_path="$codex_home/config.toml"
 # The hooks run outside the sandbox at every event, so they use a copy that a branch
 # checked out later cannot change.
 hook_script="$codex_home/codexex-hook-event.sh"
-mkdir -p "$codex_home"
 
 if [[ -f "$hooks_path" ]]; then
   cp "$hooks_path" "$hooks_path.codexex-backup-$(date +%Y%m%d%H%M%S)"

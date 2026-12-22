@@ -432,6 +432,12 @@ final class CodexLocalUsageCoreTests: XCTestCase {
         try setPermissions(0o000, at: readable)
         XCTAssertThrowsError(try CodexLocalUsageDirectoryReader.incrementalSummary(in: root, previous: nil))
 
+        // The same holds beside a new session that has no usage yet.
+        let started = root.appending(path: "started.jsonl")
+        try Data("{\"type\":\"session_meta\",\"payload\":{\"id\":\"started\"}}\n".utf8).write(to: started)
+        XCTAssertThrowsError(try CodexLocalUsageDirectoryReader.incrementalSummary(in: root, previous: nil))
+        try FileManager.default.removeItem(at: started)
+
         try setPermissions(0o600, at: blocked)
         let completed = try CodexLocalUsageDirectoryReader.incrementalSummary(in: root, previous: partial.index)
         XCTAssertEqual(completed.summary.total.totalTokens, 30)
