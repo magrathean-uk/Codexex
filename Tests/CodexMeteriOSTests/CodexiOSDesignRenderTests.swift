@@ -61,8 +61,11 @@ final class CodexiOSDesignRenderTests: XCTestCase {
         api.refresh()
         await api.waitForPendingRequest()
         XCTAssertTrue(api.isValidated, "Canned provider responses must produce the intended connected fixture.")
-        XCTAssertNotNil(api.balance)
         XCTAssertNotNil(api.report)
+        let balanceAPI = makeAPI(connected: true, kind: .billingSession)
+        balanceAPI.refresh()
+        await balanceAPI.waitForPendingRequest()
+        XCTAssertNotNil(balanceAPI.balance)
         let keyAPI = makeAPI(connected: false)
         let rejectedAPI = makeAPI(connected: false)
         rejectedAPI.saveKey("invalid-fixture", kind: .regular)
@@ -82,7 +85,7 @@ final class CodexiOSDesignRenderTests: XCTestCase {
             ("api-key", navigation(CodexiOSConnectionDesignFixtures.key(monitor: keyAPI))),
             ("api-key-connected", navigation(CodexiOSConnectionDesignFixtures.key(monitor: api))),
             ("api-key-rejected", navigation(CodexiOSConnectionDesignFixtures.key(monitor: rejectedAPI, initialKey: "invalid-fixture"))),
-            ("api-balance", navigation(CodexiOSConnectionDesignFixtures.balance(monitor: api))),
+            ("api-balance", navigation(CodexiOSConnectionDesignFixtures.balance(monitor: balanceAPI))),
             ("api-reports", navigation(CodexiOSConnectionDesignFixtures.reports(monitor: api))),
             ("dashboard-two-window-fresh", AnyView(CodexiOSRootView(model: fresh))),
             ("dashboard-two-window-stale", AnyView(CodexiOSRootView(model: stale))),
@@ -221,7 +224,7 @@ final class CodexiOSDesignRenderTests: XCTestCase {
             apiMonitor: makeAPI(connected: false), openURLAction: { _ in false }, copyTextAction: { _ in })
     }
 
-    private func makeAPI(connected: Bool) -> OpenAIMonitorModel {
+    private func makeAPI(connected: Bool, kind: OpenAIAPIKeyKind = .admin) -> OpenAIMonitorModel {
         OpenAIMonitorModel(client: OpenAIAPIClient(transport: { request in
             let path = request.url?.path ?? ""
             let body: String
@@ -235,7 +238,7 @@ final class CodexiOSDesignRenderTests: XCTestCase {
             default: throw OpenAIAPIError.unavailable
             }
             return (Data(body.utf8), HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!)
-        }), load: { connected ? .init(key: "sk-design-fixture", kind: .admin) : nil },
+        }), load: { connected ? .init(key: kind == .billingSession ? "sess-design-fixture" : "sk-design-fixture", kind: kind) : nil },
             persist: { _ in }, delete: {}, loadConsent: { connected }, persistConsent: { _ in })
     }
 

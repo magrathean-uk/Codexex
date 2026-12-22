@@ -35,7 +35,8 @@ struct CodexStatusItemViewState: Equatable {
             let balance = monitor.unofficialBalanceEnabled ? monitor.balance : nil
             let rawTitle = balance.map { $0.remainingUSD.formatted(.currency(code: "USD").locale(Locale(identifier: "en_US"))) }
                 ?? (monitor.keyKind == .billingSession ? "Reconnect API" : "API")
-            let balanceError = monitor.unofficialBalanceEnabled ? monitor.balanceError : nil
+            // With an API key this text only explains why there is no balance; no check has failed.
+            let balanceError = monitor.unofficialBalanceEnabled && monitor.keyKind == .billingSession ? monitor.balanceError : nil
             title = StatusBarLabel.boundedTitle(rawTitle)
             isRefreshing = monitor.isRefreshing
             hasError = monitor.error != nil || balanceError != nil

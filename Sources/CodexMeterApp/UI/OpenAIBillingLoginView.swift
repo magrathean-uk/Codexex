@@ -128,6 +128,7 @@ private struct OpenAIBillingBrowser {
         let isAuthorized: @MainActor () -> Bool
         let onSession: @MainActor (String, String?) -> Void
         private var delivered = false
+        var backObservation: NSKeyValueObservation?
         init(page: OpenAIBillingPage, isAuthorized: @escaping @MainActor () -> Bool, onSession: @escaping @MainActor (String, String?) -> Void) {
             self.page = page; self.isAuthorized = isAuthorized; self.onSession = onSession
         }
@@ -151,7 +152,6 @@ private struct OpenAIBillingBrowser {
         }
         func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
             page.host = webView.url?.host()
-            page.canGoBack = webView.canGoBack
             page.loadFailed = false
             page.commits += 1
         }
@@ -185,6 +185,10 @@ private struct OpenAIBillingBrowser {
         browser.navigationDelegate = context.coordinator
         browser.uiDelegate = context.coordinator
         page.webView = browser
+        // The page can change its address without a new load, so the button follows the browser itself.
+        context.coordinator.backObservation = browser.observe(\.canGoBack, options: [.new]) { [page] view, _ in
+            MainActor.assumeIsolated { page.canGoBack = view.canGoBack }
+        }
         page.openBilling()
         return browser
     }

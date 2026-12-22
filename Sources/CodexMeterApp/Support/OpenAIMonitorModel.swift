@@ -213,6 +213,10 @@ final class OpenAIMonitorModel {
             self.error = "Monitoring stopped, but Keychain could not remove the API key. Unlock the device and retry removal."
         }
     }
+    /// A reset clears the stored settings, and with them the mark of a removal that did not finish.
+    func keepPendingRemoval() {
+        if deletionPending { persistDeletionPending(true) }
+    }
     /// An automatic check that comes too early is skipped without a notice, because nobody asked for it.
     func refresh(automatic: Bool = false) {
         // A background launch can precede device unlock. Retry only the existing
@@ -232,6 +236,11 @@ final class OpenAIMonitorModel {
             let next = last.addingTimeInterval(60)
             nextCheckAt = next
             refreshNotice = "The last check was moments ago. Next check available at \(next.formatted(date: .omitted, time: .standard))."
+            Task { [weak self] in
+                try? await Task.sleep(for: .seconds(next.timeIntervalSince(now)))
+                guard let self, self.nextCheckAt == next else { return }
+                self.nextCheckAt = nil; self.refreshNotice = nil
+            }
             return
         }
         nextCheckAt = nil; refreshNotice = nil

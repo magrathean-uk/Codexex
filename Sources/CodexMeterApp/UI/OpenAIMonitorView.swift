@@ -48,6 +48,9 @@ struct OpenAIMonitorView: View {
 
     private func openBillingSignIn() { monitor.beginBillingSignIn(); showingBillingLogin = true }
 
+    /// A saved key shows its own progress; the first one has no other sign that it is being checked.
+    private var isVerifyingFirstKey: Bool { monitor.isRefreshing && !monitor.hasKey }
+
     /// The field keeps a refused key, and anything typed since, so that it can be corrected or tried again.
     private func saveKey() {
         let entered = key
@@ -152,11 +155,12 @@ struct OpenAIMonitorView: View {
                         .textFieldStyle(.roundedBorder)
                     if let impact = monitor.replacementImpact(for: kind) { Text(impact).font(.caption).foregroundStyle(.secondary) }
                     if let kind = monitor.pendingReplacementKind { ProgressView("Verifying \(OpenAIReplacementImpact.name(kind)); the saved connection stays in use…").controlSize(.small) }
+                    else if isVerifyingFirstKey { ProgressView("Verifying…").controlSize(.small) }
                     if let error = monitor.replacementError { Text(error).font(.caption).foregroundStyle(.red) }
                     HStack {
                         Button("Save and verify") {
                             if monitor.hasKey { confirmingReplacement = true } else { saveKey() }
-                        }.disabled(key.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                        }.disabled(key.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || isVerifyingFirstKey)
                         .confirmationDialog("Replace the saved connection?", isPresented: $confirmingReplacement, titleVisibility: .visible) {
                             Button("Replace and verify") { saveKey() }
                             Button("Cancel", role: .cancel) {}
