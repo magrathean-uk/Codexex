@@ -113,6 +113,8 @@ final class OpenAIMonitorModel {
         generation += 1
         refreshTask?.cancel()
         isRefreshing = false
+        // The stopped check can no longer report an outcome, so the sign-in sheet must not wait for one.
+        if billingSignIn == .validating { billingSignIn = .cancelled }
         pendingReplacementKind = nil
         replacementError = nil
         refreshNotice = nil; nextCheckAt = nil

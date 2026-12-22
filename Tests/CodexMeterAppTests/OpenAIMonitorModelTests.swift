@@ -346,6 +346,22 @@ struct OpenAIMonitorLifecycleTests {
         #expect(!monitor.isRefreshing)
     }
 
+    @Test(.timeLimit(.minutes(1))) func cancellingTheWaitEndsABillingSignInThatIsBeingVerified() async {
+        let monitor = OpenAIMonitorModel(client: OpenAIAPIClient { _ in
+            try await Task.sleep(for: .seconds(3_600))
+            throw OpenAIAPIError.unavailable
+        }, load: { nil }, persist: { _ in Issue.record("A cancelled billing session was saved") }, delete: {}, loadConsent: { true }, persistConsent: { _ in })
+        monitor.saveKey("sess-test-fixture", kind: .billingSession)
+        #expect(monitor.billingSignIn == .validating)
+        // A background refresh joins the running check instead of starting its own.
+        monitor.refresh()
+        let wait = Task { await monitor.waitForPendingRequest() }
+        wait.cancel()
+        await wait.value
+        #expect(!monitor.isRefreshing && !monitor.hasKey)
+        #expect(monitor.billingSignIn == .cancelled)
+    }
+
     @Test func disconnectDuringAReplacementEndsItsVerifyingState() async {
         let gate = OpenAIMonitorTestGate()
         let monitor = OpenAIMonitorModel(client: OpenAIAPIClient { request in
