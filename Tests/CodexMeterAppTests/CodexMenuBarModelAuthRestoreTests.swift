@@ -1,5 +1,6 @@
 import XCTest
 import Observation
+import os
 @testable import CodexMeterApp
 @testable import CodexMeterCore
 
@@ -37,6 +38,62 @@ final class CodexMenuBarModelAuthRestoreTests: XCTestCase {
         let signedOut = testModel(service: SignedOutService(), savedAPIKey: true)
         await signedOut.refreshNow()
         XCTAssertTrue(signedOut.refreshesAPIOnly)
+    }
+
+    func testFailedChatGPTCheckDoesNotHideAVerifiedAPIConnection() async {
+        for (isAccepted, status) in [(true, "Verified"), (false, "No reading")] {
+            let monitor = makeIsolatedAPIMonitor(savedKey: true, isAccepted: isAccepted)
+            let model = makeIsolatedModel(
+                service: FailingService(),
+                provider: StaticLocalUsageProvider(summary: nil),
+                apiMonitor: monitor
+            )
+            await model.refreshNow(manual: true)
+            await monitor.waitForPendingRequest()
+
+            let state = CodexStatusItemViewState(model: model)
+            XCTAssertFalse(model.hasResolvedAuthState)
+            XCTAssertEqual(state.sourceStatus, status)
+            XCTAssertEqual(state.apiIsValidated, isAccepted)
+            XCTAssertTrue(state.tooltip.contains("network down"), state.tooltip)
+        }
+    }
+
+    func testVerifiedAPIConnectionWaitsForTheFirstChatGPTAnswer() async {
+        let monitor = makeIsolatedAPIMonitor(savedKey: true, isAccepted: true)
+        let model = makeIsolatedModel(provider: StaticLocalUsageProvider(summary: nil), apiMonitor: monitor)
+        monitor.refresh()
+        await monitor.waitForPendingRequest()
+
+        XCTAssertTrue(monitor.isValidated)
+        XCTAssertFalse(CodexStatusItemViewState(model: model).apiIsValidated)
+    }
+
+    func testRemovedLoginItemClearsTheApprovalInstruction() {
+        let model = testModel(service: FailingService())
+        model.setLaunchAtLoginEnabled(true, change: { _ in
+            CodexLaunchAtLoginChangeResult(isEnabled: false, errorMessage: nil, requiresApproval: true)
+        })
+
+        model.refreshLaunchAtLoginStatus(isEnabled: false, requiresApproval: true)
+        XCTAssertTrue(model.launchAtLoginNeedsApproval)
+        XCTAssertNotNil(model.launchAtLoginStatusMessage)
+
+        model.refreshLaunchAtLoginStatus(isEnabled: false, requiresApproval: false)
+        XCTAssertFalse(model.launchAtLoginEnabled)
+        XCTAssertFalse(model.launchAtLoginNeedsApproval)
+        XCTAssertNil(model.launchAtLoginStatusMessage)
+    }
+
+    func testActivationKeepsALaunchAtLoginFailure() {
+        let model = testModel(service: FailingService())
+        model.setLaunchAtLoginEnabled(true, change: { _ in
+            CodexLaunchAtLoginChangeResult(isEnabled: false, errorMessage: "synthetic failure")
+        })
+
+        model.refreshLaunchAtLoginStatus(isEnabled: false, requiresApproval: false)
+
+        XCTAssertTrue(model.launchAtLoginStatusMessage?.contains("synthetic failure") == true)
     }
 
     func testExpiredSignInIsExplainedUntilTheNextSignIn() async {
@@ -325,6 +382,37 @@ final class CodexMenuBarModelAuthRestoreTests: XCTestCase {
         )
     }
 
+    func testReadingsWithoutAnAccountKeepNoticesUntilAnotherAccountIsConfirmed() async throws {
+        let suiteName = "CodexMenuBarModelNotifications.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let settingsStore = CodexAppSettingsStore(defaults: defaults)
+        settingsStore.setQuotaNotificationsEnabled(true)
+        let delivery = RecordingQuotaNotificationDelivery()
+        let first = makeHighPressureSnapshot()
+        let unscoped = makeHighPressureSnapshot(email: nil)
+        let other = makeHighPressureSnapshot(email: "other@example.com")
+        let model = makeIsolatedModel(
+            service: SequenceSnapshotService(responses: [first, unscoped, unscoped, other].map {
+                CodexServiceSnapshotResponse(authMode: .chatGPT, snapshot: $0, errorMessage: nil)
+            }),
+            provider: StaticLocalUsageProvider(summary: nil),
+            settingsStore: settingsStore,
+            notificationDelivery: delivery
+        )
+
+        for _ in 0..<3 { await model.refreshNow(manual: true) }
+
+        let delivered = await delivery.deliveredNotifications()
+        XCTAssertEqual(delivered.map(\.kind), [.fiveHourPressure])
+        XCTAssertEqual(delivery.removalCount, 0)
+        XCTAssertEqual(settingsStore.quotaNotificationReceipts.accountScope, first.accountScope?.rawValue)
+
+        await model.refreshNow(manual: true)
+        XCTAssertEqual(delivery.removalCount, 1)
+        XCTAssertEqual(settingsStore.quotaNotificationReceipts.accountScope, other.accountScope?.rawValue)
+    }
+
     func testNotificationEnableReflectsDeniedSystemPermission() async throws {
         let suiteName = "CodexNotificationPermission.\(UUID().uuidString)"
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
@@ -605,14 +693,14 @@ final class CodexMenuBarModelAuthRestoreTests: XCTestCase {
         )
     }
 
-    private func makeHighPressureSnapshot() -> CodexSnapshot {
+    private func makeHighPressureSnapshot(email: String? = "user@example.com") -> CodexSnapshot {
         let now = Date(timeIntervalSince1970: 1_800_000_000)
         return CodexSnapshot(
             capturedAt: now,
             executablePath: "/Applications/Codexex.app",
             account: CodexAccount(
                 authType: "chatGPT",
-                email: "user@example.com",
+                email: email,
                 planType: "PLUS"
             ),
             limits: [
@@ -652,6 +740,12 @@ final class CodexMenuBarModelAuthRestoreTests: XCTestCase {
 
 private actor RecordingQuotaNotificationDelivery: CodexQuotaNotificationDelivering {
     private var delivered: [CodexQuotaNotification] = []
+    private let removals = OSAllocatedUnfairLock(initialState: 0)
+    nonisolated var removalCount: Int { removals.withLock { $0 } }
+
+    nonisolated func removeAllDelivered() {
+        removals.withLock { $0 += 1 }
+    }
 
     func deliver(_ notifications: [CodexQuotaNotification]) async -> [CodexQuotaNotificationDeliveryResult] {
         delivered.append(contentsOf: notifications)

@@ -2,6 +2,7 @@
 import AppKit
 import Foundation
 import Observation
+import ServiceManagement
 import SwiftUI
 import CodexMeterCore
 
@@ -418,8 +419,11 @@ final class CodexMenuBarModel {
         authSession.apply(.pollingPending(CodexSignInApprovalOutcome.codeCopied.message))
     }
 
-    func setLaunchAtLoginEnabled(_ enabled: Bool) {
-        let result = CodexLaunchAtLoginManager.setEnabled(enabled)
+    func setLaunchAtLoginEnabled(
+        _ enabled: Bool,
+        change: (Bool) -> CodexLaunchAtLoginChangeResult = { CodexLaunchAtLoginManager.setEnabled($0) }
+    ) {
+        let result = change(enabled)
         launchAtLoginEnabled = result.isEnabled
         launchAtLoginNeedsApproval = result.requiresApproval
 
@@ -433,9 +437,13 @@ final class CodexMenuBarModel {
     }
 
     /// The login item can be allowed or removed in System Settings.
-    func refreshLaunchAtLoginStatus() {
-        launchAtLoginEnabled = CodexLaunchAtLoginManager.syncStoredState()
-        if launchAtLoginEnabled {
+    func refreshLaunchAtLoginStatus(
+        isEnabled: Bool = CodexLaunchAtLoginManager.syncStoredState(),
+        requiresApproval: Bool = SMAppService.mainApp.status == .requiresApproval
+    ) {
+        launchAtLoginEnabled = isEnabled
+        // An update failure stays visible; an approval instruction ends when no approval is pending.
+        if isEnabled || (launchAtLoginNeedsApproval && requiresApproval == false) {
             launchAtLoginNeedsApproval = false
             launchAtLoginStatusMessage = nil
         }
@@ -892,8 +900,16 @@ final class CodexMenuBarModel {
         }
     }
 
+    /// A reading without an account scope confirms no account switch, so the stored receipts and their account stay.
+    private func quotaNotificationReceipts(for snapshot: CodexSnapshot) -> CodexQuotaNotificationReceipts {
+        let stored = settingsStore.quotaNotificationReceipts
+        guard let scope = snapshot.accountScope else { return stored }
+        return stored.scoped(to: scope)
+    }
+
     private func deliverQuotaNotificationsIfNeeded(snapshot: CodexSnapshot) async {
-        if settingsStore.quotaNotificationReceipts.belongsToOtherAccount(than: snapshot.accountScope) {
+        if let scope = snapshot.accountScope,
+           settingsStore.quotaNotificationReceipts.belongsToOtherAccount(than: scope) {
             notificationDelivery.removeAllDelivered()
         }
         guard quotaNotificationsEnabled,
@@ -906,13 +922,13 @@ final class CodexMenuBarModel {
             insights: dashboard.usageInsights,
             preferences: CodexQuotaNotificationPreferences(
                 isEnabled: true, discreet: settingsStore.discreetSummariesEnabled),
-            receipts: settingsStore.quotaNotificationReceipts.scoped(to: snapshot.accountScope),
+            receipts: quotaNotificationReceipts(for: snapshot),
             now: snapshot.capturedAt
         )
         guard plan.notifications.isEmpty == false else { return }
 
         let results = await notificationDelivery.deliver(plan.notifications)
-        var receipts = settingsStore.quotaNotificationReceipts.scoped(to: snapshot.accountScope)
+        var receipts = quotaNotificationReceipts(for: snapshot)
         for result in results where result.delivered {
             receipts = receipts.recording(result.notification)
         }

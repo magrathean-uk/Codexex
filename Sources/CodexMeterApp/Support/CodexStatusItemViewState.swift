@@ -32,7 +32,10 @@ struct CodexStatusItemViewState: Equatable {
     @MainActor
     init(model: CodexMenuBarModel, now: Date = Date()) {
         let signedOut = !model.previewModeEnabled && model.hasResolvedAuthState && !model.isSignedIn && model.snapshot == nil
-        if !model.previewModeEnabled, model.hasResolvedAuthState, !model.isSignedIn, model.apiMonitor.hasKey {
+        // A failed ChatGPT check leaves the sign-in unknown; it does not hide a verified API connection.
+        let unresolvedFailure = model.hasResolvedAuthState ? nil : model.lastError
+        let canShowAPI = model.hasResolvedAuthState || (unresolvedFailure != nil && model.apiMonitor.isValidated)
+        if !model.previewModeEnabled, canShowAPI, !model.isSignedIn, model.apiMonitor.hasKey {
             let monitor = model.apiMonitor
             let balance = monitor.unofficialBalanceEnabled ? monitor.balance : nil
             let rawTitle = balance.map { $0.remainingUSD.formatted(.currency(code: "USD").locale(Locale(identifier: "en_US"))) }
@@ -56,6 +59,7 @@ struct CodexStatusItemViewState: Equatable {
             lines.append(monitor.isValidated ? "Connection verified" : "Connection not verified")
             if let apiError { lines.append("Last check failed: \(apiError)") }
             if let expired = model.expiredSignInMessage { lines.append(expired) }
+            if let unresolvedFailure { lines.append("ChatGPT check failed: \(unresolvedFailure)") }
             tooltip = lines.joined(separator: "\n")
             return
         }
