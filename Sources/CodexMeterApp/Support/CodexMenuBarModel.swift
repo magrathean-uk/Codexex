@@ -75,6 +75,7 @@ final class CodexMenuBarModel {
     private var notificationPermissionGeneration = 0
     /// The generation that waits for an answer to the macOS permission prompt.
     private var openPermissionRequest: Int?
+    private var lastAPIRefreshAt: Date?
 
     init(
         service: any CodexServiceClient = CodexXPCClient(),
@@ -237,7 +238,7 @@ final class CodexMenuBarModel {
             return
         }
 
-        apiMonitor.refresh()
+        refreshAPIConnection(manual: manual)
         let generation = refreshCoordinator.token()
         CodexLog.refresh.log("refresh start generation=\(generation, privacy: .public)")
         animateStateChange(.easeInOut(duration: 0.16)) {
@@ -404,10 +405,16 @@ final class CodexMenuBarModel {
         checkPendingChatGPTSignIn()
     }
 
-    func copyAuthCode() {
+    func copyAuthCode(
+        write: (String) -> Bool = { text in
+            NSPasteboard.general.clearContents()
+            return NSPasteboard.general.setString(text, forType: .string)
+        }
+    ) {
         guard let code = authDeviceCode, isCancellingPendingSignIn == false else { return }
-        NSPasteboard.general.clearContents()
-        NSPasteboard.general.setString(code, forType: .string)
+        _ = write(code)
+        // The button shows that the code was copied; a running check keeps its state.
+        guard isSigningIn == false else { return }
         authSession.apply(.pollingPending(CodexSignInApprovalOutcome.codeCopied.message))
     }
 
@@ -696,6 +703,10 @@ final class CodexMenuBarModel {
     func cancelAppReset() {
         guard isResetInProgress else { return }
         isResetInProgress = false
+        // The reset stopped a running sign-in check, so the code waits for the next one.
+        if isSigningIn, authDeviceCode != nil {
+            authSession.apply(.pollingPending(CodexSignInApprovalOutcome.waiting.message))
+        }
         restartRefreshLoop()
         scheduleStaleDeadline()
     }
@@ -817,13 +828,24 @@ final class CodexMenuBarModel {
                 }
                 guard let self else { return }
                 guard Task.isCancelled == false, self.isResetInProgress == false else { return }
-                self.apiMonitor.refresh()
+                self.refreshAPIConnection(manual: false)
                 guard self.refreshBackoff.allowsAutomaticRefresh(now: self.clock.now()) else {
                     continue
                 }
                 await self.refreshNow()
             }
         }
+    }
+
+    /// An early retry of the quota service does not read the API connection more often as well.
+    private func refreshAPIConnection(manual: Bool) {
+        let now = clock.now()
+        if manual == false, let lastAPIRefreshAt,
+           now.timeIntervalSince(lastAPIRefreshAt) < TimeInterval(refreshIntervalSeconds) - 60 {
+            return
+        }
+        lastAPIRefreshAt = now
+        apiMonitor.refresh()
     }
 
     private var automaticRefreshDelay: TimeInterval {
@@ -902,7 +924,10 @@ final class CodexMenuBarModel {
         guard openPermissionRequest != notificationPermissionGeneration else { return }
         notificationPermissionGeneration += 1
         let generation = notificationPermissionGeneration
-        if requestIfNeeded { openPermissionRequest = generation }
+        if requestIfNeeded {
+            openPermissionRequest = generation
+            quotaNotificationAuthorizationState = .notDetermined
+        }
         Task { @MainActor [weak self, notificationDelivery] in
             let state = await notificationDelivery.authorizationState(requestIfNeeded: requestIfNeeded)
             guard let self, self.notificationPermissionGeneration == generation else { return }

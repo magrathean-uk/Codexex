@@ -22,6 +22,14 @@ final class CodexRefreshBackoffTests: XCTestCase {
         XCTAssertTrue(backoff.allowsAutomaticRefresh(now: now))
     }
 
+    func testRefusalForOneAccountIsNotAnUnreachableService() {
+        let refused = "Quota access is unavailable for this account. Your ChatGPT sign-in is still active."
+        let unreachable = "Quota is temporarily unavailable. Refresh again shortly."
+
+        XCTAssertEqual(CodexRefreshBackoff.classify(errorMessage: refused), .other)
+        XCTAssertEqual(CodexRefreshBackoff.classify(errorMessage: unreachable), .serverUnavailable)
+    }
+
     func testOnlyAnUnreachableServiceShortensTheNextWait() {
         let now = Date(timeIntervalSince1970: 100)
         let expected: [(CodexRefreshBackoff.FailureClass, TimeInterval)] = [

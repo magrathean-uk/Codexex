@@ -51,6 +51,8 @@ struct CodexRefreshBackoff: Sendable, Equatable {
         if text.contains("429") || text.contains("rate-limit") || text.contains("rate limiting") || text.contains("rate-limiting") {
             return .rateLimited
         }
+        // A refusal for one account does not end by itself, so it is no reason to try again early.
+        if text.contains("unavailable for this account") { return .other }
         if text.contains("500") || text.contains("502") || text.contains("503") || text.contains("504") || text.contains("server") || text.contains("unavailable") {
             return .serverUnavailable
         }

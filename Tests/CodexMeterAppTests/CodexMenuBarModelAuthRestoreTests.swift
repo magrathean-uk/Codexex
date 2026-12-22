@@ -471,6 +471,7 @@ final class CodexMenuBarModelAuthRestoreTests: XCTestCase {
         model.checkPendingChatGPTSignIn()
         try await waitUntil(timeout: 1) { await service.pollCount == 1 }
 
+        model.copyAuthCode(write: { $0 == model.authDeviceCode })
         model.openAuthVerificationPage()
         model.checkPendingChatGPTSignIn()
         await service.approve()
