@@ -29,6 +29,8 @@ final class CodexXPCServiceDelegate: NSObject, NSXPCListenerDelegate {
 final class CodexXPCService: NSObject, CodexXPCServiceProtocol, @unchecked Sendable {
     private let helper: any CodexHelperSession
     private let operationQueue = DispatchQueue(label: "Codexex.xpc.service.operations")
+    /// The flow that ended in a stored sign-in. Used on `operationQueue` only.
+    private var signedInFlowID: String?
 
     init(helper: any CodexHelperSession = CodexHelperProcessSession()) {
         self.helper = helper
@@ -64,6 +66,7 @@ final class CodexXPCService: NSObject, CodexXPCServiceProtocol, @unchecked Senda
                 let safeFlowID = try CodexXPCRequestGuards.validatedFlowID(flowID)
                 let envelope = try helper.send(CodexHelperRequest(method: .pollDeviceAuth, flowID: safeFlowID))
                 let result = try envelope.decodedDeviceAuthPollResult()
+                if result.status == .signedIn { signedInFlowID = safeFlowID }
                 reply(try JSONEncoder().encode(result), nil)
             } catch {
                 reply(nil, CodexXPCRequestGuards.redactedError(error))
@@ -75,6 +78,13 @@ final class CodexXPCService: NSObject, CodexXPCServiceProtocol, @unchecked Senda
         operationQueue.async { [self] in
             do {
                 let safeFlowID = try CodexXPCRequestGuards.validatedFlowID(flowID)
+                if signedInFlowID == safeFlowID {
+                    // The helper finished this sign-in while the cancel waited for it.
+                    try helper.send(CodexHelperRequest(method: .signOut)).requireResponse(.signedOut)
+                    signedInFlowID = nil
+                    reply(nil)
+                    return
+                }
                 let envelope = try helper.send(
                     CodexHelperRequest(method: .cancelDeviceAuth, flowID: safeFlowID)
                 )

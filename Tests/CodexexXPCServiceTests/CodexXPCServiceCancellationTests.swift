@@ -55,6 +55,35 @@ final class CodexXPCServiceCancellationTests: XCTestCase {
         XCTAssertEqual(helper.request?.flowID, flowID)
     }
 
+    func testHelperKeepsProxySettingsButNoAddedCertificateAuthority() {
+        let kept = CodexHelperProcess.helperEnvironment(from: [
+            "HTTPS_PROXY": "http://proxy.example.invalid:8080", "no_proxy": "localhost",
+            "SSL_CERT_FILE": "/example/ca.pem", "CODEX_CA_CERTIFICATE": "/example/ca.pem"
+        ])
+
+        XCTAssertEqual(Set(kept.keys), ["HTTPS_PROXY", "no_proxy"])
+    }
+
+    func testCancelSignsOutWhenTheSameFlowHadAlreadySignedIn() async {
+        let helper = SignedInHelperSession()
+        let service = CodexXPCService(helper: helper)
+        let flowID = "abcdefghijklmnopqrstuvwxyzABCDEFGH123456789"
+        let polled = expectation(description: "poll answered")
+        let cancelled = expectation(description: "flow cancelled")
+
+        service.completeChatGPTSignIn(flowID: flowID) { _, error in
+            XCTAssertNil(error)
+            polled.fulfill()
+        }
+        service.cancelChatGPTSignIn(flowID: flowID) { error in
+            XCTAssertNil(error)
+            cancelled.fulfill()
+        }
+
+        await fulfillment(of: [polled, cancelled], timeout: 2)
+        XCTAssertEqual(helper.methods, [.pollDeviceAuth, .signOut])
+    }
+
     func testCancelInterruptsBlockedSendDrainsBeforeNextSendAndKeepsSessionReusable() async throws {
         let helper = BlockingHelperSession()
         let service = CodexXPCService(helper: helper)
@@ -254,6 +283,30 @@ private final class CancelRecordingHelperSession: CodexHelperSession {
         lock.lock()
         defer { lock.unlock() }
         return storedRequest
+    }
+}
+
+/// Answers a poll with a finished sign-in, as a helper does that was asked just before a cancel.
+private final class SignedInHelperSession: CodexHelperSession, @unchecked Sendable {
+    private let lock = NSLock()
+    private var storedMethods: [CodexHelperRequestMethod] = []
+
+    func send(_ request: CodexHelperRequest) throws -> CodexHelperResponseEnvelope {
+        lock.lock()
+        storedMethods.append(request.method)
+        lock.unlock()
+        return CodexHelperResponseEnvelope(
+            requestID: request.requestID,
+            type: request.method == .pollDeviceAuth ? .signedIn : .signedOut
+        )
+    }
+
+    func reset() {}
+
+    var methods: [CodexHelperRequestMethod] {
+        lock.lock()
+        defer { lock.unlock() }
+        return storedMethods
     }
 }
 

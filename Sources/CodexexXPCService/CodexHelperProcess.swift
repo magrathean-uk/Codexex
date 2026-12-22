@@ -124,10 +124,13 @@ final class CodexHelperProcess: @unchecked Sendable {
     /// The Codex crates in the helper read their own environment variables in every build, and
     /// some of them change where the saved sign-in is sent or which one is used. The service
     /// inherits the variables of the login session, so only the names the helper needs pass on.
+    /// The proxy names are among them, because the connection stays encrypted end to end. The
+    /// names that add a certificate authority are not, because they would end that.
     static func helperEnvironment(from environment: [String: String]) -> [String: String] {
         let allowed: Set<String> = [
             "HOME", "CFFIXED_USER_HOME", "APP_SANDBOX_CONTAINER_ID", "TMPDIR", "PATH",
-            "USER", "LOGNAME", "LANG", "LC_ALL", "LC_CTYPE", "__CF_USER_TEXT_ENCODING"
+            "USER", "LOGNAME", "LANG", "LC_ALL", "LC_CTYPE", "__CF_USER_TEXT_ENCODING",
+            "HTTPS_PROXY", "https_proxy", "ALL_PROXY", "all_proxy", "NO_PROXY", "no_proxy"
         ]
         return environment.filter { name, _ in
             #if DEBUG
