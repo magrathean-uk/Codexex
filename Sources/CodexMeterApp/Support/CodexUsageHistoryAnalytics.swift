@@ -361,8 +361,9 @@ enum CodexUsageHistoryAnalytics {
 
     // MARK: - Insights
 
-    /// Weekly pace needs a reading for the active account's current weekly cycle. Samples of other
-    /// accounts are ignored, and stored readings of an older cycle never drive the result.
+    /// Weekly pace needs a stored reading for the active account's current weekly cycle, unless the
+    /// snapshot itself shows a full allowance. Samples of other accounts are ignored, and stored
+    /// readings of an older cycle never drive the result.
     static func insights(
         snapshot: CodexSnapshot?,
         samples: [CodexUsageHistorySample],
@@ -380,11 +381,20 @@ enum CodexUsageHistoryAnalytics {
         let weeklyWindow = codexLimit.weeklyWindow
         let weeklyPace: CodexUsageForecast
         if let weeklyWindow, let resetAt = weeklyWindow.resetsAt, resetAt > now {
-            weeklyPace = forecast(
+            let historyPace = forecast(
                 prepared: prepare(samples: accountSamples),
                 series: .weekly,
                 expectedResetAt: resetAt
             )
+            // The snapshot alone proves a full allowance, even when history lacks that reading.
+            weeklyPace = weeklyWindow.clampedUsedPercent >= 100 && historyPace.isUsedUp == false
+                ? usedUpForecast(
+                    paceVariancePercent: nil,
+                    sampleCount: historyPace.sampleCount,
+                    resetAt: resetAt,
+                    modelReadiness: historyPace.modelReadiness
+                )
+                : historyPace
         } else {
             weeklyPace = noCurrentCycleForecast(
                 currentPercent: weeklyWindow?.clampedUsedPercent,
@@ -421,6 +431,26 @@ enum CodexUsageHistoryAnalytics {
             detail: nil,
             modelReadiness: modelReadiness,
             evidence: .noCurrentCycle
+        )
+    }
+
+    /// A full allowance can neither rise nor fall before the reset, so no pace is projected.
+    private static func usedUpForecast(
+        paceVariancePercent: Double?,
+        sampleCount: Int,
+        resetAt: Date,
+        modelReadiness: CodexForecastModelReadiness?
+    ) -> CodexUsageForecast {
+        CodexUsageForecast(
+            message: "Used up until reset",
+            tone: .danger,
+            confidence: .stable,
+            currentPercent: 100,
+            projectedPercentAtReset: 100,
+            paceVariancePercent: paceVariancePercent,
+            sampleCount: sampleCount,
+            resetAt: resetAt,
+            modelReadiness: modelReadiness
         )
     }
 
@@ -660,14 +690,8 @@ enum CodexUsageHistoryAnalytics {
         let expectedPercentNow = (elapsedFraction * 100).clamped(to: 0 ... 100)
         let variance = currentPercent - expectedPercentNow
 
-        // A full allowance can neither rise nor fall before the reset, so no pace is projected.
         if currentPercent >= 100 {
-            return CodexUsageForecast(
-                message: "Used up until reset",
-                tone: .danger,
-                confidence: .stable,
-                currentPercent: currentPercent,
-                projectedPercentAtReset: currentPercent,
+            return usedUpForecast(
                 paceVariancePercent: variance,
                 sampleCount: observations.count,
                 resetAt: resetAt,

@@ -153,6 +153,31 @@ final class CodexHistoryEvidenceTests: XCTestCase {
         XCTAssertEqual(summary?.severity, .tooEarly, "an old cycle must not set the status dot")
     }
 
+    func testFullSnapshotMarksTheWeekUsedUpWithoutAMatchingHistoryReading() throws {
+        let reset = now.addingTimeInterval(4 * 86_400)
+        let oldCycle = (4...6).map { sample(daysAgo: Double($0), weekly: 80, weeklyReset: now.addingTimeInterval(-86_400)) }
+        let behind = [sample(daysAgo: 0.5, weekly: 95, weeklyReset: reset)]
+        let histories: [[CodexUsageHistorySample]] = [[], oldCycle, behind]
+        func pace(used: Double, reset: Date?, history: [CodexUsageHistorySample]) throws -> CodexUsageForecast {
+            try XCTUnwrap(CodexUsageHistoryAnalytics.insights(
+                snapshot: snapshot(weeklyUsed: used, weeklyReset: reset), samples: history, now: now
+            )).weeklyPace
+        }
+
+        for history in histories {
+            let full = try pace(used: 100, reset: reset, history: history)
+            XCTAssertTrue(full.isUsedUp)
+            XCTAssertEqual(full.message, "Used up until reset")
+            XCTAssertEqual(full.tone, .danger)
+            XCTAssertEqual(full.resetAt, reset)
+            XCTAssertFalse(try pace(used: 99, reset: reset, history: history).isUsedUp)
+        }
+        // A reset that has passed or is unknown says nothing about the present week.
+        for reset in [now.addingTimeInterval(-60), nil] {
+            XCTAssertFalse(try pace(used: 100, reset: reset, history: []).isUsedUp)
+        }
+    }
+
     func testAbsentWeeklyWindowOrResetYieldsNoProjection() throws {
         let history = (1...4).map { sample(daysAgo: Double($0), weekly: 70, weeklyReset: now.addingTimeInterval(86_400)) }
         for snap in [snapshot(weeklyUsed: nil, weeklyReset: nil), snapshot(weeklyUsed: 5, weeklyReset: nil)] {

@@ -378,7 +378,11 @@ enum CodexQuotaNotificationPlanner {
         let reset = resetTime(weeklyReset, reference: now, formatting: formatting)
         let title: String
         let body: String
-        if discreet {
+        if discreet, isUsedUp {
+            // Measured, so not an estimate. Discreet text never says that nothing is left.
+            title = CodexDiscreetPreference.notificationTitle(for: .runningLow)
+            body = "Weekly allowance is running low. Resets \(reset)."
+        } else if discreet {
             title = "Codexex: Weekly check suggested"
             body = "Estimate: weekly pace may run ahead of the allowance before it resets \(reset). Open Codexex for detail."
         } else {

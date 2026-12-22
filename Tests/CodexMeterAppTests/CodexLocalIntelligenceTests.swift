@@ -173,10 +173,13 @@ final class CodexLocalIntelligenceTests: XCTestCase {
     }
 
     func testUsedUpWeekIsNamedInsteadOfForecast() {
-        let summary = popupSummary(weeklyUsed: 100, elapsedHours: 72)
+        for recorded in [true, false] {
+            let summary = popupSummary(weeklyUsed: 100, elapsedHours: 72, recorded: recorded)
 
-        XCTAssertEqual(summary?.severity, .risk)
-        XCTAssertEqual(summary?.popupHeaderText, PopupSummaryHeaderText(primary: "Weekly allowance is used up.", secondary: ""))
+            XCTAssertEqual(summary?.severity, .risk)
+            XCTAssertEqual(summary?.kind, .weeklyUsedUp)
+            XCTAssertEqual(summary?.popupHeaderText, PopupSummaryHeaderText(primary: "Weekly allowance is used up.", secondary: ""))
+        }
     }
 
     // MARK: Snooze
@@ -196,6 +199,30 @@ final class CodexLocalIntelligenceTests: XCTestCase {
         XCTAssertEqual(CodexSummarySnooze.fingerprint(for: snoozed), CodexSummarySnooze.fingerprint(for: moved))
         XCTAssertEqual(activity.severity, snoozed.severity)
         XCTAssertNotEqual(CodexSummarySnooze.fingerprint(for: activity), CodexSummarySnooze.fingerprint(for: snoozed))
+    }
+
+    func testSnoozedActivityDoesNotHideAnotherSignal() throws {
+        func popup(_ signal: CodexLocalWasteSignalKind, lower: Double, upper: Double, current: Double = 40) throws -> PopupSummaryPresentation {
+            try XCTUnwrap(CodexLocalIntelligence.popupSummary(
+                insights: makeInsights(tone: .safe, lower: lower, upper: upper, current: current),
+                localUsage: makeLocalUsage(signal: signal),
+                fallback: nil
+            ))
+        }
+        let heavy = try popup(.heavySession, lower: 42, upper: 58)
+        let spike = try popup(.suddenSpike, lower: 42, upper: 58)
+        XCTAssertEqual(heavy.kind, .localActivity)
+        XCTAssertEqual(spike.kind, .localActivity)
+        XCTAssertEqual(heavy.severity, spike.severity)
+        XCTAssertNotEqual(CodexSummarySnooze.fingerprint(for: heavy), CodexSummarySnooze.fingerprint(for: spike))
+
+        // The same signal stays snoozed while the forecast sentence changes.
+        let moved = try popup(.heavySession, lower: 45, upper: 61)
+        let unused = try popup(.heavySession, lower: 0, upper: 0, current: 0)
+        for later in [moved, unused] {
+            XCTAssertNotEqual(later.message, heavy.message)
+            XCTAssertEqual(CodexSummarySnooze.fingerprint(for: later), CodexSummarySnooze.fingerprint(for: heavy))
+        }
     }
 
     func testSnoozedForecastDoesNotHideAUsedUpWeek() throws {
@@ -266,12 +293,15 @@ final class CodexLocalIntelligenceTests: XCTestCase {
             totalTokens: 160_000
         )
         let period = CodexLocalUsagePeriodSummary(entryCount: 1, tokens: tokens)
-        let wasteSignal = CodexLocalWasteSignal(
-            id: signal.rawValue,
-            kind: signal,
-            title: signal == .toolLoop ? "Tool loop" : "Heavy session",
-            detail: signal == .toolLoop ? "12 shell/tool completions in one session." : "Codexex used 160K tokens."
-        )
+        let (title, detail): (String, String) = switch signal {
+        case .toolLoop:
+            ("Tool loop", "12 shell/tool completions in one session.")
+        case .suddenSpike:
+            ("Sudden spike", "80K tokens in one turn.")
+        default:
+            ("Heavy session", "Codexex used 160K tokens.")
+        }
+        let wasteSignal = CodexLocalWasteSignal(id: signal.rawValue, kind: signal, title: title, detail: detail)
         return CodexLocalUsageSummary(
             capturedAt: now,
             dataPath: "/Users/me/.codex/sessions",
