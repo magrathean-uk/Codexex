@@ -38,7 +38,7 @@ public enum CodexLocalUsageDirectoryReader {
         var nextOmittedEntryCounts: [String: Int] = [:]
         var bytesRead: UInt64 = 0
         var pendingPaths: Set<String> = []
-        var readError: (any Error)?
+        var readError = selection.folderError
 
         // Carries over what an earlier scan read from a file that this scan does not read.
         func keepPreviousRead(of path: String) {
@@ -233,10 +233,16 @@ public enum CodexLocalUsageDirectoryReader {
         let fileManager = FileManager.default
         // The enumerator passes over a folder that it cannot list, which would look like an empty one.
         _ = try fileManager.contentsOfDirectory(atPath: rootURL.path)
+        var folderError: (any Error)?
         guard let enumerator = fileManager.enumerator(
             at: rootURL,
             includingPropertiesForKeys: [.isRegularFileKey, .contentModificationDateKey, .fileSizeKey],
-            options: [.skipsHiddenFiles]
+            options: [.skipsHiddenFiles],
+            errorHandler: { _, error in
+                // The other folders are still listed.
+                folderError = error
+                return true
+            }
         ) else {
             throw sessionFileError("Sessions folder could not be listed.")
         }
@@ -269,7 +275,8 @@ public enum CodexLocalUsageDirectoryReader {
         return SessionFileSelection(
             selected: candidates.sortedCandidates,
             discoveredFileCount: discoveredFileCount,
-            peakRetainedCandidateCount: candidates.peakRetainedCount
+            peakRetainedCandidateCount: candidates.peakRetainedCount,
+            folderError: folderError
         )
     }
 
@@ -637,6 +644,7 @@ struct SessionFileSelection {
     let selected: [SessionFileCandidate]
     let discoveredFileCount: Int
     let peakRetainedCandidateCount: Int
+    let folderError: (any Error)?
 }
 
 struct SessionFileCandidate {
