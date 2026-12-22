@@ -46,7 +46,7 @@ xcodebuild -project CodexMeter.xcodeproj -scheme CodexMeteriOS -destination 'pla
 bash Scripts/check-codexex-companions.sh
 ```
 
-The Mac build compiles the helper with the rustup `stable` toolchain. There is no linter or formatter configuration. CI runs only the dependency check and code scanning, so a green pull request does not show that the apps build or that their tests pass.
+The Mac build compiles the helper with the rustup `stable` toolchain. There is no linter or formatter configuration. CI covers only the Rust helper and code scanning, so a green pull request does not show that the apps build or that their tests pass.
 
 ## What must stay true
 
