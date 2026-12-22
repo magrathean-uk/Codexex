@@ -188,7 +188,9 @@ final class CodexiOSModel {
         guard checkDates.isEmpty == false else { return false }
         return checkDates.contains { date in
             guard let date else { return true }
-            return now.timeIntervalSince(date) >= interval
+            let age = now.timeIntervalSince(date)
+            // A check from the future means that the clock was set back since.
+            return age >= interval || age < -CodexQuotaFreshness.futureTolerance
         }
     }
 
