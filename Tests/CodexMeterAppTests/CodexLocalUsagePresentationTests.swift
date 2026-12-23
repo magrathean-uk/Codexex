@@ -15,7 +15,7 @@ final class CodexLocalUsagePresentationTests: XCTestCase {
         XCTAssertEqual(complete.state, .complete)
         XCTAssertEqual(recent.state, .recent)
         XCTAssertEqual(indexing.state, .recent)
-        XCTAssertEqual(empty.state, .noSessions)
+        XCTAssertEqual(empty.state, .noSessions(filesFound: false))
         XCTAssertEqual(loading.state, .loading)
         XCTAssertEqual(unavailable.state, .unavailable("Folder is unavailable."))
         XCTAssertEqual(idle.state, .notChecked)
@@ -26,6 +26,16 @@ final class CodexLocalUsagePresentationTests: XCTestCase {
         XCTAssertFalse(complete.showsFolderAction)
         XCTAssertFalse(loading.showsFolderAction)
         XCTAssertFalse(empty.showsSummary)
+    }
+
+    func testSessionFilesWithoutTokenUsageAreNotReportedAsMissing() {
+        let presentation = resolve(summary(sessions: 0, coverage: coverage(2, 2, 2)), .available)
+
+        XCTAssertEqual(presentation.state, .noSessions(filesFound: true))
+        XCTAssertEqual(presentation.scopeText, "No token usage")
+        XCTAssertEqual(presentation.message, "Session files were found, but none of them reports token usage.")
+        XCTAssertFalse(presentation.showsFolderAction)
+        XCTAssertFalse(presentation.showsSummary)
     }
 
     func testUnavailableWithoutSummaryShowsNoCoverage() {

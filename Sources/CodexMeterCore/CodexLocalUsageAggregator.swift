@@ -274,14 +274,31 @@ public enum CodexLocalUsageAggregator {
         URL(fileURLWithPath: path).lastPathComponent.nilIfEmpty ?? path
     }
 
-    private static func compactTokens(_ value: Int) -> String {
-        if value >= 1_000_000 {
-            return "\(Int((Double(value) / 1_000_000).rounded()))M"
+    /// Compact forms keep three significant digits and never round across a unit boundary.
+    public static func compactTokens(_ value: Int) -> String {
+        guard value >= 1_000 else { return String(max(value, 0)) }
+        let units: [(suffix: String, size: Double)] = [("K", 1e3), ("M", 1e6), ("B", 1e9)]
+        let index = value >= 1_000_000_000 ? 2 : value >= 1_000_000 ? 1 : 0
+        let scaled = Double(value) / units[index].size
+        let decimals = scaled < 10 ? 2 : scaled < 100 ? 1 : 0
+        let factor = pow(10.0, Double(decimals))
+        let rounded = (scaled * factor).rounded() / factor
+        // Rounding up to 1000 would read as the next unit (1000K for 999,999). Keep the lower
+        // unit and its extra digits instead.
+        if rounded >= 1000 {
+            let floored = (scaled * 1000).rounded(.down) / 1000
+            return trimmed(floored, decimals: 3) + units[index].suffix
         }
-        if value >= 1_000 {
-            return "\(Int((Double(value) / 1_000).rounded()))K"
+        return trimmed(rounded, decimals: decimals) + units[index].suffix
+    }
+
+    private static func trimmed(_ value: Double, decimals: Int) -> String {
+        var text = String(format: "%.\(decimals)f", value)
+        if text.contains(".") {
+            while text.hasSuffix("0") { text.removeLast() }
+            if text.hasSuffix(".") { text.removeLast() }
         }
-        return "\(value)"
+        return text
     }
 
     private static func signalPriority(_ kind: CodexLocalWasteSignalKind) -> Int {

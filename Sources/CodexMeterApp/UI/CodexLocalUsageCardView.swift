@@ -83,9 +83,8 @@ struct CodexLocalUsageCardView: View {
 
     /// Ties the figures to the folder and moment they were read.
     private var sourceLine: some View {
-        (Text(folderPath.map { "Read from \($0) · " } ?? "Sample data · ")
-            + Text(summary.capturedAt, style: .relative)
-            + Text(" ago"))
+        let source = folderPath.map { "Read from \($0)" } ?? "Sample data"
+        return Text("\(source) · \(Text(summary.capturedAt, style: .relative)) ago")
             .font(.caption)
             .foregroundStyle(.secondary)
             .fixedSize(horizontal: false, vertical: true)
