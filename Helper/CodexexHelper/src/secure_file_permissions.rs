@@ -10,25 +10,21 @@ pub(crate) fn harden_helper_state_permissions(path: &Path) -> Result<()> {
     #[cfg(unix)]
     {
         fs::set_permissions(path, fs::Permissions::from_mode(0o700))
-            .with_context(|| format!("failed to harden helper state dir at {}", path.display()))?;
+            .context("failed to harden helper state dir")?;
 
         let auth_path = path.join("auth.json");
         match fs::symlink_metadata(&auth_path) {
             Ok(metadata) => {
                 anyhow::ensure!(
                     !metadata.file_type().is_symlink(),
-                    "refusing symlinked auth file at {}",
-                    auth_path.display()
+                    "refusing symlinked auth file"
                 );
-                fs::set_permissions(&auth_path, fs::Permissions::from_mode(0o600)).with_context(
-                    || format!("failed to harden auth file at {}", auth_path.display()),
-                )?;
+                fs::set_permissions(&auth_path, fs::Permissions::from_mode(0o600))
+                    .context("failed to harden auth file")?;
             }
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
             Err(error) => {
-                return Err(error).with_context(|| {
-                    format!("failed to inspect auth file at {}", auth_path.display())
-                });
+                return Err(error).context("failed to inspect auth file");
             }
         }
     }

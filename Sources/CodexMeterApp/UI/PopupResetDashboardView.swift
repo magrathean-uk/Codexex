@@ -9,7 +9,6 @@ struct PopupResetDashboardView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Bindable var model: CodexMenuBarModel
     let snapshot: CodexSnapshot
-    let onOpenSettings: () -> Void
 
     /// Pace is a menu bar mode; plain readings in the popup are shown as used under it,
     /// matching the menu bar's latest-reading figure.

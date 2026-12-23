@@ -4,6 +4,6 @@ import CoreGraphics
 
 enum MagraSpace {
     static let l: CGFloat = 16
-    /// Space around the insight hero.
+    /// Between the sections of the dashboard and around them.
     static let heroSpacing: CGFloat = 24
 }

@@ -33,6 +33,9 @@ struct CodexUsageHistorySample: Codable, Identifiable, Sendable, Equatable {
     /// Opaque local account identity (a hash, never the email). Nil for history recorded before
     /// accounts were tracked; such samples are kept but never feed a current account's estimates.
     let accountScope: String?
+    /// The plan whose allowance the percentages describe. Nil when an earlier version wrote the
+    /// reading or the provider named no plan.
+    let planType: String?
 
     init(
         id: UUID = UUID(),
@@ -40,7 +43,8 @@ struct CodexUsageHistorySample: Codable, Identifiable, Sendable, Equatable {
         fiveHour: CodexUsageHistoryWindow?,
         weekly: CodexUsageHistoryWindow?,
         codexCreditsBalance: String? = nil,
-        accountScope: String? = nil
+        accountScope: String? = nil,
+        planType: String? = nil
     ) {
         self.id = id
         self.capturedAt = capturedAt
@@ -48,6 +52,19 @@ struct CodexUsageHistorySample: Codable, Identifiable, Sendable, Equatable {
         self.weekly = weekly
         self.codexCreditsBalance = codexCreditsBalance
         self.accountScope = accountScope
+        self.planType = planType
+    }
+
+    fileprivate func copy(id: UUID, accountScope: String?) -> CodexUsageHistorySample {
+        CodexUsageHistorySample(
+            id: id,
+            capturedAt: capturedAt,
+            fiveHour: fiveHour,
+            weekly: weekly,
+            codexCreditsBalance: codexCreditsBalance,
+            accountScope: accountScope,
+            planType: planType
+        )
     }
 }
 
@@ -74,6 +91,29 @@ struct CodexUsageHistoryWindow: Codable, Sendable, Equatable {
 struct CodexUsageHistoryResult: Sendable, Equatable {
     let samples: [CodexUsageHistorySample]
     let failure: String?
+    /// Stored readings that name no account, because a version without accounts wrote them. They
+    /// stay on disk until they expire and are shown for nobody.
+    let unassignedCount: Int
+}
+
+/// Tells whether the history file is still the one that was read or written last.
+private struct CodexUsageHistoryFileMark: Equatable {
+    let device: dev_t
+    let inode: ino_t
+    let size: off_t
+    let modifiedSeconds: Int
+    let modifiedNanoseconds: Int
+}
+
+private struct CodexOversizedHistoryError: Error {}
+
+/// One entry of a damaged file. An entry that cannot be read does not take the others with it.
+private struct CodexRescuedHistoryEntry: Decodable {
+    let sample: CodexUsageHistorySample?
+
+    init(from decoder: Decoder) throws {
+        sample = try? CodexUsageHistorySample(from: decoder)
+    }
 }
 
 actor CodexUsageHistoryStore {
@@ -87,7 +127,19 @@ actor CodexUsageHistoryStore {
     private let duplicateSampleInterval: TimeInterval = 15 * 60
     private let hardSampleCap = 10_000
     private let maximumHistoryFileBytes: UInt64 = 32 * 1_024 * 1_024
+    private let unsavedSampleCap = 1_000
     private var persistenceFailureDescription: String?
+    /// Set when a damaged file was replaced, and handed out once.
+    private var damageReport: String?
+    /// The content of the file as last read or written; valid only while the file keeps its mark.
+    private var cached: (mark: CodexUsageHistoryFileMark, samples: [CodexUsageHistorySample])?
+    /// Readings that no save has stored yet. They join the file with the next save that works.
+    private var unsavedSamples: [CodexUsageHistorySample] = []
+
+    /// The last file that could not be decoded. Deleted by `clear()` and once every reading in it has expired.
+    private var damagedFileURL: URL {
+        fileURL.deletingLastPathComponent().appendingPathComponent("\(fileURL.lastPathComponent).damaged")
+    }
 
     init(
         fileManager: FileManager = .default,
@@ -110,41 +162,48 @@ actor CodexUsageHistoryStore {
     /// Samples for one account. With no active account the series is empty; other accounts'
     /// samples and unassigned legacy samples stay on disk but are never returned here.
     func load(now: Date = Date(), scope: CodexAccountScope?) async -> [CodexUsageHistorySample] {
+        // Without an account the file is read as well, so that expired readings leave it.
+        let samples = loadSamples(now: now, scope: scope)
         guard let scope else { return [] }
-        return await loadAll(now: now).filter { $0.accountScope == scope.rawValue }
+        return samples.filter { $0.accountScope == scope.rawValue }
     }
 
     func loadResult(now: Date = Date(), scope: CodexAccountScope?) async -> CodexUsageHistoryResult {
         let samples = await load(now: now, scope: scope)
-        return CodexUsageHistoryResult(samples: samples, failure: scope == nil ? nil : persistenceFailureDescription)
+        return CodexUsageHistoryResult(
+            samples: samples,
+            failure: scope == nil ? nil : takeFailure(),
+            unassignedCount: unassignedCount
+        )
     }
 
     func appendResult(snapshot: CodexSnapshot, now: Date = Date()) async -> CodexUsageHistoryResult {
         let samples = await append(snapshot: snapshot, now: now)
-        return CodexUsageHistoryResult(samples: samples, failure: persistenceFailureDescription)
-    }
-
-    /// Unassigned samples recorded before accounts were tracked, preserved separately.
-    func loadLegacy(now: Date = Date()) async -> [CodexUsageHistorySample] {
-        await loadAll(now: now).filter { $0.accountScope == nil }
+        return CodexUsageHistoryResult(samples: samples, failure: takeFailure(), unassignedCount: unassignedCount)
     }
 
     /// Every stored sample, whatever its owner. Not for display or estimates.
     func loadAll(now: Date = Date()) async -> [CodexUsageHistorySample] {
+        loadSamples(now: now, scope: nil)
+    }
+
+    private func loadSamples(now: Date, scope: CodexAccountScope?) -> [CodexUsageHistorySample] {
         do {
             return try withExclusiveFileLock {
-                let decoded = try readSamplesLocked()
-                let trimmed = trim(decoded, now: now)
-                if trimmed != decoded {
-                    saveLocked(trimmed)
+                removeExpiredDamagedCopyLocked()
+                let stored = try readSamplesLocked()
+                let samples = trim(assigningEarlierReadings(in: addingUnsaved(to: stored), to: scope), now: now)
+                if samples != stored {
+                    saveLocked(samples)
                 } else {
+                    unsavedSamples.removeAll()
                     persistenceFailureDescription = nil
                 }
-                return trimmed
+                return samples
             }
         } catch {
-            recordPersistenceFailure(error, operation: "lock/load")
-            return []
+            recordPersistenceFailure(error, operation: "load")
+            return trim(assigningEarlierReadings(in: addingUnsaved(to: cached?.samples ?? []), to: scope), now: now)
         }
     }
 
@@ -162,39 +221,100 @@ actor CodexUsageHistoryStore {
             fiveHour: fiveHour,
             weekly: weekly,
             codexCreditsBalance: codexCreditsBalance,
-            accountScope: scope.rawValue
+            accountScope: scope.rawValue,
+            planType: Self.planMark(snapshot.account.planType)
         )
 
         do {
             return try withExclusiveFileLock {
-                var samples = trim(try readSamplesLocked(), now: now)
+                let known = addingUnsaved(to: try readSamplesLocked())
+                let takesOverReadings = holdsEarlierReadings(known, of: scope)
+                var samples = trim(assigningEarlierReadings(in: known, to: scope), now: now)
                 let existing = samples.last { $0.accountScope == newSample.accountScope }
-                guard shouldSkipAppend(existing: existing, incoming: newSample) == false else {
-                    persistenceFailureDescription = nil
-                    return samples.filter { $0.accountScope == newSample.accountScope }
+                if shouldSkipAppend(existing: existing, incoming: newSample) == false {
+                    keepUntilSaved(newSample)
+                    samples = trim(samples + [newSample], now: now)
                 }
-
-                samples.append(newSample)
-                samples = trim(samples, now: now)
-                saveLocked(samples)
+                if takesOverReadings || unsavedSamples.isEmpty == false {
+                    saveLocked(samples)
+                } else {
+                    persistenceFailureDescription = nil
+                }
                 return samples.filter { $0.accountScope == newSample.accountScope }
             }
         } catch {
-            recordPersistenceFailure(error, operation: "lock/append")
-            return trim([newSample], now: now)
+            recordPersistenceFailure(error, operation: "add to")
+            var samples = assigningEarlierReadings(in: addingUnsaved(to: cached?.samples ?? []), to: scope)
+                .filter { $0.accountScope == newSample.accountScope }
+            if shouldSkipAppend(existing: samples.last, incoming: newSample) == false {
+                keepUntilSaved(newSample)
+                samples.append(newSample)
+            }
+            return trim(samples, now: now)
         }
     }
 
-    func invalidateCacheForTests() {}
-
     func persistenceFailure() -> String? {
-        persistenceFailureDescription
+        persistenceFailureDescription ?? damageReport
     }
 
     func clear() throws {
+        unsavedSamples.removeAll()
         try withExclusiveFileLock {
-            guard fileManager.fileExists(atPath: fileURL.path) else { return }
-            try fileManager.removeItem(at: fileURL)
+            cached = nil
+            for url in [fileURL, damagedFileURL] where fileManager.fileExists(atPath: url.path) {
+                try fileManager.removeItem(at: url)
+            }
+            try CodexSecureAtomicFile.removeUnfinishedWrites(to: fileURL)
+        }
+        damageReport = nil
+        persistenceFailureDescription = nil
+    }
+
+    private func takeFailure() -> String? {
+        defer { damageReport = nil }
+        return persistenceFailure()
+    }
+
+    private var unassignedCount: Int {
+        cached?.samples.lazy.filter { $0.accountScope == nil }.count ?? 0
+    }
+
+    private static func planMark(_ planType: String?) -> String? {
+        let mark = (planType ?? "").trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        return mark.isEmpty ? nil : mark
+    }
+
+    private func keepUntilSaved(_ sample: CodexUsageHistorySample) {
+        unsavedSamples.append(sample)
+        if unsavedSamples.count > unsavedSampleCap {
+            unsavedSamples.removeFirst(unsavedSamples.count - unsavedSampleCap)
+        }
+    }
+
+    /// A save can fail after it has replaced the file, so an unsaved reading may be stored already.
+    private func addingUnsaved(to stored: [CodexUsageHistorySample]) -> [CodexUsageHistorySample] {
+        guard unsavedSamples.isEmpty == false else { return stored }
+        let storedIDs = Set(stored.map(\.id))
+        return stored + unsavedSamples.filter { storedIDs.contains($0.id) == false }
+    }
+
+    private func holdsEarlierReadings(_ samples: [CodexUsageHistorySample], of scope: CodexAccountScope) -> Bool {
+        guard let earlierMark = scope.legacyRawValue else { return false }
+        return samples.contains { $0.accountScope == earlierMark }
+    }
+
+    /// Readings from before workspaces were told apart belong to the first workspace that is seen
+    /// with the same email address. They change their mark, so no later workspace can take them.
+    private func assigningEarlierReadings(
+        in samples: [CodexUsageHistorySample],
+        to scope: CodexAccountScope?
+    ) -> [CodexUsageHistorySample] {
+        guard let scope, holdsEarlierReadings(samples, of: scope) else { return samples }
+        return samples.map { sample in
+            sample.accountScope == scope.legacyRawValue
+                ? sample.copy(id: sample.id, accountScope: scope.rawValue)
+                : sample
         }
     }
 
@@ -205,6 +325,7 @@ actor CodexUsageHistoryStore {
         guard let existing else { return false }
         guard existing.fiveHour == incoming.fiveHour,
               existing.weekly == incoming.weekly,
+              existing.planType == incoming.planType,
               existing.codexCreditsBalance == incoming.codexCreditsBalance else {
             return false
         }
@@ -212,23 +333,95 @@ actor CodexUsageHistoryStore {
     }
 
     private func readSamplesLocked() throws -> [CodexUsageHistorySample] {
-        guard fileManager.fileExists(atPath: fileURL.path) else { return [] }
-        let data = try readHistoryDataSafely()
-        return try JSONDecoder.codexHistoryDecoder.decode([CodexUsageHistorySample].self, from: data)
+        guard let mark = try historyFileMark() else {
+            cached = nil
+            return []
+        }
+        if let cached, cached.mark == mark { return cached.samples }
+
+        let data: Data
+        do {
+            data = try readHistoryDataSafely()
+        } catch is CodexOversizedHistoryError {
+            return try replaceDamagedFileLocked(keeping: [])
+        }
+        let decoder = JSONDecoder.codexHistoryDecoder
+        do {
+            let samples = try decoder.decode([CodexUsageHistorySample].self, from: data)
+            cached = (mark: mark, samples: samples)
+            return samples
+        } catch {
+            let entries = (try? decoder.decode([CodexRescuedHistoryEntry].self, from: data)) ?? []
+            return try replaceDamagedFileLocked(keeping: entries.compactMap(\.sample))
+        }
+    }
+
+    /// Keeps the unreadable file as a copy and goes on with the readings that could be decoded.
+    private func replaceDamagedFileLocked(
+        keeping samples: [CodexUsageHistorySample]
+    ) throws -> [CodexUsageHistorySample] {
+        if fileManager.fileExists(atPath: damagedFileURL.path) {
+            try fileManager.removeItem(at: damagedFileURL)
+        }
+        try fileManager.moveItem(at: fileURL, to: damagedFileURL)
+        do {
+            try writeLocked(samples)
+        } catch {
+            try? fileManager.moveItem(at: damagedFileURL, to: fileURL)
+            throw error
+        }
+        damageReport = "The usage history file was damaged. It was kept as a copy and a new history was started."
+        codexUsageHistoryLog.error("usage history was damaged, rescued=\(samples.count, privacy: .public)")
+        return samples
+    }
+
+    /// Every reading in the copy is older than its last change, so the copy expires with that date.
+    private func removeExpiredDamagedCopyLocked() {
+        guard let attributes = try? fileManager.attributesOfItem(atPath: damagedFileURL.path),
+              let changedAt = attributes[.modificationDate] as? Date,
+              changedAt < Date().addingTimeInterval(-retention) else { return }
+        try? fileManager.removeItem(at: damagedFileURL)
     }
 
     private func saveLocked(_ samples: [CodexUsageHistorySample]) {
         do {
-            let data = try JSONEncoder.codexHistoryEncoder.encode(samples)
-            try CodexSecureAtomicFile.write(
-                data,
-                to: fileURL,
-                secureParentDirectory: secureParentDirectory
-            )
+            try writeLocked(samples)
+            unsavedSamples.removeAll()
             persistenceFailureDescription = nil
         } catch {
             recordPersistenceFailure(error, operation: "save")
         }
+    }
+
+    private func writeLocked(_ samples: [CodexUsageHistorySample]) throws {
+        try? CodexSecureAtomicFile.removeUnfinishedWrites(to: fileURL)
+        let data = try JSONEncoder.codexHistoryEncoder.encode(samples)
+        try CodexSecureAtomicFile.write(
+            data,
+            to: fileURL,
+            secureParentDirectory: secureParentDirectory
+        )
+        cached = (try? historyFileMark()).map { (mark: $0, samples: samples) }
+    }
+
+    /// Nil when there is no file.
+    private func historyFileMark() throws -> CodexUsageHistoryFileMark? {
+        var fileInfo = stat()
+        let result: Int32 = fileURL.withUnsafeFileSystemRepresentation { path in
+            guard let path else { return Int32(-1) }
+            return Darwin.lstat(path, &fileInfo)
+        }
+        guard result == 0 else {
+            if errno == ENOENT { return nil }
+            throw historyPOSIXError("inspect history")
+        }
+        return CodexUsageHistoryFileMark(
+            device: fileInfo.st_dev,
+            inode: fileInfo.st_ino,
+            size: fileInfo.st_size,
+            modifiedSeconds: fileInfo.st_mtimespec.tv_sec,
+            modifiedNanoseconds: fileInfo.st_mtimespec.tv_nsec
+        )
     }
 
     private func withExclusiveFileLock<T>(_ operation: () throws -> T) throws -> T {
@@ -297,39 +490,27 @@ actor CodexUsageHistoryStore {
             throw historyPOSIXError("inspect history")
         }
         guard fileInfo.st_mode & mode_t(S_IFMT) == mode_t(S_IFREG),
-              fileInfo.st_size >= 0,
-              UInt64(fileInfo.st_size) <= maximumHistoryFileBytes else {
+              fileInfo.st_size >= 0 else {
             throw NSError(
                 domain: "CodexUsageHistoryStore",
                 code: 1,
-                userInfo: [NSLocalizedDescriptionKey: "Usage history is not a valid bounded file."]
+                userInfo: [NSLocalizedDescriptionKey: "Usage history is not a regular file."]
             )
         }
+        guard UInt64(fileInfo.st_size) <= maximumHistoryFileBytes else { throw CodexOversizedHistoryError() }
 
         var data = Data()
         data.reserveCapacity(Int(fileInfo.st_size))
         while true {
             let remaining = Int(maximumHistoryFileBytes) + 1 - data.count
-            guard remaining > 0 else {
-                throw NSError(
-                    domain: "CodexUsageHistoryStore",
-                    code: 2,
-                    userInfo: [NSLocalizedDescriptionKey: "Usage history exceeds the size limit."]
-                )
-            }
+            guard remaining > 0 else { throw CodexOversizedHistoryError() }
             guard let chunk = try handle.read(upToCount: min(64 * 1_024, remaining)),
                   chunk.isEmpty == false else {
                 break
             }
             data.append(chunk)
         }
-        guard UInt64(data.count) <= maximumHistoryFileBytes else {
-            throw NSError(
-                domain: "CodexUsageHistoryStore",
-                code: 2,
-                userInfo: [NSLocalizedDescriptionKey: "Usage history exceeds the size limit."]
-            )
-        }
+        guard UInt64(data.count) <= maximumHistoryFileBytes else { throw CodexOversizedHistoryError() }
         return data
     }
 
@@ -338,12 +519,24 @@ actor CodexUsageHistoryStore {
         return NSError(
             domain: NSPOSIXErrorDomain,
             code: Int(code),
-            userInfo: [NSLocalizedDescriptionKey: "Could not \(operation)."]
+            userInfo: [NSLocalizedDescriptionKey: "Could not \(operation): \(String(cString: strerror(code)))"]
         )
     }
 
+    /// Foundation's own texts name files, folders and volumes. This text reaches the diagnostics
+    /// copy, so it gives only the system's reason.
+    private func failureReason(_ error: Error, operation: String) -> String {
+        let error = error as NSError
+        guard error.domain == NSCocoaErrorDomain else { return error.localizedDescription }
+        let causes = error.underlyingErrors.map { $0 as NSError }
+        guard let cause = causes.first(where: { $0.domain == NSPOSIXErrorDomain }) else {
+            return "Could not \(operation) usage history (error \(error.code))"
+        }
+        return "Could not \(operation) usage history: \(String(cString: strerror(Int32(cause.code))))"
+    }
+
     private func recordPersistenceFailure(_ error: Error, operation: String) {
-        persistenceFailureDescription = error.localizedDescription
+        persistenceFailureDescription = failureReason(error, operation: operation)
         codexUsageHistoryLog.error(
             "usage history \(operation, privacy: .public) failed message=\(error.localizedDescription, privacy: .private)"
         )
@@ -396,16 +589,7 @@ actor CodexUsageHistoryStore {
                 if seenIDs.insert(peak.id).inserted {
                     uniquePeaks.append(peak)
                 } else {
-                    uniquePeaks.append(
-                        CodexUsageHistorySample(
-                            id: UUID(),
-                            capturedAt: peak.capturedAt,
-                            fiveHour: peak.fiveHour,
-                            weekly: peak.weekly,
-                            codexCreditsBalance: peak.codexCreditsBalance,
-                            accountScope: peak.accountScope
-                        )
-                    )
+                    uniquePeaks.append(peak.copy(id: UUID(), accountScope: peak.accountScope))
                 }
             }
             compacted.append(contentsOf: uniquePeaks)

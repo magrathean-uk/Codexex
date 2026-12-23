@@ -914,13 +914,6 @@ final class CodexiOSModel {
         Task.immediate { [pushRegistrationManager] in await pushRegistrationManager.disable() }
     }
 
-    func updateLiveActivityPresentation(showFiveHour: Bool) async {
-        await updateLiveActivityPresentation(
-            showFiveHour: showFiveHour,
-            showUsedQuota: showUsedQuotaInPresentation
-        )
-    }
-
     func updateLiveActivityPresentation(showFiveHour: Bool, showUsedQuota: Bool) async {
         let reading = isSignedIn ? snapshot : nil
         guard previewModeEnabled == false, reading != nil || isLiveActivityRunning else { return }
@@ -981,11 +974,6 @@ final class CodexiOSModel {
     }
 
     func clearWidgetLink() { requestedWidgetLink = nil }
-
-    func snoozeSummary(_ summary: PopupSummaryPresentation) {
-        defaults.set(CodexSummarySnooze.fingerprint(for: summary), forKey: CodexiOSSettingsKeys.summarySnoozeFingerprint)
-        defaults.set(CodexSummarySnooze.expiryDate(snapshot: snapshot), forKey: CodexiOSSettingsKeys.summarySnoozeExpiresAt)
-    }
 
     /// Quota notifications need background refreshes while the account may still
     /// be signed in; a signed-out or expired account has nothing to announce.
@@ -1105,14 +1093,6 @@ final class CodexiOSModel {
         let state = await liveActivityManager.recover()
         guard !Task.isCancelled, !state.isRunning || previewModeEnabled else { return }
         await pushRegistrationManager.disable()
-    }
-
-    func isSummarySnoozed(_ summary: PopupSummaryPresentation) -> Bool {
-        CodexSummarySnooze.isSnoozed(
-            summary: summary,
-            storedFingerprint: defaults.string(forKey: CodexiOSSettingsKeys.summarySnoozeFingerprint),
-            expiresAt: defaults.object(forKey: CodexiOSSettingsKeys.summarySnoozeExpiresAt) as? Date
-        )
     }
 
     private func applyError(_ message: String) {

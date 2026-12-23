@@ -198,11 +198,6 @@ struct CodexAuthSession: Equatable, Sendable {
         }
     }
 
-    var isAuthenticated: Bool {
-        if case .signedIn = phase { return true }
-        return false
-    }
-
     var isSigningOut: Bool {
         if case .signingOut = phase { return true }
         return false

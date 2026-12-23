@@ -224,28 +224,12 @@ final class CodexHelperProcess: @unchecked Sendable {
                     .deletingLastPathComponent()
                     .appending(path: "Helpers/codexex-helper")
             )
-
-            candidates.append(
-                executableURL
-                    .deletingLastPathComponent()
-                    .deletingLastPathComponent()
-                    .deletingLastPathComponent()
-                    .deletingLastPathComponent()
-                    .deletingLastPathComponent()
-                    .appending(path: "Helpers/codexex-helper")
-            )
         }
 
         let bundleURL = Bundle.main.bundleURL
         candidates.append(
             bundleURL
                 .appending(path: "Contents/Helpers/codexex-helper")
-        )
-        candidates.append(
-            bundleURL
-                .deletingLastPathComponent()
-                .deletingLastPathComponent()
-                .appending(path: "Helpers/codexex-helper")
         )
 
         return Array(NSOrderedSet(array: candidates)) as? [URL] ?? candidates

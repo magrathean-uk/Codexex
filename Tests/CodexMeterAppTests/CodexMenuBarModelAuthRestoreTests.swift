@@ -125,7 +125,7 @@ final class CodexMenuBarModelAuthRestoreTests: XCTestCase {
         XCTAssertEqual(model.popupSummary?.title, "Safe")
     }
 
-    func testSnoozeCurrentSummaryNotifiesObservers() async {
+    func testSnoozeSummaryNotifiesObservers() async throws {
         let model = testModel(service: SnapshotService(snapshot: makeRiskSnapshot()))
         await model.refreshNow()
         XCTAssertFalse(model.isCurrentSummarySnoozed)
@@ -137,7 +137,7 @@ final class CodexMenuBarModelAuthRestoreTests: XCTestCase {
             changed.fulfill()
         }
 
-        model.snoozeCurrentSummary()
+        model.snoozeSummary(try XCTUnwrap(model.popupSummary))
 
         await fulfillment(of: [changed], timeout: 1)
         XCTAssertTrue(model.isCurrentSummarySnoozed)
@@ -678,7 +678,7 @@ final class CodexMenuBarModelAuthRestoreTests: XCTestCase {
         try await waitUntil(timeout: 1) { model.authDeviceCode == "CODE-123" }
         try await waitUntil(timeout: 1) { await service.pollCount > 0 }
 
-        model.clearAuthCode()
+        model.cancelPendingChatGPTSignIn()
         try await waitUntil(timeout: 1) { model.authDeviceCode == nil }
         let pollCountAfterClear = await service.pollCount
         try await Task.sleep(for: .seconds(0.08))

@@ -14,15 +14,10 @@ enum GlassTokens {
     static let settingsHeight: CGFloat = 540
 
     static let pagePadding: CGFloat = 9
-    static let popupSectionPadding: CGFloat = 9
     static let cardPadding: CGFloat = 14
-    static let insetPadding: CGFloat = 10
     static let contentSpacing: CGFloat = 7
-    static let sectionSpacing: CGFloat = 12
-
 
     static let cardRadius: CGFloat = 12
-    static let insetRadius: CGFloat = 8
 
     static let pillHeight: CGFloat = 28
     static let summaryBannerMinHeight: CGFloat = 0

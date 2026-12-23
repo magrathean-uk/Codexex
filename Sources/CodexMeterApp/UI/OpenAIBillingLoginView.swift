@@ -49,7 +49,7 @@ struct OpenAIBillingLoginView: View {
             }
             // The warning stays prominent but scrolls on short screens instead of pushing the browser away.
             ScrollView {
-                Text("Not an official or provider-approved method. Account restrictions, suspension or a ban are possible. Your password is handled by OpenAI. Codexex copies the session token that the billing page uses. This token gives access to your OpenAI account and stays in this device’s Keychain until you replace it or disconnect. Sign-in cookies stay in the app’s own browser storage across retries and restarts. This sign-in is optional. Once verified, it replaces a saved API key, and usage reports stop.")
+                Text("Not an official or provider-approved method. Account restrictions, suspension or a ban are possible. Your password is handled by OpenAI. \(OpenAIMonitorModel.sessionTokenNote) Sign-in cookies stay in the app’s own browser storage across retries and restarts. This sign-in is optional. Once verified, it replaces a saved API key, and usage reports stop.")
                     .font(.callout).foregroundStyle(.primary)
                     .frame(maxWidth: .infinity, alignment: .leading)
             }

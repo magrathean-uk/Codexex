@@ -16,20 +16,24 @@ final class CodexWidgetDesignRenderTests: XCTestCase {
         if let output { try FileManager.default.createDirectory(at: output, withIntermediateDirectories: true) }
         let now = Date()
         let textSizes: [(String, DynamicTypeSize)] = [("large", .large), ("ax3", .accessibility3)]
-        let widgetSizes: [(String, WidgetFamily, CGSize)] = [
-            ("small", .systemSmall, CGSize(width: 158, height: 158)),
-            ("medium", .systemMedium, CGSize(width: 338, height: 158))
+        let widgetSizes: [(String, WidgetFamily, CGSize, CGFloat)] = [
+            ("small", .systemSmall, CGSize(width: 158, height: 158), 16),
+            ("medium", .systemMedium, CGSize(width: 338, height: 158), 16),
+            ("circular", .accessoryCircular, CGSize(width: 76, height: 76), 0),
+            ("rectangular", .accessoryRectangular, CGSize(width: 172, height: 76), 0)
         ]
 
         for (textName, textSize) in textSizes {
-            for (sizeName, family, size) in widgetSizes {
+            for (sizeName, family, size, padding) in widgetSizes {
+                // Only the subscription widget has Lock Screen layouts.
+                let kinds = [.systemSmall, .systemMedium].contains(family) ? [false, true] : [false]
                 for status in ["fresh", "stale", "empty"] {
-                    for showsAPI in [false, true] {
+                    for showsAPI in kinds {
                         let name = "codexex-widget-\(showsAPI ? "api" : "subscription")-\(status)-\(sizeName)-\(textName)"
                         let view = CodexWidgetDesignFixtures.home(
                             snapshot: snapshot(status: status, now: now), date: now, family: family, showsAPI: showsAPI
                         )
-                        .padding(16)
+                        .padding(padding)
                         .background(CodexWidgetDesignFixtures.homeBackground)
                         try await attach(view, name: name, size: size, textSize: textSize, output: output)
                     }

@@ -250,14 +250,11 @@ import Testing
         }
         let calm = display(state(five: 5, weekly: 5, discreet: true))
         #expect(calm.level == .withinAllowance && calm.glyphName == "checkmark.circle")
-        let direct = state(five: 100, weekly: 99, discreet: true).accessibilityDescription(isStale: false)
-        #expect(!direct.contains("%"))
     }
 
     @Test func fullDetailStillCarriesAmountPeriodAndAge() {
         let value = state(five: 100, weekly: 99)
         #expect(value.discreetEnabled == false)
-        #expect(value.accessibilityDescription(isStale: false).contains("0% left"))
         let text = display(value).accessibilitySummary
         #expect(text.contains("0% left") && text.contains("1% left") && text.contains("Checked"))
     }

@@ -1,4 +1,6 @@
-# Codexex iOS App Store screenshot design
+# Codexex iOS App Store screenshot design, version 6.2
+
+This is the set of October 2026 for version 6.2. The app has been redesigned since, so do not use these pictures for a new release. The newer set is in [`2027-01-ios27`](../2027-01-ios27/README.md).
 
 Seven real native screens, in store order, use the source stems in `design.json`. Raw iPhone images must be 1320 × 2868; raw iPad images must be 2064 × 2752. Both sets use the same concise captions and a small **Sample data** disclosure. No balances, quota percentages or other UI content are changed by this pipeline.
 
@@ -23,7 +25,7 @@ Alternatively use `--raw-dir PATH` for a directory containing `iphone/` and `ipa
 
 The script checks source dimensions, requires every frame, and verifies all 14 final PNGs have the expected dimensions and no transparency. It refuses to overwrite existing final images. Inspect every output before upload. This pipeline does not capture, log in, build, install or upload anything.
 
-The current reviewed set is `framed-final/en-US/`, with seven images per device
+The reviewed set for version 6.2 is `framed-final/en-US/`, with seven images per device
 family. Open `index.html` for the full gallery and What's New. Original native
 captures are retained in `raw/`; `framed-final/review.json` records their hashes.
 

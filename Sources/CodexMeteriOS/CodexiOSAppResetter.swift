@@ -3,16 +3,12 @@ import CodexMeterCore
 
 enum CodexiOSAppResetter {
     static func resetLocalData(
-        defaults: UserDefaults = .standard,
-        clearTokens: () throws -> Void = {
-            try CodexiOSTokenStore().clear()
-        },
-        clearPendingAuth: () throws -> Void = {
-            try CodexiOSPendingAuthStore().clear()
-        },
-        clearHistory: () throws -> Void = {},
-        clearAPIKey: () throws -> Void = { try OpenAIAPICredentialStore().delete() },
-        clearNotifications: () -> Void = { CodexiOSQuotaNotificationIdentifier.removeAllFromSystemCenter() }
+        defaults: UserDefaults,
+        clearTokens: () throws -> Void,
+        clearPendingAuth: () throws -> Void,
+        clearHistory: () throws -> Void,
+        clearAPIKey: () throws -> Void,
+        clearNotifications: () -> Void = {}
     ) throws {
         var failures: [String] = []
         defaults.removeObject(forKey: "codexex.unofficialOpenAIBalanceConsent.v1")

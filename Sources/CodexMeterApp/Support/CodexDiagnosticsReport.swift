@@ -49,7 +49,11 @@ extension CodexMenuBarModel {
         lines.append("  ChatGPT subscription: \(subscriptionSourceText)")
         lines.append("  OpenAI API: \(apiMonitor.hasKey ? (apiMonitor.isValidated ? "connected" : "saved, not verified") : "not connected")")
         lines.append("  Local activity: \(localSourceText)")
-        lines.append("  History readings: \(usageHistory.count)")
+        if previewModeEnabled == false, let usageHistoryFailure {
+            lines.append("  History: \(CodexDiagnosticsReport.unavailable). \(CodexSensitiveRedactor.redacted(usageHistoryFailure))")
+        } else {
+            lines.append("  History readings: \(usageHistory.count)")
+        }
 
         lines.append("Allowance")
         lines.append(contentsOf: allowanceLines(now: now, formatter: iso))

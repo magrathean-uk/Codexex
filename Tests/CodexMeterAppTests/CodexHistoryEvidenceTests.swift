@@ -245,6 +245,30 @@ final class CodexHistoryEvidenceTests: XCTestCase {
         XCTAssertEqual(CodexHistoryAvailability.resolve(sampleCount: 0, forecast: nil, failure: failed.failure), .unavailable)
     }
 
+    @MainActor
+    func testDiagnosticsNamesTheHistoryFailureInsteadOfACount() async throws {
+        let suite = "history-failure-\(UUID().uuidString)"
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("history-\(suite).json")
+        defer {
+            for suffix in ["", ".damaged"] {
+                try? FileManager.default.removeItem(atPath: url.path + suffix)
+            }
+        }
+        try Data("not json".utf8).write(to: url)
+        let model = makeIsolatedModel(
+            service: ScriptedService(snapshot: SyntheticSnapshots.snapshot()),
+            provider: QueuedLocalUsageProvider(),
+            suite: suite
+        )
+
+        await model.refreshNow(manual: true)
+        let report = model.diagnosticsReport(now: SyntheticSnapshots.now)
+
+        XCTAssertTrue(report.contains("  History: unavailable. The usage history file was damaged."), report)
+        XCTAssertFalse(report.contains("History readings:"), report)
+        XCTAssertFalse(report.contains(url.lastPathComponent), report)
+    }
+
     func testEstimateNamesRangeAndResetTimeNotTheMethod() {
         let reset = now.addingTimeInterval(2 * 86_400)
         let forecast = CodexUsageForecast(

@@ -4,13 +4,7 @@ import Observation
 import SwiftUI
 import CodexMeterCore
 
-enum PopupRootDisplayMode {
-    case live
-    case settingsPreview
-}
-
 struct PopupRootView: View {
-    @Environment(\.accessibilityReduceMotion) private var accessibilityReduceMotion
     @Bindable var model: CodexMenuBarModel
     @State private var showsLocalUsageDetails = false
     @State private var showsHistoryDetails = false
@@ -25,15 +19,11 @@ struct PopupRootView: View {
     /// Called when the content's real height changes (disclosure, wrapped text), so a visible
     /// popup can be fitted again.
     var onContentSizeChange: () -> Void = {}
-    var displayMode: PopupRootDisplayMode = .live
-    var reduceMotionOverride: Bool?
     private let previewReferenceDate: Date
 
     init(
         model: CodexMenuBarModel,
         onOpenSettings: @escaping () -> Void = {},
-        displayMode: PopupRootDisplayMode = .live,
-        reduceMotionOverride: Bool? = nil,
         previewReferenceDate: Date = Date(),
         availableHeight: CGFloat = GlassTokens.popupMaxHeight,
         onContentSizeChange: @escaping () -> Void = {}
@@ -42,14 +32,12 @@ struct PopupRootView: View {
         self.onContentSizeChange = onContentSizeChange
         self.model = model
         self.onOpenSettings = onOpenSettings
-        self.displayMode = displayMode
-        self.reduceMotionOverride = reduceMotionOverride
         self.previewReferenceDate = previewReferenceDate
     }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            if model.previewModeEnabled, displayMode == .live {
+            if model.previewModeEnabled {
                 PopupSampleDataBanner { model.disablePreviewMode() }
                     .padding(.horizontal, GlassTokens.pagePadding)
                     .padding(.top, GlassTokens.pagePadding)
@@ -58,15 +46,10 @@ struct PopupRootView: View {
             popupContent
         }
         .frame(width: GlassTokens.popupWidth, alignment: .topLeading)
-        .frame(maxHeight: displayMode == .live ? availableHeight : nil, alignment: .topLeading)
+        .frame(maxHeight: availableHeight, alignment: .topLeading)
         .preferredColorScheme(model.appearanceMode.colorScheme)
         .onAppear {
             showsRefreshNotice = false
-            model.setReduceMotionEnabled(reduceMotionEnabled)
-        }
-        .onChange(of: accessibilityReduceMotion) { _, newValue in
-            guard reduceMotionOverride == nil else { return }
-            model.setReduceMotionEnabled(newValue)
         }
         .onChange(of: contentHeight) { _, _ in
             onContentSizeChange()
@@ -89,27 +72,17 @@ struct PopupRootView: View {
         )
     }
 
-    private var reduceMotionEnabled: Bool {
-        reduceMotionOverride ?? accessibilityReduceMotion
-    }
-
     private var popupContent: some View {
-        Group {
-            if displayMode == .live {
-                ViewThatFits(in: .vertical) {
-                    VStack(alignment: .leading, spacing: 0) {
-                        paddedMainContent
-                        paddedFooter
-                    }
-                    .fixedSize(horizontal: false, vertical: true)
+        ViewThatFits(in: .vertical) {
+            VStack(alignment: .leading, spacing: 0) {
+                paddedMainContent
+                paddedFooter
+            }
+            .fixedSize(horizontal: false, vertical: true)
 
-                    VStack(alignment: .leading, spacing: 0) {
-                        scrollableMainContent
-                        paddedFooter
-                    }
-                }
-            } else {
+            VStack(alignment: .leading, spacing: 0) {
                 scrollableMainContent
+                paddedFooter
             }
         }
         .frame(maxWidth: .infinity, alignment: .topLeading)
@@ -133,12 +106,12 @@ struct PopupRootView: View {
             paddedMainContent
         }
         .scrollIndicators(.automatic)
-        .frame(maxHeight: displayMode == .live ? scrollBodyMaxHeight : GlassTokens.popupMaxHeight - GlassTokens.popupFooterReservedHeight)
+        .frame(maxHeight: scrollBodyMaxHeight)
     }
 
     private var paddedFooter: some View {
         VStack(alignment: .leading, spacing: 8) {
-            if showsRefreshNotice, refreshesAPIOnly, let notice = model.apiMonitor.refreshNotice {
+            if showsRefreshNotice, model.refreshesAPIOnly, let notice = model.apiMonitor.refreshNotice {
                 Text(notice)
                     .font(.footnote)
                     .foregroundStyle(.secondary)
@@ -158,22 +131,18 @@ struct PopupRootView: View {
             if showsAPISection, presentedSnapshot == nil {
                 OpenAIMonitorView(monitor: model.apiMonitor, configuration: false)
             }
-            if shouldShowStatusCard, shouldShowStatusCardForConnections {
+            if model.shouldShowStatusCard, shouldShowStatusCardForConnections {
                 PopupStatusCardView(model: model)
             }
 
             if let snapshot = presentedSnapshot {
-                PopupResetDashboardView(
-                    model: model,
-                    snapshot: snapshot,
-                    onOpenSettings: onOpenSettings
-                )
+                PopupResetDashboardView(model: model, snapshot: snapshot)
             }
 
             if let summary = presentedSummary {
                 PopupSummaryCardView(
                     summary: summary,
-                    onSnooze: displayMode == .live ? { model.snoozeSummary(summary) } : nil
+                    onSnooze: { model.snoozeSummary(summary) }
                 )
             }
 
@@ -192,7 +161,7 @@ struct PopupRootView: View {
     }
 
     private var showsAPISection: Bool {
-        displayMode == .live && !model.previewModeEnabled && model.apiMonitor.hasKey
+        !model.previewModeEnabled && model.apiMonitor.hasKey
     }
 
     /// An API-only user with nothing to recover stays out of the ChatGPT status card; a pending
@@ -208,10 +177,7 @@ struct PopupRootView: View {
     }
 
     private var shouldShowLocalUsageSection: Bool {
-        if displayMode == .settingsPreview {
-            return presentedLocalUsageSummary != nil
-        }
-        return model.localUsageSummary != nil || model.localUsageLoadState != .idle
+        model.localUsageSummary != nil || model.localUsageLoadState != .idle
     }
 
     private var historySection: some View {
@@ -222,12 +188,9 @@ struct PopupRootView: View {
         ) {
             UsageHistoryCardView(
                 samples: presentedHistory,
-                showsChart: model.showHistoryChartEnabled,
                 historyMode: model.defaultHistoryMode,
-                showPaceConfidence: model.showPaceConfidence,
                 showFiveHour: showsFiveHourHistory,
-                resetDisplayStyle: model.resetDisplayStyle,
-                historyFailure: displayMode == .live ? model.usageHistoryFailure : nil,
+                historyFailure: model.usageHistoryFailure,
                 expectedResetAt: presentedSnapshot?.codexLimit?.resolvedPeriods.weekly?.resetsAt,
                 onHistoryModeChange: { model.setDefaultHistoryMode($0) }
             )
@@ -240,7 +203,7 @@ struct PopupRootView: View {
     }
 
     private var historyScopeText: String {
-        if displayMode == .live, model.usageHistoryFailure != nil, presentedHistory.isEmpty {
+        if model.usageHistoryFailure != nil, presentedHistory.isEmpty {
             return "Unavailable"
         }
         let count = presentedHistory.count
@@ -248,7 +211,7 @@ struct PopupRootView: View {
     }
 
     private var localUsagePresentation: CodexLocalUsagePresentation {
-        if displayMode == .live, model.previewModeEnabled == false {
+        if model.previewModeEnabled == false {
             return .resolve(summary: model.localUsageSummary, loadState: model.localUsageLoadState)
         }
         return .resolve(summary: presentedLocalUsageSummary, loadState: .available)
@@ -279,11 +242,11 @@ struct PopupRootView: View {
                 if presentation.showsSummary, let summary = presentedLocalUsageSummary {
                     CodexLocalUsageCardView(
                         summary: summary,
-                        folderPath: model.previewModeEnabled || displayMode == .settingsPreview
+                        folderPath: model.previewModeEnabled
                             ? nil : (model.codexSessionsPath ?? "~/.codex/sessions")
                     )
                 }
-                if presentation.showsFolderAction, displayMode == .live {
+                if presentation.showsFolderAction {
                     Button("Choose Sessions Folder") {
                         model.chooseCodexSessionsFolder()
                     }
@@ -333,26 +296,21 @@ struct PopupRootView: View {
     }
 
     private var showsCheckAge: Bool {
-        guard displayMode == .settingsPreview || refreshesAPIOnly == false else { return false }
-        return presentedLastUpdatedAt != nil || presentedSnapshot != nil
+        guard model.refreshesAPIOnly == false else { return false }
+        return model.lastUpdatedAt != nil || presentedSnapshot != nil
     }
 
     private func checkAgeText(now: Date) -> String {
-        CodexTimeText.checkedText(presentedLastUpdatedAt, now: now) + (isRefreshingNow ? " · Updating…" : "")
-    }
-
-    /// With no ChatGPT reading and a saved API connection, the footer refreshes that connection.
-    private var refreshesAPIOnly: Bool {
-        displayMode == .live && model.refreshesAPIOnly
+        CodexTimeText.checkedText(model.lastUpdatedAt, now: now) + (isRefreshingNow ? " · Updating…" : "")
     }
 
     private var isRefreshingNow: Bool {
-        refreshesAPIOnly ? model.apiMonitor.isRefreshing : model.isRefreshing
+        model.refreshesAPIOnly ? model.apiMonitor.isRefreshing : model.isRefreshing
     }
 
     private func refreshNow() {
         guard isRefreshingNow == false else { return }
-        if refreshesAPIOnly {
+        if model.refreshesAPIOnly {
             showsRefreshNotice = true
             model.apiMonitor.refresh()
         } else {
@@ -361,26 +319,17 @@ struct PopupRootView: View {
     }
 
     private var usesMonochromeRecoveryControls: Bool {
-        guard displayMode == .live, presentedSnapshot == nil else { return false }
+        guard presentedSnapshot == nil else { return false }
         return model.lastError != nil || (
             model.hasResolvedAuthState && model.isSignedIn == false
         )
     }
 
     private var showHistorySection: Bool {
-        guard model.showHistoryEnabled else { return false }
-        if presentedHistory.isEmpty == false { return true }
-        return displayMode == .live && model.usageHistoryFailure != nil
-    }
-
-    private var shouldShowStatusCard: Bool {
-        displayMode == .live && model.shouldShowStatusCard
+        presentedHistory.isEmpty == false || model.usageHistoryFailure != nil
     }
 
     private var presentedSnapshot: CodexSnapshot? {
-        if displayMode == .settingsPreview {
-            return model.snapshot ?? CodexPreviewData.snapshot(now: previewReferenceDate)
-        }
         if model.previewModeEnabled {
             return model.snapshot ?? CodexPreviewData.snapshot(now: previewReferenceDate)
         }
@@ -388,43 +337,18 @@ struct PopupRootView: View {
     }
 
     private var presentedHistory: [CodexUsageHistorySample] {
-        if displayMode == .settingsPreview,
-           model.usageHistory.isEmpty,
-           model.snapshot == nil {
-            return CodexPreviewData.history(now: previewReferenceDate)
+        if model.previewModeEnabled {
+            return model.usageHistory.isEmpty
+                ? CodexPreviewData.history(now: previewReferenceDate) : model.usageHistory
         }
-        if displayMode == .live,
-           model.previewModeEnabled,
-           model.usageHistory.isEmpty {
-            return CodexPreviewData.history(now: previewReferenceDate)
-        }
-        if displayMode == .live, !model.previewModeEnabled {
-            // History belongs to the signed-in account; with no account there is no series, and
-            // legacy unassigned readings never stand in for one.
-            guard model.snapshot != nil || model.isSignedIn else { return [] }
-            return model.usageHistory.filter { $0.accountScope != nil }
-        }
-        return model.usageHistory
-    }
-
-    private var presentedInsights: CodexUsageInsights? {
-        if displayMode == .live {
-            return model.usageInsights
-        }
-        return CodexUsageHistoryAnalytics.insights(
-            snapshot: presentedSnapshot,
-            samples: presentedHistory,
-            now: presentedLastUpdatedAt ?? previewReferenceDate
-        )
+        // History belongs to the signed-in account; with no account there is no series, and
+        // legacy unassigned readings never stand in for one.
+        guard model.snapshot != nil || model.isSignedIn else { return [] }
+        return model.usageHistory.filter { $0.accountScope != nil }
     }
 
     private var presentedLocalUsageSummary: CodexLocalUsageSummary? {
-        if displayMode == .settingsPreview,
-           model.localUsageSummary == nil {
-            return CodexPreviewData.localUsageSummary(now: previewReferenceDate)
-        }
-        if displayMode == .live,
-           model.previewModeEnabled {
+        if model.previewModeEnabled {
             return model.localUsageSummary ?? CodexPreviewData.localUsageSummary(now: previewReferenceDate)
         }
         return model.localUsageSummary
@@ -433,25 +357,16 @@ struct PopupRootView: View {
     private var presentedSummary: PopupSummaryPresentation? {
         let fallback = PopupPresentation.summary(
             snapshot: presentedSnapshot,
-            insights: presentedInsights,
-            previewModeEnabled: displayMode == .live && model.previewModeEnabled,
-            hasRefreshIssue: displayMode == .live && model.lastError != nil,
+            insights: model.usageInsights,
             showFiveHour: model.showFiveHourInMenubar
         )
         let summary = CodexLocalIntelligence.popupSummary(
-            insights: presentedInsights,
+            insights: model.usageInsights,
             localUsage: presentedLocalUsageSummary,
             fallback: fallback
         )
-        guard displayMode == .live, let summary else { return summary }
+        guard let summary else { return nil }
         return model.isSummarySnoozed(summary) ? nil : summary
-    }
-
-    private var presentedLastUpdatedAt: Date? {
-        if displayMode == .settingsPreview {
-            return model.lastUpdatedAt ?? previewReferenceDate
-        }
-        return model.lastUpdatedAt
     }
 }
 

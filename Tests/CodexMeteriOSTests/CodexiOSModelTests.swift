@@ -897,7 +897,7 @@ final class CodexiOSModelTests: XCTestCase {
         await model.refresh()
         await liveActivity.resetCalls()
 
-        await model.updateLiveActivityPresentation(showFiveHour: true)
+        await model.updateLiveActivityPresentation(showFiveHour: true, showUsedQuota: false)
 
         XCTAssertTrue(model.isLiveActivityStale)
         let calls = await liveActivity.recordedCalls()
@@ -1205,6 +1205,7 @@ final class CodexiOSModelTests: XCTestCase {
         defaults.set(true, forKey: CodexiOSSettingsKeys.hasCompletedOnboarding)
         defaults.set(true, forKey: CodexiOSSettingsKeys.previewModeEnabled)
         defaults.set(600, forKey: CodexiOSSettingsKeys.refreshIntervalSeconds)
+        defaults.set("stored", forKey: "ios.summarySnoozeFingerprint")
         var clearedAPIKey = false
 
         try CodexiOSAppResetter.resetLocalData(
@@ -1212,12 +1213,14 @@ final class CodexiOSModelTests: XCTestCase {
             clearTokens: {},
             clearPendingAuth: {},
             clearHistory: {},
-            clearAPIKey: { clearedAPIKey = true }
+            clearAPIKey: { clearedAPIKey = true },
+            clearNotifications: {}
         )
 
         XCTAssertNil(defaults.object(forKey: CodexiOSSettingsKeys.hasCompletedOnboarding))
         XCTAssertNil(defaults.object(forKey: CodexiOSSettingsKeys.previewModeEnabled))
         XCTAssertNil(defaults.object(forKey: CodexiOSSettingsKeys.refreshIntervalSeconds))
+        XCTAssertNil(defaults.object(forKey: "ios.summarySnoozeFingerprint"), "Keys of earlier versions go too.")
         XCTAssertTrue(clearedAPIKey)
     }
 
@@ -2392,7 +2395,14 @@ actor StubCodexiOSService: CodexiOSServiceProtocol {
     func fetchSnapshot() async throws -> CodexiOSSnapshotOutcome {
         fetchCount += 1
         if let outcomeHandler { return try await outcomeHandler() }
-        return .legacy(try await fetchHandler())
+        let response = try await fetchHandler()
+        if let snapshot = response.snapshot { return .loaded(snapshot) }
+        guard response.authMode == .chatGPT else { return .signedOut }
+        return .unavailable(
+            message: response.errorMessage ?? "No quota data yet.",
+            hasStoredCredentials: true,
+            retry: .immediate
+        )
     }
 
     func recoverPendingSignIn() async throws -> CodexiOSDeviceAuthStart? {

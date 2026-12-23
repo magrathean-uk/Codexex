@@ -46,7 +46,7 @@ cat >"$tmp_dir/sessions/session-1.jsonl" <<'JSONL'
 {"timestamp":"2026-05-06T09:01:08.000Z","type":"event_msg","payload":{"type":"exec_command_end","turn_id":"turn-1","cwd":"/tmp/Codexex"}}
 {"timestamp":"2026-05-06T09:01:09.000Z","type":"event_msg","payload":{"type":"exec_command_end","turn_id":"turn-1","cwd":"/tmp/Codexex"}}
 {"timestamp":"2026-05-06T09:01:09.500Z","type":"event_msg","payload":{"type":"exec_command_end","turn_id":"turn-1","cwd":"/tmp/Codexex"}}
-{"timestamp":"2026-05-06T09:01:10.000Z","type":"event_msg","payload":{"type":"token_count","info":{"last_token_usage":{"input_tokens":50000,"cached_input_tokens":40000,"output_tokens":300,"reasoning_output_tokens":40,"total_tokens":52000},"model_context_window":1000000}},"rate_limits":{"primary":{"used_percent":22.5,"window_minutes":300,"resets_at":1778079600},"secondary":{"used_percent":41.0,"window_minutes":10080,"resets_at":1778684400},"plan_type":"pro"}}
+{"timestamp":"2026-05-06T09:01:10.000Z","type":"event_msg","payload":{"type":"token_count","info":{"last_token_usage":{"input_tokens":2000000,"cached_input_tokens":1940000,"output_tokens":300,"reasoning_output_tokens":40,"total_tokens":2000300},"model_context_window":8000000}},"rate_limits":{"primary":{"used_percent":22.5,"window_minutes":300,"resets_at":1778079600},"secondary":{"used_percent":41.0,"window_minutes":10080,"resets_at":1778684400},"plan_type":"pro"}}
 JSONL
 
 status_json="$(CODEXEX_SESSIONS_DIR="$tmp_dir/sessions" "$repo_root/Scripts/codexex-status.sh")"
@@ -55,7 +55,7 @@ import json
 import sys
 
 status = json.loads(sys.argv[1])
-assert status["totalTokens"] == 52000
+assert status["totalTokens"] == 2000300
 assert status["allSessions"] == 1
 assert status["sessionAutopsies"][0]["id"] == "session-1"
 assert status["sessionAutopsies"][0]["project"] == "Codexex"
@@ -69,7 +69,7 @@ assert status["resetWindows"]["primary"]["usedPercent"] == 22.5
 assert status["resetWindows"]["primary"]["resetsAt"] == "2026-05-06T15:00:00+00:00"
 assert status["resetWindows"]["secondary"]["windowMinutes"] == 10080
 assert status["planType"] == "pro"
-assert status["contextWindowPercent"] == 5.2
+assert status["contextWindowPercent"] == 25.0
 PY
 
 # Local midnight is on another UTC day in this zone, so a UTC count of today is always wrong here.
@@ -133,6 +133,45 @@ for changed_at in (1, datetime.now().timestamp() + 60):
     assert status["limitsObservedAt"] == "2020-05-06T09:03:00.000Z", status
     assert status["contextWindowPercent"] == 50, status
     assert status["contextWindowObservedAt"] == "2020-05-06T09:03:00.000Z", status
+PY
+
+# A row that Codex writes again, and the rows that a fork copies from its parent, count once.
+mkdir "$tmp_dir/copied-sessions"
+python3 - "$repo_root/Scripts/codexex-status.sh" "$tmp_dir/copied-sessions" <<'PY'
+import json
+import os
+import subprocess
+import sys
+from pathlib import Path
+
+script, sessions = sys.argv[1], Path(sys.argv[2])
+
+
+def tokens(minute, last, cumulative, percent):
+    usage = {"input_tokens": last, "cached_input_tokens": 0, "output_tokens": 0, "total_tokens": last}
+    info = {"last_token_usage": usage, "total_token_usage": {"total_tokens": cumulative}}
+    limits = {"primary": {"used_percent": percent}}
+    payload = {"type": "token_count", "info": info, "rate_limits": limits}
+    return json.dumps({"timestamp": f"2020-05-06T09:{minute:02}:00.000Z", "type": "event_msg", "payload": payload})
+
+
+def header(**payload):
+    return json.dumps({"type": "session_meta", "payload": payload})
+
+
+(sessions / "parent.jsonl").write_text("\n".join([
+    header(id="parent"), tokens(1, 100, 100, 1), tokens(2, 50, 150, 2), tokens(3, 50, 150, 5), tokens(4, 50, 200, 6),
+]))
+(sessions / "fork.jsonl").write_text("\n".join([
+    header(id="fork", forked_from_id="parent"), header(id="parent"),
+    tokens(10, 100, 100, 1), tokens(10, 50, 150, 2), tokens(10, 50, 150, 5), tokens(5, 30, 180, 7), tokens(6, 30, 180, 8),
+]))
+status = json.loads(subprocess.run(
+    [script], check=True, stdout=subprocess.PIPE, env={**os.environ, "CODEXEX_SESSIONS_DIR": str(sessions)}
+).stdout)
+assert {row["id"]: row["totalTokens"] for row in status["sessionAutopsies"]} == {"parent": 200, "fork": 30}, status
+# The repeated row carries the newer limits, and a copied row carries old ones with a new time.
+assert status["resetWindows"]["primary"]["usedPercent"] == 8, status
 PY
 
 checkout="$tmp_dir/check out"

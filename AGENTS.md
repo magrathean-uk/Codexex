@@ -15,7 +15,6 @@ Codexex is a macOS menu bar app with an iPhone and iPad companion. It shows how 
 - `Scripts/`, `script/`: helper build and embedding, release checks, store captures and the optional companion hooks.
 - `AppStore/`, `fastlane/metadata/`: entitlements, export options, screenshots and store text.
 - `docs/`: architecture, usage, runbook and legal notes. `docs/index.md` lists them.
-- `Prototypes/MatrixQuota/`: a web sketch of the Matrix theme with its own `AGENTS.md`. Nothing in it ships.
 
 `project.yml` is the source of the generated Xcode project. The iOS target also compiles files from `Sources/CodexMeterApp/` (listed under `CodexMeteriOS` in `project.yml`), so a change to one of them has to build on both platforms.
 

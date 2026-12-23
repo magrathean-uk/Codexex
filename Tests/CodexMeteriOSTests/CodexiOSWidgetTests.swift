@@ -241,7 +241,7 @@ import CodexMeterCore
             #expect(await activity.recordedCalls().contains(.update(showFiveHour: true)))
             throw OpenAIAPIError.unavailable
         }), load: { .init(key: "sk-test-widget-only", kind: .regular) },
-            persist: { _ in }, delete: {}, loadConsent: { false }, persistConsent: { _ in })
+            persist: { _ in }, delete: {}, loadConsent: { true }, persistConsent: { _ in })
         let model = CodexiOSModel(service: service,
             defaults: UserDefaults(suiteName: "QuotaFirstWidget.\(UUID().uuidString)")!,
             liveActivityManager: activity, backgroundRefreshScheduler: StubBackgroundRefreshScheduler(),

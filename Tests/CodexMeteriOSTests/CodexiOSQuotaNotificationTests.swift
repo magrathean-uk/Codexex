@@ -182,6 +182,57 @@ final class CodexiOSQuotaNotificationTests: XCTestCase {
         XCTAssertNil(center.pending[resetSoonID])
     }
 
+    func testAReminderCancelledBeforeItWasDueIsAnnouncedInsideTheLeadTime() async {
+        for permissionIsMissing in [false, true] {
+            let center = RecordingNotificationCenter()
+            let scheduler = makeScheduler(center: center)
+            let resetOffset: TimeInterval = 2 * 60 * 60
+            await scheduler.update(snapshot: makeSnapshot(fiveHourUsed: 71, resetOffset: resetOffset), insights: nil, now: now)
+            XCTAssertNotNil(center.pending[resetSoonID])
+
+            if permissionIsMissing { center.state = .denied }
+            await scheduler.update(
+                snapshot: makeSnapshot(fiveHourUsed: permissionIsMissing ? 71 : 69, resetOffset: resetOffset),
+                insights: nil, now: now.addingTimeInterval(30 * 60))
+            XCTAssertNil(center.pending[resetSoonID])
+
+            center.state = .authorized
+            let reading = makeSnapshot(fiveHourUsed: 88, resetOffset: resetOffset)
+            for minutes in [110.0, 112] {
+                await scheduler.update(snapshot: reading, insights: nil, now: now.addingTimeInterval(minutes * 60))
+            }
+            XCTAssertEqual(center.added.filter { $0.identifier == resetSoonID && $0.fireDate == nil }.count, 1)
+        }
+    }
+
+    func testAReminderThatWasDueIsNotRepeated() async {
+        let center = RecordingNotificationCenter()
+        let scheduler = makeScheduler(center: center)
+        let resetOffset: TimeInterval = 2 * 60 * 60
+        await scheduler.update(snapshot: makeSnapshot(fiveHourUsed: 80, resetOffset: resetOffset), insights: nil, now: now)
+
+        // It arrived at 105 minutes. A lower figure and a shifted reset change nothing about that.
+        for (minutes, used, shift) in [(105.1, 80.0, 30.0), (107.0, 69.0, 0.0), (108.0, 85.0, 0.0)] {
+            await scheduler.update(
+                snapshot: makeSnapshot(fiveHourUsed: used, resetOffset: resetOffset + shift),
+                insights: nil, now: now.addingTimeInterval(minutes * 60))
+        }
+        XCTAssertEqual(center.added.filter { $0.identifier == resetSoonID }.count, 1)
+    }
+
+    func testDeliveredNoticeLeavesWithItsWindow() async {
+        let center = RecordingNotificationCenter()
+        let scheduler = makeScheduler(center: center)
+        await scheduler.update(snapshot: makeSnapshot(fiveHourUsed: 92, resetOffset: 2 * 60 * 60), insights: nil, now: now)
+        await scheduler.update(
+            snapshot: makeSnapshot(fiveHourUsed: 95, resetOffset: 2 * 60 * 60 + 1), insights: nil, now: now.addingTimeInterval(60))
+        XCTAssertNotNil(center.delivered[pressureID])
+
+        await scheduler.update(
+            snapshot: makeSnapshot(fiveHourUsed: 5, resetOffset: 7 * 60 * 60), insights: nil, now: now.addingTimeInterval(3 * 60 * 60))
+        XCTAssertNil(center.delivered[pressureID])
+    }
+
     func testWindowInsideLeadTimeNotifiesOnceWithoutBackgroundSchedule() async {
         let center = RecordingNotificationCenter()
         let (model, _) = makeModel(
@@ -477,6 +528,14 @@ final class CodexiOSQuotaNotificationTests: XCTestCase {
     }
 
     // MARK: Helpers
+
+    private func makeScheduler(center: RecordingNotificationCenter) -> CodexiOSQuotaNotificationScheduler {
+        let suiteName = "CodexiOSQuotaNotificationTests.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suiteName)!
+        defaults.removePersistentDomain(forName: suiteName)
+        defaults.set(true, forKey: CodexiOSSettingsKeys.quotaNotificationsEnabled)
+        return CodexiOSQuotaNotificationScheduler(center: center, defaults: defaults)
+    }
 
     private func makeModel(
         center: RecordingNotificationCenter,

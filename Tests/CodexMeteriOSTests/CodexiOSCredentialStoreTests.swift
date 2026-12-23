@@ -29,6 +29,35 @@ final class CodexiOSCredentialStoreTests: XCTestCase {
         XCTAssertEqual(try store.load(), original)
     }
 
+    func testEveryRecordIsSavedForThisDeviceOnlyWithItsProtectionClass() throws {
+        let backend = InMemorySecureDataStore()
+        try CodexiOSTokenStore(backend: backend).save(makeTokens(accessToken: "access"))
+        try CodexiOSPendingAuthStore(backend: backend).save(makePendingRecord(now: Date()))
+        try CodexiOSPushRegistrationStore(backend: backend).save(
+            CodexiOSPushRegistrationRecord(installationID: "installation", installationSecret: "secret")
+        )
+
+        // A background wake on a locked phone needs the tokens and the push record.
+        XCTAssertEqual(backend.savedAccessibility, [
+            "chatgpt-tokens": .afterFirstUnlockThisDeviceOnly,
+            "apns-wake-registration": .afterFirstUnlockThisDeviceOnly,
+            "chatgpt-pending-device-auth": .whenUnlockedThisDeviceOnly
+        ])
+    }
+
+    func testProtectionClassesMapToTheSystemConstants() {
+        let store = CodexiOSKeychainDataStore()
+
+        XCTAssertEqual(
+            store.accessibilityValue(.afterFirstUnlockThisDeviceOnly) as String,
+            kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly as String
+        )
+        XCTAssertEqual(
+            store.accessibilityValue(.whenUnlockedThisDeviceOnly) as String,
+            kSecAttrAccessibleWhenUnlockedThisDeviceOnly as String
+        )
+    }
+
     func testTokenDeleteFailureIsSurfacedAndDoesNotPretendToSignOut() throws {
         let backend = InMemorySecureDataStore()
         let store = CodexiOSTokenStore(backend: backend)
@@ -164,9 +193,14 @@ final class CodexiOSCredentialStoreTests: XCTestCase {
 final class InMemorySecureDataStore: CodexiOSSecureDataStoring, @unchecked Sendable {
     private let lock = NSLock()
     private var values: [String: Data] = [:]
+    private var accessibilityByAccount: [String: CodexiOSSecureAccessibility] = [:]
     var failNextSave = false
     var failNextSaveAccount: String?
     var failNextRemove = false
+
+    var savedAccessibility: [String: CodexiOSSecureAccessibility] {
+        lock.withLock { accessibilityByAccount }
+    }
 
     func load(service: String, account: String) throws -> Data? {
         lock.withLock { values[key(service: service, account: account)] }
@@ -185,6 +219,7 @@ final class InMemorySecureDataStore: CodexiOSSecureDataStoring, @unchecked Senda
                 throw CodexiOSError.secureStoreFailure("Injected save failure.")
             }
             values[key(service: service, account: account)] = data
+            accessibilityByAccount[account] = accessibility
         }
     }
 

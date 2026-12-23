@@ -3,9 +3,8 @@ import XCTest
 
 @MainActor
 final class CodexLocalUsageCardPolicyTests: XCTestCase {
-    func testMissingSessionAccessStillShowsConfidencePillInHeader() {
+    func testConfidencePillShowsWithoutAContextReading() {
         let accessory = CodexLocalUsageHeaderAccessory.resolve(
-            needsSessionsAccess: true,
             contextWindowPercent: nil,
             attributionConfidenceTitle: "Unknown confidence"
         )
@@ -15,7 +14,6 @@ final class CodexLocalUsageCardPolicyTests: XCTestCase {
 
     func testContextPressureWinsOverConfidencePill() {
         let accessory = CodexLocalUsageHeaderAccessory.resolve(
-            needsSessionsAccess: false,
             contextWindowPercent: 72,
             attributionConfidenceTitle: "High confidence"
         )

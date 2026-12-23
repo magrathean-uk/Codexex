@@ -4,7 +4,7 @@ import Observation
 import SwiftUI
 import CodexMeterCore
 
-enum OnboardingStep: String, Hashable { case welcome, subscription, api }
+enum OnboardingStep: String, Hashable { case welcome, subscription, api, finished }
 
 /// First-launch setup on the system navigation stack: grouped forms, navigation links and the toolbar back button.
 struct OnboardingRootView: View {
@@ -37,6 +37,11 @@ struct OnboardingRootView: View {
                         api
                             .navigationTitle("API monitoring")
                             .navigationSubtitle("Step 2 of 2")
+                    case .finished:
+                        finished
+                            .navigationTitle("Setup complete")
+                            .navigationSubtitle("")
+                            .navigationBarBackButtonHidden()
                     }
                 }
         }
@@ -44,7 +49,11 @@ struct OnboardingRootView: View {
         .tint(CodexTheme.actionTint)
         .preferredColorScheme(model.appearanceMode.colorScheme)
         .onChange(of: model.isSignedIn) { _, signedIn in
-            if signedIn && !model.previewModeEnabled { onDismiss() }
+            if signedIn {
+                if !model.previewModeEnabled { path = [.finished] }
+            } else if model.needsSetup, path == [.finished] {
+                path = []
+            }
         }
         .onAppear { if model.authDeviceCode != nil { path = [.subscription] } }
     }
@@ -68,7 +77,7 @@ struct OnboardingRootView: View {
             Section {
                 Button("Try with sample data") {
                     model.enablePreviewMode()
-                    onDismiss()
+                    path = [.finished]
                 }
                 .buttonStyle(.link)
             }
@@ -138,12 +147,49 @@ struct OnboardingRootView: View {
                     Spacer()
                     Button("Continue") {
                         model.completeOnboarding()
-                        onDismiss()
+                        path = [.finished]
                     }
                     .buttonStyle(.borderedProminent)
                     .tint(CodexTheme.prominentTint)
                     .keyboardShortcut(.defaultAction)
                     .disabled(!model.apiMonitor.isValidated)
+                }
+            }
+        }
+    }
+
+    /// The window closes after this page, so it says where Codexex continues.
+    private var finished: some View {
+        Form {
+            Section {
+                choiceLabel(
+                    "Codexex runs in the menu bar",
+                    detail: "Click its item at the top of the screen to see your usage. If you cannot see the item, open Codexex again to show Settings.",
+                    icon: "menubar.rectangle")
+            }
+            Section {
+                Toggle(
+                    isOn: Binding(
+                        get: { model.launchAtLoginEnabled },
+                        set: { model.setLaunchAtLoginEnabled($0) }
+                    )
+                ) {
+                    choiceLabel(
+                        "Launch at login",
+                        detail: model.launchAtLoginStatusMessage ?? "Open Codexex when your Mac starts.",
+                        icon: "power")
+                }
+                if model.launchAtLoginNeedsApproval {
+                    Button("Open Login Items") { CodexLaunchAtLoginManager.openLoginItemsSettings() }
+                }
+            }
+            Section {
+                HStack {
+                    Spacer()
+                    Button("Done", action: onDismiss)
+                        .buttonStyle(.borderedProminent)
+                        .tint(CodexTheme.prominentTint)
+                        .keyboardShortcut(.defaultAction)
                 }
             }
         }

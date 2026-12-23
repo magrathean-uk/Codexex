@@ -4,11 +4,8 @@ import CodexMeterCore
 
 struct UsageHistoryCardView: View {
     let samples: [CodexUsageHistorySample]
-    let showsChart: Bool
     let historyMode: PopupHistoryMode
-    let showPaceConfidence: Bool
     let showFiveHour: Bool
-    let resetDisplayStyle: CodexResetDisplayStyle
     /// Set when history could not be read or saved; the quota above is unaffected.
     let historyFailure: String?
     /// The active account's current weekly reset, when the caller has it. Stored readings of a
@@ -21,21 +18,15 @@ struct UsageHistoryCardView: View {
 
     init(
         samples: [CodexUsageHistorySample],
-        showsChart: Bool,
         historyMode: PopupHistoryMode,
-        showPaceConfidence: Bool,
         showFiveHour: Bool,
-        resetDisplayStyle: CodexResetDisplayStyle,
         historyFailure: String? = nil,
         expectedResetAt: Date? = nil,
         onHistoryModeChange: @escaping (PopupHistoryMode) -> Void
     ) {
         self.samples = samples
-        self.showsChart = showsChart
         self.historyMode = historyMode
-        self.showPaceConfidence = showPaceConfidence
         self.showFiveHour = PopupPresentation.visibleHistorySeries(showFiveHour: showFiveHour).contains(.fiveHour)
-        self.resetDisplayStyle = resetDisplayStyle
         self.historyFailure = historyFailure
         self.expectedResetAt = expectedResetAt
         self.onHistoryModeChange = onHistoryModeChange
@@ -71,8 +62,7 @@ struct UsageHistoryCardView: View {
         let presentation = PopupPresentation.historyForecast(
             forecast,
             availability: availability,
-            now: now,
-            showPaceDetail: showPaceConfidence
+            now: now
         )
         return VStack(alignment: .leading, spacing: 4) {
             HStack(alignment: .firstTextBaseline, spacing: 8) {
@@ -138,12 +128,10 @@ struct UsageHistoryCardView: View {
     private func contentSection(_ model: CodexHistoryViewModel, now: Date) -> some View {
         let chart = model.chart
         VStack(alignment: .leading, spacing: 6) {
-            if showsChart {
-                MiniUsageHistoryGraph(
-                    chart: chart,
-                    weeklyColor: weeklySeriesColor
-                )
-            }
+            MiniUsageHistoryGraph(
+                chart: chart,
+                weeklyColor: weeklySeriesColor
+            )
 
             switch model.mode {
             case .dailyPeaks:
@@ -253,7 +241,7 @@ struct UsageHistoryCardView: View {
     }
 
     private func resetChipValue(for resetAt: Date) -> String {
-        let text = CodexResetTextFormatting.resetText(style: resetDisplayStyle, now: Date(), resetAt: resetAt)
+        let text = CodexFormatting.relativeResetText(now: Date(), resetAt: resetAt)
         let prefix = "resets "
         if text.hasPrefix(prefix) {
             return String(text.dropFirst(prefix.count))
@@ -321,13 +309,11 @@ private extension PopupHistoryMode {
 private struct MiniUsageHistoryGraph: View {
     let chart: CodexHistoryChart
     let weeklyColor: Color
-    /// The compact graph keeps a few date ticks; a detailed chart is taller and labels more days.
-    var detailed = false
 
     private var calendar: Calendar { .autoupdatingCurrent }
 
     var body: some View {
-        let ticks = chart.domain.ticks(maxCount: detailed ? 6 : 3, calendar: calendar)
+        let ticks = chart.domain.ticks(maxCount: 3, calendar: calendar)
         VStack(spacing: 2) {
             Canvas { context, size in
                 HistoryPlotRenderer.draw(
@@ -341,7 +327,7 @@ private struct MiniUsageHistoryGraph: View {
                     )
                 )
             }
-            .frame(height: chartHeight)
+            .frame(height: GlassTokens.historyGraphHeight - 12)
             .allowsHitTesting(false)
 
             GeometryReader { proxy in
@@ -359,7 +345,7 @@ private struct MiniUsageHistoryGraph: View {
             }
             .frame(height: 12)
         }
-        .frame(height: detailed ? 132 : GlassTokens.historyGraphHeight)
+        .frame(height: GlassTokens.historyGraphHeight)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(
             PopupUsageHistoryAccessibility.graphAccessibilityLabel(
@@ -371,10 +357,6 @@ private struct MiniUsageHistoryGraph: View {
             PopupUsageHistoryAccessibility.graphAccessibilityValue(chart: chart, calendar: calendar)
         )
         .accessibilityIdentifier("mac.popup.history.graph")
-    }
-
-    private var chartHeight: CGFloat {
-        detailed ? 114 : max(30, GlassTokens.historyGraphHeight - 12)
     }
 }
 

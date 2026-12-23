@@ -1,7 +1,11 @@
 import Foundation
+import OSLog
 import Security
 import UIKit
 import CodexMeterCore
+
+/// Keychain status codes only; no item content reaches the log.
+private let codexiOSKeychainLog = Logger(subsystem: "com.magrathean.CodexexApp", category: "keychain")
 
 enum CodexiOSSecureRandom {
     static func flowID() throws -> String {
@@ -42,6 +46,7 @@ struct CodexiOSKeychainDataStore: CodexiOSSecureDataStoring, Sendable {
         let status = SecItemCopyMatching(query as CFDictionary, &item)
         if status == errSecItemNotFound { return nil }
         guard status == errSecSuccess, let data = item as? Data else {
+            codexiOSKeychainLog.error("Read failed with status \(status, privacy: .public)")
             throw CodexiOSError.secureStoreFailure("Could not read saved sign-in.")
         }
         return data
@@ -71,6 +76,7 @@ struct CodexiOSKeychainDataStore: CodexiOSSecureDataStoring, Sendable {
     func remove(service: String, account: String) throws {
         let status = SecItemDelete(baseQuery(service: service, account: account) as CFDictionary)
         guard status == errSecSuccess || status == errSecItemNotFound else {
+            codexiOSKeychainLog.error("Delete failed with status \(status, privacy: .public)")
             throw CodexiOSError.secureStoreFailure("Could not delete saved sign-in.")
         }
     }
@@ -83,7 +89,7 @@ struct CodexiOSKeychainDataStore: CodexiOSSecureDataStoring, Sendable {
         ]
     }
 
-    private func accessibilityValue(_ accessibility: CodexiOSSecureAccessibility) -> CFString {
+    func accessibilityValue(_ accessibility: CodexiOSSecureAccessibility) -> CFString {
         switch accessibility {
         case .afterFirstUnlockThisDeviceOnly:
             return kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
@@ -102,17 +108,47 @@ enum CodexiOSKeychainSaveStateMachine {
         let updateStatus = update()
         if updateStatus == errSecSuccess { return }
         guard updateStatus == errSecItemNotFound else {
+            codexiOSKeychainLog.error("Update failed with status \(updateStatus, privacy: .public)")
             throw CodexiOSError.secureStoreFailure("Could not update saved sign-in.")
         }
 
         let addStatus = add()
         if addStatus == errSecSuccess { return }
-        guard addStatus == errSecDuplicateItem, retryUpdate() == errSecSuccess else {
+        let retryStatus = addStatus == errSecDuplicateItem ? retryUpdate() : addStatus
+        guard retryStatus == errSecSuccess else {
+            codexiOSKeychainLog.error("Add failed with status \(retryStatus, privacy: .public)")
             throw CodexiOSError.secureStoreFailure("Could not save sign-in.")
         }
     }
 }
 
+/// Remembers that OpenAI ended the sign-in, so that a later launch without tokens can say so.
+/// Holds no account data.
+struct CodexiOSSignInExpiryMarker: Sendable {
+    static let key = "ios.signInExpired"
+
+    /// Nil names the app's own defaults.
+    var suiteName: String? = nil
+
+    var isSet: Bool {
+        get { defaults.bool(forKey: Self.key) }
+        nonmutating set {
+            if newValue {
+                defaults.set(true, forKey: Self.key)
+            } else {
+                defaults.removeObject(forKey: Self.key)
+            }
+        }
+    }
+
+    private var defaults: UserDefaults {
+        suiteName.flatMap { UserDefaults(suiteName: $0) } ?? .standard
+    }
+}
+
+/// iOS keeps Keychain items when the app is deleted, so a new installation finds this sign-in again.
+/// It is not cleared at a first launch: before the first unlock the preferences can look empty,
+/// and such a check would sign out people who never deleted the app.
 struct CodexiOSTokenStore: Sendable {
     private let backend: any CodexiOSSecureDataStoring
     private let service = "com.magrathean.CodexexApp.iOS"
@@ -265,7 +301,7 @@ enum CodexiOSCredentialRefreshResult: Sendable, Equatable {
 }
 
 enum CodexiOSPendingAuthResumeAction: Sendable, Equatable {
-    case wait(nextPollAt: Date)
+    case wait(nextPollAt: Date, isApproved: Bool)
     case poll(generation: UInt64, pending: CodexiOSPendingAuthRecord)
     case exchange(generation: UInt64, approved: CodexiOSApprovedAuthRecord)
     case persist(generation: UInt64, tokens: CodexiOSTokens)
@@ -359,9 +395,13 @@ final class CodexiOSCredentialCoordinator: @unchecked Sendable {
     private let tokenRefreshSingleFlight = CodexiOSTokenRefreshSingleFlight()
     private let pendingAuthSingleFlight = CodexiOSPendingAuthSingleFlight()
     private var generation: UInt64 = 0
+    /// Changes only when the saved sign-in is replaced or removed, not when its tokens are renewed.
+    private var signIn: UInt64 = 0
 
-    func loadTokens(from store: CodexiOSTokenStore) throws -> (generation: UInt64, tokens: CodexiOSTokens?) {
-        try lock.withLock { (generation, try store.load()) }
+    func loadTokens(
+        from store: CodexiOSTokenStore
+    ) throws -> (generation: UInt64, signIn: UInt64, tokens: CodexiOSTokens?) {
+        try lock.withLock { (generation, signIn, try store.load()) }
     }
 
     func recoverPending(
@@ -474,7 +514,7 @@ final class CodexiOSCredentialCoordinator: @unchecked Sendable {
                 return .persist(generation: currentGeneration, tokens: exchangedTokens)
             }
             if let nextPollAt = pending.nextPollAt, nextPollAt > now {
-                return .wait(nextPollAt: nextPollAt)
+                return .wait(nextPollAt: nextPollAt, isApproved: pending.approved != nil)
             }
 
             pending.lastPolledAt = now
@@ -555,6 +595,7 @@ final class CodexiOSCredentialCoordinator: @unchecked Sendable {
             guard generation == expectedGeneration else { return false }
             try tokenStore.save(tokens)
             generation &+= 1
+            signIn &+= 1
             try pendingStore.clear()
             return true
         }
@@ -578,15 +619,20 @@ final class CodexiOSCredentialCoordinator: @unchecked Sendable {
         }
     }
 
+    /// `revoke` receives the tokens that were saved, once the local copy is dealt with.
     func signOut(
         tokenStore: CodexiOSTokenStore,
-        pendingStore: CodexiOSPendingAuthStore
+        pendingStore: CodexiOSPendingAuthStore,
+        revoke: (CodexiOSTokens) -> Void = { _ in }
     ) throws {
         try lock.withLock {
             generation &+= 1
+            signIn &+= 1
+            let savedTokens = try? tokenStore.load()
             var firstError: Error?
             do { try tokenStore.clear() } catch { firstError = error }
             do { try pendingStore.clear() } catch { if firstError == nil { firstError = error } }
+            if let savedTokens { revoke(savedTokens) }
             if let firstError { throw firstError }
         }
     }
@@ -599,6 +645,7 @@ final class CodexiOSCredentialCoordinator: @unchecked Sendable {
         try lock.withLock {
             guard generation == expectedGeneration else { return false }
             generation &+= 1
+            signIn &+= 1
             var firstError: Error?
             do { try tokenStore.clear() } catch { firstError = error }
             do { try pendingStore.clear() } catch { if firstError == nil { firstError = error } }
@@ -609,5 +656,9 @@ final class CodexiOSCredentialCoordinator: @unchecked Sendable {
 
     func isCurrent(_ expectedGeneration: UInt64) -> Bool {
         lock.withLock { generation == expectedGeneration }
+    }
+
+    func isCurrentSignIn(_ expectedSignIn: UInt64) -> Bool {
+        lock.withLock { signIn == expectedSignIn }
     }
 }

@@ -4,10 +4,10 @@ import CodexMeterCore
 
 final class CodexLocalUsageTextTests: XCTestCase {
     func testHeaderSummaryNamesMeasuredCountsOnly() {
-        XCTAssertEqual(CodexLocalUsageText.headerSummary(sessions: 0, projects: 0), "0 sessions · 0 projects")
-        XCTAssertEqual(CodexLocalUsageText.headerSummary(sessions: 1, projects: 1), "1 session · 1 project")
-        XCTAssertEqual(CodexLocalUsageText.headerSummary(sessions: 1_204, projects: 2), "1,204 sessions · 2 projects")
-        XCTAssertFalse(CodexLocalUsageText.headerSummary(sessions: 3, projects: 2).contains("user"))
+        XCTAssertEqual(CodexLocalUsageText.headerSummary(sessions: 0, folders: 0), "0 sessions · 0 folders")
+        XCTAssertEqual(CodexLocalUsageText.headerSummary(sessions: 1, folders: 1), "1 session · 1 folder")
+        XCTAssertEqual(CodexLocalUsageText.headerSummary(sessions: 1_204, folders: 2), "1,204 sessions · 2 folders")
+        XCTAssertFalse(CodexLocalUsageText.headerSummary(sessions: 3, folders: 2).contains("user"))
     }
 
     func testCompactTokensKeepSignificantDigitsAcrossUnitBoundaries() {

@@ -1,12 +1,23 @@
-Codexex is a native macOS menu bar utility for tracking Codex usage at a glance.
+Codexex shows your Codex usage in the Mac menu bar, so you know how much is left before you start the next task.
 
-The compact popup shows the next 5-hour reset when your account reports one, or weekly allowance and progress when it does not. Weekly reset timing is always close at hand.
+The menu bar shows your 5-hour and weekly values side by side, as used or left. You can hide the weekly value, or show the weekly pace instead. If your account reports only a weekly limit, Codexex shows that one.
 
-The compact menu-bar view uses the OpenAI mark and your reported 5-hour window when available, or your weekly percentage otherwise.
+Open the popup for both allowances with their meters and reset times, any Codex credits that OpenAI reports, and the time of the last check. An old or missing reading is marked as such and is never shown as zero.
 
-Codexex keeps the menu bar popup and Settings focused on a clean, readable native Mac experience.
+History and forecast: readings are kept on your Mac for up to 90 days. Charts show how you used each window, and a forecast shows whether your weekly allowance is likely to last until the reset.
 
-Codexex supports ChatGPT sign-in, Preview Mode for App Review and offline testing, and a compact helper/XPC release flow that keeps the app self-contained. Optional local-session analysis reads official Codex session logs on device and does not use browser cookies or scraping.
+Notifications: turn on alerts for 5-hour pressure, resets and weekly risk. They are off until you enable them.
 
+Local activity: choose your Codex sessions folder to see which sessions, projects and models used the most tokens. The session files are read on your Mac and are not uploaded.
+
+OpenAI API: connect a standard key to verify API access, or an organization Admin key for usage and cost reports. Prepaid balance monitoring is optional, unofficial and off by default. It uses a separate billing sign-in, and the app explains the risk to your OpenAI account before you switch it on.
+
+Sign in with ChatGPT in your browser, or try Codexex with sample data first. It opens at login if you want it to, and follows the light or dark appearance of your Mac.
+
+Quota requests go from your Mac directly to OpenAI. The app sends anonymous crash reports and daily usage counts to Magrathean; the Privacy Policy describes them.
+
+Codexex is independent and is not affiliated with or endorsed by OpenAI.
+
+Support: contact+codexex@magrathean.uk
 EULA / Terms of Use: https://magrathean.uk/solutions/codexex/terms/
 Privacy Policy: https://magrathean.uk/solutions/codexex/privacy/

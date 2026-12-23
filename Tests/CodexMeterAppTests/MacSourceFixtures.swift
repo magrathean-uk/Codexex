@@ -73,6 +73,13 @@ actor QueuedLocalUsageProvider: CodexLocalUsageProviding {
     }
 }
 
+/// Accepts every notice without asking macOS or showing anything.
+struct AcceptingNotificationDelivery: CodexQuotaNotificationDelivering {
+    func deliver(_ notifications: [CodexQuotaNotification]) async -> [CodexQuotaNotificationDeliveryResult] {
+        notifications.map { CodexQuotaNotificationDeliveryResult(notification: $0, delivered: true) }
+    }
+}
+
 enum SyntheticSnapshots {
     static let now = Date(timeIntervalSince1970: 1_800_000_000)
 
@@ -116,7 +123,7 @@ func makeIsolatedModel(
     provider: any CodexLocalUsageProviding,
     suite: String = UUID().uuidString,
     settingsStore: CodexAppSettingsStore? = nil,
-    notificationDelivery: any CodexQuotaNotificationDelivering = CodexNoopQuotaNotificationDelivery(),
+    notificationDelivery: any CodexQuotaNotificationDelivering = AcceptingNotificationDelivery(),
     deviceAuthPollingConfiguration: CodexDeviceAuthPollingConfiguration = .production,
     clock: CodexMenuBarClock = .live,
     apiMonitor: OpenAIMonitorModel? = nil,

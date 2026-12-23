@@ -5,7 +5,8 @@ import Foundation
 public enum MonitoringWidgetSourceChange<Value: Equatable & Sendable>: Equatable, Sendable {
     /// The source was not checked; keep whatever the widget already holds.
     case unchanged
-    /// A fresh reading. Ignored when the widget already holds a newer observation.
+    /// A fresh reading. Ignored when the widget already holds a newer observation, unless that one
+    /// lies in the future: then it was taken while the device clock was wrong.
     case updated(Value)
     /// The source was checked and failed; keep the held reading but mark it stale.
     case markedStale
@@ -56,14 +57,18 @@ public struct MonitoringWidgetUpdate: Equatable, Sendable {
     public var isPreview: Bool
     /// The discreet preference to publish; nil keeps whatever the stored snapshot holds.
     public var discreet: Bool?
+    /// Seconds after which a reading counts as old; nil keeps whatever the stored snapshot holds.
+    public var ageLimit: TimeInterval?
 
     public init(
         quota: MonitoringWidgetSourceChange<MonitoringWidgetQuotaReading> = .unchanged,
         api: MonitoringWidgetSourceChange<MonitoringWidgetAPIReading> = .unchanged,
         isPreview: Bool = false,
-        discreet: Bool? = nil
+        discreet: Bool? = nil,
+        ageLimit: TimeInterval? = nil
     ) {
         self.discreet = discreet
+        self.ageLimit = ageLimit
         self.quota = quota
         self.api = api
         self.isPreview = isPreview
@@ -81,9 +86,11 @@ extension MonitoringWidgetSnapshot {
         quotaUpdatedAt: Date?, quotaStale: Bool,
         apiRemainingUSD: Decimal?, apiUpdatedAt: Date?, apiStale: Bool,
         isPreview: Bool,
-        discreet: Bool? = nil
+        discreet: Bool? = nil,
+        ageLimit: TimeInterval? = nil
     ) {
         self.discreet = discreet
+        self.ageLimit = ageLimit
         version = Self.schemaVersion
         self.weeklyPercentLeft = weeklyPercentLeft
         self.fiveHourPercentLeft = fiveHourPercentLeft
@@ -102,9 +109,13 @@ extension MonitoringWidgetSnapshot {
     /// Applies one refresh to the currently stored value. Only changed sources are touched, original
     /// observation dates are kept for unchanged ones, and an older update never replaces a newer observation.
     /// A preview transition starts from an empty value so sample and live readings never mix.
-    public static func merged(current: MonitoringWidgetSnapshot?, update: MonitoringWidgetUpdate) -> MonitoringWidgetSnapshot {
+    public static func merged(
+        current: MonitoringWidgetSnapshot?, update: MonitoringWidgetUpdate, now: Date = Date()
+    ) -> MonitoringWidgetSnapshot {
         var base = current?.isValid == true ? current! : .empty
         let discreet = update.discreet ?? base.isDiscreet
+        let ageLimit = update.ageLimit ?? base.ageLimit
+        let latestPlausible = now.addingTimeInterval(CodexQuotaFreshness.futureTolerance)
         if base.isPreview != update.isPreview { base = .empty }
 
         var quota = QuotaPart(base)
@@ -114,7 +125,7 @@ extension MonitoringWidgetSnapshot {
         case .markedStale:
             if quota.updatedAt != nil { quota.stale = true }
         case .updated(let reading):
-            if let held = quota.updatedAt, held > reading.observedAt, !quota.isEmpty { break }
+            if let held = quota.updatedAt, held > reading.observedAt, held <= latestPlausible, !quota.isEmpty { break }
             quota = QuotaPart(reading)
         }
 
@@ -125,7 +136,7 @@ extension MonitoringWidgetSnapshot {
         case .markedStale:
             if apiAmount != nil { apiStale = true }
         case .updated(let reading):
-            if let held = apiDate, apiAmount != nil, held > reading.observedAt { break }
+            if let held = apiDate, apiAmount != nil, held > reading.observedAt, held <= latestPlausible { break }
             apiAmount = reading.remainingUSD; apiDate = reading.observedAt; apiStale = reading.isStale
         }
 
@@ -136,7 +147,8 @@ extension MonitoringWidgetSnapshot {
             quotaUpdatedAt: quota.updatedAt, quotaStale: quota.stale,
             apiRemainingUSD: apiAmount, apiUpdatedAt: apiDate, apiStale: apiStale,
             isPreview: update.isPreview,
-            discreet: discreet ? true : nil
+            discreet: discreet ? true : nil,
+            ageLimit: ageLimit
         )
     }
 
@@ -144,8 +156,8 @@ extension MonitoringWidgetSnapshot {
     public static func changedKinds(from old: MonitoringWidgetSnapshot?, to new: MonitoringWidgetSnapshot) -> Set<String> {
         let old = old ?? .empty
         var kinds = Set<String>()
-        // The preference changes what both widgets show, even when no reading changed.
-        if old.isDiscreet != new.isDiscreet {
+        // The preference and the age limit change what both widgets show, even when no reading changed.
+        if old.isDiscreet != new.isDiscreet || old.effectiveAgeLimit != new.effectiveAgeLimit {
             return [MonitoringWidgetStore.quotaKind, MonitoringWidgetStore.apiKind]
         }
         if QuotaPart(old) != QuotaPart(new) || old.isPreview != new.isPreview { kinds.insert(MonitoringWidgetStore.quotaKind) }

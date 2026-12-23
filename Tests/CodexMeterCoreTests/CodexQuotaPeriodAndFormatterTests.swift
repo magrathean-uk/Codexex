@@ -25,6 +25,12 @@ final class CodexQuotaPeriodAndFormatterTests: XCTestCase {
         )
     }
 
+    /// Five-hour amount first, then weekly.
+    private func amounts(_ state: CodexLiveActivityAttributes.ContentState) -> [String] {
+        CodexLiveActivityDisplay(state: state, isStale: false, now: Date(timeIntervalSince1970: 1_999_999_000))
+            .rows.compactMap(\.amountWithDirection)
+    }
+
     // MARK: Periods
 
     func testTaggedPrimaryOnlyAndSecondaryOnly() {
@@ -67,6 +73,23 @@ final class CodexQuotaPeriodAndFormatterTests: XCTestCase {
         XCTAssertNil(periods.unknown)
     }
 
+    func testWindowOfAnotherLengthIsKeptUnderItsRealLength() {
+        for l in [limit(primary: window(60, 43_200), secondary: nil),
+                  limit(primary: window(60, 43_200), secondary: window(10, 10_080)),
+                  limit(primary: window(10, 300), secondary: window(60, 43_200))] {
+            let periods = l.resolvedPeriods
+            XCTAssertEqual(periods.unknown?.usedPercent, 60)
+            XCTAssertEqual(periods.unknown?.windowText, "30 day window")
+            XCTAssertNotEqual(periods.fiveHour?.usedPercent, 60)
+            XCTAssertNotEqual(periods.weekly?.usedPercent, 60)
+        }
+    }
+
+    func testFirstOfTwoWindowsOfAnotherLengthIsKept() {
+        let periods = limit(primary: window(60, 43_200), secondary: window(5, 1_440)).resolvedPeriods
+        XCTAssertEqual(periods.entries.map { $0.window.usedPercent }, [60])
+    }
+
     func testUnconfirmedWeeklyDoesNotDriveActivityButCreditsRemain() {
         let credits = CodexCredits(hasCredits: true, unlimited: false, balance: "5")
         let l = limit(primary: window(0, nil), secondary: nil, credits: credits, fallback: .disabled)
@@ -80,19 +103,30 @@ final class CodexQuotaPeriodAndFormatterTests: XCTestCase {
     func testConfirmedWeeklyDrivesActivityWithPrecision() {
         let l = limit(primary: window(12.5, 300), secondary: window(99.6, 10_080))
         let state = CodexLiveActivityPresentation.state(snapshot: snapshot(l), showFiveHour: true, showUsedQuota: true)
-        XCTAssertEqual(state?.displayedWeeklyPercentText, ">99%")
-        XCTAssertEqual(state?.displayedFiveHourPercent, 13)
+        XCTAssertEqual(state.map(amounts), ["13% used", ">99% used"])
         let left = CodexLiveActivityPresentation.state(snapshot: snapshot(l), showFiveHour: true)
-        XCTAssertEqual(left?.displayedWeeklyPercentText, "<1%")
-        XCTAssertEqual(left?.displayedFiveHourPercent, 88)
+        XCTAssertEqual(left.map(amounts), ["88% left", "<1% left"])
     }
 
     func testOlderLiveActivityStateStillDecodes() throws {
         let json = #"{"weeklyPercentLeft":40,"weeklyUsedFraction":0.6,"fiveHourPercentLeft":88,"isStale":false}"#
         let state = try JSONDecoder().decode(CodexLiveActivityAttributes.ContentState.self, from: Data(json.utf8))
-        XCTAssertEqual(state.displayedWeeklyPercent, 40)
-        XCTAssertEqual(state.displayedFiveHourPercent, 88)
+        XCTAssertEqual(amounts(state), ["88% left", "40% left"])
         XCTAssertFalse(state.displaysUsedQuota)
+    }
+
+    // MARK: Credits
+
+    func testOnlyAPlainNumberIsReadAsACreditsBalance() {
+        func credits(_ balance: String?) -> CodexCredits { .init(hasCredits: true, unlimited: false, balance: balance) }
+        XCTAssertEqual(credits(" 12.50 ").balanceAmount, Decimal(string: "12.5"))
+        XCTAssertEqual(credits("-0.5").balanceAmount, Decimal(string: "-0.5"))
+        for balance in ["1,234.50", "12.50 USD", "1e", "NaN", "Infinity", "", "invalid"] {
+            XCTAssertNil(credits(balance).balanceAmount, balance)
+        }
+        XCTAssertNil(credits(nil).balanceAmount)
+        XCTAssertEqual(credits("1,234.50").displayText, "1,234.50")
+        XCTAssertEqual(credits("12.50 USD").displayText, "12.50 USD")
     }
 
     // MARK: Formatter

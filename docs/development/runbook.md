@@ -254,7 +254,8 @@ is stripped with Apple's `strip` after its slices are combined; set
 ## Release inputs
 
 - Privacy text: `PRIVACY.md`
-- App Store text bundle: `fastlane/metadata/up-6762058457/`
+- App Store text bundle: `fastlane/metadata/up-6762058457/`. Rewrite both `whats_new.txt`
+  files for each release; they name the version in `project.yml`.
 - App entitlements: `AppStore/`
 
 Keep review-facing copy in those files. Do not recreate `FEATURES.md`, `APP_REVIEW.md`, or ad hoc release notes.
@@ -345,7 +346,11 @@ Direct `codex app-server` capture is excluded from normal shipping builds unless
 
 - Keep the app menu-bar-only and sandbox-safe.
 - Use official Codex interfaces only.
-- Do not add alternate sign-in flows, browser scraping, or token extraction.
+- Do not add alternate sign-in flows, browser scraping, or token extraction. The one
+  exception is the optional billing sign-in for the prepaid balance, which is unofficial,
+  off by default and starts only after the person accepts its warning. Its limits are in
+  [API setup and monitoring verification](api-monitoring.md#optional-unofficial-dollars-remaining);
+  do not widen it.
 - Update `project.yml` when target wiring changes; update helper scripts when helper packaging changes.
 - Do not hand-edit `CodexMeter.xcodeproj`; regenerate it from `project.yml`.
 - Do not add project-local Codex hooks; keep generated Xcode protection in the documented `project.yml` workflow.

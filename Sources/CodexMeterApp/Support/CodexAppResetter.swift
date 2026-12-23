@@ -93,7 +93,7 @@ enum CodexAppResetter {
             defaults.removePersistentDomain(forName: bundleIdentifier)
         }
 
-        CodexAppSettings.removeAll(defaults: defaults)
+        CodexAppSettingsStore(defaults: defaults).removeAll()
         // Up to here only the key can have failed.
         if removalPending, errors.isEmpty == false { defaults.set(true, forKey: removalPendingKey) }
         if defaults.synchronize() == false {

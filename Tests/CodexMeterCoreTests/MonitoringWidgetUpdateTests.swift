@@ -63,9 +63,37 @@ import Testing
         let before = installed()
         let after = MonitoringWidgetSnapshot.merged(current: before, update: .init(
             quota: .updated(reading(now.addingTimeInterval(-3_000), weeklyUsed: 90)),
-            api: .updated(api("9.99", at: now.addingTimeInterval(-3_000)))))
+            api: .updated(api("9.99", at: now.addingTimeInterval(-3_000)))), now: now)
         #expect(after == before)
         #expect(MonitoringWidgetSnapshot.changedKinds(from: before, to: after).isEmpty)
+    }
+
+    @Test func readingFromAWrongClockInTheFutureIsReplaced() {
+        func merged(heldAhead: TimeInterval) -> MonitoringWidgetSnapshot {
+            let held = MonitoringWidgetSnapshot.merged(current: nil, update: .init(
+                quota: .updated(reading(now.addingTimeInterval(heldAhead), weeklyUsed: 30)),
+                api: .updated(api("2.37", at: now.addingTimeInterval(heldAhead)))))
+            return .merged(current: held, update: .init(
+                quota: .updated(reading(now, weeklyUsed: 45)), api: .updated(api("1.10", at: now))), now: now)
+        }
+        let corrected = merged(heldAhead: 6 * 3_600)
+        #expect(corrected.weeklyPercentLeft == 55 && corrected.quotaUpdatedAt == now)
+        #expect(corrected.apiRemainingUSD == Decimal(string: "1.10") && corrected.apiUpdatedAt == now)
+        // Within the tolerance the later reading still wins.
+        #expect(merged(heldAhead: 30).weeklyPercentLeft == 70)
+        #expect(merged(heldAhead: 30).apiRemainingUSD == Decimal(string: "2.37"))
+    }
+
+    @Test func ageLimitIsKeptAndReloadsBothKindsWhenItChanges() {
+        let before = installed()
+        let hourly = MonitoringWidgetSnapshot.merged(current: before, update: .init(ageLimit: 7_200))
+        #expect(hourly.ageLimit == 7_200)
+        #expect(MonitoringWidgetSnapshot.changedKinds(from: before, to: hourly)
+                == [MonitoringWidgetStore.quotaKind, MonitoringWidgetStore.apiKind])
+        #expect(MonitoringWidgetSnapshot.merged(current: hourly, update: .init(api: .cleared)).ageLimit == 7_200)
+        // The standard limit is what a snapshot without one already uses.
+        let standard = MonitoringWidgetSnapshot.merged(current: before, update: .init(ageLimit: 1_800))
+        #expect(MonitoringWidgetSnapshot.changedKinds(from: before, to: standard).isEmpty)
     }
 
     @Test func unchangedSourcesRequestNoReload() {

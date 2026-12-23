@@ -7,7 +7,6 @@ enum CodexLocalUsageHeaderAccessory: Equatable {
     case confidence(String)
 
     static func resolve(
-        needsSessionsAccess: Bool,
         contextWindowPercent: Double?,
         attributionConfidenceTitle: String
     ) -> CodexLocalUsageHeaderAccessory {
@@ -47,7 +46,7 @@ struct CodexLocalUsageCardView: View {
 
                 Text(CodexLocalUsageText.headerSummary(
                     sessions: summary.sessions.count,
-                    projects: summary.projects.count
+                    folders: summary.projects.count
                 ))
                 .font(.subheadline)
                     .foregroundStyle(.secondary)
@@ -65,7 +64,6 @@ struct CodexLocalUsageCardView: View {
             Spacer(minLength: 0)
 
             switch CodexLocalUsageHeaderAccessory.resolve(
-                needsSessionsAccess: needsSessionsAccess,
                 contextWindowPercent: summary.contextWindowPercent,
                 attributionConfidenceTitle: summary.attributionConfidence.title
             ) {
@@ -75,10 +73,6 @@ struct CodexLocalUsageCardView: View {
                 headerPill(text, color: confidenceColor, showsHelp: true)
             }
         }
-    }
-
-    private var needsSessionsAccess: Bool {
-        summary.configReport.issues.contains { $0.kind == .missingSessionData }
     }
 
     /// Ties the figures to the folder and moment they were read.
@@ -98,7 +92,7 @@ struct CodexLocalUsageCardView: View {
                 ForEach(Array(summary.sessionAutopsies.prefix(3).enumerated()), id: \.element.id) { index, autopsy in
                     labelledRow(
                         index == 0 ? "Top session" : "Session \(index + 1)",
-                        name: "\(autopsy.projectName ?? "Unknown project") · \(autopsy.model)",
+                        name: "\(autopsy.projectName ?? "Unknown folder") · \(autopsy.model)",
                         units: "\(CodexLocalUsageText.compactTokens(autopsy.tokens.totalTokens)) · \(Int(autopsy.totalSharePercent.rounded()))%",
                         exactTokens: autopsy.tokens.totalTokens)
                 }
@@ -110,7 +104,7 @@ struct CodexLocalUsageCardView: View {
 
                 if let top = summary.projects.first {
                     labelledRow(
-                        "Top project", name: top.displayName,
+                        "Top folder", name: top.displayName,
                         units: "\(CodexLocalUsageText.compactTokens(top.tokens.totalTokens)) tokens",
                         exactTokens: top.tokens.totalTokens)
                 }
@@ -208,7 +202,7 @@ struct CodexLocalUsageCardView: View {
         }
     }
 
-    /// A long project or model label shortens in the middle; the units and shares stay whole.
+    /// A long folder or model label shortens in the middle; the units and shares stay whole.
     private func labelledRow(_ title: String, name: String, units: String, exactTokens: Int) -> some View {
         HStack(alignment: .firstTextBaseline, spacing: 8) {
             Text(title)

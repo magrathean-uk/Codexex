@@ -3,45 +3,7 @@ import CodexMeterCore
 @testable import Codexex
 
 final class CodexiOSPresentationTests: XCTestCase {
-    func testHiddenFiveHourAlwaysUsesWeeklyHeadline() throws {
-        let limit = makeLimit(fiveHourUsed: 96, weeklyUsed: 28)
-
-        let headline = try XCTUnwrap(
-            CodexiOSQuotaPresentation.headline(for: limit, showFiveHour: false)
-        )
-
-        XCTAssertEqual(headline.title, "Weekly")
-        XCTAssertEqual(headline.window.usedPercent, 28)
-    }
-
-    func testVisibleFiveHourCanDriveHeadline() throws {
-        let limit = makeLimit(fiveHourUsed: 96, weeklyUsed: 28)
-
-        let headline = try XCTUnwrap(
-            CodexiOSQuotaPresentation.headline(for: limit, showFiveHour: true)
-        )
-
-        XCTAssertEqual(headline.title, "5H")
-        XCTAssertEqual(headline.window.usedPercent, 96)
-    }
-
-    func testHeadlinePercentageIsNotRepeatedInMatchingRow() throws {
-        let limit = makeLimit(fiveHourUsed: 96, weeklyUsed: 28)
-        let headline = try XCTUnwrap(
-            CodexiOSQuotaPresentation.headline(for: limit, showFiveHour: true)
-        )
-        let fiveHour = try XCTUnwrap(CodexiOSQuotaPresentation.fiveHourWindow(for: limit))
-        let weekly = try XCTUnwrap(CodexiOSQuotaPresentation.weeklyWindow(for: limit))
-
-        XCTAssertFalse(
-            CodexiOSQuotaPresentation.shouldShowRowPercentage(for: fiveHour, headline: headline)
-        )
-        XCTAssertTrue(
-            CodexiOSQuotaPresentation.shouldShowRowPercentage(for: weekly, headline: headline)
-        )
-    }
-
-    func testMissingWeeklyDoesNotLeakHiddenFiveHour() {
+    func testMissingWeeklyIsNotReplacedByFiveHour() {
         let limit = CodexLimit(
             id: "codex",
             rawLimitName: "Codex",
@@ -55,11 +17,7 @@ final class CodexiOSPresentationTests: XCTestCase {
         )
 
         XCTAssertNil(CodexiOSQuotaPresentation.weeklyWindow(for: limit))
-        XCTAssertNil(CodexiOSQuotaPresentation.headline(for: limit, showFiveHour: false))
-        XCTAssertEqual(
-            CodexiOSQuotaPresentation.headline(for: limit, showFiveHour: true)?.title,
-            "5H"
-        )
+        XCTAssertEqual(CodexiOSQuotaPresentation.fiveHourWindow(for: limit)?.usedPercent, 80)
     }
 
     @MainActor func testAllowanceSummaryKeepsPeriodAmountAndResetInOrder() {
@@ -217,7 +175,7 @@ final class CodexiOSPresentationTests: XCTestCase {
 
     func testHistoryEmptyStatesExplainObservationsAndRefresh() {
         for mode in CodexiOSHistoryMode.allCases {
-            let message = CodexiOSHistoryPresentation.emptyMessage(samples: [], mode: mode, showFiveHour: true)
+            let message = emptyMessage(samples: [], mode: mode, showFiveHour: true)
             XCTAssertNotNil(message)
             XCTAssertTrue(message?.contains("observations") == true)
             XCTAssertTrue(message?.contains("Refresh") == true)
@@ -229,7 +187,7 @@ final class CodexiOSPresentationTests: XCTestCase {
         let samples = [historySample(at: now.addingTimeInterval(-86_400), used: 23), historySample(at: now, used: 47)]
         for history in [Array(samples.suffix(1)), samples] {
             for mode in CodexiOSHistoryMode.allCases {
-                XCTAssertNil(CodexiOSHistoryPresentation.emptyMessage(samples: history, mode: mode, showFiveHour: false, now: now))
+                XCTAssertNil(emptyMessage(samples: history, mode: mode, showFiveHour: false, now: now))
             }
             let month = try XCTUnwrap(CodexUsageHistoryAnalytics.monthlyHistory(from: history, series: .weekly, now: now))
             XCTAssertEqual(month.peakPercent, 47)
@@ -243,14 +201,28 @@ final class CodexiOSPresentationTests: XCTestCase {
         let fiveHourOnly = CodexUsageHistorySample(
             capturedAt: now, fiveHour: .init(usedPercent: 15, windowDurationMinutes: 300, resetsAt: nil), weekly: nil
         )
-        XCTAssertNil(CodexiOSHistoryPresentation.emptyMessage(samples: [fiveHourOnly], mode: .dailyPeaks, showFiveHour: true, now: now))
+        XCTAssertNil(emptyMessage(samples: [fiveHourOnly], mode: .dailyPeaks, showFiveHour: true, now: now))
         XCTAssertEqual(
-            CodexiOSHistoryPresentation.emptyMessage(samples: [fiveHourOnly], mode: .dailyPeaks, showFiveHour: false, now: now),
+            emptyMessage(samples: [fiveHourOnly], mode: .dailyPeaks, showFiveHour: false, now: now),
             "No weekly observations in the last 30 days. History builds as quota is checked. Return to quota and tap Refresh to check now."
         )
-        XCTAssertNotNil(CodexiOSHistoryPresentation.emptyMessage(samples: [fiveHourOnly], mode: .monthly, showFiveHour: true, now: now))
+        XCTAssertNotNil(emptyMessage(samples: [fiveHourOnly], mode: .monthly, showFiveHour: true, now: now))
         let old = historySample(at: now.addingTimeInterval(-31 * 86_400), used: 30)
-        XCTAssertNotNil(CodexiOSHistoryPresentation.emptyMessage(samples: [old], mode: .monthly, showFiveHour: false, now: now))
+        XCTAssertNotNil(emptyMessage(samples: [old], mode: .monthly, showFiveHour: false, now: now))
+    }
+
+    private func emptyMessage(
+        samples: [CodexUsageHistorySample], mode: CodexiOSHistoryMode, showFiveHour: Bool, now: Date = Date()
+    ) -> String? {
+        let view = CodexHistoryViewCache().view(
+            CodexHistoryViewCache.Inputs(
+                samples: samples,
+                mode: CodexiOSHistoryPresentation.analyticsMode(for: mode),
+                showFiveHour: showFiveHour,
+                now: now
+            )
+        )
+        return CodexiOSHistoryPresentation.emptyMessage(view: view, mode: mode, showFiveHour: showFiveHour)
     }
 
     private func historySample(at date: Date, used: Double) -> CodexUsageHistorySample {

@@ -5,17 +5,13 @@ enum CodexiOSSettingsKeys {
     static let autoCheckSignInOnReturn = "ios.autoCheckSignInOnReturn"
     static let refreshWhenActive = "ios.refreshWhenActive"
     static let showHistory = "ios.showHistory"
-    static let resetDisplayStyle = "ios.resetDisplayStyle"
     static let refreshIntervalSeconds = "ios.refreshIntervalSeconds"
     static let hasCompletedOnboarding = "ios.hasCompletedOnboarding"
     static let previewModeEnabled = "ios.previewModeEnabled"
     static let appearanceMode = "ios.appearanceMode"
     static let defaultHistoryMode = "ios.defaultHistoryMode"
-    static let showPaceConfidence = "ios.showPaceConfidence"
     static let showUsedQuota = "ios.showUsedQuota"
     static let matrixThemeEnabled = "ios.matrixThemeEnabled"
-    static let summarySnoozeFingerprint = "ios.summarySnoozeFingerprint"
-    static let summarySnoozeExpiresAt = "ios.summarySnoozeExpiresAt"
     static let quotaNotificationsEnabled = "ios.quotaNotificationsEnabled"
     static let quotaNotificationFingerprints = "ios.quotaNotificationFingerprints"
     /// Shared with the Mac so one definition names the preference; OFF by default.
@@ -25,20 +21,21 @@ enum CodexiOSSettingsKeys {
         autoCheckSignInOnReturn,
         refreshWhenActive,
         showHistory,
-        resetDisplayStyle,
         refreshIntervalSeconds,
         hasCompletedOnboarding,
         previewModeEnabled,
         appearanceMode,
         defaultHistoryMode,
-        showPaceConfidence,
         showUsedQuota,
         matrixThemeEnabled,
-        summarySnoozeFingerprint,
-        summarySnoozeExpiresAt,
         quotaNotificationsEnabled,
         quotaNotificationFingerprints,
-        discreetExternalSummary
+        discreetExternalSummary,
+        // Written by earlier versions; a reset still deletes them.
+        "ios.resetDisplayStyle",
+        "ios.showPaceConfidence",
+        "ios.summarySnoozeFingerprint",
+        "ios.summarySnoozeExpiresAt"
     ]
 }
 
@@ -59,23 +56,6 @@ enum CodexiOSLiveActivityCopy {
 enum CodexiOSLegalLinks {
     static let privacyPolicy = URL(string: "https://magrathean.uk/solutions/codexex/privacy/")!
     static let termsOfService = URL(string: "https://magrathean.uk/solutions/codexex/terms/")!
-}
-
-enum CodexiOSResetDisplayStyle: String, CaseIterable, Identifiable {
-    case relative
-    case absolute
-
-    var id: String { rawValue }
-
-    var title: String {
-        switch self {
-        case .relative:
-            return "Countdown"
-        case .absolute:
-            return "Clock"
-        }
-    }
-
 }
 
 enum CodexiOSAppearanceMode: String, CaseIterable, Identifiable {
@@ -289,10 +269,7 @@ struct CodexiOSSettingsView: View {
     }
 
     private var apiConnectionStatus: String {
-        if model.previewModeEnabled { return "Preview" }
-        if model.apiMonitor.isRefreshing { return "Checking" }
-        if model.apiMonitor.isValidated { return "Connected" }
-        return model.apiMonitor.hasKey ? "Saved" : "Not connected"
+        model.previewModeEnabled ? "Preview" : model.apiMonitor.connectionStatus.shortStatus
     }
 }
 

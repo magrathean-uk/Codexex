@@ -1,1 +1,1 @@
-menu bar,quota,chatgpt,oauth,reset,weekly,preview
+menu bar,quota,chatgpt,reset,weekly,limit,tracker,history,forecast,token,api,credits,cost,monitor

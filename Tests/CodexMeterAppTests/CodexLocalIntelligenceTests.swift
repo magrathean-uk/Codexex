@@ -29,16 +29,16 @@ final class CodexLocalIntelligenceTests: XCTestCase {
         XCTAssertEqual(summary?.supportingValue, "Low")
     }
 
-    func testBurnSignalRaisesSafeForecastToWatch() {
+    func testLocalSignalLeavesASafeForecastSafe() {
         let summary = CodexLocalIntelligence.summary(
             insights: makeInsights(tone: .safe, lower: 42, upper: 58),
             localUsage: makeLocalUsage(signal: .heavySession)
         )
 
-        XCTAssertEqual(summary?.severity, .watch)
-        XCTAssertEqual(summary?.title, "Watch")
+        XCTAssertEqual(summary?.severity, .safe)
+        XCTAssertEqual(summary?.title, "Safe")
         XCTAssertEqual(summary?.message, "Likely 42-58% by reset. Heavy session detected.")
-        XCTAssertEqual(summary?.supportingDetail, "Codexex used 160K tokens.")
+        XCTAssertEqual(summary?.supportingDetail, "Codexex used 160K uncached tokens in the last 24 hours.")
     }
 
     func testPopupHeaderDoesNotClipLongLocalDetailIntoSummaryLine() {
@@ -83,6 +83,7 @@ final class CodexLocalIntelligenceTests: XCTestCase {
 
         let localOnly = CodexLocalIntelligence.summary(insights: nil, localUsage: makeLocalUsage(signal: .heavySession))
         XCTAssertEqual(localOnly?.severity, .tooEarly)
+        XCTAssertEqual(localOnly?.message, "No weekly forecast yet. Heavy session detected.")
     }
 
     func testMeasuredFiveHourPressureOutranksCalmerLocalSummary() {
@@ -193,36 +194,14 @@ final class CodexLocalIntelligenceTests: XCTestCase {
         }
         let snoozed = try popup(makeInsights(tone: .caution, lower: 84, upper: 98))
         let moved = try popup(makeInsights(tone: .caution, lower: 85, upper: 99))
-        let activity = try popup(makeInsights(tone: .safe, lower: 42, upper: 58), localUsage: makeLocalUsage(signal: .heavySession))
+        let active = try popup(makeInsights(tone: .caution, lower: 84, upper: 98), localUsage: makeLocalUsage(signal: .heavySession))
+        let danger = try popup(makeInsights(tone: .danger, lower: 92, upper: 108))
 
         XCTAssertNotEqual(snoozed.message, moved.message)
         XCTAssertEqual(CodexSummarySnooze.fingerprint(for: snoozed), CodexSummarySnooze.fingerprint(for: moved))
-        XCTAssertEqual(activity.severity, snoozed.severity)
-        XCTAssertNotEqual(CodexSummarySnooze.fingerprint(for: activity), CodexSummarySnooze.fingerprint(for: snoozed))
-    }
-
-    func testSnoozedActivityDoesNotHideAnotherSignal() throws {
-        func popup(_ signal: CodexLocalWasteSignalKind, lower: Double, upper: Double, current: Double = 40) throws -> PopupSummaryPresentation {
-            try XCTUnwrap(CodexLocalIntelligence.popupSummary(
-                insights: makeInsights(tone: .safe, lower: lower, upper: upper, current: current),
-                localUsage: makeLocalUsage(signal: signal),
-                fallback: nil
-            ))
-        }
-        let heavy = try popup(.heavySession, lower: 42, upper: 58)
-        let spike = try popup(.suddenSpike, lower: 42, upper: 58)
-        XCTAssertEqual(heavy.kind, .localActivity)
-        XCTAssertEqual(spike.kind, .localActivity)
-        XCTAssertEqual(heavy.severity, spike.severity)
-        XCTAssertNotEqual(CodexSummarySnooze.fingerprint(for: heavy), CodexSummarySnooze.fingerprint(for: spike))
-
-        // The same signal stays snoozed while the forecast sentence changes.
-        let moved = try popup(.heavySession, lower: 45, upper: 61)
-        let unused = try popup(.heavySession, lower: 0, upper: 0, current: 0)
-        for later in [moved, unused] {
-            XCTAssertNotEqual(later.message, heavy.message)
-            XCTAssertEqual(CodexSummarySnooze.fingerprint(for: later), CodexSummarySnooze.fingerprint(for: heavy))
-        }
+        XCTAssertNotEqual(snoozed.message, active.message)
+        XCTAssertEqual(CodexSummarySnooze.fingerprint(for: snoozed), CodexSummarySnooze.fingerprint(for: active))
+        XCTAssertNotEqual(CodexSummarySnooze.fingerprint(for: snoozed), CodexSummarySnooze.fingerprint(for: danger))
     }
 
     func testSnoozedForecastDoesNotHideAUsedUpWeek() throws {
@@ -296,22 +275,17 @@ final class CodexLocalIntelligenceTests: XCTestCase {
         let (title, detail): (String, String) = switch signal {
         case .toolLoop:
             ("Tool loop", "12 shell/tool completions in one session.")
-        case .suddenSpike:
-            ("Sudden spike", "80K tokens in one turn.")
         default:
-            ("Heavy session", "Codexex used 160K tokens.")
+            ("Heavy session", "Codexex used 160K uncached tokens in the last 24 hours.")
         }
         let wasteSignal = CodexLocalWasteSignal(id: signal.rawValue, kind: signal, title: title, detail: detail)
         return CodexLocalUsageSummary(
             capturedAt: now,
             dataPath: "/Users/me/.codex/sessions",
             total: period,
-            today: period,
-            week: period,
             sessions: [],
             projects: [],
             modelSummaries: [],
-            fiveHourBlocks: [],
             wasteSignals: [wasteSignal],
             configReport: CodexLocalConfigReport(severity: .ok, issues: []),
             latestProjectName: "Codexex",

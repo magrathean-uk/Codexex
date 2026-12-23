@@ -27,6 +27,11 @@ public enum OpenAIAPIFormatting {
         return value > 0 && value < cent ? "Less than " + cent.formatted(style) : value.formatted(style)
     }
 
+    /// The dollars remaining, or words when the organisation never had prepaid credits.
+    public static func balance(_ balance: OpenAICreditBalance, locale: Locale = .current) -> String {
+        balance.hasNoPrepaidCredits ? "No prepaid credits" : currency(balance.remainingUSD, code: "USD", locale: locale)
+    }
+
     /// A US dollar balance for the menu bar and the widgets, e.g. "$1,234.50" or "<$0.01".
     public static func compactBalance(_ value: Decimal) -> String {
         let style = Decimal.FormatStyle.Currency(code: "USD", locale: Locale(identifier: "en_US"))

@@ -34,17 +34,71 @@ struct OpenAIMonitorLifecycleTests {
             #expect(request.url?.path == "/v1/models")
             return (Data(#"{"data":[]}"#.utf8), HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!)
         }, load: {
-            if locked { throw OpenAIAPICredentialStore.CredentialError.unavailable }
+            if locked { throw OpenAIAPICredentialStore.CredentialError.locked }
             return credential
         }, persist: { _ in Issue.record("Unlock retry rewrote the credential") }, delete: {}, loadConsent: { false }, persistConsent: { _ in })
         #expect(!monitor.hasKey)
         monitor.refresh()
         #expect(!monitor.isValidated)
+        #expect(monitor.keyIsLocked && monitor.lastTriedAt == nil)
         locked = false
         monitor.refresh()
         await monitor.waitForPendingRequest()
+        #expect(!monitor.keyIsLocked && monitor.lastTriedAt != nil)
         #expect(monitor.hasKey && monitor.isValidated)
         #expect(monitor.balance == nil)
+    }
+
+    @Test func lockedKeyKeepsTheBalanceAndTheTimeOfTheLastTry() async {
+        let start = Date(timeIntervalSince1970: 1_800_000_000)
+        var now = start
+        var loadError: OpenAIAPICredentialStore.CredentialError?
+        let monitor = OpenAIMonitorModel(client: OpenAIAPIClient { request in
+            (Data(#"{"total_available":2.37}"#.utf8), HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!)
+        }, load: {
+            if let loadError { throw loadError }
+            return .init(key: "sess-test-fixture", kind: .billingSession)
+        }, persist: { _ in }, delete: {}, loadConsent: { true }, persistConsent: { _ in }, clock: { now })
+        monitor.refresh()
+        await monitor.waitForPendingRequest()
+        #expect(monitor.lastTriedAt == start)
+        now.addTimeInterval(300)
+        loadError = .locked
+        monitor.refresh()
+        #expect(monitor.keyIsLocked && monitor.canCheckBalance)
+        #expect(monitor.balance?.fetchedAt == start && monitor.lastTriedAt == start)
+        // Unlocking does not repair a damaged entry, so this counts as a try.
+        loadError = .damaged
+        monitor.refresh()
+        #expect(!monitor.keyIsLocked && monitor.lastTriedAt == now)
+    }
+
+    @Test func failedOrDisabledCheckRecordsWhenTheSourceWasTried() async {
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        func makeMonitor(consent: Bool) -> OpenAIMonitorModel {
+            OpenAIMonitorModel(client: OpenAIAPIClient { _ in throw OpenAIAPIError.unavailable },
+                               load: { .init(key: "sess-test-fixture", kind: .billingSession) }, persist: { _ in }, delete: {},
+                               loadConsent: { consent }, persistConsent: { _ in }, clock: { now })
+        }
+        for consent in [true, false] {
+            let monitor = makeMonitor(consent: consent)
+            #expect(monitor.lastTriedAt == nil)
+            monitor.refresh()
+            await monitor.waitForPendingRequest()
+            #expect(monitor.error != nil && monitor.validatedAt == nil)
+            #expect(monitor.lastTriedAt == now)
+            #expect(monitor.canCheckBalance == consent)
+        }
+    }
+
+    @Test func onlyABillingSessionCanCheckTheBalance() {
+        func canCheck(_ kind: OpenAIAPIKeyKind?, consent: Bool = true) -> Bool {
+            OpenAIMonitorModel(load: { kind.map { .init(key: "test-fixture", kind: $0) } }, persist: { _ in }, delete: {},
+                               loadConsent: { consent }, persistConsent: { _ in }).canCheckBalance
+        }
+        #expect(canCheck(.billingSession))
+        #expect(!canCheck(.billingSession, consent: false))
+        #expect(!canCheck(.admin) && !canCheck(.regular) && !canCheck(nil))
     }
 
     @Test func standardKeyIsPersistedOnlyAfterSuccessfulReadOnlyValidation() async {
@@ -356,6 +410,8 @@ struct OpenAIMonitorLifecycleTests {
         wait.cancel()
         await wait.value
         #expect(!monitor.isRefreshing)
+        // A check that was cut off says nothing, so the source stays due.
+        #expect(monitor.lastTriedAt == nil)
     }
 
     @Test(.timeLimit(.minutes(1))) func cancellingTheWaitEndsABillingSignInThatIsBeingVerified() async {

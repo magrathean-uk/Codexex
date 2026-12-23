@@ -1,7 +1,7 @@
 import Foundation
 
 public enum CodexLocalUsageIndex {
-    public static let currentVersion = 6
+    public static let currentVersion = 7
 
     public static func plan(
         previous: CodexLocalUsageFileState?,
@@ -55,10 +55,15 @@ public struct CodexLocalUsageIndexSnapshot: Codable, Sendable, Equatable {
 
 public actor CodexLocalUsageIndexStore {
     private static let maximumIndexBytes = 64 * 1_024 * 1_024
+    private static let saveInterval: TimeInterval = 30 * 60
     private let fileURL: URL
     private let secureParentDirectory: Bool
     private var cachedSnapshot: CodexLocalUsageIndexSnapshot?
+    private var cachedSummary: CodexLocalUsageSummary?
     private var didAttemptLoad = false
+    private var hasUnsavedChanges = false
+    private var hasSavedCompleteIndex = false
+    private var lastSaveAt: Date?
 
     public init(fileURL: URL, secureParentDirectory: Bool = false) {
         self.fileURL = fileURL
@@ -83,39 +88,72 @@ public actor CodexLocalUsageIndexStore {
     public func summary(
         in rootURL: URL,
         capturedAt: Date = Date(),
-        calendar: Calendar = .autoupdatingCurrent,
         maximumFiles: Int = CodexLocalUsageDirectoryReader.defaultMaximumFiles,
         maximumBytes: UInt64 = CodexLocalUsageDirectoryReader.defaultMaximumBytesPerScan,
         maximumRetainedEntries: Int = CodexLocalUsageDirectoryReader.defaultMaximumRetainedEntries
     ) throws -> CodexLocalUsageSummary {
+        // A scan that was cancelled before the index was deleted must not build the index again.
+        try Task.checkCancellation()
         let stored = load()
         let previous = stored?.version == CodexLocalUsageIndex.currentVersion
             && stored?.rootPath == rootURL.path ? stored : nil
+        if previous == nil {
+            cachedSummary = nil
+            hasSavedCompleteIndex = false
+            lastSaveAt = nil
+        }
         let result = try CodexLocalUsageDirectoryReader.incrementalSummary(
             in: rootURL,
             previous: previous,
+            previousSummary: cachedSummary,
             capturedAt: capturedAt,
-            calendar: calendar,
             maximumFiles: maximumFiles,
             maximumBytes: maximumBytes,
             maximumRetainedEntries: maximumRetainedEntries
         )
-        if let previous,
-           result.index.rootPath == previous.rootPath,
-           result.index.files == previous.files,
-           result.index.parserStates == previous.parserStates,
-           result.index.entries == previous.entries,
-           result.index.omittedEntryCountsByFile == previous.omittedEntryCountsByFile {
-            return result.summary
+        if result.index.files != previous?.files
+            || result.index.parserStates != previous?.parserStates
+            || result.index.entries != previous?.entries
+            || result.index.omittedEntryCountsByFile != previous?.omittedEntryCountsByFile {
+            hasUnsavedChanges = true
         }
-        // The figures are complete even when the index cannot be saved; the next launch then reads the files again.
-        try? save(result.index)
+        cachedSnapshot = result.index
+        cachedSummary = result.summary
+
+        // An older index on disk is harmless: the next launch reads on from where it ends.
+        let isComplete = result.summary.coverage.isSelectedSetIndexed
+        let isSaveDue = lastSaveAt.map { abs(capturedAt.timeIntervalSince($0)) >= Self.saveInterval } ?? true
+        if hasUnsavedChanges, isSaveDue || (isComplete && hasSavedCompleteIndex == false) {
+            lastSaveAt = capturedAt
+            hasSavedCompleteIndex = isComplete || hasSavedCompleteIndex
+            // The figures are complete even when the index cannot be saved.
+            try? write(result.index)
+        }
         return result.summary
     }
 
     public func save(_ snapshot: CodexLocalUsageIndexSnapshot) throws {
         cachedSnapshot = snapshot
+        cachedSummary = nil
         didAttemptLoad = true
+        try write(snapshot)
+    }
+
+    /// Deletes the saved index and forgets everything that was read. Cancel a scan before this call:
+    /// a cancelled scan that has not started yet then ends without a new index.
+    public func deleteIndex() throws {
+        cachedSnapshot = nil
+        cachedSummary = nil
+        didAttemptLoad = true
+        hasUnsavedChanges = false
+        do {
+            try FileManager.default.removeItem(at: fileURL)
+        } catch CocoaError.fileNoSuchFile {
+            // Nothing was saved.
+        }
+    }
+
+    private func write(_ snapshot: CodexLocalUsageIndexSnapshot) throws {
         let data = try encoder.encode(snapshot)
         guard data.count <= Self.maximumIndexBytes else {
             throw NSError(
@@ -129,6 +167,7 @@ public actor CodexLocalUsageIndexStore {
             to: fileURL,
             secureParentDirectory: secureParentDirectory
         )
+        hasUnsavedChanges = false
     }
 
     private let decoder: JSONDecoder = {

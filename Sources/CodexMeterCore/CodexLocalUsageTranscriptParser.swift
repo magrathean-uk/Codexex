@@ -52,6 +52,7 @@ private extension CodexLocalUsageParserState {
             // A forked session starts with its own header; the history it copies repeats the parent's.
             guard sessionID == nil else { return nil }
             sessionID = raw.payload.id?.boundedNonEmpty(maxCharacters: 512)
+            forkedFromID = raw.payload.forkedFromID?.boundedNonEmpty(maxCharacters: 512)
             projectPath = raw.payload.cwd?.boundedNonEmpty(maxCharacters: 1_024) ?? projectPath
             return nil
         }
@@ -81,6 +82,16 @@ private extension CodexLocalUsageParserState {
               let timestamp = parseDate(raw.timestamp),
               let usage = raw.payload.info?.lastTokenUsage,
               usage.hasAnyTokens else {
+            return nil
+        }
+
+        let tokens = usage.tokens
+        let rowTotal = raw.payload.info?.totalTokenUsage?.contextTokens
+        let isRepeated = rowTotal != nil && rowTotal == cumulativeTotalTokens
+        cumulativeTotalTokens = rowTotal
+        // Codex writes the row again when only the limits have changed. The row after a compaction has
+        // the same total as well, but it counts no tokens and tells how full the context is now.
+        if isRepeated, tokens.totalTokens > 0 {
             return nil
         }
 
@@ -115,10 +126,11 @@ private extension CodexLocalUsageParserState {
             turnID: entryTurnID,
             projectPath: entryProjectPath,
             model: entryModel,
-            tokens: usage.tokens,
+            tokens: tokens,
             sourcePath: sourcePath,
             commandCount: commandCount,
-            rateLimits: rateLimits
+            rateLimits: rateLimits,
+            cumulativeTotalTokens: rowTotal
         )
     }
 
@@ -161,6 +173,7 @@ private struct RawPayload: Decodable {
     let id: String?
     let type: String?
     let sessionID: String?
+    let forkedFromID: String?
     let turnID: String?
     let cwd: String?
     let model: String?
@@ -171,6 +184,7 @@ private struct RawPayload: Decodable {
         id: String? = nil,
         type: String? = nil,
         sessionID: String? = nil,
+        forkedFromID: String? = nil,
         turnID: String? = nil,
         cwd: String? = nil,
         model: String? = nil,
@@ -180,6 +194,7 @@ private struct RawPayload: Decodable {
         self.id = id
         self.type = type
         self.sessionID = sessionID
+        self.forkedFromID = forkedFromID
         self.turnID = turnID
         self.cwd = cwd
         self.model = model
@@ -191,6 +206,7 @@ private struct RawPayload: Decodable {
         case id
         case type
         case sessionID = "session_id"
+        case forkedFromID = "forked_from_id"
         case turnID = "turn_id"
         case cwd
         case model
@@ -201,10 +217,12 @@ private struct RawPayload: Decodable {
 
 private struct RawInfo: Decodable {
     let lastTokenUsage: RawTokenUsage?
+    let totalTokenUsage: RawTokenUsage?
     let modelContextWindow: Int?
 
     enum CodingKeys: String, CodingKey {
         case lastTokenUsage = "last_token_usage"
+        case totalTokenUsage = "total_token_usage"
         case modelContextWindow = "model_context_window"
     }
 }

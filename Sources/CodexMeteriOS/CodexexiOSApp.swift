@@ -39,19 +39,6 @@ final class CodexiOSAppDelegate: NSObject, UIApplicationDelegate {
         codexiOSSharedPushRegistrationManager.didFailRemoteRegistration()
     }
 
-    func applicationDidBecomeActive(_ application: UIApplication) {
-        codexiOSSharedPushRegistrationManager.recordSystemState()
-        Task { await codexiOSSharedPushRegistrationManager.retryPendingRegistration() }
-    }
-
-    func applicationDidEnterBackground(_ application: UIApplication) {
-        codexiOSSharedPushRegistrationManager.recordSystemState()
-    }
-
-    func applicationWillEnterForeground(_ application: UIApplication) {
-        codexiOSSharedPushRegistrationManager.recordSystemState()
-    }
-
     func application(
         _ application: UIApplication,
         didReceiveRemoteNotification userInfo: [AnyHashable: Any],

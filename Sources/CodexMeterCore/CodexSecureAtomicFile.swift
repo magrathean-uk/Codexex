@@ -107,6 +107,17 @@ public enum CodexSecureAtomicFile {
         try syncDirectory(directoryURL)
     }
 
+    /// Deletes what an interrupted `write` to the same file left behind. Call it only while no other
+    /// writer of that file can run.
+    public static func removeUnfinishedWrites(to fileURL: URL) throws {
+        let directoryURL = fileURL.deletingLastPathComponent()
+        let prefix = ".\(fileURL.lastPathComponent)."
+        for name in try FileManager.default.contentsOfDirectory(atPath: directoryURL.path)
+        where name.hasPrefix(prefix) && name.hasSuffix(".tmp") {
+            try FileManager.default.removeItem(at: directoryURL.appendingPathComponent(name))
+        }
+    }
+
     private static func setPermissions(_ permissions: mode_t, at url: URL) throws {
         let result = retryOnInterrupt {
             url.withUnsafeFileSystemRepresentation { path in

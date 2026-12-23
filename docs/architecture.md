@@ -26,6 +26,13 @@ API keys and billing sessions currently require an unlocked phone. If a refresh
 cannot read those credentials, widgets retain the last observed balance with
 its original timestamp and a stale label; they do not treat it as a fresh check.
 
+## Matrix theme
+
+The optional Matrix theme on iPhone and iPad is native Swift. `CodexiOSMatrixQuotaView.swift`
+draws it, `CodexiOSMatrixGeometry.swift` holds its shapes and motion, and
+`CodexiOSMatrixPresentation.swift` holds its text and states. These files in
+`Sources/CodexMeteriOS/` decide how the theme looks and moves; there is no other design source.
+
 ## Build and test
 
 Run commands from the repository root:

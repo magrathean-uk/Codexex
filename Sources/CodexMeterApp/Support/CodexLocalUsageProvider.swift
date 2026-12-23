@@ -4,6 +4,12 @@ import CodexMeterCore
 
 protocol CodexLocalUsageProviding: Sendable {
     func fetchLocalUsageSummary() async -> CodexLocalUsageFetchResult
+    /// Deletes what earlier scans saved about the sessions folder. Cancel a running scan first.
+    func deleteLocalUsageIndex() async throws
+}
+
+extension CodexLocalUsageProviding {
+    func deleteLocalUsageIndex() async throws {}
 }
 
 enum CodexLocalUsageFetchResult: Sendable, Equatable {
@@ -74,6 +80,10 @@ struct CodexLocalUsageProvider: CodexLocalUsageProviding {
             )
             return .unavailable("Local usage is unavailable. Check Sessions folder access.")
         }
+    }
+
+    func deleteLocalUsageIndex() async throws {
+        try await indexStore.deleteIndex()
     }
 }
 #endif

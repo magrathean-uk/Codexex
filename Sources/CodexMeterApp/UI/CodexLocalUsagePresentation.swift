@@ -84,8 +84,9 @@ struct CodexLocalUsagePresentation: Equatable {
 /// Counts for the Local activity card. The exact figure behind a compact one is always available
 /// in detail.
 enum CodexLocalUsageText {
-    static func headerSummary(sessions: Int, projects: Int) -> String {
-        "\(count(sessions, "session")) · \(count(projects, "project"))"
+    /// Every Git worktree is a folder of its own, so the count says folders and not projects.
+    static func headerSummary(sessions: Int, folders: Int) -> String {
+        "\(count(sessions, "session")) · \(count(folders, "folder"))"
     }
 
     static func count(_ value: Int, _ noun: String) -> String {

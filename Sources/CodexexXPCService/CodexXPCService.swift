@@ -1,23 +1,12 @@
 import Foundation
 import CodexMeterCore
 
-@objc protocol CodexXPCServiceProtocol {
-    func fetchSnapshot(reply: @escaping @Sendable (Data?, String?) -> Void)
-    func beginChatGPTSignIn(reply: @escaping @Sendable (Data?, String?) -> Void)
-    func completeChatGPTSignIn(flowID: String, reply: @escaping @Sendable (Data?, String?) -> Void)
-    func cancelChatGPTSignIn(flowID: String, reply: @escaping @Sendable (String?) -> Void)
-    func signOut(reply: @escaping @Sendable (String?) -> Void)
-    func cancelPendingOperations(reply: @escaping @Sendable () -> Void)
-}
-
 final class CodexXPCServiceDelegate: NSObject, NSXPCListenerDelegate {
     func listener(_ listener: NSXPCListener, shouldAcceptNewConnection newConnection: NSXPCConnection) -> Bool {
-        if #available(macOS 13.0, *) {
-            if CodexXPCClientIdentityRequirement.allowsDevelopmentBypass() {
-                NSLog("Codexex XPC code-signing requirement disabled for debug development.")
-            } else {
-                newConnection.setCodeSigningRequirement(CodexXPCClientIdentityRequirement.mainAppRequirement)
-            }
+        if CodexXPCClientIdentityRequirement.allowsDevelopmentBypass() {
+            NSLog("Codexex XPC code-signing requirement disabled for debug development.")
+        } else {
+            newConnection.setCodeSigningRequirement(CodexXPCClientIdentityRequirement.mainAppRequirement)
         }
         newConnection.exportedInterface = NSXPCInterface(with: CodexXPCServiceProtocol.self)
         newConnection.exportedObject = CodexXPCService()

@@ -113,6 +113,13 @@ final class CodexiOSMatrixGeometryTests: XCTestCase {
         )
     }
 
+    func testAnEmptyOrMissingLevelHasNothingToAnimate() {
+        XCTAssertFalse(matrixHasMovingPicture(fillPercent: nil))
+        XCTAssertFalse(matrixHasMovingPicture(fillPercent: 0))
+        XCTAssertTrue(matrixHasMovingPicture(fillPercent: 0.4))
+        XCTAssertTrue(matrixHasMovingPicture(fillPercent: 100))
+    }
+
     // MARK: Phase, gesture, tilt, cache
 
     func testSpeedChangeKeepsThePatternPhase() {
@@ -216,6 +223,33 @@ final class CodexiOSMatrixGeometryTests: XCTestCase {
         XCTAssertTrue(CodexiOSDashboardLayout.usesTwoColumns(isRegularWidth: true, availableWidth: 1024))
         XCTAssertFalse(CodexiOSDashboardLayout.usesTwoColumns(isRegularWidth: true, availableWidth: 700))
         XCTAssertFalse(CodexiOSDashboardLayout.usesTwoColumns(isRegularWidth: false, availableWidth: 1200))
+    }
+
+    @MainActor func testUnsupportedPeriodIsNamedByItsLength() {
+        let month = CodexQuotaWindow(usedPercent: 40, windowDurationMinutes: 43_200, resetsAt: nil)
+        let untagged = CodexQuotaWindow(usedPercent: 40, windowDurationMinutes: nil, resetsAt: nil)
+        XCTAssertEqual(
+            CodexiOSResetDashboardView.periodTitle(CodexiOSResetDashboardView.unknownPeriodName(for: month)),
+            "30 day window allowance"
+        )
+        XCTAssertEqual(
+            CodexiOSResetDashboardView.periodTitle(CodexiOSResetDashboardView.unknownPeriodName(for: untagged)),
+            "Allowance"
+        )
+    }
+
+    @MainActor func testDashboardAgeLimitFollowsTheRefreshInterval() {
+        let captured = Date(timeIntervalSince1970: 1_800_000_000)
+        func message(after age: TimeInterval, interval: TimeInterval) -> String? {
+            CodexiOSResetDashboardView.staleMessage(
+                capturedAt: captured, resetDates: [nil], error: nil, retryAvailableAt: nil,
+                now: captured.addingTimeInterval(age),
+                ageLimit: MonitoringWidgetSnapshot.ageLimit(refreshInterval: interval)
+            )
+        }
+        XCTAssertNil(message(after: 3_600, interval: 3_600))
+        XCTAssertNotNil(message(after: 7_200, interval: 3_600))
+        XCTAssertNotNil(message(after: 1_800, interval: 300))
     }
 
     func testDeviceCopyNamesTheActualDevice() {

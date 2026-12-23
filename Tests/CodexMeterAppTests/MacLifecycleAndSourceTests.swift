@@ -212,7 +212,6 @@ final class MacLifecycleAndSourceTests: XCTestCase {
         XCTAssertNil(model.snapshot)
         XCTAssertFalse(model.isSignedIn)
         XCTAssertFalse(model.hasCompletedOnboarding)
-        XCTAssertTrue(model.isAppResetInProgress)
         await model.refreshNow(manual: true)
         XCTAssertNil(model.snapshot)
     }
@@ -297,7 +296,7 @@ final class MacLifecycleAndSourceTests: XCTestCase {
         XCTAssertFalse(report.contains("1970"), "no sentinel date")
         XCTAssertFalse(report.contains("0001"), "no sentinel date")
         XCTAssertTrue(report.contains("10 min ago"), report)
-        for category in CodexDiagnosticsReport.categories {
+        for category in ["Version", "Refresh", "Sources", "Allowance", "Forecast", "Local activity"] {
             XCTAssertTrue(report.contains("\n\(category)\n"), "missing \(category)")
         }
     }

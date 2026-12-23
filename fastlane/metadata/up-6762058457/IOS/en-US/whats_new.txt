@@ -1,1 +1,9 @@
-See your Codex allowance and reset time together on iPhone and iPad. Unavailable quota no longer appears as unused allowance. If a refresh fails after a successful check, the last reading keeps its original check time.
+Codexex 2027.1.0 has a new dashboard for iPhone and iPad.
+
+- See your 5-hour and weekly allowance together, each with its reset time. On a wide iPad window, your usage history sits beside them.
+- Small widgets show the limit that you are closest to, and every widget says when its reading was taken.
+- Discreet external summaries, off by default, keep percentages and balances out of widgets, Live Activities and notifications.
+- ChatGPT sign-in shows your code before the browser opens.
+- Usage history is kept apart for each account. Readings that an earlier version saved without an account are not shown.
+
+From this version, Codexex sends anonymous crash reports and daily anonymous usage counts to Magrathean. They contain no account details, quota values or balances. The app has no setting for this; the Privacy Policy describes what is sent.

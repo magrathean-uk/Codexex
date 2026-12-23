@@ -19,11 +19,10 @@ struct CodexiOSResetDashboardView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @AppStorage(CodexiOSSettingsKeys.showUsedQuota) private var showUsedQuota = false
+    @AppStorage(CodexiOSSettingsKeys.refreshIntervalSeconds) private var refreshIntervalSeconds = 300
 
     @Bindable var model: CodexiOSModel
     let snapshot: CodexSnapshot
-
-    private var accent: Color { CodexMeterDesign.Tone.allowance.color }
 
     private var fiveHourWindow: CodexQuotaWindow? {
         guard snapshot.showsFiveHourLimit, let limit = snapshot.codexLimit else { return nil }
@@ -35,14 +34,14 @@ struct CodexiOSResetDashboardView: View {
         return CodexiOSQuotaPresentation.weeklyWindow(for: limit)
     }
 
-    /// A valid reading whose period could not be established; shown once, never as 5-hour or weekly.
+    /// A valid reading that is neither 5-hour nor weekly; shown once, under its real length when it has one.
     private var unknownPeriodWindow: CodexQuotaWindow? {
         snapshot.codexLimit?.unknownPeriodWindow
     }
 
     var body: some View {
         TimelineView(DashboardTimelineSchedule(retryAvailableAt: model.retryAvailableAt)) { context in
-            let staleMessage = Self.staleMessage(capturedAt: snapshot.capturedAt, resetDates: [fiveHourWindow?.resetsAt, weeklyWindow?.resetsAt], error: model.errorMessage, retryAvailableAt: model.retryAvailableAt, now: context.date)
+            let staleMessage = Self.staleMessage(capturedAt: snapshot.capturedAt, resetDates: [fiveHourWindow?.resetsAt, weeklyWindow?.resetsAt, unknownPeriodWindow?.resetsAt], error: model.errorMessage, retryAvailableAt: model.retryAvailableAt, now: context.date, ageLimit: MonitoringWidgetSnapshot.ageLimit(refreshInterval: Double(refreshIntervalSeconds)))
 
             VStack(alignment: .leading, spacing: 0) {
                 if let staleMessage {
@@ -50,6 +49,14 @@ struct CodexiOSResetDashboardView: View {
                         .font(CodexiOSTheme.dashboardBody)
                         .fixedSize(horizontal: false, vertical: true)
                         .padding(.bottom, 24)
+                }
+
+                if let usageBlock = snapshot.codexLimit?.usageBlock {
+                    Label(usageBlock.message, systemImage: "nosign")
+                        .font(CodexiOSTheme.dashboardBody)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .padding(.bottom, 24)
+                        .accessibilityIdentifier("ios.dashboard.usageBlock")
                 }
 
                 if let fiveHourWindow {
@@ -60,11 +67,11 @@ struct CodexiOSResetDashboardView: View {
                         .padding(.top, fiveHourWindow == nil ? 0 : CodexiOSTheme.dashboardSectionSpacing)
                 }
                 if let unknownPeriodWindow {
-                    allowancePeriod(unknownPeriodWindow, name: "Allowance", now: context.date)
+                    allowancePeriod(unknownPeriodWindow, name: Self.unknownPeriodName(for: unknownPeriodWindow), now: context.date)
                         .padding(.top, fiveHourWindow == nil && weeklyWindow == nil ? 0 : CodexiOSTheme.dashboardSectionSpacing)
                 }
                 if fiveHourWindow == nil && weeklyWindow == nil && unknownPeriodWindow == nil {
-                    unavailableResetHero
+                    missingAllowance
                 }
 
                 // The age of the reading stays with the allowance, ahead of secondary detail.
@@ -103,32 +110,46 @@ struct CodexiOSResetDashboardView: View {
         .accessibilityIdentifier("ios.dashboard.codexCredits")
     }
 
-    private func allowancePeriod(_ window: CodexQuotaWindow, name: String, now: Date) -> some View {
+    private func allowancePeriod(_ window: CodexQuotaWindow, name: String?, now: Date) -> some View {
         let percentage = percentageText(for: window)
         let reset = Self.resetText(for: window.resetsAt, now: now)
+        let tint = CodexMeterDesign.Tone.allowance(
+            usedPercent: window.usedPercent,
+            resetPassed: CodexResetStatus(resetAt: window.resetsAt, now: now).isPassed
+        ).color
 
         return VStack(alignment: .leading, spacing: 8) {
-            Text("\(name) allowance")
+            Text(Self.periodTitle(name))
                 .font(.title2.weight(.semibold))
             Text(percentage)
                 .font(CodexiOSTheme.dashboardMetric)
-                .foregroundStyle(accent)
+                .foregroundStyle(tint)
                 .fixedSize(horizontal: false, vertical: true)
                 .codexMeterValueTransition(percentage, reduceMotion: reduceMotion)
             Text(reset)
                 .font(CodexiOSTheme.dashboardBody)
                 .foregroundStyle(CodexiOSTheme.dashboardSecondaryText)
                 .fixedSize(horizontal: false, vertical: true)
-            CodexMeterBar(fraction: displayedPercent(for: window) / 100, tint: accent)
+            CodexMeterBar(fraction: displayedPercent(for: window) / 100, tint: tint)
                 .padding(.top, 8)
         }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(Self.periodSummary(name: name, percentage: percentage, reset: reset))
-        .accessibilityIdentifier("ios.dashboard.allowance.\(name == "Weekly" ? "weekly" : name == "Allowance" ? "unknown" : "fiveHour")")
+        .accessibilityIdentifier("ios.dashboard.allowance.\(name == "Weekly" ? "weekly" : name == "5-hour" ? "fiveHour" : "unknown")")
     }
 
-    static func periodSummary(name: String, percentage: String, reset: String) -> String {
-        "\(name) allowance, \(percentage), \(reset)"
+    /// "Weekly allowance", or "Allowance" when the length of the period is unknown.
+    static func periodTitle(_ name: String?) -> String {
+        name.map { "\($0) allowance" } ?? "Allowance"
+    }
+
+    static func unknownPeriodName(for window: CodexQuotaWindow) -> String? {
+        guard let minutes = window.windowDurationMinutes, minutes > 0 else { return nil }
+        return window.windowText
+    }
+
+    static func periodSummary(name: String?, percentage: String, reset: String) -> String {
+        "\(periodTitle(name)), \(percentage), \(reset)"
     }
 
     static func resetText(for date: Date?, now: Date) -> String {
@@ -141,8 +162,8 @@ struct CodexiOSResetDashboardView: View {
     }
 
     /// Shown on a refresh failure, an old observation, or a passed reset; the last check stays named.
-    static func staleMessage(capturedAt: Date, resetDates: [Date?], error: String?, retryAvailableAt: Date?, now: Date) -> String? {
-        let freshness = CodexQuotaFreshness(observedAt: capturedAt, refreshFailed: error != nil)
+    static func staleMessage(capturedAt: Date, resetDates: [Date?], error: String?, retryAvailableAt: Date?, now: Date, ageLimit: TimeInterval = CodexQuotaFreshness.defaultAgeLimit) -> String? {
+        let freshness = CodexQuotaFreshness(observedAt: capturedAt, ageLimit: ageLimit, refreshFailed: error != nil)
         guard freshness.isStale(at: now, resetDates: resetDates) else { return nil }
         return "Showing allowance from the last check. \(CodexTimeText.checkedText(capturedAt, now: now)). \(staleDetails(error: error, retryAvailableAt: retryAvailableAt, now: now))"
     }
@@ -163,11 +184,11 @@ struct CodexiOSResetDashboardView: View {
         return message
     }
 
-    private var unavailableResetHero: some View {
+    private var missingAllowance: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text("Reset time unavailable")
+            Text("Allowance not reported")
                 .font(.title2.weight(.semibold))
-            Text("Refresh to check your current allowance.")
+            Text("The last check reported no 5-hour or weekly allowance.")
                 .font(CodexiOSTheme.dashboardBody)
                 .foregroundStyle(CodexiOSTheme.dashboardSecondaryText)
         }

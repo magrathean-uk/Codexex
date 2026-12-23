@@ -5,8 +5,7 @@ use serde::{Deserialize, Serialize};
 
 pub const PROTOCOL_VERSION: u16 = 1;
 
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
-#[serde(tag = "method", rename_all = "camelCase")]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum HelperRequest {
     FetchSnapshot,
     BeginDeviceAuth,
@@ -234,7 +233,7 @@ pub fn handle_request(request: HelperRequest) -> HelperResponse {
     match dispatch_request(request) {
         Ok(response) => response,
         Err(err) => HelperResponse::Error {
-            message: err.to_string(),
+            message: format!("{err:#}"),
         },
     }
 }

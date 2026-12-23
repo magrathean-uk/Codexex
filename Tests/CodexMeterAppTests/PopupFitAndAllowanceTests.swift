@@ -56,6 +56,16 @@ final class CodexPopupFitCoordinatorTests: XCTestCase {
         XCTAssertEqual(coordinator.fitCount, 1)
     }
 
+    func testOtherSizingStateWithoutAModelChangeIsFittedOnNextOpen() {
+        let host = Host()
+        let coordinator = makeCoordinator(host)
+        coordinator.willPresent()
+        // A smaller display changes the available height; no model value changes with it.
+        host.state = 1
+        coordinator.willPresent()
+        XCTAssertEqual(coordinator.fitCount, 2)
+    }
+
     func testChangeWhileClosedIsFittedOnNextOpen() {
         let host = Host()
         let coordinator = makeCoordinator(host)

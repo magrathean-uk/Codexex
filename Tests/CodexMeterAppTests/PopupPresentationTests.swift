@@ -5,119 +5,19 @@ import XCTest
 @testable import CodexMeterCore
 
 final class PopupPresentationTests: XCTestCase {
-    func testFiveHourVisibilityFiltersRowsAndHeadline() {
-        let limit = makeLimit(
-            id: "codex",
-            name: "Codex",
-            bucket: .codex,
-            fiveHour: 92,
-            weekly: 45
-        )
+    func testAllowanceSummaryShowsZeroUnlimitedAndOrdinaryCredits() {
+        let cases = [
+            (CodexCredits(hasCredits: true, unlimited: false, balance: "0"), "0.00"),
+            (CodexCredits(hasCredits: true, unlimited: true, balance: nil), "Unlimited"),
+            (CodexCredits(hasCredits: true, unlimited: false, balance: "12.50"), "12.50")
+        ]
+        for (credits, text) in cases {
+            let snapshot = makeSnapshot(credits: credits)
+            let summary = PopupAllowanceSummary.make(
+                snapshot: snapshot, direction: .used, now: snapshot.capturedAt)
 
-        let shownRows = PopupPresentation.visibleWindowRows(
-            for: limit,
-            includeInactive: true,
-            showFiveHour: true
-        )
-        let hiddenRows = PopupPresentation.visibleWindowRows(
-            for: limit,
-            includeInactive: true,
-            showFiveHour: false
-        )
-
-        XCTAssertEqual(shownRows.map(\.title), ["5H", "Weekly"])
-        XCTAssertEqual(hiddenRows.map(\.title), ["Weekly"])
-        XCTAssertEqual(
-            PopupPresentation.headlineWindow(for: limit, showFiveHour: true)?.remainingPercentText,
-            "8%"
-        )
-        XCTAssertEqual(
-            PopupPresentation.headlineWindow(for: limit, showFiveHour: false)?.remainingPercentText,
-            "55%"
-        )
-    }
-
-    func testHiddenFiveHourDoesNotBecomeWeeklyFallback() {
-        let limit = CodexLimit(
-            id: "codex",
-            rawLimitName: "Codex",
-            bucket: .codex,
-            primary: CodexQuotaWindow(
-                usedPercent: 72,
-                windowDurationMinutes: 300,
-                resetsAt: Date(timeIntervalSince1970: 1_800_000_000)
-            ),
-            secondary: nil
-        )
-
-        XCTAssertTrue(
-            PopupPresentation.visibleWindowRows(
-                for: limit,
-                includeInactive: true,
-                showFiveHour: false
-            ).isEmpty
-        )
-        XCTAssertNil(PopupPresentation.headlineWindow(for: limit, showFiveHour: false))
-    }
-
-    func testQuotaWindowDisplayUsesRemainingPercentLikeAccountPage() {
-        let window = CodexQuotaWindow(
-            usedPercent: 100,
-            windowDurationMinutes: 300,
-            resetsAt: Date(timeIntervalSince1970: 1_800_000_000)
-        )
-
-        XCTAssertEqual(PopupPresentation.quotaRemainingText(for: window), "0%")
-        XCTAssertEqual(PopupPresentation.quotaRemainingProgress(for: window), 0)
-    }
-
-    func testLimitHeadlineUsesLowestRemainingWindow() throws {
-        let codex = makeLimit(id: "codex", name: "Codex", bucket: .codex, fiveHour: 100, weekly: 45)
-        let other = makeLimit(id: "other", name: "Research", bucket: .other, fiveHour: 0, weekly: 64)
-
-        XCTAssertEqual(PopupPresentation.headlineWindow(for: codex, showFiveHour: true)?.remainingPercentText, "0%")
-        XCTAssertEqual(PopupPresentation.headlineWindow(for: other, showFiveHour: true)?.remainingPercentText, "36%")
-    }
-
-    func testZeroAndUnlimitedCreditsStayVisible() {
-        let zeroCredits = PopupPresentation.presentation(
-            for: makeLimit(
-                id: "codex",
-                name: "Codex",
-                bucket: .codex,
-                fiveHour: 10,
-                weekly: 20,
-                credits: CodexCredits(hasCredits: true, unlimited: false, balance: "0")
-            )
-        )
-        let unlimitedCredits = PopupPresentation.presentation(
-            for: makeLimit(
-                id: "codex",
-                name: "Codex",
-                bucket: .codex,
-                fiveHour: 10,
-                weekly: 20,
-                credits: CodexCredits(hasCredits: true, unlimited: true, balance: nil)
-            )
-        )
-
-        XCTAssertEqual(zeroCredits.visibleCredits?.displayText, "0.00")
-        XCTAssertEqual(unlimitedCredits.visibleCredits?.displayText, "Unlimited")
-    }
-
-    func testMeaningfulCreditsStayVisible() {
-        let presentation = PopupPresentation.presentation(
-            for: makeLimit(
-                id: "codex",
-                name: "Codex",
-                bucket: .codex,
-                fiveHour: 10,
-                weekly: 20,
-                credits: CodexCredits(hasCredits: true, unlimited: false, balance: "12.50")
-            )
-        )
-
-        XCTAssertEqual(presentation.visibleCredits?.displayText, "12.50")
+            XCTAssertEqual(summary.credits?.displayText, text)
+        }
     }
 
     func testSummaryUsesTooEarlySeverityForLearningForecast() {
@@ -148,8 +48,6 @@ final class PopupPresentationTests: XCTestCase {
                     tone: .safe
                 )
             ),
-            previewModeEnabled: false,
-            hasRefreshIssue: false,
             showFiveHour: true
         )
 
@@ -185,8 +83,6 @@ final class PopupPresentationTests: XCTestCase {
                     tone: .danger
                 )
             ),
-            previewModeEnabled: false,
-            hasRefreshIssue: false,
             showFiveHour: true
         )
 
@@ -198,8 +94,6 @@ final class PopupPresentationTests: XCTestCase {
         let summary = PopupPresentation.summary(
             snapshot: makeSnapshot(),
             insights: makeFiveHourPressureInsights(),
-            previewModeEnabled: false,
-            hasRefreshIssue: false,
             showFiveHour: false
         )
 
@@ -212,8 +106,6 @@ final class PopupPresentationTests: XCTestCase {
         let summary = PopupPresentation.summary(
             snapshot: makeSnapshot(),
             insights: makeFiveHourPressureInsights(),
-            previewModeEnabled: false,
-            hasRefreshIssue: false,
             showFiveHour: true
         )
 
@@ -252,8 +144,6 @@ final class PopupPresentationTests: XCTestCase {
                     tone: .safe
                 )
             ),
-            previewModeEnabled: false,
-            hasRefreshIssue: false,
             showFiveHour: true
         )
 
@@ -262,67 +152,12 @@ final class PopupPresentationTests: XCTestCase {
         XCTAssertEqual(summary?.supportingDetail, "89% projected by reset · likely 71-107%")
     }
 
-    func testHistoryLegendUsesCurrentPercentNotForecastWarning() {
-        let forecast = CodexUsageForecast(
-            message: "Likely over in 6h",
-            tone: .danger,
-            confidence: .volatile,
-            currentPercent: 91,
-            projectedPercentAtReset: 100,
-            paceVariancePercent: 82
-        )
-
-        XCTAssertEqual(PopupPresentation.historyLegendValue(for: forecast), "91% used")
-    }
-
     func testHistorySeriesHideAndRestoreFiveHour() {
         let hidden = PopupPresentation.visibleHistorySeries(showFiveHour: false).map(historySeriesName)
         let shown = PopupPresentation.visibleHistorySeries(showFiveHour: true).map(historySeriesName)
 
         XCTAssertEqual(hidden, ["Weekly"])
         XCTAssertEqual(shown, ["5H", "Weekly"])
-    }
-
-    func testHistoryGraphBarsAreBottomAligned() {
-        let rect = PopupPresentation.historyBarRect(
-            usedPercent: 25,
-            index: 0,
-            count: 10,
-            size: CGSize(width: 100, height: 40)
-        )
-
-        XCTAssertEqual(rect.minY, 30)
-        XCTAssertEqual(rect.maxY, 40)
-        XCTAssertEqual(rect.height, 10)
-    }
-
-    func testHighCountHistoryGraphBarsFitCompactChartWidth() {
-        let count = 96
-        let size = CGSize(
-            width: GlassTokens.popupWidth
-                - (GlassTokens.pagePadding * 2)
-                - (GlassTokens.popupSectionPadding * 2),
-            height: 42
-        )
-
-        XCTAssertGreaterThan(size.width, 0)
-        XCTAssertTrue(size.width.isFinite)
-
-        for index in 0..<count {
-            let rect = PopupPresentation.historyBarRect(
-                usedPercent: 50,
-                index: index,
-                count: count,
-                size: size
-            )
-
-            XCTAssertTrue(rect.minX.isFinite, "bar \(index) should have a finite origin")
-            XCTAssertTrue(rect.maxX.isFinite, "bar \(index) should have a finite end")
-            XCTAssertTrue(rect.width.isFinite, "bar \(index) should have a finite width")
-            XCTAssertGreaterThan(rect.width, 0, "bar \(index) should remain visible")
-            XCTAssertGreaterThanOrEqual(rect.minX, 0, "bar \(index) should start inside chart")
-            XCTAssertLessThanOrEqual(rect.maxX, size.width, "bar \(index) should end inside chart")
-        }
     }
 
     func testHistoryGraphAccessibilityValueSummarizesVisibleSeriesData() {
@@ -354,34 +189,7 @@ final class PopupPresentationTests: XCTestCase {
         )
     }
 
-    private func makeLimit(
-        id: String,
-        name: String,
-        bucket: CodexLimitBucket,
-        fiveHour: Double,
-        weekly: Double,
-        credits: CodexCredits? = nil
-    ) -> CodexLimit {
-        let now = Date(timeIntervalSince1970: 1_800_000_000)
-        return CodexLimit(
-            id: id,
-            rawLimitName: name,
-            bucket: bucket,
-            primary: CodexQuotaWindow(
-                usedPercent: fiveHour,
-                windowDurationMinutes: 300,
-                resetsAt: now.addingTimeInterval(4 * 60 * 60)
-            ),
-            secondary: CodexQuotaWindow(
-                usedPercent: weekly,
-                windowDurationMinutes: 10_080,
-                resetsAt: now.addingTimeInterval(24 * 60 * 60)
-            ),
-            credits: credits
-        )
-    }
-
-    private func makeSnapshot() -> CodexSnapshot {
+    private func makeSnapshot(credits: CodexCredits? = nil) -> CodexSnapshot {
         let now = Date(timeIntervalSince1970: 1_800_000_000)
         return CodexSnapshot(
             capturedAt: now,
@@ -391,7 +199,24 @@ final class PopupPresentationTests: XCTestCase {
                 email: "user@example.com",
                 planType: "PRO"
             ),
-            limits: [makeLimit(id: "codex", name: "Codex", bucket: .codex, fiveHour: 12, weekly: 41)]
+            limits: [
+                CodexLimit(
+                    id: "codex",
+                    rawLimitName: "Codex",
+                    bucket: .codex,
+                    primary: CodexQuotaWindow(
+                        usedPercent: 12,
+                        windowDurationMinutes: 300,
+                        resetsAt: now.addingTimeInterval(4 * 60 * 60)
+                    ),
+                    secondary: CodexQuotaWindow(
+                        usedPercent: 41,
+                        windowDurationMinutes: 10_080,
+                        resetsAt: now.addingTimeInterval(24 * 60 * 60)
+                    ),
+                    credits: credits
+                )
+            ]
         )
     }
 

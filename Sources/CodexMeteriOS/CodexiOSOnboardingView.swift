@@ -10,13 +10,6 @@ struct CodexiOSOnboardingView: View {
         NavigationStack(path: $path) {
             Form {
                 Section {
-                    VStack(alignment: .leading, spacing: 8) {
-                        Text("Welcome to Codexex").font(.title.bold()).accessibilityAddTraits(.isHeader)
-                        Text("What would you like to monitor?").foregroundStyle(.secondary)
-                    }.padding(.vertical, 12)
-                        .listRowBackground(Color.clear)
-                }
-                Section {
                     NavigationLink(value: Connection.subscription) {
                         choice("ChatGPT subscription", detail: "Codex limits and reset times", icon: "gauge.with.dots.needle.bottom.50percent")
                     }.accessibilityIdentifier("ios.onboarding.subscription")
@@ -30,7 +23,9 @@ struct CodexiOSOnboardingView: View {
                 } footer: { Text("Explore with sample data.") }
             }
             .listStyle(.insetGrouped)
-            .navigationTitle("Get started").navigationBarTitleDisplayMode(.inline)
+            .navigationTitle("Welcome to Codexex")
+            .navigationSubtitle("What would you like to monitor?")
+            .toolbarTitleDisplayMode(.inlineLarge)
             .navigationDestination(for: Connection.self) { connection in
                 switch connection {
                 case .subscription: CodexiOSSubscriptionConnectionView(model: model)

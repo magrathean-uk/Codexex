@@ -77,8 +77,7 @@ final class CodexLocalUsageCoreTests: XCTestCase {
         let summary = CodexLocalUsageAggregator.snapshot(
             entries: entries,
             dataPath: "/tmp",
-            capturedAt: now,
-            calendar: fixedCalendar
+            capturedAt: now
         )
 
         XCTAssertEqual(summary.total.totalTokens, .max)
@@ -151,27 +150,65 @@ final class CodexLocalUsageCoreTests: XCTestCase {
         XCTAssertEqual(entries.last?.rateLimits?.contextWindowPercent ?? -1, 25, accuracy: 0.001)
     }
 
-    func testAggregatorBuildsProjectsModelsBlocksAndWasteSignals() throws {
+    func testRepeatedTokenRowCountsOnceButTheRowAfterACompactionStays() throws {
+        let entries = try CodexLocalUsageTranscriptParser.entries(
+            from: Data([
+                tokenRow(last: 100, cumulative: 100),
+                tokenRow(last: 50, cumulative: 150),
+                tokenRow(last: 50, cumulative: 150),
+                #"{"timestamp":"2026-05-06T09:01:10.000Z","type":"event_msg","payload":{"type":"token_count","info":{"last_token_usage":{"input_tokens":0,"cached_input_tokens":0,"output_tokens":0,"total_tokens":25},"total_token_usage":{"total_tokens":150},"model_context_window":100}}}"#,
+                // The total can fall back; the request behind it is still a new one.
+                tokenRow(last: 50, cumulative: 120)
+            ].joined(separator: "\n").utf8),
+            sourcePath: "/tmp/repeated.jsonl"
+        )
+
+        XCTAssertEqual(entries.map(\.tokens.totalTokens), [100, 50, 0, 50])
+        XCTAssertEqual(entries[2].rateLimits?.contextWindowPercent, 25)
+    }
+
+    func testRowsThatAForkCopiesFromItsParentCountOnce() throws {
+        let root = try makeTemporaryDirectory(prefix: "CodexLocalUsageFork")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let parent = root.appending(path: "parent.jsonl")
+        let parentRows = [tokenRow(last: 100, cumulative: 100), tokenRow(last: 50, cumulative: 150)]
+        let parentHeader = #"{"type":"session_meta","payload":{"id":"parent","cwd":"/Users/me/App"}}"#
+        try Data(([parentHeader] + parentRows).joined(separator: "\n").utf8).write(to: parent)
+        try Data(([
+            #"{"type":"session_meta","payload":{"id":"fork","forked_from_id":"parent","cwd":"/Users/me/App"}}"#,
+            parentHeader
+        ] + parentRows + [tokenRow(last: 30, cumulative: 180)]).joined(separator: "\n").utf8)
+            .write(to: root.appending(path: "fork.jsonl"))
+
+        let both = try CodexLocalUsageDirectoryReader.incrementalSummary(in: root, previous: nil)
+        XCTAssertEqual(both.summary.total.totalTokens, 180)
+        XCTAssertEqual(both.summary.sessions.map(\.id), ["parent", "fork"])
+
+        // Without the parent, its rows are known only from the fork.
+        try FileManager.default.removeItem(at: parent)
+        let forkOnly = try CodexLocalUsageDirectoryReader.incrementalSummary(in: root, previous: both.index)
+        XCTAssertEqual(forkOnly.summary.total.totalTokens, 180)
+        XCTAssertEqual(forkOnly.summary.sessions.map(\.id), ["fork"])
+    }
+
+    func testAggregatorBuildsProjectsModelsAndWasteSignals() throws {
         let now = Date(timeIntervalSince1970: 1_778_095_200)
         let entries = [
-            entry(id: "a", timestamp: now.addingTimeInterval(-600), sessionID: "s1", project: "/Users/me/App", model: "gpt-5.1-codex-max", total: 90_000, cached: 70_000, output: 200, commandCount: 8),
-            entry(id: "b", timestamp: now.addingTimeInterval(-300), sessionID: "s1", project: "/Users/me/App", model: "gpt-5.1-codex-max", total: 85_000, cached: 68_000, output: 180, commandCount: 7),
+            entry(id: "a", timestamp: now.addingTimeInterval(-600), sessionID: "s1", project: "/Users/me/App", model: "gpt-5.1-codex-max", total: 2_000_000, cached: 1_920_000, output: 200, commandCount: 8),
+            entry(id: "b", timestamp: now.addingTimeInterval(-300), sessionID: "s1", project: "/Users/me/App", model: "gpt-5.1-codex-max", total: 2_000_000, cached: 1_925_000, output: 180, commandCount: 7),
             entry(id: "c", timestamp: now.addingTimeInterval(-60), sessionID: "s2", project: "/Users/me/Tool", model: "gpt-5.4-mini", total: 2_000, cached: 100, output: 1_200, commandCount: 0)
         ]
 
         let summary = CodexLocalUsageAggregator.snapshot(
             entries: entries,
             dataPath: "/Users/me/.codex/sessions",
-            capturedAt: now,
-            calendar: fixedCalendar
+            capturedAt: now
         )
 
-        XCTAssertEqual(summary.total.totalTokens, 177_000)
-        XCTAssertEqual(summary.today.entryCount, 3)
+        XCTAssertEqual(summary.total.totalTokens, 4_002_000)
         XCTAssertEqual(summary.sessions.first?.id, "s1")
         XCTAssertEqual(summary.projects.first?.displayName, "App")
         XCTAssertEqual(summary.modelSummaries.first?.model, "gpt-5.1-codex-max")
-        XCTAssertEqual(summary.fiveHourBlocks.count, 1)
         XCTAssertTrue(summary.wasteSignals.contains { $0.kind == .highCacheRead })
         XCTAssertTrue(summary.wasteSignals.contains { $0.kind == .toolLoop })
         XCTAssertTrue(summary.wasteSignals.contains { $0.kind == .modelOverkill })
@@ -186,11 +223,65 @@ final class CodexLocalUsageCoreTests: XCTestCase {
                 entry(id: "a", timestamp: now, sessionID: "s1", project: "/Users/me/App", model: "gpt-5.4-mini", total: 1_500_000, cached: 0, output: 50_000, commandCount: 0)
             ],
             dataPath: "/Users/me/.codex/sessions",
-            capturedAt: now,
-            calendar: fixedCalendar
+            capturedAt: now
         )
 
-        XCTAssertEqual(summary.wasteSignals.map(\.detail), ["App used 1.5M tokens.", "1.5M tokens in one turn."])
+        XCTAssertEqual(summary.wasteSignals.map(\.detail), [
+            "App used 1.5M uncached tokens in the last 24 hours.",
+            "1.5M uncached tokens in one request."
+        ])
+    }
+
+    func testSmallQuestionWithManyCachedRequestsGivesNoSignal() {
+        let now = Date(timeIntervalSince1970: 1_778_095_200)
+        let entries = (0..<10).map { index in
+            entry(id: "\(index)", timestamp: now.addingTimeInterval(Double(index - 10)), sessionID: "s1", project: "/Users/me/App", model: "gpt-5.1-codex-max", total: 16_800, cached: index == 0 ? 0 : 15_000, output: 300, commandCount: 0)
+        }
+
+        let summary = CodexLocalUsageAggregator.snapshot(entries: entries, dataPath: "/tmp", capturedAt: now)
+
+        XCTAssertEqual(summary.total.totalTokens, 168_000)
+        XCTAssertEqual(summary.wasteSignals, [])
+    }
+
+    func testSignalsAndContextComeFromTheLastDayOnly() throws {
+        let now = Date(timeIntervalSince1970: 1_778_095_200)
+        let old = CodexLocalUsageEntry(
+            id: "old",
+            timestamp: now.addingTimeInterval(-25 * 60 * 60),
+            sessionID: "s1",
+            turnID: nil,
+            projectPath: "/Users/me/App",
+            model: "gpt-5.4-mini",
+            tokens: CodexLocalTokenUsage(
+                inputTokens: 200_000, cachedInputTokens: 0, outputTokens: 1_000,
+                reasoningOutputTokens: 0, totalTokens: 201_000
+            ),
+            sourcePath: "/tmp/s1.jsonl",
+            commandCount: 20,
+            rateLimits: CodexLocalRateLimits(primary: nil, secondary: nil, planType: nil, contextWindowPercent: 85)
+        )
+
+        let earlier = CodexLocalUsageAggregator.snapshot(
+            entries: [old],
+            dataPath: "/tmp",
+            capturedAt: now.addingTimeInterval(-2 * 60 * 60)
+        )
+        XCTAssertEqual(earlier.wasteSignals.map(\.kind), [.heavySession, .suddenSpike, .toolLoop])
+        XCTAssertEqual(earlier.contextWindowPercent, 85)
+
+        for reused in [nil, earlier] {
+            let summary = CodexLocalUsageAggregator.snapshot(
+                entries: [old],
+                dataPath: "/tmp",
+                capturedAt: now,
+                summaryOfSameEntries: reused
+            )
+            XCTAssertEqual(summary.wasteSignals, [])
+            XCTAssertNil(summary.contextWindowPercent)
+            XCTAssertEqual(summary.total.totalTokens, 201_000)
+            XCTAssertEqual(summary.sessions.first?.commandCount, 20)
+        }
     }
 
     func testAggregatorBuildsAllSessionsAutopsyAndHighAttributionConfidence() throws {
@@ -204,8 +295,7 @@ final class CodexLocalUsageCoreTests: XCTestCase {
         let summary = CodexLocalUsageAggregator.snapshot(
             entries: entries,
             dataPath: "/Users/me/.codex/sessions",
-            capturedAt: now,
-            calendar: fixedCalendar
+            capturedAt: now
         )
 
         XCTAssertEqual(summary.attributionConfidence.level, .high)
@@ -231,8 +321,7 @@ final class CodexLocalUsageCoreTests: XCTestCase {
         let summary = CodexLocalUsageAggregator.snapshot(
             entries: entries,
             dataPath: "/Users/me/.codex/sessions",
-            capturedAt: now,
-            calendar: fixedCalendar
+            capturedAt: now
         )
 
         XCTAssertEqual(summary.contextWindowPercent ?? -1, 50, accuracy: 0.001)
@@ -247,20 +336,18 @@ final class CodexLocalUsageCoreTests: XCTestCase {
         let summary = CodexLocalUsageAggregator.snapshot(
             entries: entries,
             dataPath: "/Users/me/.codex/sessions",
-            capturedAt: now,
-            calendar: fixedCalendar
+            capturedAt: now
         )
 
         XCTAssertEqual(summary.attributionConfidence.level, .partial)
-        XCTAssertTrue(summary.attributionConfidence.detail.contains("Some local session rows are missing project or model context."))
+        XCTAssertTrue(summary.attributionConfidence.detail.contains("Some local session rows are missing folder or model context."))
     }
 
     func testAggregatorMarksUnknownAttributionWhenNoSessionDataExists() {
         let summary = CodexLocalUsageAggregator.snapshot(
             entries: [],
             dataPath: "/Users/me/.codex/sessions",
-            capturedAt: Date(timeIntervalSince1970: 1_778_095_200),
-            calendar: fixedCalendar
+            capturedAt: Date(timeIntervalSince1970: 1_778_095_200)
         )
 
         XCTAssertEqual(summary.attributionConfidence.level, .unknown)
@@ -913,6 +1000,58 @@ final class CodexLocalUsageCoreTests: XCTestCase {
         XCTAssertEqual(attributes[.modificationDate] as? Date, sentinelModificationDate)
     }
 
+    func testChangedIndexIsWrittenAtMostEveryHalfHour() async throws {
+        let root = try makeTemporaryDirectory(prefix: "CodexLocalUsageSaveInterval")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let sessions = root.appending(path: "Sessions", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: sessions, withIntermediateDirectories: true)
+        try makePayload(session: "session-0", total: 10).write(to: sessions.appending(path: "session-0.jsonl"))
+        let indexURL = root.appending(path: "index.json")
+        let store = CodexLocalUsageIndexStore(fileURL: indexURL)
+        let start = Date(timeIntervalSince1970: 1_800_000_000)
+        _ = try await store.summary(in: sessions, capturedAt: start)
+
+        try makePayload(session: "session-1", total: 20).write(to: sessions.appending(path: "session-1.jsonl"))
+        let soon = try await store.summary(in: sessions, capturedAt: start.addingTimeInterval(300))
+        XCTAssertEqual(soon.total.totalTokens, 30)
+        let early = await CodexLocalUsageIndexStore(fileURL: indexURL).load()
+        XCTAssertEqual(early?.entries.count, 1)
+
+        // The change is written later, even when nothing else has changed since.
+        let unchanged = try await store.summary(in: sessions, capturedAt: start.addingTimeInterval(1_800))
+        XCTAssertEqual(unchanged.total.totalTokens, 30)
+        XCTAssertEqual(unchanged.coverage.bytesRead, 0)
+        let late = await CodexLocalUsageIndexStore(fileURL: indexURL).load()
+        XCTAssertEqual(late?.entries.count, 2)
+    }
+
+    func testDeletedIndexIsNotBuiltAgainByACancelledScan() async throws {
+        let root = try makeTemporaryDirectory(prefix: "CodexLocalUsageDelete")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let sessions = root.appending(path: "Sessions", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: sessions, withIntermediateDirectories: true)
+        try makePayload(session: "session-1", total: 42).write(to: sessions.appending(path: "session.jsonl"))
+        let indexURL = root.appending(path: "index.json")
+        let store = CodexLocalUsageIndexStore(fileURL: indexURL)
+        _ = try await store.summary(in: sessions)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: indexURL.path))
+
+        try await store.deleteIndex()
+        let forgotten = await store.load()
+        XCTAssertNil(forgotten)
+        let scan: Task<CodexLocalUsageSummary, any Error> = Task {
+            while Task.isCancelled == false { await Task.yield() }
+            return try await store.summary(in: sessions)
+        }
+        scan.cancel()
+        let result = await scan.result
+        XCTAssertThrowsError(try result.get())
+        XCTAssertFalse(FileManager.default.fileExists(atPath: indexURL.path))
+
+        // There is nothing left to delete, which is not an error.
+        try await store.deleteIndex()
+    }
+
     func testNewIndexStoreDoesNotReadUnchangedFilesAgain() async throws {
         let root = try makeTemporaryDirectory(prefix: "CodexLocalUsageRelaunch")
         defer { try? FileManager.default.removeItem(at: root) }
@@ -1119,12 +1258,6 @@ final class CodexLocalUsageCoreTests: XCTestCase {
         XCTAssertEqual(report.severity, .warning)
     }
 
-    private var fixedCalendar: Calendar {
-        var calendar = Calendar(identifier: .gregorian)
-        calendar.timeZone = TimeZone(secondsFromGMT: 0)!
-        return calendar
-    }
-
     private func entry(
         id: String,
         timestamp: Date,
@@ -1154,6 +1287,10 @@ final class CodexLocalUsageCoreTests: XCTestCase {
             commandCount: commandCount,
             rateLimits: nil
         )
+    }
+
+    private func tokenRow(last: Int, cumulative: Int) -> String {
+        #"{"timestamp":"2026-05-06T09:01:10.000Z","type":"event_msg","payload":{"type":"token_count","info":{"last_token_usage":{"input_tokens":\#(last),"cached_input_tokens":0,"output_tokens":0,"total_tokens":\#(last)},"total_token_usage":{"total_tokens":\#(cumulative)}}}}"#
     }
 
     private func makePayload(session: String, total: Int) -> Data {

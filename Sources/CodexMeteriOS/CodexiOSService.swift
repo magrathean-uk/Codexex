@@ -48,18 +48,6 @@ enum CodexiOSSnapshotOutcome: Equatable, Sendable {
     case authExpired(String)
     case unavailable(message: String, hasStoredCredentials: Bool, retry: CodexiOSRetryMetadata)
     case superseded
-
-    static func legacy(_ response: CodexServiceSnapshotResponse) -> CodexiOSSnapshotOutcome {
-        if let snapshot = response.snapshot { return .loaded(snapshot) }
-        if response.authMode == .chatGPT {
-            return .unavailable(
-                message: response.errorMessage ?? "No quota data yet.",
-                hasStoredCredentials: true,
-                retry: .immediate
-            )
-        }
-        return .signedOut
-    }
 }
 
 struct CodexiOSDeviceAuthStart: Equatable, Sendable {
@@ -101,11 +89,15 @@ actor CodexiOSService: CodexiOSServiceProtocol {
     static let verificationURL = URL(string: "https://auth.openai.com/codex/device")!
     static let requestTimeout: TimeInterval = 20
     static let resourceTimeout: TimeInterval = 30
+    private static let revokeTimeout: TimeInterval = 10
 
     private let session: URLSession
     private let keychain: CodexiOSTokenStore
     private let pendingStore: CodexiOSPendingAuthStore
-    private let credentialCoordinator: CodexiOSCredentialCoordinator
+    nonisolated let credentialCoordinator: CodexiOSCredentialCoordinator
+    private let expiryMarker: CodexiOSSignInExpiryMarker
+    /// The saved sign-in that the last loaded reading belongs to.
+    private var readingSignIn: UInt64?
     private let issuer = URL(string: "https://auth.openai.com")!
     private let chatGPTBaseURL = URL(string: "https://chatgpt.com/backend-api")!
     private let clientID = "app_EMoamEEZ73f0CkXaXp7hrann"
@@ -114,12 +106,14 @@ actor CodexiOSService: CodexiOSServiceProtocol {
         session: URLSession = CodexiOSService.makeSession(),
         keychain: CodexiOSTokenStore = CodexiOSTokenStore(),
         pendingStore: CodexiOSPendingAuthStore = CodexiOSPendingAuthStore(),
-        credentialCoordinator: CodexiOSCredentialCoordinator = .shared
+        credentialCoordinator: CodexiOSCredentialCoordinator = .shared,
+        expiryMarker: CodexiOSSignInExpiryMarker = CodexiOSSignInExpiryMarker()
     ) {
         self.session = session
         self.keychain = keychain
         self.pendingStore = pendingStore
         self.credentialCoordinator = credentialCoordinator
+        self.expiryMarker = expiryMarker
     }
 
     nonisolated static func makeSession() -> URLSession {
@@ -135,11 +129,15 @@ actor CodexiOSService: CodexiOSServiceProtocol {
 
     func fetchSnapshot() async throws -> CodexiOSSnapshotOutcome {
         var generation: UInt64
+        let signIn: UInt64
         let storedTokens: CodexiOSTokens
         do {
             let loaded = try credentialCoordinator.loadTokens(from: keychain)
             generation = loaded.generation
-            guard let tokens = loaded.tokens else { return .signedOut }
+            signIn = loaded.signIn
+            guard let tokens = loaded.tokens else {
+                return expiryMarker.isSet ? Self.authExpired : .signedOut
+            }
             storedTokens = tokens
         } catch {
             return unavailable(error, hasStoredCredentials: true)
@@ -180,11 +178,20 @@ actor CodexiOSService: CodexiOSServiceProtocol {
             }
         }
 
-        return await fetchUsageSnapshot(
+        let outcome = await fetchUsageSnapshot(
             tokens: tokens,
             generation: generation,
             mayRefreshAfterUnauthorized: didRefreshTokens == false
         )
+        if case .loaded = outcome { readingSignIn = signIn }
+        return outcome
+    }
+
+    /// Tells at any later moment whether the last loaded reading still belongs to the saved sign-in.
+    /// A sign-out or a new sign-in through any service in this process ends that; a token renewal does not.
+    func lastReadingCheck() -> @Sendable () -> Bool {
+        guard let readingSignIn else { return { false } }
+        return { [credentialCoordinator] in credentialCoordinator.isCurrentSignIn(readingSignIn) }
     }
 
     private func fetchUsageSnapshot(
@@ -207,7 +214,7 @@ actor CodexiOSService: CodexiOSServiceProtocol {
             let snapshot = try CodexRateLimitPayloadMapper.snapshot(
                 from: data,
                 executablePath: "Codexex iOS",
-                account: CodexAccount(authType: "chatGPT", email: tokens.email, planType: tokens.planType)
+                account: tokens.account
             )
             _ = try? credentialCoordinator.clearPending(
                 expectedGeneration: generation,
@@ -308,7 +315,14 @@ actor CodexiOSService: CodexiOSServiceProtocol {
         request.httpBody = payload
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
 
-        let data = try await data(for: request)
+        let data: Data
+        do {
+            data = try await self.data(for: request)
+        } catch let failure as CodexiOSHTTPFailure where failure.status == 401 || failure.status == 403 {
+            throw CodexiOSError.badResponse(
+                "OpenAI refused to start the sign-in. Check your network or VPN and try again."
+            )
+        }
         guard credentialCoordinator.isCurrent(generation) else { throw CancellationError() }
         let response = try JSONDecoder().decode(CodexDeviceUserCodeResponse.self, from: data)
         let now = Date()
@@ -326,6 +340,7 @@ actor CodexiOSService: CodexiOSServiceProtocol {
             expectedGeneration: generation,
             to: pendingStore
         ) else { throw CancellationError() }
+        expiryMarker.isSet = false
         return record.deviceAuthStart
     }
 
@@ -340,8 +355,8 @@ actor CodexiOSService: CodexiOSServiceProtocol {
             flowID: flowID,
             store: pendingStore
         ) {
-        case .wait(let nextPollAt):
-            return .pending(Self.pendingMessage(nextPollAt: nextPollAt, now: Date()))
+        case .wait(let nextPollAt, let isApproved):
+            return .pending(Self.pendingMessage(nextPollAt: nextPollAt, isApproved: isApproved, now: Date()))
         case .poll(let generation, let pending):
             return try await pollForApproval(
                 flowID: flowID,
@@ -384,20 +399,20 @@ actor CodexiOSService: CodexiOSServiceProtocol {
                 from: try await data(for: request)
             )
         } catch let failure as CodexiOSHTTPFailure where failure.isPendingDeviceAuthorization {
-            guard (try? credentialCoordinator.deferPendingSignIn(
+            guard try credentialCoordinator.deferPendingSignIn(
                 flowID: flowID,
                 expectedGeneration: generation,
                 retryAfter: failure.retryAfter,
                 store: pendingStore
-            )) == true else { throw CancellationError() }
+            ) else { throw CancellationError() }
             return .pending("Still waiting. Finish in Safari, then check again.")
         } catch let failure as CodexiOSHTTPFailure where failure.isTransient {
-            guard (try? credentialCoordinator.deferPendingSignIn(
+            guard try credentialCoordinator.deferPendingSignIn(
                 flowID: flowID,
                 expectedGeneration: generation,
                 retryAfter: failure.retryAfter,
                 store: pendingStore
-            )) == true else { throw CancellationError() }
+            ) else { throw CancellationError() }
             throw failure
         } catch is URLError {
             throw CodexiOSError.badResponse("Could not check sign-in. Check your connection and try again.")
@@ -430,8 +445,27 @@ actor CodexiOSService: CodexiOSServiceProtocol {
     func signOut() async throws {
         try credentialCoordinator.signOut(
             tokenStore: keychain,
-            pendingStore: pendingStore
+            pendingStore: pendingStore,
+            revoke: { revokeRefreshToken(of: $0) }
         )
+        expiryMarker.isSet = false
+    }
+
+    /// Sends the revocation of the Codex client. Sign-out neither waits for it nor depends on its result.
+    private func revokeRefreshToken(of tokens: CodexiOSTokens) {
+        guard tokens.hasUsableRefreshToken,
+              let payload = try? JSONEncoder().encode(
+                RevokeTokenRequest(token: tokens.refreshToken, clientID: clientID)
+              ) else { return }
+        var request = URLRequest(url: issuer.appending(path: "oauth/revoke"), timeoutInterval: Self.revokeTimeout)
+        request.httpMethod = "POST"
+        request.httpBody = payload
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        Task { [session, request] in
+            let assertion = await CodexiOSBackgroundAssertion(name: "Revoke sign-in")
+            _ = try? await session.data(for: request)
+            await assertion.end()
+        }
     }
 
     private func exchangeAndFinish(
@@ -443,12 +477,12 @@ actor CodexiOSService: CodexiOSServiceProtocol {
         do {
             tokens = try await exchange(approved: approved)
         } catch let failure as CodexiOSHTTPFailure where failure.isTransient {
-            guard (try? credentialCoordinator.deferPendingSignIn(
+            guard try credentialCoordinator.deferPendingSignIn(
                 flowID: flowID,
                 expectedGeneration: generation,
                 retryAfter: failure.retryAfter,
                 store: pendingStore
-            )) == true else { throw CancellationError() }
+            ) else { throw CancellationError() }
             throw failure
         } catch is URLError {
             throw CodexiOSError.badResponse("Could not finish sign-in. Check your connection and try again.")
@@ -550,11 +584,15 @@ actor CodexiOSService: CodexiOSServiceProtocol {
                 tokenStore: keychain,
                 pendingStore: pendingStore
             ) else { return .superseded }
-            return .authExpired("Sign-in expired. Sign in again.")
+            // Kept here because a background wake can end before its model applies this outcome.
+            expiryMarker.isSet = true
+            return Self.authExpired
         } catch {
             return unavailable(error, hasStoredCredentials: true)
         }
     }
+
+    private static let authExpired = CodexiOSSnapshotOutcome.authExpired("Sign-in expired. Sign in again.")
 
     private func unavailable(_ error: Error, hasStoredCredentials: Bool) -> CodexiOSSnapshotOutcome {
         let retryAfter = (error as? CodexiOSHTTPFailure)?.retryAfter
@@ -599,8 +637,10 @@ actor CodexiOSService: CodexiOSServiceProtocol {
     private nonisolated static func message(for error: Error) -> String {
         if let urlError = error as? URLError {
             switch urlError.code {
-            case .notConnectedToInternet, .networkConnectionLost:
+            case .notConnectedToInternet:
                 return "No internet connection. Try again when you are online."
+            case .networkConnectionLost:
+                return "The connection to OpenAI was interrupted. Try again."
             case .timedOut:
                 return "OpenAI took too long to respond. Try again."
             default:
@@ -613,12 +653,12 @@ actor CodexiOSService: CodexiOSServiceProtocol {
         return error.localizedDescription
     }
 
-    private nonisolated static func pendingMessage(nextPollAt: Date?, now: Date) -> String {
-        guard let nextPollAt, nextPollAt > now else {
-            return "Still waiting. Finish in Safari, then check again."
-        }
+    private nonisolated static func pendingMessage(nextPollAt: Date, isApproved: Bool, now: Date) -> String {
         let seconds = max(1, Int(ceil(nextPollAt.timeIntervalSince(now))))
-        return "Still waiting. Check again in \(seconds) seconds."
+        let wait = seconds == 1 ? "1 second" : "\(seconds) seconds"
+        return isApproved
+            ? "Approved. Check again in \(wait) to finish signing in."
+            : "Still waiting. Check again in \(wait)."
     }
 }
 
@@ -632,6 +672,14 @@ struct CodexiOSTokens: Codable, Equatable, Sendable {
     let accountID: String?
     let planType: String?
 
+    var account: CodexAccount {
+        CodexAccount(
+            authType: "chatGPT",
+            email: email,
+            planType: planType,
+            workspaceHash: CodexAccountScope.workspaceHash(accountID: accountID)
+        )
+    }
     var shouldRefresh: Bool { Date() >= expiresAt.addingTimeInterval(-120) }
     var hasUsableRefreshToken: Bool { refreshToken.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false }
 
@@ -716,5 +764,17 @@ private struct TokenPollRequest: Encodable {
     enum CodingKeys: String, CodingKey {
         case deviceAuthID = "device_auth_id"
         case userCode = "user_code"
+    }
+}
+
+private struct RevokeTokenRequest: Encodable {
+    let token: String
+    let tokenTypeHint = "refresh_token"
+    let clientID: String
+
+    enum CodingKeys: String, CodingKey {
+        case token
+        case tokenTypeHint = "token_type_hint"
+        case clientID = "client_id"
     }
 }

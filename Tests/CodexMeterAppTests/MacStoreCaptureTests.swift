@@ -35,25 +35,37 @@ final class MacStoreCaptureTests: XCTestCase {
         model.setMenuBarDisplayMode(.remaining)
         model.enablePreviewMode()
 
-        let now = Date()
-        let plus = Self.snapshot(now: now, plan: "PLUS")
-        let pro = Self.snapshot(now: now, plan: "PRO")
-
         let application = NSApplication.shared
         application.setActivationPolicy(.regular)
         defer { application.setActivationPolicy(.accessory) }
         let screen = Self.builtInScreen()
 
-        try capturePopover(PopupResetDashboardView(model: model, snapshot: plus, onOpenSettings: {}),
-                           name: "01-quota", screen: screen, output: output)
-        try capturePopover(PopupResetDashboardView(model: model, snapshot: pro, onOpenSettings: {}),
-                           name: "02-weekly", screen: screen, output: output, height: 420)
+        for (name, plan) in [("01-quota", "PLUS"), ("02-weekly", "PRO")] {
+            let popupModel = try loadedModel(plan: plan)
+            try capturePopover(PopupRootView(model: popupModel), name: name, screen: screen, output: output)
+        }
         try captureWindow(SettingsRootView(model: model, initialSection: .general).defaultAppStorage(defaults), title: "General",
                           size: NSSize(width: 820, height: 540), name: "03-settings", screen: screen, output: output)
         try captureWindow(SettingsRootView(model: model, initialSection: .appearance).defaultAppStorage(defaults), title: "Appearance",
                           size: NSSize(width: 820, height: 540), name: "04-appearance", screen: screen, output: output)
         try captureWindow(OnboardingRootView(model: model, onDismiss: {}, initialStep: .welcome), title: "Welcome",
                           size: NSSize(width: 640, height: 340), name: "05-onboarding", screen: screen, output: output)
+    }
+
+    /// A model that has read one synthetic answer, so the popup shows every section as it does in use.
+    private func loadedModel(plan: String) throws -> CodexMenuBarModel {
+        let model = makeIsolatedModel(
+            service: ScriptedService(snapshot: Self.snapshot(now: Date(), plan: plan)),
+            provider: StoreLocalUsageProvider())
+        model.setAppearanceMode(.dark)
+        model.setMenuBarDisplayMode(.remaining)
+        Task { await model.refreshNow(manual: true) }
+        let deadline = Date().addingTimeInterval(10)
+        while model.snapshot == nil || model.isRefreshing || model.localUsageSummary == nil, Date() < deadline {
+            settle(seconds: 0.05)
+        }
+        _ = try XCTUnwrap(model.snapshot, "The \(plan) reading did not load")
+        return model
     }
 
     /// The same synthetic observation as the iPhone and iPad store set:
@@ -92,9 +104,8 @@ final class MacStoreCaptureTests: XCTestCase {
         } ?? NSScreen.main
     }
 
-    /// `height` fixes the popover body for a short scene; by default it uses the fitting height, as the app does.
-    private func capturePopover<V: View>(_ view: V, name: String, screen: NSScreen?, output: URL,
-                                         height: CGFloat? = nil) throws {
+    /// The popover uses the fitting height, as the app does.
+    private func capturePopover<V: View>(_ view: V, name: String, screen: NSScreen?, output: URL) throws {
         let hosting = NSHostingController(rootView: view.frame(width: GlassTokens.popupWidth))
         let fitting = hosting.sizeThatFits(in: NSSize(width: GlassTokens.popupWidth, height: GlassTokens.popupMaxHeight))
         let visible = screen?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1512, height: 944)
@@ -122,7 +133,7 @@ final class MacStoreCaptureTests: XCTestCase {
         popover.appearance = NSAppearance(named: .darkAqua)
         popover.contentViewController = hosting
         popover.contentSize = NSSize(width: GlassTokens.popupWidth,
-                                     height: height ?? min(fitting.height, GlassTokens.popupMaxHeight))
+                                     height: min(fitting.height, GlassTokens.popupMaxHeight))
         let anchorView = try XCTUnwrap(anchor.contentView)
         popover.show(relativeTo: anchorView.bounds, of: anchorView, preferredEdge: .minY)
         defer { popover.close() }
@@ -185,5 +196,11 @@ final class MacStoreCaptureTests: XCTestCase {
             }
             RunLoop.main.run(until: next)
         }
+    }
+}
+
+private struct StoreLocalUsageProvider: CodexLocalUsageProviding {
+    func fetchLocalUsageSummary() async -> CodexLocalUsageFetchResult {
+        .available(LocalUsageFixtures.summary())
     }
 }

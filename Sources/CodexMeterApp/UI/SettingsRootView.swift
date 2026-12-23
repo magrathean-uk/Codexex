@@ -23,7 +23,6 @@ enum SettingsAccountDestination: String, Hashable { case subscription, api }
 
 /// Settings use the system split view, sidebar, grouped form, toolbar title and back navigation.
 struct SettingsRootView: View {
-    @Environment(\.accessibilityReduceMotion) private var accessibilityReduceMotion
     @Bindable var model: CodexMenuBarModel
     @State private var selection: SettingsSection
     @State private var accountPath: [SettingsAccountDestination]
@@ -69,8 +68,6 @@ struct SettingsRootView: View {
         .tint(CodexTheme.actionTint)
         .preferredColorScheme(model.appearanceMode.colorScheme)
         .onChange(of: selection) { _, _ in accountPath = [] }
-        .onAppear { model.setReduceMotionEnabled(accessibilityReduceMotion) }
-        .onChange(of: accessibilityReduceMotion) { _, value in model.setReduceMotionEnabled(value) }
         .alert("Reset Codexex?", isPresented: $isShowingResetConfirmation) {
             Button("Cancel", role: .cancel) {}
             Button("Reset App", role: .destructive) {

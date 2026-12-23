@@ -148,11 +148,12 @@ final class CodexiOSQuotaNotificationScheduler {
         guard authorization == .authorized else {
             // Permission was withdrawn: nothing pending may still fire.
             center.removePending(identifiers: CodexiOSQuotaNotificationIdentifier.all)
+            receipts = forgettingUndeliveredReminder(in: receipts, now: now)
             return
         }
 
         let preferences = CodexQuotaNotificationPreferences(
-            isEnabled: true,
+            choicesIn: defaults,
             discreet: CodexDiscreetPreference.isEnabled(defaults)
         )
         let stored = receipts
@@ -163,6 +164,12 @@ final class CodexiOSQuotaNotificationScheduler {
         }
         // Receipts from another account (or from before scoping) never suppress this account's reminders.
         let scopedReceipts = stored.scoped(to: snapshot.accountScope)
+        let outdated = scopedReceipts.deliveredFingerprints.filter {
+            CodexQuotaNotificationPlanner.isOutdated(fingerprint: $0.value, snapshot: snapshot, now: now)
+        }
+        if outdated.isEmpty == false {
+            center.removeDelivered(identifiers: outdated.keys.map(CodexiOSQuotaNotificationIdentifier.identifier(for:)))
+        }
         let plan = CodexQuotaNotificationPlanner.plan(
             snapshot: snapshot,
             insights: insights,
@@ -184,7 +191,10 @@ final class CodexiOSQuotaNotificationScheduler {
             }
         }
         guard startEpoch == epoch else { return }
-        if let scheduled {
+        // A reset time that shifts a little just after the reminder arrived must not send it again.
+        let alreadyAnnounced = scheduled.map { updated.hasDelivered($0.notification) } == true
+            && CodexQuotaNotificationPlanner.resetReminderWasDue(receipts: updated, now: now)
+        if let scheduled, alreadyAnnounced == false {
             // Recorded at scheduling time so the in-window plan after delivery
             // does not announce the same reset a second time.
             if await center.add(request(for: scheduled.notification, fireDate: scheduled.fireDate)) {
@@ -198,9 +208,18 @@ final class CodexiOSQuotaNotificationScheduler {
             center.removePending(
                 identifiers: [CodexiOSQuotaNotificationIdentifier.identifier(for: .fiveHourResetSoon)]
             )
+            updated = forgettingUndeliveredReminder(in: updated, now: now)
         }
         guard startEpoch == epoch else { return }
         receipts = updated
+    }
+
+    /// A reminder removed before it was due announced nothing, so a later reading may plan it again.
+    private func forgettingUndeliveredReminder(
+        in receipts: CodexQuotaNotificationReceipts, now: Date
+    ) -> CodexQuotaNotificationReceipts {
+        CodexQuotaNotificationPlanner.resetReminderWasDue(receipts: receipts, now: now)
+            ? receipts : receipts.removing(.fiveHourResetSoon)
     }
 
     /// The discreet preference changed. Delivered notices keep the detail they were sent with, so

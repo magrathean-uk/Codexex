@@ -16,10 +16,6 @@ struct CodexiOSRootView: View {
     @State private var savedScrollOffset: CGFloat = 0
     @State private var isDashboardVisible = false
 
-    private var showFiveHourPresentation: Bool {
-        model.snapshot?.showsFiveHourLimit ?? false
-    }
-
     private var showsAPIMonitor: Bool {
         model.apiMonitor.hasKey && !model.previewModeEnabled
     }
@@ -79,15 +75,7 @@ struct CodexiOSRootView: View {
                 Task { await model.startLiveActivity() }
             }
         } message: {
-            Text(CodexiOSDeviceCopy.liveActivityWarning(deviceName: deviceName))
-        }
-    }
-
-    private var deviceName: String {
-        switch UIDevice.current.userInterfaceIdiom {
-        case .phone: CodexiOSDeviceCopy.name(for: .phone)
-        case .pad: CodexiOSDeviceCopy.name(for: .pad)
-        default: CodexiOSDeviceCopy.name(for: .other)
+            Text(CodexiOSLiveActivityCopy.startWarning)
         }
     }
 
@@ -170,6 +158,12 @@ struct CodexiOSRootView: View {
                 OpenAIMonitorView(monitor: model.apiMonitor, configuration: false)
                     .id(Self.apiSourceID)
             }
+            if showsLiveActivityControl {
+                VStack(alignment: .leading, spacing: 8) { liveActivityControl }
+                    .buttonStyle(.bordered)
+                    .controlSize(.large)
+                    .buttonSizing(.flexible)
+            }
         }
     }
 
@@ -181,10 +175,8 @@ struct CodexiOSRootView: View {
             CodexiOSHistoryCard(
                 samples: model.usageHistory,
                 mode: selectedHistoryMode,
-                showFiveHour: showFiveHourPresentation,
-                showsTitle: false,
+                showFiveHour: model.snapshot?.showsFiveHourLimit ?? false,
                 failure: model.usageHistoryFailure,
-                isDetailed: true,
                 onModeChange: { defaultHistoryMode = $0.rawValue }
             )
         }
@@ -202,7 +194,8 @@ struct CodexiOSRootView: View {
             }
         }
         .keyboardShortcut("r", modifiers: .command)
-        .disabled(model.isRefreshing || model.isRetryCoolingDown)
+        // Only the subscription waits; the model skips it and still checks the API.
+        .disabled(model.isRefreshing || (model.isRetryCoolingDown && !showsAPIMonitor))
         .accessibilityLabel(model.isRefreshing ? "Refreshing quota" : "Refresh quota")
         .accessibilityIdentifier("ios.dashboard.refresh")
     }
@@ -252,21 +245,9 @@ struct CodexiOSRootView: View {
                         .padding(.vertical, 4)
                     }
                 }
-                // Only a signed-in (or preview) account owns a series; nothing is retained across sign-out.
-                if showHistory, model.activeAccountScope != nil || model.previewModeEnabled {
-                    Section("Usage history") {
-                        CodexiOSHistoryCard(
-                            samples: model.usageHistory,
-                            mode: selectedHistoryMode,
-                            showFiveHour: showFiveHourPresentation,
-                            showsTitle: false,
-                            failure: model.usageHistoryFailure,
-                            onModeChange: { defaultHistoryMode = $0.rawValue }
-                        )
-                        .padding(.vertical, 6)
-                    }
+                if showsLiveActivityControl {
+                    Section { liveActivityControl }
                 }
-                actionsSection
             }
         }
     }
@@ -303,12 +284,6 @@ struct CodexiOSRootView: View {
         }
     }
 
-    private var actionsSection: some View {
-        Section {
-            liveActivityActionButton
-        }
-    }
-
     private var settingsActionButton: some View {
         NavigationLink {
             CodexiOSSettingsView(model: model) {
@@ -320,42 +295,41 @@ struct CodexiOSRootView: View {
         .accessibilityIdentifier("ios.dashboard.settings")
     }
 
+    /// The dashboard offers only a start that can work; Settings explains why one cannot.
+    private var showsLiveActivityControl: Bool {
+        model.isLiveActivityRunning
+            || (model.canStartLiveActivity
+                && model.hasCheckedLiveActivityAvailability
+                && model.isLiveActivityAvailable)
+    }
+
     @ViewBuilder
-    private var liveActivityActionButton: some View {
-        if model.isSignedIn || model.previewModeEnabled || model.isLiveActivityRunning {
-            Button {
-                if model.isLiveActivityRunning {
-                    Task { await model.stopLiveActivity() }
-                } else {
-                    isShowingLiveActivityStartWarning = true
-                }
-            } label: {
-                Label(
-                    model.isLiveActivityRunning ? "Stop Live Activity" : "Start Live Activity",
-                    systemImage: model.isLiveActivityRunning ? "stop.circle" : "waveform"
-                )
+    private var liveActivityControl: some View {
+        Button {
+            if model.isLiveActivityRunning {
+                Task { await model.stopLiveActivity() }
+            } else {
+                isShowingLiveActivityStartWarning = true
             }
-            .disabled(
-                model.isLiveActivityTransitioning
-                    || (model.isLiveActivityRunning == false
-                        && (model.canStartLiveActivity == false
-                            || model.hasCheckedLiveActivityAvailability == false
-                            || model.isLiveActivityAvailable == false))
+        } label: {
+            Label(
+                model.isLiveActivityRunning ? "Stop Live Activity" : "Start Live Activity",
+                systemImage: model.isLiveActivityRunning ? "stop.circle" : "waveform"
             )
-            .accessibilityIdentifier("ios.dashboard.liveActivity")
-            .accessibilityValue(
-                model.isLiveActivityTransitioning
-                    ? "Updating"
-                    : (model.isLiveActivityRunning ? "On" : "Off")
-            )
-            // Live Activity problems belong to this control, not to the quota reading.
-            if model.isLiveActivityRunning == false,
-               let note = model.liveActivityMessage ?? model.liveActivityStartUnavailableReason {
-                Text(note)
-                    .font(.footnote)
-                    .foregroundStyle(.secondary)
-                    .accessibilityIdentifier("ios.dashboard.liveActivityNote")
-            }
+        }
+        .disabled(model.isLiveActivityTransitioning)
+        .accessibilityIdentifier("ios.dashboard.liveActivity")
+        .accessibilityValue(
+            model.isLiveActivityTransitioning
+                ? "Updating"
+                : (model.isLiveActivityRunning ? "On" : "Off")
+        )
+        // Live Activity problems belong to this control, not to the quota reading.
+        if model.isLiveActivityRunning == false, let note = model.liveActivityMessage {
+            Text(note)
+                .font(.footnote)
+                .foregroundStyle(.secondary)
+                .accessibilityIdentifier("ios.dashboard.liveActivityNote")
         }
     }
 
@@ -370,15 +344,20 @@ struct CodexiOSRootView: View {
             .foregroundStyle(.secondary)
         } else if model.hasPendingSignIn {
             Group {
+                if model.isSigningIn {
+                    ProgressView("Checking approval…")
+                }
                 Button(CodexSignInApprovalAction.openBrowser.title) { Task { await model.openSignInPage() } }
                     .buttonStyle(.borderedProminent)
                     .tint(CodexiOSTheme.prominentTint)
                     .controlSize(.large)
                     .buttonSizing(.flexible)
-                Button("Copy Code") { model.copyCode() }
-                Button("Check Status") { Task { await model.checkSignIn() } }
-                Button("Start Over") { Task { await model.restartSignIn() } }
-                Button("Cancel") { Task { await model.cancelSignIn() } }
+                    .disabled(model.isSigningIn)
+                Button(CodexSignInApprovalOutcome.copyTitle) { model.copyCode() }
+                Button(CodexSignInApprovalAction.checkStatus.title) { Task { await model.checkSignIn() } }
+                    .disabled(model.isSigningIn)
+                Button(CodexSignInApprovalAction.startAgain.title) { Task { await model.restartSignIn() } }
+                Button(CodexSignInApprovalOutcome.cancelTitle) { Task { await model.cancelSignIn() } }
             }
         } else if model.isSignedIn {
             Group {
@@ -480,44 +459,9 @@ enum CodexiOSQuotaDisplay {
     static func label(showUsedQuota: Bool) -> String {
         CodexQuotaDisplayDirection(showsUsedQuota: showUsedQuota).label
     }
-
-    static func accessibilityValue(for window: CodexQuotaWindow, showUsedQuota: Bool) -> String {
-        CodexQuotaPercentFormatter.accessibilityText(
-            usedPercent: window.usedPercent,
-            direction: CodexQuotaDisplayDirection(showsUsedQuota: showUsedQuota)
-        )
-    }
-}
-
-struct CodexiOSQuotaHeadline: Equatable {
-    let title: String
-    let window: CodexQuotaWindow
 }
 
 enum CodexiOSQuotaPresentation {
-    static func shouldShowRowPercentage(
-        for window: CodexQuotaWindow,
-        headline: CodexiOSQuotaHeadline?
-    ) -> Bool {
-        headline?.window != window
-    }
-
-    static func headline(
-        for limit: CodexLimit,
-        showFiveHour: Bool
-    ) -> CodexiOSQuotaHeadline? {
-        var candidates: [CodexiOSQuotaHeadline] = []
-        if let weekly = weeklyWindow(for: limit) {
-            candidates.append(.init(title: "Weekly", window: weekly))
-        }
-        if showFiveHour, let fiveHour = fiveHourWindow(for: limit) {
-            candidates.append(.init(title: "5H", window: fiveHour))
-        }
-        return candidates.min { lhs, rhs in
-            lhs.window.remainingPercent < rhs.window.remainingPercent
-        }
-    }
-
     static func weeklyWindow(for limit: CodexLimit) -> CodexQuotaWindow? {
         limit.weeklyWindow
     }
@@ -542,9 +486,7 @@ struct CodexiOSHistoryScreen: View {
                     samples: model.usageHistory,
                     mode: CodexiOSHistoryMode(rawValue: mode) ?? .dailyPeaks,
                     showFiveHour: model.snapshot?.showsFiveHourLimit ?? false,
-                    showsTitle: false,
                     failure: model.usageHistoryFailure,
-                    isDetailed: true,
                     onModeChange: { mode = $0.rawValue }
                 )
                 .padding(.vertical, 6)
@@ -585,30 +527,13 @@ enum CodexiOSHistoryPresentation {
             return "No weekly observations in the last 30 days. History builds as quota is checked. Return to quota and tap Refresh to check now."
         }
     }
-
-    static func emptyMessage(
-        samples: [CodexUsageHistorySample], mode: CodexiOSHistoryMode, showFiveHour: Bool, now: Date = Date()
-    ) -> String? {
-        let view = CodexHistoryViewCache().view(
-            CodexHistoryViewCache.Inputs(
-                samples: samples,
-                mode: analyticsMode(for: mode),
-                showFiveHour: showFiveHour,
-                now: now
-            )
-        )
-        return emptyMessage(view: view, mode: mode, showFiveHour: showFiveHour)
-    }
 }
 
 private struct CodexiOSHistoryCard: View {
     let samples: [CodexUsageHistorySample]
     let mode: CodexiOSHistoryMode
     let showFiveHour: Bool
-    var showsTitle = true
     var failure: String?
-    /// A taller chart with room for more date ticks.
-    var isDetailed = false
     let onModeChange: (CodexiOSHistoryMode) -> Void
 
     // Sorted observations are prepared once per history change; only this mode is derived.
@@ -626,11 +551,6 @@ private struct CodexiOSHistoryCard: View {
             )
         )
         VStack(alignment: .leading, spacing: 12) {
-            if showsTitle {
-                Text("Usage history")
-                    .font(.headline)
-            }
-
             Picker("History", selection: Binding(get: { mode }, set: onModeChange)) {
                 ForEach(CodexiOSHistoryMode.allCases) { mode in
                     Text(mode.title).tag(mode)
@@ -660,7 +580,7 @@ private struct CodexiOSHistoryCard: View {
                     .fixedSize(horizontal: false, vertical: true)
                     .accessibilityIdentifier("ios.history.unavailable")
             }
-            CodexiOSHistoryGraph(chart: view.chart, detailed: isDetailed)
+            CodexiOSHistoryGraph(chart: view.chart)
             switch mode {
             case .dailyPeaks:
                 VStack(alignment: .leading, spacing: 4) {
@@ -709,10 +629,9 @@ private struct CodexiOSHistoryCard: View {
 
 private struct CodexiOSHistoryGraph: View {
     let chart: CodexHistoryChart
-    var detailed = false
 
     var body: some View {
-        let ticks = chart.domain.ticks(maxCount: detailed ? 6 : 3, calendar: .autoupdatingCurrent)
+        let ticks = chart.domain.ticks(maxCount: 6, calendar: .autoupdatingCurrent)
         VStack(spacing: 2) {
             Canvas { context, size in
                 HistoryPlotRenderer.draw(
@@ -727,7 +646,7 @@ private struct CodexiOSHistoryGraph: View {
                     )
                 )
             }
-            .frame(height: detailed ? 150 : 58)
+            .frame(height: 150)
 
             GeometryReader { proxy in
                 ForEach(Array(ticks.enumerated()), id: \.offset) { _, tick in

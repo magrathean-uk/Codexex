@@ -51,7 +51,13 @@ public struct OpenAICreditBalance: Equatable, Sendable {
     /// Provider-reported dollars available from the explicitly enabled private billing route.
     public let remainingUSD: Decimal
     public let fetchedAt: Date
-    public init(remainingUSD: Decimal, fetchedAt: Date) { self.remainingUSD = remainingUSD; self.fetchedAt = fetchedAt }
+    /// All credits ever granted, or nil when the provider did not report them.
+    public let grantedUSD: Decimal?
+    /// The provider reports that there never were any credits, which is not the same as credits that are used up.
+    public var hasNoPrepaidCredits: Bool { grantedUSD == 0 && remainingUSD == 0 }
+    public init(remainingUSD: Decimal, fetchedAt: Date, grantedUSD: Decimal? = nil) {
+        self.remainingUSD = remainingUSD; self.fetchedAt = fetchedAt; self.grantedUSD = grantedUSD
+    }
 }
 
 /// Public read-only reporting, plus an explicitly gated unofficial billing reader.
@@ -84,10 +90,17 @@ public struct OpenAIAPIClient: Sendable {
         let data = try await request(path: "/v1/dashboard/billing/credit_grants", key: key, query: [], billing: true, organizationID: organizationID)
         struct Credits: Decodable {
             let available: Decimal
-            enum CodingKeys: String, CodingKey { case available = "total_available" }
+            let granted: Decimal?
+            enum CodingKeys: String, CodingKey { case available = "total_available", granted = "total_granted" }
+            init(from decoder: any Decoder) throws {
+                let values = try decoder.container(keyedBy: CodingKeys.self)
+                available = try values.decode(Decimal.self, forKey: .available)
+                // An unusable granted total must not hide a usable balance.
+                granted = try? values.decode(Decimal.self, forKey: .granted)
+            }
         }
         guard let credits = try? JSONDecoder().decode(Credits.self, from: data), !credits.available.isNaN else { throw OpenAIAPIError.malformedResponse }
-        return OpenAICreditBalance(remainingUSD: credits.available, fetchedAt: now)
+        return OpenAICreditBalance(remainingUSD: credits.available, fetchedAt: now, grantedUSD: credits.granted)
     }
     public func validate(key: String) async throws {
         let data = try await request(path: "/v1/models", key: key, query: [])
@@ -161,6 +174,8 @@ public struct OpenAIAPIClient: Sendable {
         var components = URLComponents(string: "https://api.openai.com")!
         components.path = path
         components.queryItems = query.isEmpty ? nil : query
+        // URLComponents leaves a plus sign as it is, and servers commonly read that as a space.
+        components.percentEncodedQuery = components.percentEncodedQuery?.replacingOccurrences(of: "+", with: "%2B")
         var request = URLRequest(url: components.url!, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 30)
         request.httpMethod = "GET"
         request.setValue("Bearer \(key)", forHTTPHeaderField: "Authorization")

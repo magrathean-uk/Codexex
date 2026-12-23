@@ -8,11 +8,25 @@ final class OnboardingWindowController: NSWindowController, NSWindowDelegate {
 
     init(model: CodexMenuBarModel) {
         self.model = model
+        super.init(window: nil)
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) {
+        nil
+    }
+
+    private func makeWindowIfNeeded() -> NSWindow {
+        if let window {
+            return window
+        }
 
         let hosting = NSHostingController(
             rootView: OnboardingRootView(
                 model: model,
-                onDismiss: {}
+                onDismiss: { [weak self] in
+                    self?.close()
+                }
             )
         )
 
@@ -24,27 +38,16 @@ final class OnboardingWindowController: NSWindowController, NSWindowDelegate {
         window.setContentSize(NSSize(width: 560, height: 520))
         window.center()
         window.isReleasedWhenClosed = false
-
-        super.init(window: window)
         window.delegate = self
 
-        hosting.rootView = OnboardingRootView(
-            model: model,
-            onDismiss: { [weak self] in
-                self?.close()
-            }
-        )
-    }
-
-    @available(*, unavailable)
-    required init?(coder: NSCoder) {
-        nil
+        self.window = window
+        return window
     }
 
     func showWelcomeWindow() {
+        let window = makeWindowIfNeeded()
         CodexDockPresence.opened(self)
-        showWindow(nil)
-        window?.makeKeyAndOrderFront(nil)
+        window.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
     }
 

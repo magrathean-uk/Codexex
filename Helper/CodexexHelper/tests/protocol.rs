@@ -27,7 +27,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 use tempfile::TempDir;
-use wiremock::matchers::{header, method, path};
+use wiremock::matchers::{body_partial_json, header, method, path};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
 #[test]
@@ -138,6 +138,7 @@ fn fetch_snapshot_without_auth_returns_signed_out_payload() {
             let value: Value = serde_json::from_str(&payload_json).unwrap();
             assert_eq!(value["authMode"], Value::Null);
             assert_eq!(value["snapshot"], Value::Null);
+            assert_eq!(value["errorCode"], "signedOut");
         }
         other => panic!("expected snapshot payload, got {other:?}"),
     }
@@ -176,6 +177,7 @@ fn fetch_snapshot_names_a_saved_sign_in_that_cannot_be_read() {
                 value["errorMessage"],
                 "Your saved sign-in could not be read. Refresh to try again, or sign in again."
             );
+            assert_eq!(value["errorCode"], "signInUnreadable");
         }
         other => panic!("expected snapshot payload, got {other:?}"),
     }
@@ -225,6 +227,7 @@ fn fetch_snapshot_keeps_chatgpt_auth_when_rate_limit_fetch_fails() {
                 value["errorMessage"],
                 "OpenAI quota service is temporarily unavailable. Try again shortly."
             );
+            assert_eq!(value["errorCode"], "serverUnavailable");
             assert!(!value["errorMessage"].as_str().unwrap().contains("boom"));
         }
         other => panic!("expected snapshot payload, got {other:?}"),
@@ -350,6 +353,7 @@ fn fetch_snapshot_maps_permanent_refresh_rejection_to_expired_sign_in() {
         value["errorMessage"],
         "Your ChatGPT sign-in expired or was revoked. Sign in again."
     );
+    assert_eq!(value["errorCode"], "signInExpired");
     assert!(temp_dir.path().join("auth.json").exists());
     runtime.block_on(server.verify());
 }
@@ -365,6 +369,108 @@ fn fetch_snapshot_keeps_auth_on_forbidden_quota_response() {
         value["errorMessage"],
         "Quota access is unavailable for this account. Your ChatGPT sign-in is still active."
     );
+    assert_eq!(value["errorCode"], "refused");
+}
+
+#[test]
+#[serial]
+fn fetch_snapshot_tells_a_rate_limit_from_a_reply_that_cannot_be_decoded() {
+    let limited = snapshot_payload_for_usage(ResponseTemplate::new(429));
+    assert_eq!(limited["errorCode"], "rateLimited");
+
+    let unreadable =
+        snapshot_payload_for_usage(ResponseTemplate::new(200).set_body_string("<html>sign in"));
+    assert_eq!(unreadable["authMode"], "chatGPT");
+    assert_eq!(unreadable["errorCode"], "invalidReply");
+    assert_eq!(
+        unreadable["errorMessage"],
+        "OpenAI sent an unexpected reply. Try again."
+    );
+}
+
+#[test]
+#[serial]
+fn a_refused_connection_is_no_service_failure_and_names_no_address() {
+    let _guard = EnvGuard::new();
+    let temp_dir = TempDir::new().unwrap();
+    // The port is free again as soon as the listener is gone.
+    let closed_url = {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        format!("http://{}", listener.local_addr().unwrap())
+    };
+    EnvGuard::set(
+        "CODEXEX_HELPER_STATE_DIR",
+        temp_dir.path().display().to_string(),
+    );
+    EnvGuard::set("CODEXEX_HELPER_CHATGPT_BASE_URL", closed_url.clone());
+    EnvGuard::set("CODEXEX_HELPER_ISSUER", closed_url);
+    persist_chatgpt_auth(temp_dir.path());
+
+    match quota::fetch_snapshot().unwrap() {
+        HelperResponse::Snapshot { payload_json } => {
+            let value: Value = serde_json::from_str(&payload_json).unwrap();
+            assert_eq!(value["authMode"], "chatGPT");
+            assert_eq!(value["errorCode"], "offline");
+            assert_eq!(value["errorMessage"], "Could not reach OpenAI. Try again.");
+        }
+        other => panic!("expected snapshot payload, got {other:?}"),
+    }
+    assert_eq!(
+        protocol::handle_request(HelperRequest::BeginDeviceAuth),
+        HelperResponse::Error {
+            message: "Could not reach OpenAI. Try again.".to_string()
+        }
+    );
+}
+
+#[test]
+#[serial]
+fn fetch_snapshot_drops_a_negative_percentage_and_a_reset_time_of_zero() {
+    let mut usage = sample_usage_payload();
+    usage["rate_limit"]["primary_window"]["used_percent"] = serde_json::json!(-1);
+    usage["rate_limit"]["secondary_window"]["reset_at"] = serde_json::json!(0);
+    let value = snapshot_payload_for_usage(ResponseTemplate::new(200).set_body_json(&usage));
+
+    let limit = &value["snapshot"]["limits"][0];
+    assert_eq!(limit["primary"], Value::Null);
+    assert_eq!(limit["secondary"]["usedPercent"], 34.0);
+    assert_eq!(limit["secondary"]["resetsAt"], Value::Null);
+
+    usage["rate_limit"]["secondary_window"]["used_percent"] = serde_json::json!(-1);
+    let value = snapshot_payload_for_usage(ResponseTemplate::new(200).set_body_json(&usage));
+    assert_eq!(value["snapshot"], Value::Null);
+    assert_eq!(value["errorCode"], "noQuota");
+}
+
+#[test]
+#[serial]
+fn fetch_snapshot_names_a_usage_block_beside_windows_with_allowance() {
+    let mut usage = sample_usage_payload();
+    usage["spend_control"] = serde_json::json!({ "reached": true });
+    let value = snapshot_payload_for_usage(ResponseTemplate::new(200).set_body_json(&usage));
+    let limit = &value["snapshot"]["limits"][0];
+    assert_eq!(limit["primary"]["usedPercent"], 12.0);
+    assert_eq!(limit["usageBlock"], "spendLimit");
+
+    for (reported, expected) in [
+        ("rate_limit_reached", "rateLimit"),
+        ("workspace_member_credits_depleted", "workspaceCredits"),
+        ("workspace_owner_usage_limit_reached", "workspaceLimit"),
+    ] {
+        usage["rate_limit_reached_type"] = serde_json::json!({ "type": reported });
+        let value = snapshot_payload_for_usage(ResponseTemplate::new(200).set_body_json(&usage));
+        assert_eq!(value["snapshot"]["limits"][0]["usageBlock"], expected);
+    }
+}
+
+#[test]
+#[serial]
+fn fetch_snapshot_keeps_the_stored_plan_when_the_reply_names_an_unknown_one() {
+    let mut usage = sample_usage_payload();
+    usage["plan_type"] = serde_json::json!("future_plan");
+    let value = snapshot_payload_for_usage(ResponseTemplate::new(200).set_body_json(usage));
+
+    assert_eq!(value["snapshot"]["account"]["planType"], "Pro");
 }
 
 #[test]
@@ -383,6 +489,7 @@ fn fetch_snapshot_does_not_treat_credits_without_a_balance_as_a_reading() {
         value["errorMessage"],
         "Signed in, but no quota windows were returned for this account."
     );
+    assert_eq!(value["errorCode"], "noQuota");
 }
 
 #[test]
@@ -519,6 +626,65 @@ fn sign_out_returns_signed_out() {
     let response = auth::sign_out().unwrap();
 
     assert_eq!(response, HelperResponse::SignedOut);
+}
+
+#[test]
+#[serial]
+fn sign_out_asks_openai_to_cancel_the_token_and_ignores_its_failure() {
+    let _guard = EnvGuard::new();
+    let temp_dir = TempDir::new().unwrap();
+    let runtime = tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    let server = runtime.block_on(async {
+        let server = MockServer::start().await;
+        Mock::given(method("POST"))
+            .and(path("/oauth/revoke"))
+            .and(body_partial_json(serde_json::json!({
+                "token": "refresh-token-123",
+                "token_type_hint": "refresh_token"
+            })))
+            .respond_with(ResponseTemplate::new(503))
+            .expect(1)
+            .mount(&server)
+            .await;
+        server
+    });
+    EnvGuard::set(
+        "CODEXEX_HELPER_STATE_DIR",
+        temp_dir.path().display().to_string(),
+    );
+    EnvGuard::set(
+        "CODEX_REVOKE_TOKEN_URL_OVERRIDE",
+        format!("{}/oauth/revoke", server.uri()),
+    );
+    persist_chatgpt_auth(temp_dir.path());
+
+    assert_eq!(auth::sign_out().unwrap(), HelperResponse::SignedOut);
+
+    assert!(!temp_dir.path().join("auth.json").exists());
+    runtime.block_on(server.verify());
+}
+
+#[test]
+#[serial]
+fn a_storage_failure_names_its_cause_and_no_path() {
+    let _guard = EnvGuard::new();
+    let temp_dir = TempDir::new().unwrap();
+    let file = temp_dir.path().join("not-a-folder");
+    fs::write(&file, "").unwrap();
+    EnvGuard::set(
+        "CODEXEX_HELPER_STATE_DIR",
+        file.join("Helper").display().to_string(),
+    );
+
+    let HelperResponse::Error { message } = protocol::handle_request(HelperRequest::SignOut) else {
+        panic!("expected an error");
+    };
+
+    assert!(message.starts_with("failed to create helper state dir: "));
+    assert!(!message.contains("not-a-folder"));
 }
 
 #[test]
@@ -1103,7 +1269,8 @@ fn device_auth_flow_persists_login_and_fetches_live_snapshot() {
                         "reset_after_seconds": 3600,
                         "reset_at": 1736294400
                     }
-                }
+                },
+                "credits": { "has_credits": true, "unlimited": false, "balance": "9.99" }
             })))
             .mount(&server)
             .await;
@@ -1136,9 +1303,38 @@ fn device_auth_flow_persists_login_and_fetches_live_snapshot() {
         HelperResponse::Snapshot { payload_json } => {
             let value: Value = serde_json::from_str(&payload_json).unwrap();
             assert_eq!(value["authMode"], "chatGPT");
-            assert_eq!(value["snapshot"]["account"]["email"], "user@example.com");
-            assert_eq!(value["snapshot"]["limits"].as_array().unwrap().len(), 1);
-            assert_eq!(value["snapshot"]["limits"][0]["bucket"], "codex");
+            assert_eq!(value["errorCode"], Value::Null);
+            // The sign-in token says "pro", but the reply names the current plan.
+            assert_eq!(
+                value["snapshot"]["account"],
+                serde_json::json!({
+                    "authType": "chatGPT",
+                    "email": "user@example.com",
+                    "planType": "ProLite",
+                    "workspaceHash": "a99d308770df8a7b38e4d96b6e568bc4"
+                })
+            );
+            assert!(value["snapshot"]["capturedAt"].as_f64().unwrap() > 0.0);
+            assert_eq!(
+                value["snapshot"]["limits"],
+                serde_json::json!([{
+                    "id": "codex",
+                    "rawLimitName": null,
+                    "bucket": "codex",
+                    "primary": {
+                        "usedPercent": 42.0,
+                        "windowDurationMinutes": 300,
+                        "resetsAt": 1735689720.0
+                    },
+                    "secondary": {
+                        "usedPercent": 5.0,
+                        "windowDurationMinutes": 10080,
+                        "resetsAt": 1736294400.0
+                    },
+                    "credits": { "hasCredits": true, "unlimited": false, "balance": "9.99" },
+                    "usageBlock": null
+                }])
+            );
         }
         other => panic!("expected service snapshot payload, got {other:?}"),
     }
@@ -1310,6 +1506,7 @@ impl Drop for EnvGuard {
             std::env::remove_var("CODEXEX_HELPER_ISSUER");
             std::env::remove_var("CODEXEX_HELPER_CHATGPT_BASE_URL");
             std::env::remove_var("CODEX_REFRESH_TOKEN_URL_OVERRIDE");
+            std::env::remove_var("CODEX_REVOKE_TOKEN_URL_OVERRIDE");
         }
     }
 }

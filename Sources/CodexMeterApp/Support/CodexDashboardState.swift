@@ -6,15 +6,6 @@ enum CodexLocalUsageLoadState: Sendable, Equatable {
     case loading
     case available
     case unavailable(String)
-
-    var statusText: String {
-        switch self {
-        case .idle: return "Not checked"
-        case .loading: return "Indexing local sessions"
-        case .available: return "Available"
-        case .unavailable(let message): return message
-        }
-    }
 }
 
 struct CodexDashboardState {
@@ -30,12 +21,6 @@ struct CodexDashboardState {
     /// The folder `localUsageSummary` was read from. Nil for sample data, which has no folder.
     var localUsageSourceKey: String?
     var localUsageLoadState: CodexLocalUsageLoadState = .idle
-
-    mutating func setHistory(_ history: [CodexUsageHistorySample], now: Date = Date()) {
-        usageHistory = history
-        usageHistoryFailure = nil
-        refreshInsights(now: now)
-    }
 
     mutating func setHistory(_ state: CodexHistoryRepositoryState) {
         usageHistory = state.samples

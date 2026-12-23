@@ -35,33 +35,52 @@ final class SettingsDesignRenderTests: XCTestCase {
         panel.isReleasedWhenClosed = false
         panel.contentView = host
         let application = NSApplication.shared
-        application.activate(ignoringOtherApps: true)
-        panel.makeKeyAndOrderFront(nil)
+        let outputDirectory = ProcessInfo.processInfo.environment["SETTINGS_DESIGN_RENDER_OUTPUT"]
+        // Only the pictures need an active window; an ordinary test run leaves the keyboard focus alone.
+        if outputDirectory != nil {
+            application.activate(ignoringOtherApps: true)
+            panel.makeKeyAndOrderFront(nil)
+        } else {
+            panel.orderBack(nil)
+        }
         defer { panel.orderOut(nil); panel.contentView = nil }
         host.layoutSubtreeIfNeeded()
         panel.displayIfNeeded()
         let settleDeadline = Date().addingTimeInterval(0.25)
         while Date() < settleDeadline {
             let nextDeadline = min(settleDeadline, Date().addingTimeInterval(0.01))
-            if let event = application.nextEvent(matching: .any, until: nextDeadline, inMode: .default, dequeue: true) {
+            if outputDirectory != nil,
+               let event = application.nextEvent(matching: .any, until: nextDeadline, inMode: .default, dequeue: true) {
                 application.sendEvent(event)
             }
             RunLoop.main.run(until: nextDeadline)
         }
-        panel.makeKey()
+        if outputDirectory != nil { panel.makeKey() }
         host.layoutSubtreeIfNeeded()
         panel.displayIfNeeded()
         let bitmap = try XCTUnwrap(host.bitmapImageRepForCachingDisplay(in: host.bounds))
         host.cacheDisplay(in: host.bounds, to: bitmap)
         XCTAssertEqual(bitmap.size.width, width, accuracy: 0.5)
         XCTAssertEqual(bitmap.size.height, height, accuracy: 0.5)
-        if let directory = ProcessInfo.processInfo.environment["SETTINGS_DESIGN_RENDER_OUTPUT"] {
+        XCTAssertTrue(hasContent(bitmap), "\(name) is empty")
+        if let directory = outputDirectory {
             let destination = URL(fileURLWithPath: directory, isDirectory: true).appendingPathComponent("\(name).png")
             try XCTUnwrap(bitmap.representation(using: .png, properties: [:])).write(to: destination, options: .atomic)
             let state = "{\"keyWindow\":\(panel.isKeyWindow),\"appActive\":\(application.isActive),\"appearance\":\"\(appearance.rawValue)\"}\n"
             try state.write(to: destination.deletingPathExtension().appendingPathExtension("json"), atomically: true, encoding: .utf8)
         }
     }
+}
+
+/// An empty page is one colour throughout.
+private func hasContent(_ bitmap: NSBitmapImageRep) -> Bool {
+    let first = bitmap.colorAt(x: 0, y: 0)
+    for y in stride(from: 0, to: bitmap.pixelsHigh, by: 4) {
+        for x in stride(from: 0, to: bitmap.pixelsWide, by: 4) where bitmap.colorAt(x: x, y: y) != first {
+            return true
+        }
+    }
+    return false
 }
 
 private final class ActiveDesignRenderPanel: NSPanel {

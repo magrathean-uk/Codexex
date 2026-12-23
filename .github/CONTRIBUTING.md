@@ -16,7 +16,6 @@ Build prerequisites, commands, helper packaging, and manual checks are documente
 | Rust authentication or quota helper | `cargo test --manifest-path Helper/CodexexHelper/Cargo.toml` |
 | Companion scripts | `bash Scripts/check-codexex-companions.sh` |
 | Release or helper packaging | `bash Scripts/release-smoke.sh` and the runbook's review smoke path |
-| MatrixQuota prototype | Scoped guidance in [Prototypes/MatrixQuota/AGENTS.md](../Prototypes/MatrixQuota/AGENTS.md) |
 
 ## Review information
 

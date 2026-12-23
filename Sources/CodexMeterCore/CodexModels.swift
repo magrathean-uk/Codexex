@@ -122,6 +122,19 @@ public struct CodexCredits: Sendable, Equatable, Codable {
         self.balance = balance
     }
 
+    /// The balance as a number. Nil unless the whole text is one plain number: `Decimal(string:)`
+    /// alone would read "1,234.50" as 1.
+    public var balanceAmount: Decimal? {
+        guard let text = balance?.trimmingCharacters(in: .whitespacesAndNewlines),
+              text.range(
+                of: #"^[+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?$"#,
+                options: .regularExpression
+              ) != nil,
+              let amount = Decimal(string: text, locale: Locale(identifier: "en_US_POSIX")),
+              amount.isNaN == false else { return nil }
+        return amount
+    }
+
     public var displayText: String { displayText(locale: .current) }
 
     /// Grouped, localised number; negative balances keep their sign.
@@ -130,10 +143,7 @@ public struct CodexCredits: Sendable, Equatable, Codable {
             return "Unlimited"
         }
         if let balance, balance.isEmpty == false {
-            let numericText = balance.trimmingCharacters(in: .whitespacesAndNewlines)
-            if !numericText.isEmpty,
-               let amount = Decimal(string: numericText, locale: Locale(identifier: "en_US_POSIX")),
-               !amount.isNaN {
+            if let amount = balanceAmount {
                 let formatter = NumberFormatter()
                 formatter.locale = locale
                 formatter.numberStyle = .decimal
@@ -155,8 +165,7 @@ public struct CodexCredits: Sendable, Equatable, Codable {
     public func unitText(locale: Locale = .current) -> String {
         let text = displayText(locale: locale)
         if unlimited { return "Unlimited credit" }
-        guard let raw = balance?.trimmingCharacters(in: .whitespacesAndNewlines),
-              let parsed = Decimal(string: raw, locale: Locale(identifier: "en_US_POSIX")), parsed.isNaN == false else { return text }
+        guard balanceAmount != nil else { return text }
         return isNegativeBalance ? "\(text) credits (negative)" : "\(text) credits"
     }
 
@@ -201,6 +210,16 @@ public enum CodexUsageBlock: String, Codable, Sendable, Equatable {
     public init(from decoder: Decoder) throws {
         let value = try decoder.singleValueContainer().decode(String.self)
         self = Self(rawValue: value) ?? .other
+    }
+
+    public var message: String {
+        switch self {
+        case .rateLimit: "You have reached your usage limit."
+        case .workspaceCredits: "Your workspace has no credits left."
+        case .workspaceLimit: "You have reached the usage limit set in your workspace."
+        case .spendLimit: "The spending limit for this account has been reached."
+        case .other: "OpenAI does not allow further use at the moment."
+        }
     }
 }
 
@@ -261,6 +280,7 @@ public struct CodexLimit: Sendable, Equatable, Codable, Identifiable {
 
         var fiveHour: CodexQuotaWindow?
         var weekly: CodexQuotaWindow?
+        var unsupported: CodexQuotaWindow?
         var untagged: [(slot: CodexQuotaPeriod, window: CodexQuotaWindow)] = []
         var hasTaggedWindow = false
 
@@ -275,6 +295,7 @@ public struct CodexLimit: Sendable, Equatable, Codable, Identifiable {
             case .some:
                 // Tagged with an unsupported length: never a substitute for a supported period.
                 hasTaggedWindow = true
+                if unsupported == nil { unsupported = candidate.window }
             case nil:
                 untagged.append(candidate)
             }
@@ -305,12 +326,13 @@ public struct CodexLimit: Sendable, Equatable, Codable, Identifiable {
                 unknown = untagged[0].window
             }
         }
-        return CodexResolvedQuotaPeriods(fiveHour: fiveHour, weekly: weekly, unknown: unknown)
+        return CodexResolvedQuotaPeriods(fiveHour: fiveHour, weekly: weekly, unknown: unknown ?? unsupported)
     }
 
     public var fiveHourWindow: CodexQuotaWindow? { resolvedPeriods.fiveHour }
     public var weeklyWindow: CodexQuotaWindow? { resolvedPeriods.weekly }
-    /// A valid reading whose period could not be established. Never also a five-hour or weekly window.
+    /// A valid reading that is neither a five-hour nor a weekly window. `windowText` names its length
+    /// when the provider reported one; otherwise its period could not be established.
     public var unknownPeriodWindow: CodexQuotaWindow? { resolvedPeriods.unknown }
 }
 
@@ -339,7 +361,8 @@ public struct CodexResolvedQuotaPeriods: Sendable, Equatable {
         self.unknown = unknown
     }
 
-    /// Each reading appears exactly once, with its period.
+    /// No reading appears twice. There is one unknown place: when both windows have an unsupported
+    /// length, only the first is listed.
     public var entries: [(period: CodexQuotaPeriod, window: CodexQuotaWindow)] {
         [
             fiveHour.map { (CodexQuotaPeriod.fiveHour, $0) },

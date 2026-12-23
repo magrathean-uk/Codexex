@@ -86,3 +86,49 @@ final class CodexAccountTierTests: XCTestCase {
         XCTAssertNotNil(weeklyOnly.weeklyWindow)
     }
 }
+
+final class CodexAccountScopeTests: XCTestCase {
+    private func scope(_ email: String, workspace accountID: String?) throws -> CodexAccountScope {
+        try XCTUnwrap(CodexAccountScope(account: CodexAccount(
+            authType: "chatGPT", email: email, planType: nil,
+            workspaceHash: CodexAccountScope.workspaceHash(accountID: accountID)
+        )))
+    }
+
+    func testEmailAndWorkspaceBothSeparateReadings() throws {
+        let personal = try scope("person@example.invalid", workspace: "workspace-a")
+        XCTAssertEqual(personal, try scope(" Person@Example.invalid ", workspace: "workspace-a"))
+        XCTAssertNotEqual(personal, try scope("person@example.invalid", workspace: "workspace-b"))
+        XCTAssertNotEqual(personal, try scope("colleague@example.invalid", workspace: "workspace-a"))
+    }
+
+    func testMissingWorkspaceKeepsTheMarkOfEarlierVersions() throws {
+        let earlier = "7bebe967d3a0ca4750b0450e34128c9d"
+        for accountID in [nil, ""] {
+            let mark = try scope("person@example.invalid", workspace: accountID)
+            XCTAssertEqual(mark.rawValue, earlier)
+            XCTAssertNil(mark.legacyRawValue)
+        }
+        let withWorkspace = try scope("person@example.invalid", workspace: "workspace-a")
+        XCTAssertNotEqual(withWorkspace.rawValue, earlier)
+        XCTAssertEqual(withWorkspace.legacyRawValue, earlier)
+    }
+
+    func testEarlierMarkIsNotPartOfTheIdentityOrOfStoredData() throws {
+        let mark = try scope("person@example.invalid", workspace: "workspace-a")
+        let plain = CodexAccountScope(rawValue: mark.rawValue)
+        XCTAssertEqual(mark, plain)
+        XCTAssertEqual(Set([mark, plain]).count, 1)
+
+        let data = try JSONEncoder().encode(mark)
+        XCTAssertEqual(try JSONSerialization.jsonObject(with: data) as? [String: String], ["rawValue": mark.rawValue])
+        let decoded = try JSONDecoder().decode(CodexAccountScope.self, from: data)
+        XCTAssertEqual(decoded, mark)
+        XCTAssertNil(decoded.legacyRawValue)
+    }
+
+    /// The Mac helper computes the same value from the same identifier.
+    func testWorkspaceHashHasTheFormTheHelperSends() {
+        XCTAssertEqual(CodexAccountScope.workspaceHash(accountID: "workspace-a"), "79c248d4c686d49ce955eed69f7e7e48")
+    }
+}

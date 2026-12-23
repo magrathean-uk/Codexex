@@ -21,12 +21,13 @@ final class CodexStatusItemController: NSObject {
     private var lastChromeAppearance: CodexAppearanceMode?
     private var statusUpdateScheduled = false
     private var popupUpdateScheduled = false
+    private var timedStatusUpdate: Task<Void, Never>?
     private var maxHeightForFit = GlassTokens.popupMaxHeight
     private lazy var fitCoordinator = CodexPopupFitCoordinator<CodexPopupSizingState>(
         isShown: { [weak self] in self?.popover.isShown ?? false },
         currentState: { [weak self] in
             guard let self else { return CodexPopupSizingState.placeholder }
-            return CodexPopupSizingState(model: self.model)
+            return CodexPopupSizingState(model: self.model, maxHeight: self.maxHeight(anchorFrame: self.anchorFrame))
         },
         performFit: { [weak self] forPresentation in
             self?.fitPopover(forPresentation: forPresentation)
@@ -140,9 +141,6 @@ final class CodexStatusItemController: NSObject {
         closePopoverFromMonitor()
     }
 
-    /// False when the user has removed the menu extra from the menu bar.
-    var isMenuExtraVisible: Bool { statusItem.isVisible }
-
     @objc private func quitApp() {
         NSApp.terminate(nil)
     }
@@ -165,6 +163,8 @@ final class CodexStatusItemController: NSObject {
 
     private func showPopover(from button: NSStatusBarButton) {
         popover.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)
+        // Return and Escape reach the popup while the app in front stays active.
+        popover.contentViewController?.view.window?.makeKey()
         stylePopoverChrome(force: true)
         clampPopoverToVisibleFrame(anchorFrame: CodexPopoverSizing.anchorFrameOnScreen(for: button))
         DispatchQueue.main.async { [weak self, weak button] in
@@ -329,6 +329,7 @@ final class CodexStatusItemController: NSObject {
         _ = model.menuBarDisplayMode
         _ = model.shouldDimStatusItem
         _ = model.staleDeadlineReached
+        _ = model.refreshIntervalSeconds
     }
 
     private func trackPopupState() {
@@ -357,14 +358,19 @@ final class CodexStatusItemController: NSObject {
         _ = model.diagnosticsStatusMessage
     }
 
+    private var anchorFrame: CGRect? {
+        statusItem.button.flatMap(CodexPopoverSizing.anchorFrameOnScreen(for:))
+    }
+
+    private func maxHeight(anchorFrame: CGRect?) -> CGFloat {
+        CodexPopoverSizing.maxHeight(anchorFrame: anchorFrame, screen: statusItem.button?.window?.screen)
+    }
+
     /// Fits the host to its content. Only reached while the popup is open or opening.
     private func fitPopover(forPresentation: Bool) {
         guard let hostingController else { return }
-        let anchorFrame = statusItem.button.flatMap(CodexPopoverSizing.anchorFrameOnScreen(for:))
-        let maxHeight = CodexPopoverSizing.maxHeight(
-            anchorFrame: anchorFrame,
-            screen: statusItem.button?.window?.screen
-        )
+        let anchorFrame = self.anchorFrame
+        let maxHeight = self.maxHeight(anchorFrame: anchorFrame)
         if maxHeight != maxHeightForFit {
             maxHeightForFit = maxHeight
             hostingController.rootView.availableHeight = maxHeight
@@ -397,6 +403,7 @@ final class CodexStatusItemController: NSObject {
 
     private func updateTitle() {
         let state = CodexStatusItemViewState(model: model)
+        scheduleTimedStatusUpdate(at: state.nextTimedUpdate)
         guard state != lastStatusState else { return }
         let previous = lastStatusState
         lastStatusState = state
@@ -414,27 +421,35 @@ final class CodexStatusItemController: NSObject {
         }
         button.setAccessibilityValue(state.accessibilityValue)
         if previous == nil
-            || previous?.isRefreshing != state.isRefreshing
             || previous?.hasError != state.hasError
             || previous?.isStale != state.isStale
             || previous?.severity != state.severity {
             button.image = StatusBarLabel.menuBarImage(
-                isRefreshing: state.isRefreshing,
                 hasError: state.hasError,
                 isStale: state.isStale,
-                severity: state.severity,
-                showOpenAILogo: state.showsOpenAILogo
+                severity: state.severity
             )
         }
         button.alphaValue = state.shouldDim ? 0.55 : 1
     }
+
+    /// Runs only while the title counts down to a reset or an API balance can still go out of date.
+    private func scheduleTimedStatusUpdate(at date: Date?) {
+        timedStatusUpdate?.cancel()
+        timedStatusUpdate = nil
+        guard let date else { return }
+        timedStatusUpdate = Task { @MainActor [weak self] in
+            do {
+                try await Task.sleep(for: .seconds(max(1, date.timeIntervalSinceNow)))
+            } catch {
+                return
+            }
+            self?.updateTitle()
+        }
+    }
 }
 
 enum CodexPopoverSizing {
-    static func maxHeight(for screen: NSScreen?) -> CGFloat {
-        maxHeight(anchorFrame: nil, screen: screen)
-    }
-
     static func maxHeight(anchorFrame: CGRect?, screen: NSScreen?) -> CGFloat {
         let targetScreen = screenContaining(anchorFrame) ?? screen ?? NSScreen.main
         return maxHeight(anchorFrame: anchorFrame, visibleFrame: targetScreen?.visibleFrame)

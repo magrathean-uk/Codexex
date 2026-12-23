@@ -20,10 +20,11 @@ started, and no credentials were transferred.
 - `fixtures/`: 20 actual SwiftUI Settings/onboarding view renders across light
   and dark appearances, with isolated defaults and sample API preview data.
   These standalone test panels are inactive; grey controls reflect that state.
-  JSON sidecars record native focus and appearance.
+  `manifest.json` records the focus and appearance of each picture.
   About fixtures use the CLI runner's icon/version metadata, not release branding.
-- `manifest.json`: exact image and source hashes.
-- `verification/`: five test logs, without VNC connection/authentication output.
+- `manifest.json`: exact image and source hashes on the day of the review.
+
+The test logs are not kept here; the results are under Checks.
 
 ## Checks
 

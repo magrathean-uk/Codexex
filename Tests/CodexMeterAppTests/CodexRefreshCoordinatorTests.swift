@@ -152,7 +152,7 @@ final class CodexRefreshCoordinatorTests: XCTestCase {
             localUsageProvider: SchedulerLocalUsageProvider(),
             settingsStore: settings,
             historyRepository: CodexHistoryRepository(store: CodexUsageHistoryStore(fileURL: historyURL)),
-            notificationDelivery: CodexNoopQuotaNotificationDelivery(),
+            notificationDelivery: AcceptingNotificationDelivery(),
             clock: driver.clock,
             apiMonitor: makeIsolatedAPIMonitor()
         )

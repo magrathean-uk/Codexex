@@ -73,9 +73,9 @@ struct CodexiOSMatrixQuotaView: View {
         )
     }
 
-    /// Nothing animates for an unavailable reading, a hidden view, a background scene or Reduce Motion.
+    /// Nothing animates for an unavailable reading, an empty level, a hidden view, a background scene or Reduce Motion.
     private func isAnimating(_ reading: CodexiOSMatrixReading) -> Bool {
-        reading.isAvailable && reduceMotion == false && scenePhase == .active && isVisible
+        matrixHasMovingPicture(fillPercent: reading.displayPercent) && reduceMotion == false && scenePhase == .active && isVisible
     }
 
     private var activeRenderInterval: TimeInterval {
@@ -422,7 +422,6 @@ let matrixDefaultSpeedMultiplier = 1.0
 let matrixDefaultDensity = 0.5
 let matrixDisplayFPS = 60.0
 let matrixLowPowerDisplayFPS = 30.0
-let matrixRenderInterval = 1.0 / matrixDisplayFPS
 let matrixMotionSamplingInterval = 1.0 / 30.0
 
 func matrixRenderInterval(lowPowerMode: Bool) -> TimeInterval {

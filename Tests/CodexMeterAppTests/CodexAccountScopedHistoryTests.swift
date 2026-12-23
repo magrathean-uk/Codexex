@@ -14,11 +14,17 @@ final class CodexAccountScopedHistoryTests: XCTestCase {
             .appendingPathComponent("usage-history.json")
     }
 
-    private func snapshot(email: String, at date: Date, used: Double) -> CodexSnapshot {
+    private func snapshot(
+        email: String,
+        at date: Date,
+        used: Double,
+        plan: String = "pro",
+        workspace: String? = nil
+    ) -> CodexSnapshot {
         CodexSnapshot(
             capturedAt: date,
             executablePath: "test",
-            account: CodexAccount(authType: "chatGPT", email: email, planType: "pro"),
+            account: CodexAccount(authType: "chatGPT", email: email, planType: plan, workspaceHash: workspace),
             limits: [
                 CodexLimit(
                     id: "codex", rawLimitName: nil, bucket: .codex,
@@ -64,6 +70,97 @@ final class CodexAccountScopedHistoryTests: XCTestCase {
         XCTAssertEqual(all.count, 1, "Signing out keeps the series on disk")
     }
 
+    func testReadingsExpireOnDiskWithoutAnActiveAccount() async throws {
+        let url = fileURL()
+        defer { try? FileManager.default.removeItem(at: url.deletingLastPathComponent()) }
+        let recorded = now.addingTimeInterval(-91 * 86_400)
+        _ = await CodexUsageHistoryStore(fileURL: url)
+            .append(snapshot: snapshot(email: "a@example.test", at: recorded, used: 20), now: recorded)
+        XCTAssertTrue(try String(contentsOf: url, encoding: .utf8).contains("capturedAt"))
+
+        let signedOut = await CodexUsageHistoryStore(fileURL: url).load(now: now, scope: nil)
+
+        XCTAssertTrue(signedOut.isEmpty)
+        XCTAssertEqual(try String(contentsOf: url, encoding: .utf8), "[]")
+    }
+
+    func testFirstWorkspaceTakesTheReadingsStoredForItsEmailOnly() async throws {
+        let url = fileURL()
+        defer { try? FileManager.default.removeItem(at: url.deletingLastPathComponent()) }
+        let store = CodexUsageHistoryStore(fileURL: url)
+        // Without a workspace the mark is the one that earlier versions stored.
+        for (email, used) in [("a@example.test", 40.0), ("b@example.test", 70)] {
+            _ = await store.append(snapshot: snapshot(email: email, at: now.addingTimeInterval(-3_600), used: used), now: now)
+        }
+        let personal = snapshot(email: "a@example.test", at: now, used: 50, workspace: "workspace-1")
+        let company = snapshot(email: "a@example.test", at: now, used: 5, workspace: "workspace-2")
+
+        let first = await store.append(snapshot: personal, now: now)
+        XCTAssertEqual(first.map { $0.fiveHour?.usedPercent }, [40, 50])
+        let second = await store.append(snapshot: company, now: now)
+        XCTAssertEqual(second.map { $0.fiveHour?.usedPercent }, [5])
+
+        let relaunched = CodexUsageHistoryStore(fileURL: url)
+        let companyAgain = await relaunched.load(now: now, scope: company.accountScope)
+        XCTAssertEqual(companyAgain.map { $0.fiveHour?.usedPercent }, [5])
+        let personalAgain = await relaunched.load(now: now, scope: personal.accountScope)
+        XCTAssertEqual(personalAgain.map { $0.fiveHour?.usedPercent }, [40, 50])
+        let otherEmail = await relaunched.load(
+            now: now, scope: snapshot(email: "b@example.test", at: now, used: 0).accountScope
+        )
+        XCTAssertEqual(otherEmail.map { $0.fiveHour?.usedPercent }, [70])
+    }
+
+    func testFileWithoutPlansIsReadAndANewerFileStaysReadableForEarlierVersions() async throws {
+        /// The stored reading as version 2027.1.0 declares it.
+        struct EarlierSample: Decodable {
+            struct Window: Decodable {
+                let usedPercent: Double
+                let windowDurationMinutes: Int?
+                let resetsAt: Date?
+            }
+            let id: UUID
+            let capturedAt: Date
+            let fiveHour: Window?
+            let weekly: Window?
+            let codexCreditsBalance: String?
+            let accountScope: String?
+        }
+        let url = fileURL()
+        defer { try? FileManager.default.removeItem(at: url.deletingLastPathComponent()) }
+        try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        let current = snapshot(email: "a@example.invalid", at: now, used: 45, plan: " PRO ")
+        let scope = try XCTUnwrap(current.accountScope)
+        let earlierJSON = """
+        [{"id":"6B1F0C1E-5B0B-4C55-9F52-0A6C3B1D7E01","capturedAt":"2027-01-15T07:00:00Z",\
+        "fiveHour":{"usedPercent":88,"windowDurationMinutes":300,"resetsAt":"2027-01-15T09:00:00Z"},\
+        "weekly":{"usedPercent":44,"windowDurationMinutes":10080,"resetsAt":"2027-01-18T08:00:00Z"},\
+        "codexCreditsBalance":"12.50","accountScope":"\(scope.rawValue)"}]
+        """
+        try Data(earlierJSON.utf8).write(to: url)
+
+        let samples = await CodexUsageHistoryStore(fileURL: url).append(snapshot: current, now: now)
+
+        XCTAssertEqual(samples.map { $0.weekly?.usedPercent }, [44, 45])
+        XCTAssertEqual(samples.map(\.planType), [nil, "pro"])
+        XCTAssertEqual(samples.first?.codexCreditsBalance, "12.50")
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .iso8601
+        let downgraded = try decoder.decode([EarlierSample].self, from: Data(contentsOf: url))
+        XCTAssertEqual(downgraded.map { $0.weekly?.usedPercent }, [44, 45])
+        XCTAssertEqual(downgraded.map(\.accountScope), [scope.rawValue, scope.rawValue])
+    }
+
+    func testPlanChangeIsRecordedAtOnce() async throws {
+        let url = fileURL()
+        defer { try? FileManager.default.removeItem(at: url.deletingLastPathComponent()) }
+        let store = CodexUsageHistoryStore(fileURL: url)
+        _ = await store.append(snapshot: snapshot(email: "a@example.test", at: now, used: 20, plan: "plus"), now: now)
+        let later = now.addingTimeInterval(60)
+        let samples = await store.append(snapshot: snapshot(email: "a@example.test", at: later, used: 20), now: later)
+        XCTAssertEqual(samples.map(\.planType), ["plus", "pro"])
+    }
+
     func testLegacyHistoryIsKeptApartAndNotAssignedToTheNextAccount() async throws {
         let url = fileURL()
         defer { try? FileManager.default.removeItem(at: url.deletingLastPathComponent()) }
@@ -77,7 +174,7 @@ final class CodexAccountScopedHistoryTests: XCTestCase {
         try Data(legacyJSON.utf8).write(to: url)
         let store = CodexUsageHistoryStore(fileURL: url)
 
-        let legacy = await store.loadLegacy(now: now)
+        let legacy = await store.loadAll(now: now)
         XCTAssertEqual(legacy.count, 1)
         XCTAssertNil(legacy.first?.accountScope)
 
@@ -85,11 +182,12 @@ final class CodexAccountScopedHistoryTests: XCTestCase {
         let appended = await store.append(snapshot: next, now: now)
         XCTAssertEqual(appended.map { $0.fiveHour?.usedPercent }, [12], "Legacy readings stay out of the next account's series")
 
-        let stillThere = await store.loadLegacy(now: now)
+        let stillThere = await store.loadAll(now: now).filter { $0.accountScope == nil }
         XCTAssertEqual(stillThere.map { $0.fiveHour?.usedPercent }, [88])
         let repository = CodexHistoryRepository(store: store)
         let state = await repository.load(snapshot: next, now: now)
         XCTAssertEqual(state.forecastSamples.count, 1)
+        XCTAssertEqual(state.unassignedCount, 1, "The person can be told that a stored reading is not shown")
     }
 
     func testStoredSamplesCarryOnlyAnOpaqueIdentity() async throws {

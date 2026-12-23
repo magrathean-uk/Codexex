@@ -2,15 +2,6 @@
 import Foundation
 import CodexMeterCore
 
-@objc protocol CodexXPCServiceProtocol {
-    func fetchSnapshot(reply: @escaping @Sendable (Data?, String?) -> Void)
-    func beginChatGPTSignIn(reply: @escaping @Sendable (Data?, String?) -> Void)
-    func completeChatGPTSignIn(flowID: String, reply: @escaping @Sendable (Data?, String?) -> Void)
-    func cancelChatGPTSignIn(flowID: String, reply: @escaping @Sendable (String?) -> Void)
-    func signOut(reply: @escaping @Sendable (String?) -> Void)
-    func cancelPendingOperations(reply: @escaping @Sendable () -> Void)
-}
-
 protocol CodexServiceClient: Sendable {
     func fetchSnapshotResponse() async throws -> CodexServiceSnapshotResponse
     func beginChatGPTSignIn() async throws -> CodexDeviceAuthStart

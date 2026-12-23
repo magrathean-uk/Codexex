@@ -3,7 +3,6 @@ import AppKit
 import Foundation
 import Observation
 import ServiceManagement
-import SwiftUI
 import UserNotifications
 import CodexMeterCore
 
@@ -79,24 +78,17 @@ final class CodexMenuBarModel {
     private(set) var launchAtLoginEnabled: Bool
     private(set) var launchAtLoginStatusMessage: String?
     private(set) var launchAtLoginNeedsApproval = false
-    private(set) var showHistoryEnabled: Bool
-    private(set) var showHistoryChartEnabled: Bool
-    private(set) var showInsightsEnabled: Bool
     private(set) var defaultHistoryMode: PopupHistoryMode
-    private(set) var showPaceConfidence: Bool
-    private(set) var hideIdleSecondaryLimits: Bool
     private(set) var quotaNotificationsEnabled: Bool
     private(set) var quotaNotificationAuthorizationState: CodexNotificationAuthorizationState = .unknown
     private(set) var codexSessionsPath: String?
     private(set) var showWeeklyInMenubar: Bool
     private(set) var menuBarDisplayMode: CodexMenuBarDisplayMode
-    private(set) var resetDisplayStyle: CodexResetDisplayStyle
     private(set) var appearanceMode: CodexAppearanceMode
     private(set) var diagnosticsStatusMessage: String?
     private(set) var diagnosticsCopyFailed = false
     private(set) var hasCompletedOnboarding: Bool
     private(set) var previewModeEnabled: Bool
-    private(set) var reduceMotionEnabled = false
     private(set) var staleDeadlineReached = false
     private var summarySnoozeFingerprint: String?
     private var summarySnoozeExpiresAt: Date?
@@ -143,20 +135,15 @@ final class CodexMenuBarModel {
         self.clock = clock
         self.apiMonitor = apiMonitor ?? OpenAIMonitorModel()
         self.openURL = openURL
+        settingsStore.settleMenuBarDisplayMode()
         let settings = settingsStore.snapshot()
         autoRefreshEnabled = settings.autoRefreshEnabled
         refreshIntervalSeconds = settings.refreshIntervalSeconds
         launchAtLoginEnabled = settings.launchAtLoginEnabled
-        showHistoryEnabled = settings.showHistoryEnabled
-        showHistoryChartEnabled = settings.showHistoryChartEnabled
-        showInsightsEnabled = settings.showInsightsEnabled
         defaultHistoryMode = settings.defaultHistoryMode
-        showPaceConfidence = settings.showPaceConfidence
-        hideIdleSecondaryLimits = settings.hideIdleSecondaryLimits
         quotaNotificationsEnabled = settings.quotaNotificationsEnabled
         showWeeklyInMenubar = settings.showWeeklyInMenubar
         menuBarDisplayMode = settings.menuBarDisplayMode
-        resetDisplayStyle = settings.resetDisplayStyle
         appearanceMode = settings.appearanceMode
         hasCompletedOnboarding = settings.hasCompletedOnboarding
         previewModeEnabled = settings.previewModeEnabled
@@ -168,6 +155,10 @@ final class CodexMenuBarModel {
 
     var snapshot: CodexSnapshot? { dashboard.snapshot }
     var showFiveHourInMenubar: Bool { snapshot?.showsFiveHourLimit ?? false }
+    /// History is always part of the popup. No limit is hidden for being idle.
+    var showHistoryEnabled: Bool { true }
+    var showHistoryChartEnabled: Bool { true }
+    var hideIdleSecondaryLimits: Bool { false }
     var isRefreshing: Bool { dashboard.isRefreshing }
     var lastError: String? { authSession.lastError ?? dashboard.lastError }
     var lastUpdatedAt: Date? { dashboard.lastUpdatedAt }
@@ -234,8 +225,6 @@ final class CodexMenuBarModel {
         let fallback = PopupPresentation.summary(
             snapshot: snapshot,
             insights: usageInsights,
-            previewModeEnabled: previewModeEnabled,
-            hasRefreshIssue: dashboard.lastError != nil,
             showFiveHour: showFiveHourInMenubar
         )
         return CodexLocalIntelligence.popupSummary(
@@ -287,9 +276,7 @@ final class CodexMenuBarModel {
         refreshAPIConnection(manual: manual)
         let generation = refreshCoordinator.token()
         CodexLog.refresh.log("refresh start generation=\(generation, privacy: .public)")
-        animateStateChange(.easeInOut(duration: 0.16)) {
-            dashboard.isRefreshing = true
-        }
+        dashboard.isRefreshing = true
         defer { dashboard.isRefreshing = false }
 
         startLocalUsageRefresh()
@@ -302,10 +289,8 @@ final class CodexMenuBarModel {
                 CodexLog.refresh.log("refresh success snapshot")
                 let updatedHistory = await historyRepository.append(snapshot: result)
                 guard refreshCoordinator.isCurrent(generation) else { return }
-                animateStateChange(.easeInOut(duration: 0.18)) {
-                    dashboard.applySnapshot(result, historyState: updatedHistory)
-                    authSession.apply(.signedIn)
-                }
+                dashboard.applySnapshot(result, historyState: updatedHistory)
+                authSession.apply(.signedIn)
                 completeOnboarding()
                 scheduleStaleDeadline()
                 refreshBackoff.recordSuccess()
@@ -317,9 +302,7 @@ final class CodexMenuBarModel {
                 CodexLog.refresh.log(
                     "refresh no snapshot authMode=\(String(describing: response.authMode), privacy: .public)"
                 )
-                animateStateChange(.easeInOut(duration: 0.18)) {
-                    applySnapshotResponse(response)
-                }
+                applySnapshotResponse(response)
                 if let message = response.errorMessage {
                     let failureClass = CodexRefreshBackoff.classify(errorMessage: message)
                     refreshBackoff.recordFailure(failureClass, now: clock.now())
@@ -332,9 +315,7 @@ final class CodexMenuBarModel {
             guard refreshCoordinator.isCurrent(generation) else { return }
             let failureClass = CodexRefreshBackoff.classify(errorMessage: error.localizedDescription)
             refreshBackoff.recordFailure(failureClass, now: clock.now())
-            animateStateChange(.easeInOut(duration: 0.18)) {
-                dashboard.setError(error.localizedDescription)
-            }
+            dashboard.setError(error.localizedDescription)
         }
     }
 
@@ -393,10 +374,6 @@ final class CodexMenuBarModel {
         }
     }
 
-    func clearAuthCode() {
-        cancelPendingChatGPTSignIn()
-    }
-
     func cancelPendingChatGPTSignIn() {
         guard let flowID = authFlowID else {
             invalidateRefreshResults(cancelHelper: true)
@@ -430,10 +407,6 @@ final class CodexMenuBarModel {
                 CodexLog.auth.error("cancel sign-in failed message=\(message, privacy: .private)")
             }
         }
-    }
-
-    func completePendingChatGPTSignIn() {
-        checkPendingChatGPTSignIn()
     }
 
     func checkPendingChatGPTSignIn() {
@@ -504,41 +477,15 @@ final class CodexMenuBarModel {
     }
 
     func setRefreshIntervalSeconds(_ seconds: Int) {
-        let clampedSeconds = max(seconds, 300)
-        refreshIntervalSeconds = clampedSeconds
-        settingsStore.setRefreshIntervalSeconds(clampedSeconds)
+        settingsStore.setRefreshIntervalSeconds(seconds)
+        refreshIntervalSeconds = settingsStore.refreshIntervalSeconds
         restartRefreshLoop()
         scheduleStaleDeadline()
-    }
-
-    func setShowHistoryEnabled(_ enabled: Bool) {
-        showHistoryEnabled = enabled
-        settingsStore.setShowHistoryEnabled(enabled)
-    }
-
-    func setShowInsightsEnabled(_ enabled: Bool) {
-        showInsightsEnabled = enabled
-        settingsStore.setShowInsightsEnabled(enabled)
-    }
-
-    func setShowHistoryChartEnabled(_ enabled: Bool) {
-        showHistoryChartEnabled = enabled
-        settingsStore.setShowHistoryChartEnabled(enabled)
     }
 
     func setDefaultHistoryMode(_ mode: PopupHistoryMode) {
         defaultHistoryMode = mode
         settingsStore.setDefaultHistoryMode(mode)
-    }
-
-    func setShowPaceConfidence(_ enabled: Bool) {
-        showPaceConfidence = enabled
-        settingsStore.setShowPaceConfidence(enabled)
-    }
-
-    func setHideIdleSecondaryLimits(_ enabled: Bool) {
-        hideIdleSecondaryLimits = enabled
-        settingsStore.setHideIdleSecondaryLimits(enabled)
     }
 
     func setQuotaNotificationsEnabled(_ enabled: Bool) {
@@ -606,7 +553,7 @@ final class CodexMenuBarModel {
               let url = panel.url else {
             return
         }
-        let sessionsURL = CodexAppSettings.normalizedCodexSessionsURL(url)
+        let sessionsURL = CodexAppSettingsStore.normalizedCodexSessionsURL(url)
         codexSessionsPath = sessionsURL.path
         settingsStore.setCodexSessionsFolder(url: url)
         selectLocalUsageSource()
@@ -620,11 +567,6 @@ final class CodexMenuBarModel {
     func setMenuBarDisplayMode(_ mode: CodexMenuBarDisplayMode) {
         menuBarDisplayMode = mode
         settingsStore.setMenuBarDisplayMode(mode)
-    }
-
-    func setResetDisplayStyle(_ style: CodexResetDisplayStyle) {
-        resetDisplayStyle = style
-        settingsStore.setResetDisplayStyle(style)
     }
 
     func setAppearanceMode(_ mode: CodexAppearanceMode) {
@@ -647,21 +589,12 @@ final class CodexMenuBarModel {
             : "Could not copy to the clipboard. Try again."
     }
 
-    func setReduceMotionEnabled(_ enabled: Bool) {
-        reduceMotionEnabled = enabled
-    }
-
     func isSummarySnoozed(_ summary: PopupSummaryPresentation) -> Bool {
         CodexSummarySnooze.isSnoozed(
             summary: summary,
             storedFingerprint: summarySnoozeFingerprint,
             expiresAt: summarySnoozeExpiresAt
         )
-    }
-
-    func snoozeCurrentSummary() {
-        guard let popupSummary else { return }
-        snoozeSummary(popupSummary)
     }
 
     func snoozeSummary(_ summary: PopupSummaryPresentation) {
@@ -795,8 +728,6 @@ final class CodexMenuBarModel {
         diagnosticsStatusMessage = nil
         staleDeadlineReached = false
     }
-
-    var isAppResetInProgress: Bool { isResetInProgress }
 
     func clearHelperStateForAppReset(
         clearWebsiteData: @MainActor () async -> Void = { await OpenAIBillingWebsiteData.clear() }
@@ -1235,13 +1166,6 @@ final class CodexMenuBarModel {
             )
             return CodexAuthFlow.isTerminalPollingFailure(message) ? .stale : .pending
         }
-    }
-
-    private func animateStateChange(
-        _: Animation,
-        updates: () -> Void
-    ) {
-        updates()
     }
 }
 

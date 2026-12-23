@@ -91,6 +91,16 @@ struct OpenAIAPIClientTests {
         #expect(report.usage.byModel == ["example": 4])
         #expect(report.costsByCurrency == ["USD": Decimal(string: "0.5")!])
     }
+    @Test func pageMarkerWithAPlusSignIsEscaped() async throws {
+        let client = OpenAIAPIClient { request in
+            let query = request.url!.query(percentEncoded: true)!
+            #expect(!query.contains("+"))
+            let isLast = query.contains("page=a%2Bb")
+            let paging = isLast ? #""has_more":false"# : #""has_more":true,"next_page":"a+b""#
+            return (Data("{\"data\":[],\(paging)}".utf8), Self.response(request))
+        }
+        _ = try await client.report(key: "sk-test-fixture")
+    }
     @Test func removedEndpointIsNotReportedAsAConnectionProblem() async {
         let expectations: [(Int, OpenAIAPIError)] = [(404, .endpointChanged), (410, .endpointChanged), (500, .unavailable)]
         for (status, expected) in expectations {
@@ -159,6 +169,20 @@ struct OpenAIAPIClientTests {
                 (Data("{\"total_available\":\(dollars)}".utf8), Self.response(request))
             }
             #expect(try await client.balance(key: "sk-test-fixture", allowUnofficial: true).remainingUSD == Decimal(string: dollars))
+        }
+    }
+    @Test func onlyAReportedZeroGrantMeansNoPrepaidCredits() async throws {
+        let bodies: [(String, Bool)] = [
+            (#"{"total_available":0,"total_granted":0}"#, true),
+            (#"{"total_available":0,"total_granted":10}"#, false),
+            (#"{"total_available":0}"#, false),
+            (#"{"total_available":0,"total_granted":null}"#, false),
+            (#"{"total_available":0,"total_granted":"unknown"}"#, false),
+            (#"{"total_available":-0.25,"total_granted":0}"#, false)
+        ]
+        for (body, expected) in bodies {
+            let client = OpenAIAPIClient { request in (Data(body.utf8), Self.response(request)) }
+            #expect(try await client.balance(key: "sess-test-fixture", allowUnofficial: true).hasNoPrepaidCredits == expected)
         }
     }
     @Test func invalidBillingScopeIsRejectedBeforeTransport() async {

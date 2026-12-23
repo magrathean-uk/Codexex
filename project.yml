@@ -62,6 +62,7 @@ targets:
         GENERATE_INFOPLIST_FILE: YES
         CODE_SIGN_ENTITLEMENTS: AppStore/Codexex.entitlements
         ENABLE_APP_SANDBOX: YES
+        ENABLE_HARDENED_RUNTIME: YES
         INFOPLIST_KEY_LSUIElement: YES
         INFOPLIST_KEY_CFBundleDisplayName: Codexex
         INFOPLIST_KEY_LSApplicationCategoryType: public.app-category.utilities
@@ -73,6 +74,7 @@ targets:
           - $(PROJECT_DIR)/Helper/CodexexHelper/Cargo.toml
           - $(PROJECT_DIR)/Helper/CodexexHelper/Cargo.lock
           - $(PROJECT_DIR)/Helper/CodexexHelper/src/auth.rs
+          - $(PROJECT_DIR)/Helper/CodexexHelper/src/connection.rs
           - $(PROJECT_DIR)/Helper/CodexexHelper/src/flow_registry.rs
           - $(PROJECT_DIR)/Helper/CodexexHelper/src/lib.rs
           - $(PROJECT_DIR)/Helper/CodexexHelper/src/main.rs
@@ -93,7 +95,6 @@ targets:
           - $(PROJECT_DIR)/AppStore/CodexexHelper.entitlements
           - $(PROJECT_DIR)/AppStore/CodexexXPCService.entitlements
         outputFiles:
-          - $(TARGET_BUILD_DIR)/$(CONTENTS_FOLDER_PATH)/Helpers/codexex-helper
           - $(TARGET_BUILD_DIR)/$(CONTENTS_FOLDER_PATH)/XPCServices/CodexexXPCService.xpc/Contents/Helpers/codexex-helper
         script: |
           "$PROJECT_DIR/Scripts/embed-codexex-helper.sh"
@@ -106,7 +107,6 @@ targets:
       - path: Sources/CodexDesign
       - path: Sources/CodexMeterApp/Assets.xcassets
       - path: Sources/CodexMeterApp/Support/CodexQuotaNotificationPlanner.swift
-      - path: Sources/CodexMeterApp/Support/CodexSummarySnooze.swift
       - path: Sources/CodexMeterApp/Support/CodexUsageHistoryAnalytics.swift
       - path: Sources/CodexMeterApp/Support/CodexUsageHistoryStore.swift
       - path: Sources/CodexMeterApp/UI/PopupPresentation.swift
@@ -170,6 +170,7 @@ targets:
           - $(PROJECT_DIR)/Helper/CodexexHelper/Cargo.toml
           - $(PROJECT_DIR)/Helper/CodexexHelper/Cargo.lock
           - $(PROJECT_DIR)/Helper/CodexexHelper/src/auth.rs
+          - $(PROJECT_DIR)/Helper/CodexexHelper/src/connection.rs
           - $(PROJECT_DIR)/Helper/CodexexHelper/src/flow_registry.rs
           - $(PROJECT_DIR)/Helper/CodexexHelper/src/lib.rs
           - $(PROJECT_DIR)/Helper/CodexexHelper/src/main.rs
@@ -199,6 +200,7 @@ targets:
         INFOPLIST_FILE: Sources/CodexexXPCService/Info.plist
         CODE_SIGN_ENTITLEMENTS: AppStore/CodexexXPCService.entitlements
         ENABLE_APP_SANDBOX: YES
+        ENABLE_HARDENED_RUNTIME: YES
         LD_RUNPATH_SEARCH_PATHS:
           - $(inherited)
           - "@executable_path/../Frameworks"

@@ -16,11 +16,13 @@ public enum CodexLocalUsageDirectoryReader {
         public let index: CodexLocalUsageIndexSnapshot
     }
 
+    /// `previousSummary` is the summary that came with `previous`. It is used again when no session
+    /// file has changed.
     public static func incrementalSummary(
         in rootURL: URL,
         previous: CodexLocalUsageIndexSnapshot?,
+        previousSummary: CodexLocalUsageSummary? = nil,
         capturedAt: Date = Date(),
-        calendar: Calendar = .autoupdatingCurrent,
         maximumFiles: Int = defaultMaximumFiles,
         maximumBytes: UInt64 = defaultMaximumBytesPerScan,
         maximumRetainedEntries: Int = defaultMaximumRetainedEntries
@@ -28,6 +30,34 @@ public enum CodexLocalUsageDirectoryReader {
         let previous = previous?.version == CodexLocalUsageIndex.currentVersion ? previous : nil
         let selection = try sessionFileSelection(in: rootURL, maximumFiles: maximumFiles)
         let selected = selection.selected
+        if let previous,
+           let previousSummary,
+           selection.folderError == nil,
+           previous.files.count == selected.count,
+           previous.entries.count <= max(0, maximumRetainedEntries),
+           selected.allSatisfy({
+               CodexLocalUsageIndex.plan(previous: previous.files[$0.url.path], current: $0.state) == .skip
+           }) {
+            let coverage = CodexLocalUsageCoverage(
+                indexedFileCount: previousSummary.coverage.indexedFileCount,
+                selectedFileCount: selected.count,
+                discoveredFileCount: selection.discoveredFileCount,
+                bytesRead: 0,
+                retainedEntryCount: previousSummary.coverage.retainedEntryCount,
+                omittedEntryCount: previousSummary.coverage.omittedEntryCount
+            )
+            return IncrementalResult(
+                summary: summary(
+                    of: previous,
+                    in: rootURL,
+                    capturedAt: capturedAt,
+                    coverage: coverage,
+                    summaryOfSameEntries: previousSummary
+                ),
+                index: previous
+            )
+        }
+
         let selectedPaths = Set(selected.map { $0.url.path })
         let previousEntries = Dictionary(grouping: previous?.entries ?? [], by: \.sourcePath)
         let retentionLimit = max(0, maximumRetainedEntries)
@@ -197,24 +227,6 @@ public enum CodexLocalUsageDirectoryReader {
             retainedEntryCount: nextEntries.count,
             omittedEntryCount: nextOmittedEntryCounts.values.reduce(0, codexSaturatingNonnegativeAdd)
         )
-        let latestActivityAt = nextEntries.map(\.timestamp).max()
-        let configReport = CodexLocalConfigDoctor.report(
-            hasSessionData: nextEntries.isEmpty == false,
-            // Never claim that hooks are missing: the sandbox hides the hooks file, and the app reads no hook events.
-            hooksInstalled: true,
-            configPath: defaultConfigURL().path,
-            sessionsPath: rootURL.path,
-            latestSessionActivityAt: latestActivityAt,
-            now: capturedAt
-        )
-        let summary = CodexLocalUsageAggregator.snapshot(
-            entries: nextEntries,
-            dataPath: rootURL.path,
-            capturedAt: capturedAt,
-            calendar: calendar,
-            configReport: configReport,
-            coverage: coverage
-        )
         let index = CodexLocalUsageIndexSnapshot(
             capturedAt: capturedAt,
             rootPath: rootURL.path,
@@ -223,7 +235,76 @@ public enum CodexLocalUsageDirectoryReader {
             entries: nextEntries,
             omittedEntryCountsByFile: nextOmittedEntryCounts
         )
-        return IncrementalResult(summary: summary, index: index)
+        return IncrementalResult(
+            summary: summary(of: index, in: rootURL, capturedAt: capturedAt, coverage: coverage),
+            index: index
+        )
+    }
+
+    private static func summary(
+        of index: CodexLocalUsageIndexSnapshot,
+        in rootURL: URL,
+        capturedAt: Date,
+        coverage: CodexLocalUsageCoverage,
+        summaryOfSameEntries: CodexLocalUsageSummary? = nil
+    ) -> CodexLocalUsageSummary {
+        let configReport = CodexLocalConfigDoctor.report(
+            hasSessionData: index.entries.isEmpty == false,
+            // Never claim that hooks are missing: the sandbox hides the hooks file, and the app reads no hook events.
+            hooksInstalled: true,
+            configPath: defaultConfigURL().path,
+            sessionsPath: rootURL.path,
+            latestSessionActivityAt: index.entries.map(\.timestamp).max(),
+            now: capturedAt
+        )
+        return CodexLocalUsageAggregator.snapshot(
+            entries: entriesWithoutForkCopies(index),
+            dataPath: rootURL.path,
+            capturedAt: capturedAt,
+            configReport: configReport,
+            coverage: coverage,
+            summaryOfSameEntries: summaryOfSameEntries
+        )
+    }
+
+    /// A forked session starts with a copy of its parent's rows, with new times. They count once, for
+    /// the parent. When the parent's rows are not in the index, the copies count for the fork.
+    private static func entriesWithoutForkCopies(
+        _ index: CodexLocalUsageIndexSnapshot
+    ) -> [CodexLocalUsageEntry] {
+        struct RowCounts: Hashable {
+            let cumulativeTotal: Int
+            let input: Int
+            let cachedInput: Int
+            let output: Int
+            let total: Int
+
+            init?(_ entry: CodexLocalUsageEntry) {
+                guard let cumulativeTotalTokens = entry.cumulativeTotalTokens else { return nil }
+                cumulativeTotal = cumulativeTotalTokens
+                input = entry.tokens.inputTokens
+                cachedInput = entry.tokens.cachedInputTokens
+                output = entry.tokens.outputTokens
+                total = entry.tokens.totalTokens
+            }
+        }
+
+        let parentIDs = index.parserStates.compactMapValues(\.forkedFromID)
+        guard parentIDs.isEmpty == false else { return index.entries }
+        let parents = Set(parentIDs.values)
+        var parentRows: [String: Set<RowCounts>] = [:]
+        for entry in index.entries where parents.contains(entry.sessionID) {
+            if let counts = RowCounts(entry) {
+                parentRows[entry.sessionID, default: []].insert(counts)
+            }
+        }
+        return index.entries.filter { entry in
+            guard let parentID = parentIDs[entry.sourcePath],
+                  parentID != entry.sessionID,
+                  let rows = parentRows[parentID],
+                  let counts = RowCounts(entry) else { return true }
+            return rows.contains(counts) == false
+        }
     }
 
     static func sessionFileSelection(
@@ -249,7 +330,7 @@ public enum CodexLocalUsageDirectoryReader {
 
         var candidates = SessionFileCandidateHeap(limit: max(0, maximumFiles))
         var discoveredFileCount = 0
-        for case let fileURL as URL in enumerator {
+        while let fileURL = autoreleasepool(invoking: { enumerator.nextObject() as? URL }) {
             try Task.checkCancellation()
             guard fileURL.pathExtension == "jsonl" else { continue }
             var fileInfo = stat()
@@ -301,7 +382,6 @@ public enum CodexLocalUsageDirectoryReader {
                 throw SessionFileReadError.fingerprintMismatch
             }
         }
-        try handle.seek(toOffset: offset)
 
         var parserState = initialState
         var entries: [CodexLocalUsageEntry] = []
@@ -310,6 +390,7 @@ public enum CodexLocalUsageDirectoryReader {
             min(max(0, parserState.pendingLineByteCount), maximumBufferedLineBytes)
         )
         parserState.pendingLineByteCount = 0
+        var chunkStorage = [UInt8](repeating: 0, count: readChunkBytes)
         var buffer = Data()
         var searchedByteCount = 0
         var streamOffset = offset
@@ -322,12 +403,14 @@ public enum CodexLocalUsageDirectoryReader {
         while physicalBytesRead < physicalReadLimit {
             try Task.checkCancellation()
             let remainingBudget = physicalReadLimit - physicalBytesRead
-            let readCount = Int(min(UInt64(readChunkBytes), remainingBudget))
-            guard readCount > 0,
-                  let chunk = try handle.read(upToCount: readCount),
-                  chunk.isEmpty == false else {
-                break
-            }
+            let readCount = try readChunk(
+                descriptor: handle.fileDescriptor,
+                offset: streamOffset,
+                maximumBytes: Int(min(UInt64(readChunkBytes), remainingBudget)),
+                into: &chunkStorage
+            )
+            guard readCount > 0 else { break }
+            let chunk = chunkStorage[..<readCount]
             let chunkStartOffset = streamOffset
             streamOffset += UInt64(chunk.count)
             physicalBytesRead += UInt64(chunk.count)
@@ -354,7 +437,7 @@ public enum CodexLocalUsageDirectoryReader {
                     continue
                 }
             } else {
-                buffer.append(chunkToProcess)
+                buffer.append(contentsOf: chunkToProcess)
             }
 
             var lineStart = buffer.startIndex
@@ -437,6 +520,24 @@ public enum CodexLocalUsageDirectoryReader {
             omittedEntryCount: omittedEntryCount,
             appendFingerprint: fingerprint
         )
+    }
+
+    /// Fills one buffer again and again. The chunks of `FileHandle` can stay in memory until the
+    /// whole scan has ended.
+    private static func readChunk(
+        descriptor: Int32,
+        offset: UInt64,
+        maximumBytes: Int,
+        into storage: inout [UInt8]
+    ) throws -> Int {
+        while true {
+            let result = storage.withUnsafeMutableBytes { bytes in
+                Darwin.pread(descriptor, bytes.baseAddress, min(maximumBytes, bytes.count), off_t(offset))
+            }
+            if result < 0, errno == EINTR { continue }
+            guard result >= 0 else { throw sessionFileError("Session file could not be read.") }
+            return result
+        }
     }
 
     private static func appendFingerprint(

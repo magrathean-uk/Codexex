@@ -25,15 +25,12 @@ enum CodexLocalIntelligence {
         }
 
         // Only a projection from the current cycle is measured pressure. A forecast without one is
-        // caution-toned by construction and a local signal only describes activity, so neither
-        // may raise a severity of its own.
+        // caution-toned by construction, so it has no severity. A local signal describes activity on
+        // this Mac and never changes the severity of the allowance.
         let isMeasured = weekly?.isMeasured ?? false
-        let forecastSeverity: CodexQuotaSeverity = isMeasured
+        let severity: CodexQuotaSeverity = isMeasured
             ? CodexQuotaSeverity.from(weekly?.tone ?? .safe)
             : .tooEarly
-        let severity = isMeasured && burnSignal != nil
-            ? maxSeverity(forecastSeverity, .watch)
-            : forecastSeverity
 
         let riskTitle = switch severity {
         case .risk:
@@ -57,7 +54,7 @@ enum CodexLocalIntelligence {
         } else if let weekly {
             forecastSentence = weekly.message.hasSuffix(".") ? weekly.message : "\(weekly.message)."
         } else {
-            forecastSentence = "Local burn pattern needs attention."
+            forecastSentence = "No weekly forecast yet."
         }
 
         let burnSentence = burnSignal.map { "\($0.title) detected." }
@@ -72,7 +69,7 @@ enum CodexLocalIntelligence {
             supportingLabel: "",
             supportingValue: supportingValue(rangeText: rangeText, weekly: weekly, burnSignal: burnSignal),
             supportingDetail: burnSignal?.detail ?? weekly?.detail,
-            kind: severity != forecastSeverity ? .localActivity : (weekly?.isUsedUp == true ? .weeklyUsedUp : .weekly)
+            kind: weekly?.isUsedUp == true ? .weeklyUsedUp : .weekly
         )
     }
 
@@ -159,13 +156,6 @@ enum CodexLocalIntelligence {
         case .highCacheRead:
             return 10
         }
-    }
-
-    private static func maxSeverity(
-        _ lhs: CodexQuotaSeverity,
-        _ rhs: CodexQuotaSeverity
-    ) -> CodexQuotaSeverity {
-        lhs.rawValue >= rhs.rawValue ? lhs : rhs
     }
 }
 #endif

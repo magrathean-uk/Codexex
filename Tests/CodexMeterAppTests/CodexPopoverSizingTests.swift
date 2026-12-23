@@ -19,7 +19,7 @@ final class CodexPopoverSizingTests: XCTestCase {
     }
 
     func testMaxHeightUsesSafeScreenBounds() {
-        let maxHeight = CodexPopoverSizing.maxHeight(for: nil)
+        let maxHeight = CodexPopoverSizing.maxHeight(anchorFrame: nil, screen: nil)
 
         XCTAssertLessThanOrEqual(maxHeight, GlassTokens.popupMaxHeight)
     }

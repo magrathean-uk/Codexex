@@ -44,62 +44,6 @@ public struct CodexLiveActivityAttributes: Codable, Hashable, Sendable {
             return fiveHourPercentLeft.map { Double(max(0, min(100, 100 - $0))) }
         }
 
-        public var displayedWeeklyPercent: Int {
-            CodexQuotaPercentFormatter.wholePercent(usedPercent: weeklyUsedPercent, direction: displayDirection) ?? 0
-        }
-
-        public var displayedWeeklyPercentText: String {
-            CodexQuotaPercentFormatter.text(usedPercent: weeklyUsedPercent, direction: displayDirection)
-        }
-
-        public var displayedWeeklyFraction: Double {
-            CodexQuotaPercentFormatter.fraction(usedPercent: weeklyUsedPercent, direction: displayDirection) ?? 0
-        }
-
-        public var weeklyDisplayDescription: String {
-            "\(CodexQuotaPercentFormatter.labeledText(usedPercent: weeklyUsedPercent, direction: displayDirection)) of weekly quota"
-        }
-
-        public var displayedFiveHourPercent: Int? {
-            CodexQuotaPercentFormatter.wholePercent(usedPercent: fiveHourUsedPercent, direction: displayDirection)
-        }
-
-        public var displayedFiveHourPercentText: String? {
-            fiveHourUsedPercent.map { CodexQuotaPercentFormatter.text(usedPercent: $0, direction: displayDirection) }
-        }
-
-        public var displayedFiveHourFraction: Double? {
-            CodexQuotaPercentFormatter.fraction(usedPercent: fiveHourUsedPercent, direction: displayDirection)
-        }
-
-        public var fiveHourDisplayDescription: String? {
-            fiveHourUsedPercent.map {
-                "\(CodexQuotaPercentFormatter.labeledText(usedPercent: $0, direction: displayDirection)) of 5-hour quota"
-            }
-        }
-
-        public var freshnessDescription: String {
-            isStale ? "Update needed" : "Up to date"
-        }
-
-        public var accessibilityDescription: String {
-            accessibilityDescription(isStale: isStale)
-        }
-
-        public func accessibilityDescription(isStale resolvedIsStale: Bool) -> String {
-            if discreetEnabled {
-                return CodexLiveActivityDisplay(state: self, isStale: resolvedIsStale, now: .now).accessibilitySummary
-            }
-            return [
-                weeklyDisplayDescription,
-                fiveHourDisplayDescription,
-                resolvedIsStale ? "Update needed" : "Up to date",
-                lastUpdatedAt.map { "Updated \($0.formatted(date: .omitted, time: .shortened))" }
-            ]
-                .compactMap { $0 }
-                .joined(separator: ". ")
-        }
-
         public init(
             weeklyPercentLeft: Int,
             weeklyUsedFraction: Double,
