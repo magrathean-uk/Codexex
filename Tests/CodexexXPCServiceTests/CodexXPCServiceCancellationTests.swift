@@ -85,6 +85,15 @@ final class CodexXPCServiceCancellationTests: XCTestCase {
     }
 
     func testCancelSignsOutWhenAnUnansweredPollHadFinishedTheSignIn() async {
+        let helper = UnansweredPollHelperSession(laterPoll: .init(type: .signedIn))
+
+        let cancelError = await cancelAfterAnUnansweredPoll(helper)
+
+        XCTAssertNil(cancelError)
+        XCTAssertEqual(helper.methods, [.pollDeviceAuth, .pollDeviceAuth, .signOut])
+    }
+
+    func testCancelKeepsAnEarlierSignInWhenTheCodeExpiredAfterAnUnansweredPoll() async {
         let helper = UnansweredPollHelperSession(
             laterPoll: .init(type: .error, message: "Sign-in code expired. Start again.")
         )
@@ -92,7 +101,7 @@ final class CodexXPCServiceCancellationTests: XCTestCase {
         let cancelError = await cancelAfterAnUnansweredPoll(helper)
 
         XCTAssertNil(cancelError)
-        XCTAssertEqual(helper.methods, [.pollDeviceAuth, .pollDeviceAuth, .signOut])
+        XCTAssertEqual(helper.methods, [.pollDeviceAuth, .pollDeviceAuth, .cancelDeviceAuth])
     }
 
     func testCancelKeepsAnEarlierSignInWhenAnUnansweredPollLeftTheFlowPending() async {

@@ -797,14 +797,29 @@ fn retryable_device_auth_failure_preserves_flow_until_success() {
         auth::poll_device_auth(&flow_id).unwrap(),
         HelperResponse::SignedIn
     );
-    // The service compares this text to learn that a poll without an answer finished the flow.
+    // A caller that missed the answer gets it again, without another request or stored token.
+    assert_eq!(
+        auth::poll_device_auth(&flow_id).unwrap(),
+        HelperResponse::SignedIn
+    );
+    assert_eq!(attempts.load(Ordering::SeqCst), 2);
+    let state_path = temp_dir.path().join("pending-device-auth.json");
+    let state = fs::read_to_string(&state_path).unwrap();
+    assert!(!state.contains("token-retry"));
+    runtime.block_on(server.verify());
+
+    // A cancel after that answer was missed removes the sign-in of this flow.
+    assert!(temp_dir.path().join("auth.json").exists());
+    assert_eq!(
+        auth::cancel_device_auth(&flow_id).unwrap(),
+        HelperResponse::DeviceAuthCancelled
+    );
+    assert!(!temp_dir.path().join("auth.json").exists());
+    assert!(!state_path.exists());
     assert_eq!(
         auth::poll_device_auth(&flow_id).unwrap_err().to_string(),
         "Sign-in code expired. Start again."
     );
-    assert_eq!(attempts.load(Ordering::SeqCst), 2);
-    assert!(!temp_dir.path().join("pending-device-auth.json").exists());
-    runtime.block_on(server.verify());
 }
 
 #[test]

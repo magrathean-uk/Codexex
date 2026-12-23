@@ -1970,7 +1970,8 @@ final class CodexiOSModelTests: XCTestCase {
 
         XCTAssertNil(model.snapshot)
         XCTAssertEqual(model.liveAccountState, .unavailable)
-        XCTAssertFalse(model.canAutoRefresh)
+        // The sign-in is still stored, so the regular checks go on.
+        XCTAssertTrue(model.canAutoRefresh)
         XCTAssertEqual(widgets.last.weeklyPercentLeft, 32)
         XCTAssertEqual(widgets.last.fiveHourPercentLeft, 76)
         XCTAssertEqual(widgets.last.quotaUpdatedAt, observedAt)
@@ -2032,7 +2033,7 @@ final class CodexiOSModelTests: XCTestCase {
         XCTAssertNil(widgets.last.quotaUpdatedAt)
     }
 
-    /// What the service reports for HTTP 403: credentials stay stored and no automatic retry follows.
+    /// What the service reports for HTTP 403: the credentials stay stored, and no early retry follows.
     private var refusedOutcome: CodexiOSSnapshotOutcome {
         .unavailable(
             message: "OpenAI denied access to quota data. Try again later.",

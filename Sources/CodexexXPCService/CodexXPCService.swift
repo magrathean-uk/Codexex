@@ -34,8 +34,6 @@ final class CodexXPCService: NSObject, CodexXPCServiceProtocol, @unchecked Senda
     /// The flow whose last poll got no answer, so that the helper may have stored a sign-in
     /// without a reply. Used on `operationQueue` only.
     private var unansweredFlowID: String?
-    /// The helper's answer to a poll of a flow that it no longer has.
-    private static let endedFlowMessage = "Sign-in code expired. Start again."
 
     init(helper: any CodexHelperSession = CodexHelperProcessSession()) {
         self.helper = helper
@@ -79,14 +77,9 @@ final class CodexXPCService: NSObject, CodexXPCServiceProtocol, @unchecked Senda
 
     /// Polls a flow and records what is known about its sign-in. Call on `operationQueue` only.
     private func poll(_ flowID: String) throws -> CodexDeviceAuthPollResult {
-        let lastPollWasUnanswered = unansweredFlowID == flowID
         unansweredFlowID = flowID
         let envelope = try helper.send(CodexHelperRequest(method: .pollDeviceAuth, flowID: flowID))
         unansweredFlowID = nil
-        if lastPollWasUnanswered, envelope.type == .error, envelope.message == Self.endedFlowMessage {
-            // The helper finished the flow after the service had stopped waiting for it.
-            signedInFlowID = flowID
-        }
         let result = try envelope.decodedDeviceAuthPollResult()
         if result.status == .signedIn { signedInFlowID = flowID }
         return result
@@ -97,8 +90,9 @@ final class CodexXPCService: NSObject, CodexXPCServiceProtocol, @unchecked Senda
             do {
                 let safeFlowID = try CodexXPCRequestGuards.validatedFlowID(flowID)
                 if unansweredFlowID == safeFlowID {
-                    // A cancel succeeds for a finished flow too, so find out first if it finished.
-                    // Signing out without that could remove an earlier sign-in that is still valid.
+                    // A cancel succeeds for a finished flow too, so find out first if it finished. The
+                    // helper answers "signed in" again for the flow that stored the saved sign-in. An
+                    // expired code stored nothing, and an earlier sign-in must stay.
                     do {
                         _ = try poll(safeFlowID)
                     } catch {
