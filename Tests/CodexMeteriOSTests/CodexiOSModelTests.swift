@@ -61,6 +61,7 @@ final class CodexiOSModelTests: XCTestCase {
         let model = CodexiOSModel(
             service: StubCodexiOSService(),
             defaults: makeDefaults(),
+            pushRegistrationManager: RecordingWakeRegistration(),
             apiMonitor: makeIsolatedMonitor(),
             openURLAction: { _ in true },
             copyTextAction: { _ in }
@@ -80,6 +81,7 @@ final class CodexiOSModelTests: XCTestCase {
         let model = CodexiOSModel(
             service: StubCodexiOSService(),
             defaults: defaults,
+            pushRegistrationManager: RecordingWakeRegistration(),
             apiMonitor: makeIsolatedMonitor(),
             openURLAction: { _ in true },
             copyTextAction: { _ in }
@@ -99,6 +101,7 @@ final class CodexiOSModelTests: XCTestCase {
         let model = CodexiOSModel(
             service: service,
             defaults: makeDefaults(),
+            pushRegistrationManager: RecordingWakeRegistration(),
             apiMonitor: makeIsolatedMonitor(),
             openURLAction: { _ in true },
             copyTextAction: { _ in }
@@ -124,6 +127,7 @@ final class CodexiOSModelTests: XCTestCase {
         let model = CodexiOSModel(
             service: service,
             defaults: defaults,
+            pushRegistrationManager: RecordingWakeRegistration(),
             apiMonitor: makeIsolatedMonitor(),
             openURLAction: { _ in true },
             copyTextAction: { _ in }
@@ -149,6 +153,7 @@ final class CodexiOSModelTests: XCTestCase {
         let model = CodexiOSModel(
             service: service,
             defaults: makeDefaults(),
+            pushRegistrationManager: RecordingWakeRegistration(),
             apiMonitor: makeIsolatedMonitor(),
             openURLAction: { _ in true },
             copyTextAction: { _ in }
@@ -173,6 +178,7 @@ final class CodexiOSModelTests: XCTestCase {
         let model = CodexiOSModel(
             service: service,
             defaults: defaults,
+            pushRegistrationManager: RecordingWakeRegistration(),
             apiMonitor: makeIsolatedMonitor(),
             openURLAction: { _ in true },
             copyTextAction: { _ in }
@@ -208,6 +214,7 @@ final class CodexiOSModelTests: XCTestCase {
         let model = CodexiOSModel(
             service: service,
             defaults: makeDefaults(),
+            pushRegistrationManager: RecordingWakeRegistration(),
             apiMonitor: makeIsolatedMonitor(),
             openURLAction: { url in
                 await recorder.record(url)
@@ -269,6 +276,7 @@ final class CodexiOSModelTests: XCTestCase {
         let model = CodexiOSModel(
             service: service,
             defaults: defaults,
+            pushRegistrationManager: RecordingWakeRegistration(),
             apiMonitor: makeIsolatedMonitor(),
             openURLAction: { _ in true },
             copyTextAction: { text in
@@ -307,6 +315,7 @@ final class CodexiOSModelTests: XCTestCase {
             defaults: makeDefaults(),
             historyStore: history,
             liveActivityManager: StubCodexiOSLiveActivityManager(state: .init(isAvailable: true, activityID: nil)),
+            pushRegistrationManager: RecordingWakeRegistration(),
             apiMonitor: makeIsolatedMonitor(),
             openURLAction: { _ in true },
             copyTextAction: { _ in }
@@ -394,6 +403,7 @@ final class CodexiOSModelTests: XCTestCase {
             defaults: makeDefaults(),
             historyStore: history,
             liveActivityManager: StubCodexiOSLiveActivityManager(state: .init(isAvailable: true, activityID: nil)),
+            pushRegistrationManager: RecordingWakeRegistration(),
             apiMonitor: makeIsolatedMonitor(),
             openURLAction: { _ in true },
             copyTextAction: { _ in }
@@ -420,6 +430,7 @@ final class CodexiOSModelTests: XCTestCase {
             defaults: makeDefaults(),
             historyStore: history,
             liveActivityManager: StubCodexiOSLiveActivityManager(state: .init(isAvailable: true, activityID: nil)),
+            pushRegistrationManager: RecordingWakeRegistration(),
             apiMonitor: makeIsolatedMonitor(),
             openURLAction: { _ in true },
             copyTextAction: { _ in }
@@ -446,6 +457,7 @@ final class CodexiOSModelTests: XCTestCase {
         let model = CodexiOSModel(
             service: service,
             defaults: makeDefaults(),
+            pushRegistrationManager: RecordingWakeRegistration(),
             apiMonitor: makeIsolatedMonitor(),
             openURLAction: { _ in true },
             copyTextAction: { _ in }
@@ -469,6 +481,7 @@ final class CodexiOSModelTests: XCTestCase {
         let model = CodexiOSModel(
             service: service,
             defaults: makeDefaults(),
+            pushRegistrationManager: RecordingWakeRegistration(),
             apiMonitor: makeIsolatedMonitor(),
             openURLAction: { _ in true },
             copyTextAction: { _ in }
@@ -490,6 +503,7 @@ final class CodexiOSModelTests: XCTestCase {
             service: makeSignedInService(),
             defaults: defaults,
             liveActivityManager: liveActivity,
+            pushRegistrationManager: RecordingWakeRegistration(),
             apiMonitor: makeIsolatedMonitor(),
             openURLAction: { _ in true },
             copyTextAction: { _ in }
@@ -526,6 +540,7 @@ final class CodexiOSModelTests: XCTestCase {
             service: makeSignedInService(),
             defaults: defaults,
             liveActivityManager: liveActivity,
+            pushRegistrationManager: RecordingWakeRegistration(),
             apiMonitor: makeIsolatedMonitor(),
             openURLAction: { _ in true },
             copyTextAction: { _ in }
@@ -554,6 +569,7 @@ final class CodexiOSModelTests: XCTestCase {
             service: makeSignedInService(),
             defaults: defaults,
             liveActivityManager: liveActivity,
+            pushRegistrationManager: RecordingWakeRegistration(),
             apiMonitor: makeIsolatedMonitor(),
             openURLAction: { _ in true },
             copyTextAction: { _ in }
@@ -596,6 +612,7 @@ final class CodexiOSModelTests: XCTestCase {
             service: service,
             defaults: makeDefaults(),
             liveActivityManager: liveActivity,
+            pushRegistrationManager: RecordingWakeRegistration(),
             apiMonitor: makeIsolatedMonitor(),
             openURLAction: { _ in true },
             copyTextAction: { _ in }
@@ -619,6 +636,7 @@ final class CodexiOSModelTests: XCTestCase {
             }),
             defaults: makeDefaults(),
             liveActivityManager: liveActivity,
+            pushRegistrationManager: RecordingWakeRegistration(),
             apiMonitor: makeIsolatedMonitor(),
             openURLAction: { _ in true },
             copyTextAction: { _ in }
@@ -649,6 +667,7 @@ final class CodexiOSModelTests: XCTestCase {
             }),
             defaults: makeDefaults(),
             liveActivityManager: liveActivity,
+            pushRegistrationManager: RecordingWakeRegistration(),
             apiMonitor: makeIsolatedMonitor(),
             openURLAction: { _ in true },
             copyTextAction: { _ in }
@@ -673,6 +692,7 @@ final class CodexiOSModelTests: XCTestCase {
             }),
             defaults: makeDefaults(),
             liveActivityManager: liveActivity,
+            pushRegistrationManager: RecordingWakeRegistration(),
             apiMonitor: makeIsolatedMonitor(),
             openURLAction: { _ in true },
             copyTextAction: { _ in }
@@ -757,6 +777,7 @@ final class CodexiOSModelTests: XCTestCase {
             service: makeSignedInService(),
             defaults: defaults,
             liveActivityManager: liveActivity,
+            pushRegistrationManager: RecordingWakeRegistration(),
             apiMonitor: makeIsolatedMonitor(),
             openURLAction: { _ in true },
             copyTextAction: { _ in }
@@ -793,6 +814,7 @@ final class CodexiOSModelTests: XCTestCase {
             service: StubCodexiOSService(),
             defaults: defaults,
             liveActivityManager: liveActivity,
+            pushRegistrationManager: RecordingWakeRegistration(),
             apiMonitor: makeIsolatedMonitor(),
             openURLAction: { _ in true },
             copyTextAction: { _ in }
@@ -829,6 +851,7 @@ final class CodexiOSModelTests: XCTestCase {
             liveActivityManager: StubCodexiOSLiveActivityManager(
                 state: .init(isAvailable: true, activityID: nil)
             ),
+            pushRegistrationManager: RecordingWakeRegistration(),
             apiMonitor: makeIsolatedMonitor(),
             openURLAction: { _ in true },
             copyTextAction: { _ in }
@@ -863,6 +886,7 @@ final class CodexiOSModelTests: XCTestCase {
             }),
             defaults: defaults,
             liveActivityManager: liveActivity,
+            pushRegistrationManager: RecordingWakeRegistration(),
             apiMonitor: makeIsolatedMonitor(),
             openURLAction: { _ in true },
             copyTextAction: { _ in }
@@ -896,6 +920,7 @@ final class CodexiOSModelTests: XCTestCase {
             ),
             defaults: makeDefaults(),
             liveActivityManager: liveActivity,
+            pushRegistrationManager: RecordingWakeRegistration(),
             apiMonitor: makeIsolatedMonitor(),
             openURLAction: { _ in true },
             copyTextAction: { _ in }
@@ -1026,6 +1051,7 @@ final class CodexiOSModelTests: XCTestCase {
             service: StubCodexiOSService(),
             defaults: defaults,
             liveActivityManager: liveActivity,
+            pushRegistrationManager: RecordingWakeRegistration(),
             apiMonitor: makeIsolatedMonitor(),
             openURLAction: { _ in true },
             copyTextAction: { _ in }
@@ -1056,6 +1082,7 @@ final class CodexiOSModelTests: XCTestCase {
             service: service,
             defaults: makeDefaults(),
             liveActivityManager: liveActivity,
+            pushRegistrationManager: RecordingWakeRegistration(),
             apiMonitor: makeIsolatedMonitor(),
             openURLAction: { _ in true },
             copyTextAction: { _ in }
@@ -1200,6 +1227,7 @@ final class CodexiOSModelTests: XCTestCase {
                 .authExpired("Sign-in expired. Sign in again.")
             }),
             defaults: makeDefaults(),
+            pushRegistrationManager: RecordingWakeRegistration(),
             apiMonitor: makeIsolatedMonitor(),
             openURLAction: { _ in true },
             copyTextAction: { _ in }
@@ -1225,6 +1253,7 @@ final class CodexiOSModelTests: XCTestCase {
                 )
             }),
             defaults: makeDefaults(),
+            pushRegistrationManager: RecordingWakeRegistration(),
             apiMonitor: makeIsolatedMonitor(),
             openURLAction: { _ in true },
             copyTextAction: { _ in }
@@ -1248,6 +1277,7 @@ final class CodexiOSModelTests: XCTestCase {
         let model = CodexiOSModel(
             service: service,
             defaults: makeDefaults(),
+            pushRegistrationManager: RecordingWakeRegistration(),
             apiMonitor: makeIsolatedMonitor(),
             openURLAction: { _ in true },
             copyTextAction: { _ in }
@@ -1273,6 +1303,7 @@ final class CodexiOSModelTests: XCTestCase {
         let model = CodexiOSModel(
             service: service,
             defaults: makeDefaults(),
+            pushRegistrationManager: RecordingWakeRegistration(),
             apiMonitor: makeIsolatedMonitor(),
             openURLAction: { _ in true },
             copyTextAction: { _ in }
@@ -1302,6 +1333,7 @@ final class CodexiOSModelTests: XCTestCase {
         let model = CodexiOSModel(
             service: service,
             defaults: makeDefaults(),
+            pushRegistrationManager: RecordingWakeRegistration(),
             apiMonitor: makeIsolatedMonitor(),
             openURLAction: { _ in
                 XCTFail("Recovered sign-in must not open Safari without a tap.")
@@ -1323,6 +1355,7 @@ final class CodexiOSModelTests: XCTestCase {
         let model = CodexiOSModel(
             service: service,
             defaults: makeDefaults(),
+            pushRegistrationManager: RecordingWakeRegistration(),
             apiMonitor: makeIsolatedMonitor(),
             openURLAction: { _ in true },
             copyTextAction: { _ in }
@@ -1348,6 +1381,7 @@ final class CodexiOSModelTests: XCTestCase {
         let model = CodexiOSModel(
             service: service,
             defaults: makeDefaults(),
+            pushRegistrationManager: RecordingWakeRegistration(),
             apiMonitor: makeIsolatedMonitor(),
             openURLAction: { _ in true },
             copyTextAction: { _ in }
@@ -1371,6 +1405,7 @@ final class CodexiOSModelTests: XCTestCase {
         let model = CodexiOSModel(
             service: makeSignedInService(),
             defaults: makeDefaults(),
+            pushRegistrationManager: RecordingWakeRegistration(),
             apiMonitor: makeIsolatedMonitor(),
             openURLAction: { _ in true },
             copyTextAction: { _ in }
@@ -1389,6 +1424,7 @@ final class CodexiOSModelTests: XCTestCase {
         let model = CodexiOSModel(
             service: StubCodexiOSService(),
             defaults: makeDefaults(),
+            pushRegistrationManager: RecordingWakeRegistration(),
             apiMonitor: makeIsolatedMonitor(),
             openURLAction: { _ in true },
             copyTextAction: { copyRecorder.record($0) }
@@ -1406,6 +1442,7 @@ final class CodexiOSModelTests: XCTestCase {
         let model = CodexiOSModel(
             service: StubCodexiOSService(),
             defaults: makeDefaults(),
+            pushRegistrationManager: RecordingWakeRegistration(),
             apiMonitor: makeIsolatedMonitor(),
             openURLAction: { _ in false },
             copyTextAction: { copyRecorder.record($0) }
@@ -1435,6 +1472,7 @@ final class CodexiOSModelTests: XCTestCase {
             service: service,
             defaults: makeDefaults(),
             liveActivityManager: liveActivity,
+            pushRegistrationManager: RecordingWakeRegistration(),
             apiMonitor: makeIsolatedMonitor(),
             openURLAction: { _ in true },
             copyTextAction: { _ in }
@@ -1474,6 +1512,7 @@ final class CodexiOSModelTests: XCTestCase {
             service: service,
             defaults: makeDefaults(),
             liveActivityManager: liveActivity,
+            pushRegistrationManager: RecordingWakeRegistration(),
             apiMonitor: makeIsolatedMonitor(),
             openURLAction: { _ in true },
             copyTextAction: { _ in }
@@ -1516,6 +1555,7 @@ final class CodexiOSModelTests: XCTestCase {
         let first = CodexiOSModel(
             service: StubCodexiOSService(),
             defaults: makeDefaults(),
+            pushRegistrationManager: RecordingWakeRegistration(),
             apiMonitor: makeIsolatedMonitor(),
             openURLAction: { _ in true },
             copyTextAction: { _ in }
@@ -1523,6 +1563,7 @@ final class CodexiOSModelTests: XCTestCase {
         let second = CodexiOSModel(
             service: StubCodexiOSService(),
             defaults: makeDefaults(),
+            pushRegistrationManager: RecordingWakeRegistration(),
             apiMonitor: makeIsolatedMonitor(),
             openURLAction: { _ in true },
             copyTextAction: { _ in }
@@ -1535,6 +1576,7 @@ final class CodexiOSModelTests: XCTestCase {
         let first = CodexiOSModel(
             service: StubCodexiOSService(),
             defaults: makeDefaults(),
+            pushRegistrationManager: RecordingWakeRegistration(),
             apiMonitor: makeIsolatedMonitor(),
             openURLAction: { _ in true },
             copyTextAction: { _ in }
@@ -1542,6 +1584,7 @@ final class CodexiOSModelTests: XCTestCase {
         let second = CodexiOSModel(
             service: StubCodexiOSService(),
             defaults: makeDefaults(),
+            pushRegistrationManager: RecordingWakeRegistration(),
             apiMonitor: makeIsolatedMonitor(),
             openURLAction: { _ in true },
             copyTextAction: { _ in }
@@ -1566,6 +1609,7 @@ final class CodexiOSModelTests: XCTestCase {
             service: StubCodexiOSService(),
             defaults: makeDefaults(),
             liveActivityCoordinator: coordinator,
+            pushRegistrationManager: RecordingWakeRegistration(),
             apiMonitor: makeIsolatedMonitor(),
             openURLAction: { _ in true },
             copyTextAction: { _ in }
@@ -1574,6 +1618,7 @@ final class CodexiOSModelTests: XCTestCase {
             service: StubCodexiOSService(),
             defaults: makeDefaults(),
             liveActivityCoordinator: coordinator,
+            pushRegistrationManager: RecordingWakeRegistration(),
             apiMonitor: makeIsolatedMonitor(),
             openURLAction: { _ in true },
             copyTextAction: { _ in }
@@ -1610,6 +1655,7 @@ final class CodexiOSModelTests: XCTestCase {
             service: StubCodexiOSService(fetchHandler: { await backgroundGate.wait() }),
             defaults: makeDefaults(),
             liveActivityCoordinator: coordinator,
+            pushRegistrationManager: RecordingWakeRegistration(),
             apiMonitor: makeIsolatedMonitor(),
             openURLAction: { _ in true },
             copyTextAction: { _ in }
@@ -1618,6 +1664,7 @@ final class CodexiOSModelTests: XCTestCase {
             service: StubCodexiOSService(outcomeHandler: { .loaded(newer) }),
             defaults: makeDefaults(),
             liveActivityCoordinator: coordinator,
+            pushRegistrationManager: RecordingWakeRegistration(),
             apiMonitor: makeIsolatedMonitor(),
             openURLAction: { _ in true },
             copyTextAction: { _ in }
@@ -1716,6 +1763,7 @@ final class CodexiOSModelTests: XCTestCase {
             liveActivityManager: StubCodexiOSLiveActivityManager(
                 state: .init(isAvailable: true, activityID: nil)
             ),
+            pushRegistrationManager: RecordingWakeRegistration(),
             apiMonitor: makeIsolatedMonitor(),
             openURLAction: { _ in true },
             copyTextAction: { _ in }
@@ -1727,6 +1775,7 @@ final class CodexiOSModelTests: XCTestCase {
             liveActivityManager: StubCodexiOSLiveActivityManager(
                 state: .init(isAvailable: true, activityID: "running")
             ),
+            pushRegistrationManager: RecordingWakeRegistration(),
             apiMonitor: makeIsolatedMonitor(),
             openURLAction: { _ in true },
             copyTextAction: { _ in }
@@ -1749,6 +1798,7 @@ final class CodexiOSModelTests: XCTestCase {
         let model = CodexiOSModel(
             service: service,
             defaults: makeDefaults(),
+            pushRegistrationManager: RecordingWakeRegistration(),
             apiMonitor: makeIsolatedMonitor(),
             openURLAction: { _ in true },
             copyTextAction: { _ in }
@@ -1779,6 +1829,7 @@ final class CodexiOSModelTests: XCTestCase {
             defaults: makeDefaults(),
             liveActivityManager: liveActivity,
             backgroundRefreshScheduler: scheduler,
+            pushRegistrationManager: RecordingWakeRegistration(),
             apiMonitor: makeIsolatedMonitor(),
             openURLAction: { _ in true },
             copyTextAction: { _ in }
@@ -1809,6 +1860,7 @@ final class CodexiOSModelTests: XCTestCase {
             service: service,
             defaults: defaults,
             historyStore: history,
+            pushRegistrationManager: RecordingWakeRegistration(),
             apiMonitor: makeIsolatedMonitor(),
             openURLAction: { _ in true },
             copyTextAction: { _ in }
@@ -1840,6 +1892,7 @@ final class CodexiOSModelTests: XCTestCase {
             }),
             defaults: defaults,
             historyStore: history,
+            pushRegistrationManager: RecordingWakeRegistration(),
             apiMonitor: makeIsolatedMonitor(),
             openURLAction: { _ in true },
             copyTextAction: { _ in }

@@ -17,7 +17,7 @@ import CodexMeterCore
         let model = CodexiOSModel(service: service, defaults: defaults,
             historyStore: CodexUsageHistoryStore(fileURL: URL.temporaryDirectory.appendingPathComponent(UUID().uuidString).appendingPathComponent("history.json")),
             liveActivityManager: StubCodexiOSLiveActivityManager(state: .init(isAvailable: true, activityID: nil)),
-            backgroundRefreshScheduler: scheduler, widgetPublisher: widgets, apiMonitor: api,
+            backgroundRefreshScheduler: scheduler, pushRegistrationManager: WidgetWakeRegistration(), widgetPublisher: widgets, apiMonitor: api,
             openURLAction: { _ in true }, copyTextAction: { _ in })
         return (model, widgets, scheduler, service)
     }
@@ -288,7 +288,7 @@ import CodexMeterCore
         let lockedModel = CodexiOSModel(service: StubCodexiOSService(outcomeHandler: { .signedOut }),
             defaults: UserDefaults(suiteName: "LockedWidget.\(UUID().uuidString)")!,
             liveActivityManager: StubCodexiOSLiveActivityManager(state: .init(isAvailable: true, activityID: nil)),
-            backgroundRefreshScheduler: StubBackgroundRefreshScheduler(), widgetPublisher: widgets, apiMonitor: inaccessible,
+            backgroundRefreshScheduler: StubBackgroundRefreshScheduler(), pushRegistrationManager: WidgetWakeRegistration(), widgetPublisher: widgets, apiMonitor: inaccessible,
             openURLAction: { _ in true }, copyTextAction: { _ in })
         #expect(await lockedModel.refreshLiveActivityInBackground() == false)
         #expect(widgets.last?.apiRemainingUSD == Decimal(string: "2.37"))
