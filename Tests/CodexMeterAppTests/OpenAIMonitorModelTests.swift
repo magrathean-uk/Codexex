@@ -338,3 +338,186 @@ struct OpenAIMonitorRefreshGuardTests {
 }
 
 final class RefreshFailFlag: @unchecked Sendable { nonisolated(unsafe) var value = false }
+
+/// The HTTP status the synthetic transport answers with; nil means the network is down.
+private final class SyntheticStatus: @unchecked Sendable { nonisolated(unsafe) var code: Int? = 200 }
+
+@MainActor
+struct OpenAIMonitorBalanceRetentionTests {
+    @Test func networkFailureKeepsLastBalanceAndRefusedSignInClearsIt() async {
+        let checkedAt = Date(timeIntervalSince1970: 1_800_000_000)
+        var now = checkedAt
+        let status = SyntheticStatus()
+        let monitor = OpenAIMonitorModel(client: OpenAIAPIClient { request in
+            guard let code = status.code else { throw URLError(.notConnectedToInternet) }
+            return (Data(#"{"total_available":2.37}"#.utf8), HTTPURLResponse(url: request.url!, statusCode: code, httpVersion: nil, headerFields: nil)!)
+        }, load: { OpenAIAPICredential(key: "sess-test-fixture", kind: .billingSession) }, persist: { _ in }, delete: {},
+           loadConsent: { true }, persistConsent: { _ in }, clock: { now })
+        monitor.refresh()
+        await monitor.waitForPendingRequest()
+        #expect(monitor.balance?.remainingUSD == Decimal(string: "2.37"))
+
+        for code in [nil, 429, 503] as [Int?] {
+            status.code = code
+            now.addTimeInterval(120)
+            monitor.refresh()
+            await monitor.waitForPendingRequest()
+            // The old figure stays, dated by its own check, and the failure is still reported.
+            #expect(monitor.balance?.remainingUSD == Decimal(string: "2.37"))
+            #expect(monitor.balance?.fetchedAt == checkedAt)
+            #expect(monitor.error != nil && !monitor.isValidated)
+            #expect(monitor.connectionStatus.phase == .retained)
+        }
+
+        status.code = 401
+        now.addTimeInterval(120)
+        monitor.refresh()
+        await monitor.waitForPendingRequest()
+        #expect(monitor.balance == nil)
+        #expect(monitor.error == OpenAIAPIError.unauthorized.localizedDescription)
+    }
+
+    @Test func failedBalanceReadBehindAWorkingKeyKeepsLastBalanceUntilAccessIsRefused() async {
+        var now = Date(timeIntervalSince1970: 1_800_000_000)
+        let status = SyntheticStatus()
+        let monitor = OpenAIMonitorModel(client: OpenAIAPIClient { request in
+            let isBalance = request.url?.path == "/v1/dashboard/billing/credit_grants"
+            let body = isBalance ? #"{"total_available":2.37}"# : #"{"data":[]}"#
+            return (Data(body.utf8), HTTPURLResponse(url: request.url!, statusCode: isBalance ? status.code ?? 503 : 200, httpVersion: nil, headerFields: nil)!)
+        }, load: { OpenAIAPICredential(key: "sk-test-fixture", kind: .regular) }, persist: { _ in }, delete: {},
+           loadConsent: { true }, persistConsent: { _ in }, clock: { now })
+        monitor.refresh()
+        await monitor.waitForPendingRequest()
+        #expect(monitor.balance?.remainingUSD == Decimal(string: "2.37"))
+
+        status.code = 503
+        now.addTimeInterval(120)
+        monitor.refresh()
+        await monitor.waitForPendingRequest()
+        #expect(monitor.isValidated && monitor.balanceError != nil)
+        #expect(monitor.balance?.remainingUSD == Decimal(string: "2.37"))
+
+        status.code = 403
+        now.addTimeInterval(120)
+        monitor.refresh()
+        await monitor.waitForPendingRequest()
+        #expect(monitor.isValidated && monitor.balanceError != nil)
+        #expect(monitor.balance == nil)
+    }
+}
+
+@MainActor
+struct ResetReminderSchedulingTests {
+    private let reset = SyntheticSnapshots.now.addingTimeInterval(3 * 3600)
+
+    @Test func reminderIsScheduledAheadAndNotRepeatedInsideTheLastMinutes() async throws {
+        let (model, service, delivery, settings) = try makeModel()
+        await model.refreshNow(manual: true)
+
+        // A single check hours before the reset is enough.
+        let pending = try #require(delivery.pending)
+        #expect(pending.fireDate == reset.addingTimeInterval(-15 * 60))
+        #expect(!pending.notification.body.contains("%"))
+        #expect(delivery.delivered.isEmpty)
+        #expect(settings.quotaNotificationReceipts.deliveredFingerprints[.fiveHourResetSoon] == pending.notification.fingerprint)
+
+        // A check inside the last 15 minutes neither repeats the reminder nor removes it.
+        await service.set(snapshot(at: reset.addingTimeInterval(-10 * 60)))
+        await model.refreshNow(manual: true)
+        #expect(delivery.delivered.isEmpty)
+        #expect(delivery.pending == pending)
+    }
+
+    @Test func signingOutRemovesThePendingReminder() async throws {
+        let (model, _, delivery, settings) = try makeModel()
+        await model.refreshNow(manual: true)
+        #expect(delivery.pending != nil)
+
+        model.signOut()
+        await waitUntil { !model.isSigningOut }
+        #expect(delivery.pending == nil)
+        #expect(settings.quotaNotificationReceipts.deliveredFingerprints[.fiveHourResetSoon] == nil)
+    }
+
+    @Test func turningNotificationsOffRemovesTheReminderAndOnSchedulesItWithoutACheck() async throws {
+        let (model, _, delivery, _) = try makeModel()
+        await model.refreshNow(manual: true)
+        model.setQuotaNotificationsEnabled(false)
+        #expect(delivery.pending == nil)
+
+        model.setQuotaNotificationsEnabled(true)
+        await waitUntil { delivery.pending != nil }
+        #expect(delivery.pending?.fireDate == reset.addingTimeInterval(-15 * 60))
+    }
+
+    @Test func usageBelowTheThresholdRemovesAnObsoleteReminder() async throws {
+        let (model, service, delivery, _) = try makeModel()
+        await model.refreshNow(manual: true)
+        #expect(delivery.pending != nil)
+
+        await service.set(SyntheticSnapshots.snapshot(fiveHourUsed: 5, fiveHourReset: reset.addingTimeInterval(5 * 3600)))
+        await model.refreshNow(manual: true)
+        #expect(delivery.pending == nil)
+        #expect(delivery.delivered.isEmpty)
+    }
+
+    private func makeModel() throws -> (CodexMenuBarModel, ReminderSnapshotService, ReminderSchedulingDelivery, CodexAppSettingsStore) {
+        let suite = "ResetReminderTests.\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        let settings = CodexAppSettingsStore(defaults: defaults)
+        settings.setQuotaNotificationsEnabled(true)
+        let service = ReminderSnapshotService(snapshot: snapshot(at: SyntheticSnapshots.now))
+        let delivery = ReminderSchedulingDelivery()
+        let history = FileManager.default.temporaryDirectory.appendingPathComponent("reminder-history-\(UUID().uuidString).json")
+        let model = CodexMenuBarModel(
+            service: service,
+            localUsageProvider: ReminderLocalUsageProvider(),
+            settingsStore: settings,
+            historyRepository: CodexHistoryRepository(store: CodexUsageHistoryStore(fileURL: history)),
+            notificationDelivery: delivery,
+            clock: CodexMenuBarClock(now: { SyntheticSnapshots.now }, sleep: { _ in try await Task.sleep(for: .seconds(3600)) }),
+            openURL: { _ in true })
+        return (model, service, delivery, settings)
+    }
+
+    private func snapshot(at date: Date) -> CodexSnapshot {
+        let base = SyntheticSnapshots.snapshot(fiveHourUsed: 80, fiveHourReset: reset)
+        return CodexSnapshot(capturedAt: date, executablePath: base.executablePath, account: base.account, limits: base.limits)
+    }
+
+    private func waitUntil(_ condition: () -> Bool) async {
+        for _ in 0..<200 where !condition() { try? await Task.sleep(for: .milliseconds(10)) }
+    }
+}
+
+@MainActor
+private final class ReminderSchedulingDelivery: CodexQuotaNotificationDelivering, CodexQuotaResetReminderScheduling {
+    private(set) var delivered: [CodexQuotaNotification] = []
+    private(set) var pending: CodexQuotaScheduledNotification?
+
+    func deliver(_ notifications: [CodexQuotaNotification]) async -> [CodexQuotaNotificationDeliveryResult] {
+        delivered += notifications
+        return notifications.map { CodexQuotaNotificationDeliveryResult(notification: $0, delivered: true) }
+    }
+    func scheduleResetReminder(_ reminder: CodexQuotaScheduledNotification) async -> Bool {
+        pending = reminder
+        return true
+    }
+    func cancelResetReminder() { pending = nil }
+}
+
+private struct ReminderLocalUsageProvider: CodexLocalUsageProviding {
+    func fetchLocalUsageSummary() async -> CodexLocalUsageFetchResult { .unavailable("Synthetic.") }
+}
+
+private actor ReminderSnapshotService: CodexServiceClient {
+    private var snapshot: CodexSnapshot
+    init(snapshot: CodexSnapshot) { self.snapshot = snapshot }
+    func set(_ snapshot: CodexSnapshot) { self.snapshot = snapshot }
+    func fetchSnapshotResponse() async throws -> CodexServiceSnapshotResponse {
+        CodexServiceSnapshotResponse(authMode: .chatGPT, snapshot: snapshot, errorMessage: nil)
+    }
+    func beginChatGPTSignIn() async throws -> CodexDeviceAuthStart { throw SyntheticFailure() }
+    func completeChatGPTSignIn(flowID: String) async throws -> CodexDeviceAuthPollResult { throw SyntheticFailure() }
+    func signOut() async throws {}
+}

@@ -215,13 +215,14 @@ final class OpenAIMonitorModel {
             do {
                 let result = try await Self.fetch(client: client, credential: credential, now: now, allowUnofficial: allowUnofficial)
                 guard let self, self.generation == currentGeneration, !Task.isCancelled else { return }
-                self.report = result.report; self.balance = result.balance; self.balanceError = result.balanceError
+                self.report = result.report; self.balance = result.balance ?? (result.keepsLastBalance ? self.balance : nil); self.balanceError = result.balanceError
                 self.isValidated = true; self.validatedAt = now; self.isRefreshing = false
             } catch {
                 guard let self, self.generation == currentGeneration, !Task.isCancelled else { return }
                 self.error = (error as? OpenAIAPIError)?.localizedDescription ?? "The read-only API check failed. Try again later."
-                // The previous report stays (with its own check time) so it is visibly retained, not silently dropped.
-                self.isValidated = false; self.balance = nil; self.balanceError = nil; self.isRefreshing = false
+                // The previous report and balance stay (with their own check times) so they are visibly retained, not silently dropped.
+                if !Self.keepsLastBalance(after: error) { self.balance = nil }
+                self.isValidated = false; self.balanceError = nil; self.isRefreshing = false
             }
         }
     }
@@ -230,6 +231,17 @@ final class OpenAIMonitorModel {
         let report: OpenAIAPIReport?
         let balance: OpenAICreditBalance?
         let balanceError: String?
+        /// True when only this balance read failed, so the last one is still the latest known.
+        var keepsLastBalance = false
+    }
+    /// A network or provider failure says nothing about the last balance. A refused or unusable
+    /// credential does: that connection has to be made again.
+    private nonisolated static func keepsLastBalance(after error: any Error) -> Bool {
+        guard let error = error as? OpenAIAPIError else { return true }
+        switch error {
+        case .invalidKey, .unauthorized, .permissionDenied, .unofficialAccessDisabled: return false
+        case .rateLimited, .unavailable, .malformedResponse, .paginationLimit: return true
+        }
     }
     private nonisolated static func fetch(client: OpenAIAPIClient, credential: OpenAIAPICredential, now: Date, allowUnofficial: Bool) async throws -> FetchResult {
         try Task.checkCancellation()
@@ -249,7 +261,7 @@ final class OpenAIMonitorModel {
         } catch is CancellationError { throw CancellationError() }
         catch {
             try Task.checkCancellation()
-            return FetchResult(report: report, balance: nil, balanceError: "The unofficial balance could not be read. The credential may lack billing permission, or the private endpoint may have changed. Open API billing to confirm your balance.")
+            return FetchResult(report: report, balance: nil, balanceError: "The unofficial balance could not be read. The credential may lack billing permission, or the private endpoint may have changed. Open API billing to confirm your balance.", keepsLastBalance: keepsLastBalance(after: error))
         }
     }
 
