@@ -20,9 +20,11 @@ the source of truth in your OpenAI account dashboard or invoices.
 - On-device quota history and forecasts, in the popup's History section on the Mac and
   in the Usage history view on iPhone and iPad.
 - On macOS, Settings → Data → Local activity shows access to the Codex sessions
-  folder. The local reader can analyse token burn, project and model activity,
-  cache-read pressure, tool-loop signals and context-window pressure when the
-  relevant data is present. The popup shows a Local activity section once a scan has
+  folder. The local reader can analyse token burn, folder and model activity (each
+  Git worktree is its own folder), cache-read pressure, tool-loop signals and
+  context-window pressure when the relevant data is present. Signals and
+  context-window pressure describe the last 24 hours and never change the state of
+  your quota. The popup shows a Local activity section once a scan has
   started, with or without a quota snapshot.
 
 ## Sign-in modes

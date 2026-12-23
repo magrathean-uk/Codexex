@@ -85,10 +85,10 @@ This is separate from ChatGPT sign-in: authenticated quota responses provide acc
 The local reader stays sandbox-safe and does not read browser state, cookies, private APIs, or token stores.
 It can surface:
 
-- today/week/session/project/model token burn
+- session, folder and model token burn (today and week in the status script only)
 - cache-read pressure
 - heavy shell/tool loops
-- expensive max-model turns with small output
+- expensive max-model requests with small output (whole sessions in the status script)
 - local reset-window, plan, and context-window pressure hints when present in session logs
 - missing local sessions
 
@@ -123,8 +123,9 @@ Pick an installed simulator destination before running iOS tests.
 
 ## iOS Live Activity
 
-Home Screen widgets now have separate `Subscription quota` and `API balance`
-configurations, each supporting small and medium sizes. The phone publishes a
+Widgets have separate `Subscription quota` and `API balance` configurations,
+each supporting small and medium sizes; the subscription widget also supports
+the circular, rectangular and inline Lock Screen sizes. The phone publishes a
 display-only atomic App Group cache; the extension never reads credentials or
 calls a provider. Successful source refreshes reload the timelines, while future
 entries age the cached observation. Installed widgets also qualify for
@@ -136,7 +137,7 @@ five-minute polling guarantee. The existing relay still uses silent app wakes
 while a live activity is registered; it does not send direct ActivityKit or
 WidgetKit content pushes. API-only Live Activity content is not implemented.
 
-Live Activity starts explicitly from iOS Settings after a valid quota refresh.
+Live Activity starts explicitly from the iOS dashboard or Settings after a valid quota refresh.
 While it runs, the app schedules on-device background refresh and registers
 for background notification wakes at the configured relay endpoint. The
 registration request carries an APNs token, its environment, and an opaque
@@ -154,7 +155,8 @@ Silent wakes fetch subscription quota without waiting for API billing requests.
 BGAppRefresh also fetches quota first, then refreshes any installed API widgets.
 Settings shows `Background updates` as Disabled, Pending or Registered; only an
 accepted relay registration is Registered. Reopening the app retries both SDK
-token registration and a pending relay request without discarding its retry.
+token registration and a pending relay request without discarding its retry. An
+unchanged token that the relay accepted less than a day ago is not sent again.
 `Test background update` requests a content-free wake for this installation only,
 then instructs the owner to background the app. The relay delays delivery by
 15 seconds and limits tests to once a minute. A successful request is not a
@@ -235,9 +237,12 @@ The normal path is:
 
 1. Xcode prebuild compiles the helper in release mode.
 2. The helper binary is staged in derived data.
-3. The app target embeds that helper into `Contents/Helpers/` and into the bundled XPC service's `Contents/Helpers/`.
-4. The embed script signs it when code signing is enabled.
+3. The service target embeds that helper into its own `Contents/Helpers/`, and the app target refreshes that copy in the bundled XPC service. The app's own `Contents/Helpers/` holds none.
+4. The embed script signs it when code signing is enabled, with the hardened runtime unless the build has only the local identity `-`.
 5. The app talks to the helper through the bundled XPC service.
+
+The hardened runtime applies only to a build with a real signing identity. On the
+signed archive, confirm before a release that the helper starts and sign-in works.
 
 Release builds follow Xcode's `ARCHS`: the helper is compiled for both
 `arm64` and `x86_64`, then combined before signing. Keep both Rust standard
@@ -340,7 +345,7 @@ This combines static checks, helper tests, and toolchain/build-settings checks. 
 
 ## Legacy probe quarantine
 
-Direct `codex app-server` capture is excluded from normal shipping builds unless `CODEXEX_ENABLE_LEGACY_PROBE` is explicitly defined. The reducer and payload support types remain available so existing core regression tests can still validate snapshot mapping without enabling the probe path.
+Direct `codex app-server` capture is excluded from normal shipping builds unless `CODEXEX_ENABLE_LEGACY_PROBE` is explicitly defined. The reducer and payload support types stay in the tree only for that probe, and `CodexSnapshotParityTests` and `CodexSnapshotParsingTests` cover them. They do not test the shipped path. The Mac path is covered by the helper's protocol tests and `CodexServiceContractsTests`, the iPhone path by `CodexRateLimitPayloadMapperTests`.
 
 ## Guardrails
 

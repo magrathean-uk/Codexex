@@ -2,6 +2,7 @@ Codexex 2027.1.0 has a new dashboard for iPhone and iPad.
 
 - See your 5-hour and weekly allowance together, each with its reset time. On a wide iPad window, your usage history sits beside them.
 - Small widgets show the limit that you are closest to, and every widget says when its reading was taken.
+- Lock Screen widgets show your subscription allowance.
 - Discreet external summaries, off by default, keep percentages and balances out of widgets, Live Activities and notifications.
 - ChatGPT sign-in shows your code before the browser opens.
 - Usage history is kept apart for each account. Readings that an earlier version saved without an account are not shown.

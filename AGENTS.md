@@ -8,7 +8,7 @@ Codexex is a macOS menu bar app with an iPhone and iPad companion. It shows how 
 - `Sources/CodexMeterApp/`: the Mac app. `Support/` holds the model, history, notifications and XPC client; `UI/` and `Windows/` hold the views.
 - `Sources/CodexMeteriOS/`: the iPhone and iPad app. It signs in and fetches quota itself, in Swift, without the helper.
 - `Sources/CodexMeterWidgets/`: Home Screen widgets and the Live Activity views.
-- `Sources/CodexDesign/`: colours, type and motion for the iOS app.
+- `Sources/CodexDesign/`: the spacing and font values of the iOS dashboard.
 - `Sources/CodexexXPCService/` and `Helper/CodexexHelper/`: the Mac helper boundary. A sandboxed service starts the Rust helper, which does the device-code sign-in and the quota requests.
 - `Packages/`: copies of two telemetry packages that are maintained elsewhere. Report a defect in them instead of fixing it here, because the next copy overwrites the change.
 - `Tests/`: Swift tests for core, the Mac app, the XPC service and the iOS app. The helper's tests are in its crate.

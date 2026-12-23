@@ -104,12 +104,14 @@ require_text "### Archive and export" docs/development/runbook.md
 require_text "umask 022" docs/development/runbook.md
 grep -Eq 'MARKETING_VERSION: [0-9]+\.[0-9]+\.[0-9]+' project.yml || fail "missing marketing version"
 grep -Eq 'CURRENT_PROJECT_VERSION: [1-9][0-9]*' project.yml || fail "missing positive build number"
+release_version="$(sed -nE 's/^ *MARKETING_VERSION: ([0-9.]+).*/\1/p' project.yml | head -n 1)"
 for release_platform in IOS MACOS; do
   release_metadata="fastlane/metadata/up-6762058457/$release_platform/en-US"
   for release_field in description whats_new promotional_text keywords; do
     require_file "$release_metadata/$release_field.txt"
     [[ -s "$release_metadata/$release_field.txt" ]] || fail "empty $release_platform $release_field"
   done
+  require_text "Codexex $release_version " "$release_metadata/whats_new.txt"
 done
 python3 - <<'PY'
 from pathlib import Path

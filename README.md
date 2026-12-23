@@ -49,9 +49,9 @@ is in [.github/CONTRIBUTING.md](.github/CONTRIBUTING.md) and support in
 - Reported 5-hour quota, weekly allowance and reset timing in the macOS menu bar and popup.
 - Extra-usage credits shown next to subscription quota when a balance is reported.
 - Native iPhone and iPad quota views, Preview Mode and an optional Live Activity.
-- Home Screen widgets for quota and API balance.
+- Home Screen widgets for quota and API balance, and Lock Screen widgets for quota.
 - On-device usage history and forecasts on Mac, iPhone and iPad.
-- Local session analysis on macOS: token burn, project and model activity, context-window pressure.
+- Local session analysis on macOS: token burn, folder and model activity, context-window pressure.
 - Sign in with a ChatGPT subscription (device-code flow), connect an OpenAI API key, or both.
 - Optional prepaid API balance check. It is unofficial, off by default and may breach OpenAI account terms; the app explains the risk before you switch it on.
 - Optional quota notifications and appearance settings on Mac, iPhone and iPad, and launch at login on macOS.

@@ -35,7 +35,7 @@ extension CodexiOSService {
         guard let tokens = try? CodexiOSCredentialCoordinator.shared.loadTokens(from: CodexiOSTokenStore()).tokens else {
             return nil
         }
-        return CodexAccount(authType: "chatGPT", email: tokens.email, planType: tokens.planType)
+        return tokens.account
     }
 }
 
