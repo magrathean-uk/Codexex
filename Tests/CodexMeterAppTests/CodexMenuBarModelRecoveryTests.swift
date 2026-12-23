@@ -12,16 +12,16 @@ final class CodexMenuBarModelRecoveryTests: XCTestCase {
         defer { defaults.removePersistentDomain(forName: "ModelRecovery.\(suite)") }
         let settings = CodexAppSettingsStore(defaults: defaults)
         settings.setAutoRefreshEnabled(false)
-        func model(_ service: ScriptedService) -> CodexMenuBarModel {
+        func model(_ service: RecoveryService) -> CodexMenuBarModel {
             makeIsolatedModel(service: service, provider: QueuedLocalUsageProvider(), suite: suite,
                               settingsStore: settings, deviceAuthPollingConfiguration: Self.fast)
         }
-        let first = model(ScriptedService([.reading("a@example.invalid", 40)]))
+        let first = model(RecoveryService([.reading("a@example.invalid", 40)]))
         await first.start()
         XCTAssertEqual(first.usageHistory.count, 1)
 
         // Launch while the helper does not answer, then sign in with account B; its first check is offline.
-        let second = model(ScriptedService([.noHelper, .offline]))
+        let second = model(RecoveryService([.noHelper, .offline]))
         await second.start()
         XCTAssertFalse(second.isSignedIn)
         second.startChatGPTSignIn(opensBrowser: false)
@@ -29,7 +29,7 @@ final class CodexMenuBarModelRecoveryTests: XCTestCase {
         XCTAssertTrue(second.usageHistory.isEmpty, "A's readings are shown while B is signed in")
 
         // And at the next launch without a connection.
-        let third = model(ScriptedService([.offline]))
+        let third = model(RecoveryService([.offline]))
         await third.start()
         XCTAssertTrue(third.isSignedIn)
         XCTAssertTrue(third.usageHistory.isEmpty, "A's readings are shown at B's next offline launch")
@@ -43,7 +43,7 @@ final class CodexMenuBarModelRecoveryTests: XCTestCase {
         defer { defaults.removePersistentDomain(forName: "ModelRecovery.\(suite)") }
         let settings = CodexAppSettingsStore(defaults: defaults)
         settings.setRefreshIntervalSeconds(3_600)
-        let service = ScriptedService([.reading("a@example.invalid", 40), .offline, .offline])
+        let service = RecoveryService([.reading("a@example.invalid", 40), .offline, .offline])
         let model = makeIsolatedModel(service: service, provider: QueuedLocalUsageProvider(), suite: suite,
                                       settingsStore: settings, clock: clock.clock)
         await model.start()
@@ -61,7 +61,7 @@ final class CodexMenuBarModelRecoveryTests: XCTestCase {
         defer { defaults.removePersistentDomain(forName: "ModelRecovery.\(suite)") }
         let settings = CodexAppSettingsStore(defaults: defaults)
         let provider = QueuedLocalUsageProvider()
-        let model = makeIsolatedModel(service: ScriptedService([.offline]), provider: provider, suite: suite,
+        let model = makeIsolatedModel(service: RecoveryService([.offline]), provider: provider, suite: suite,
                                       settingsStore: settings)
         model.stopReadingLocalSessions()
         model.setLaunchAtLoginEnabled(true) { _ in CodexLaunchAtLoginChangeResult(isEnabled: true, errorMessage: nil) }
@@ -81,7 +81,7 @@ final class CodexMenuBarModelRecoveryTests: XCTestCase {
 
     /// The browser did not open, nobody polls, and the code has long run out.
     func testADeadCodeDoesNotStopAutomaticChecks() async throws {
-        let service = ScriptedService([.reading("a@example.invalid", 40)])
+        let service = RecoveryService([.reading("a@example.invalid", 40)])
         let model = makeIsolatedModel(
             service: service, provider: QueuedLocalUsageProvider(),
             deviceAuthPollingConfiguration: .init(intervalSeconds: 1, timeoutSeconds: 0.05, requestTimeoutSeconds: 1),
@@ -107,7 +107,7 @@ final class CodexMenuBarModelRecoveryTests: XCTestCase {
     }
 }
 
-private actor ScriptedService: CodexServiceClient {
+private actor RecoveryService: CodexServiceClient {
     enum Answer { case reading(String, Double), offline, noHelper }
     private var answers: [Answer]
     init(_ answers: [Answer]) { self.answers = answers }
