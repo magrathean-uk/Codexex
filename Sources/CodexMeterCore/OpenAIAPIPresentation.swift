@@ -27,6 +27,13 @@ public enum OpenAIAPIFormatting {
         return value > 0 && value < cent ? "Less than " + cent.formatted(style) : value.formatted(style)
     }
 
+    /// A US dollar balance for the menu bar and the widgets, e.g. "$1,234.50" or "<$0.01".
+    public static func compactBalance(_ value: Decimal) -> String {
+        let style = Decimal.FormatStyle.Currency(code: "USD", locale: Locale(identifier: "en_US"))
+        let cent = Decimal(sign: .plus, exponent: -2, significand: 1)
+        return value > 0 && value < cent ? "<" + cent.formatted(style) : value.formatted(style)
+    }
+
     public static func cachedInputText(_ usage: OpenAIAPIUsage, locale: Locale = .current) -> String {
         switch usage.cachedInputCoverage {
         case .noUsage: return "No usage rows"

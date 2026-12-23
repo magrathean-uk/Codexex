@@ -115,7 +115,7 @@ extension MonitoringWidgetSnapshot {
         locale: Locale = .autoupdatingCurrent
     ) -> MonitoringAPIPresentation {
         MonitoringAPIPresentation(
-            amountText: apiRemainingUSD.map { $0.formatted(.currency(code: "USD").locale(Locale(identifier: "en_US"))) },
+            amountText: apiRemainingUSD.map(OpenAIAPIFormatting.compactBalance),
             unit: "USD",
             checkedText: CodexTimeText.checkedText(apiUpdatedAt, now: now, timeZone: timeZone, locale: locale),
             observedAt: apiUpdatedAt,

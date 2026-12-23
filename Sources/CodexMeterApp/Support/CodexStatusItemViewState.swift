@@ -38,7 +38,7 @@ struct CodexStatusItemViewState: Equatable {
         if !model.previewModeEnabled, canShowAPI, !model.isSignedIn, model.apiMonitor.hasKey {
             let monitor = model.apiMonitor
             let balance = monitor.unofficialBalanceEnabled ? monitor.balance : nil
-            let rawTitle = balance.map { $0.remainingUSD.formatted(.currency(code: "USD").locale(Locale(identifier: "en_US"))) }
+            let rawTitle = balance.map { OpenAIAPIFormatting.compactBalance($0.remainingUSD) }
                 ?? (monitor.keyKind == .billingSession ? "Reconnect API" : "API")
             // With an API key this text only explains why there is no balance; no check has failed.
             let balanceError = monitor.unofficialBalanceEnabled && monitor.keyKind == .billingSession ? monitor.balanceError : nil

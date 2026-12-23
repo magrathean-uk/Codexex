@@ -39,6 +39,9 @@ xcodegen generate --spec project.yml
 # Mac app, XPC service and embedded helper (this also builds the helper)
 xcodebuild -project CodexMeter.xcodeproj -scheme CodexMeterApp -destination 'platform=macOS' build
 
+# XPC service tests, which `swift test` does not include
+xcodebuild -project CodexMeter.xcodeproj -scheme CodexMeterApp -destination 'platform=macOS' test -only-testing:CodexexXPCServiceTests
+
 # iPhone, iPad and widgets; use an installed simulator, or `build` instead of `test` to compile only
 xcodebuild -project CodexMeter.xcodeproj -scheme CodexMeteriOS -destination 'platform=iOS Simulator,name=<device>' test
 
@@ -83,4 +86,4 @@ The Mac build compiles the helper with the rustup `stable` toolchain. There is n
 
 ## Done means
 
-The checks for the changed area ran and passed: `swift test` for core and Mac code, the helper tests for the crate, an Xcode build of every app that compiles a changed file, and the iOS tests for the phone. The report names the device types that were exercised and anything that was not run. The documents and privacy text match the change, and nothing was published.
+The checks for the changed area ran and passed: `swift test` for core and Mac code, the `CodexexXPCServiceTests` for the XPC service, the helper tests for the crate, an Xcode build of every app that compiles a changed file, and the iOS tests for the phone. The report names the device types that were exercised and anything that was not run. The documents and privacy text match the change, and nothing was published.

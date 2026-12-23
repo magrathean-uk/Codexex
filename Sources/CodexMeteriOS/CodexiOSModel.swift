@@ -88,6 +88,8 @@ final class CodexiOSModel {
     var flowID: String?
     /// True from the moment a new code is issued until the person opens the browser or puts it off.
     var isSignInCodePresented = false
+    /// True once the browser has opened for the pending code; then checking is the next step.
+    private(set) var hasOpenedSignInPage = false
     var lastUpdatedAt: Date?
     var retryAvailableAt: Date?
     private(set) var hasCheckedLiveActivityAvailability = false
@@ -283,7 +285,8 @@ final class CodexiOSModel {
                 previewModeAtStart: previewModeAtStart
             ) else { return }
             if let pending {
-                applyPendingSignIn(pending, message: "Resuming ChatGPT sign-in.")
+                // This code can have been used in the browser before the app closed.
+                applyPendingSignIn(pending, pageWasOpened: true, message: "Resuming ChatGPT sign-in.")
                 await checkSignIn()
                 return
             }
@@ -310,7 +313,7 @@ final class CodexiOSModel {
             accountGeneration: accountGeneration,
             previewModeAtStart: previewModeAtStart
         ) else { return }
-        await refresh()
+        await refresh(automatic: true)
     }
 
     /// Shows the newest stored reading of the saved account, with its own check time, while that
@@ -369,11 +372,12 @@ final class CodexiOSModel {
         snapshot == restoredReading ? nil : snapshot
     }
 
-    func refresh() async {
-        await refresh(includeAPIMonitor: true, prioritizeQuota: false)
+    /// `automatic` is for checks that nobody asked for, so the API monitor explains no wait.
+    func refresh(automatic: Bool = false) async {
+        await refresh(includeAPIMonitor: true, prioritizeQuota: false, automatic: automatic)
     }
 
-    private func refresh(includeAPIMonitor: Bool, prioritizeQuota: Bool) async {
+    private func refresh(includeAPIMonitor: Bool, prioritizeQuota: Bool, automatic: Bool) async {
         guard isRefreshing == false else { return }
         guard previewModeEnabled == false else {
             applyPreviewSnapshot()
@@ -389,11 +393,11 @@ final class CodexiOSModel {
         // Each source loads on its own: the API check runs in its own task, so a slow or failed
         // API never delays the subscription reading (and the inverse). In the foreground both start
         // together; a short background budget reads the subscription first, then the API.
-        if includeAPIMonitor && !prioritizeQuota { apiMonitor.refresh() }
+        if includeAPIMonitor && !prioritizeQuota { apiMonitor.refresh(automatic: automatic) }
         await refreshSubscription(generation: generation)
         guard !Task.isCancelled, generation == accountOperationGeneration, !previewModeEnabled else { return }
         if includeAPIMonitor && prioritizeQuota {
-            apiMonitor.refresh()
+            apiMonitor.refresh(automatic: automatic)
             await apiMonitor.waitForPendingRequest()
         }
     }
@@ -452,7 +456,9 @@ final class CodexiOSModel {
             let auth = try await service.beginSignIn()
             guard generation == accountOperationGeneration else { return }
             // Safari asks for this code, so it opens only once the person has seen it here.
-            applyPendingSignIn(auth, message: "Copy the code, then open your browser to enter it.")
+            applyPendingSignIn(
+                auth, pageWasOpened: false, message: "Copy the code, then open your browser to enter it."
+            )
             signInApproval = .waiting
             isSignInCodePresented = true
         } catch {
@@ -487,7 +493,7 @@ final class CodexiOSModel {
                 statusMessage = "Signed in."
                 clearPendingSignIn()
                 completeOnboarding()
-                await refresh()
+                await refresh(automatic: true)
             }
         } catch {
             guard generation == accountOperationGeneration else { return }
@@ -561,7 +567,7 @@ final class CodexiOSModel {
             await checkSignInAfterReturn()
         } else if refreshWhenActive, canAutoRefresh {
             guard isRefreshDue(interval: liveActivityCadence) else { return }
-            await refresh()
+            await refresh(automatic: true)
         }
     }
 
@@ -584,6 +590,7 @@ final class CodexiOSModel {
         let didOpen = await openURLAction(verificationURL)
         guard generation == accountOperationGeneration,
               self.verificationURL == verificationURL else { return }
+        if didOpen { hasOpenedSignInPage = true }
         statusMessage = didOpen
             ? "Safari opened. Enter the device code to continue."
             : Self.manualSignInMessage
@@ -751,7 +758,7 @@ final class CodexiOSModel {
                   self.previewModeEnabled == false else { return }
             self.usageHistory = restoredHistory.samples
             self.usageHistoryFailure = restoredHistory.failure
-            await self.refresh()
+            await self.refresh(automatic: true)
         }
     }
 
@@ -1078,7 +1085,7 @@ final class CodexiOSModel {
         // The open app's own model may have begun a sign-in, sign-out or reset while the wake prepared.
         guard isAccountChanging == false else { return true }
 
-        await refresh(includeAPIMonitor: refreshAPIWidgets && hasInstalledWidgets, prioritizeQuota: true)
+        await refresh(includeAPIMonitor: refreshAPIWidgets && hasInstalledWidgets, prioritizeQuota: true, automatic: true)
         // A reading without a weekly period leaves the activity stale, but the quota check itself succeeded.
         let lacksWeeklyPeriod = checkedSnapshot.map {
             CodexLiveActivityPresentation.state(snapshot: $0, showFiveHour: false) == nil
@@ -1316,7 +1323,8 @@ final class CodexiOSModel {
         }
     }
 
-    private func applyPendingSignIn(_ auth: CodexiOSDeviceAuthStart, message: String) {
+    private func applyPendingSignIn(_ auth: CodexiOSDeviceAuthStart, pageWasOpened: Bool, message: String) {
+        hasOpenedSignInPage = pageWasOpened
         flowID = auth.flowID
         verificationURL = auth.verificationURL
         deviceCode = auth.userCode
@@ -1331,6 +1339,7 @@ final class CodexiOSModel {
         deviceCode = nil
         verificationURL = nil
         flowID = nil
+        hasOpenedSignInPage = false
         isSignInCodePresented = false
     }
 

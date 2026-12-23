@@ -2,10 +2,8 @@ import SwiftUI
 import CodexMeterCore
 
 struct CodexiOSSubscriptionConnectionView: View {
-    @Environment(\.scenePhase) private var scenePhase
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Bindable var model: CodexiOSModel
-    @State private var returnedFromSafari = false
 
     static func status(for model: CodexiOSModel) -> String {
         if model.previewModeEnabled { return "Preview" }
@@ -43,15 +41,15 @@ struct CodexiOSSubscriptionConnectionView: View {
                 } footer: { Text("Enter this code in your browser, then return here.") }
                     .transition(.opacity)
                 Section {
-                    Button(returnedFromSafari ? CodexSignInApprovalAction.checkStatus.title : CodexSignInApprovalAction.openBrowser.title) {
-                        Task { if returnedFromSafari { await model.checkSignIn() } else { await model.openSignInPage() } }
+                    Button(model.hasOpenedSignInPage ? CodexSignInApprovalAction.checkStatus.title : CodexSignInApprovalAction.openBrowser.title) {
+                        Task { if model.hasOpenedSignInPage { await model.checkSignIn() } else { await model.openSignInPage() } }
                     }
                     .buttonStyle(.borderedProminent).controlSize(.large).buttonSizing(.flexible)
                     .tint(CodexiOSTheme.prominentTint)
                     .disabled(model.isSigningIn || model.isCheckingSavedAccount)
                     .accessibilityIdentifier("ios.signIn.primaryAction")
-                    Button(returnedFromSafari ? "Open browser again" : CodexSignInApprovalAction.checkStatus.title) {
-                        Task { if returnedFromSafari { await model.openSignInPage() } else { await model.checkSignIn() } }
+                    Button(model.hasOpenedSignInPage ? "Open browser again" : CodexSignInApprovalAction.checkStatus.title) {
+                        Task { if model.hasOpenedSignInPage { await model.openSignInPage() } else { await model.checkSignIn() } }
                     }
                     .disabled(model.isSigningIn || model.isCheckingSavedAccount)
                     Button(CodexSignInApprovalAction.startAgain.title) { Task { await model.restartSignIn() } }
@@ -77,7 +75,7 @@ struct CodexiOSSubscriptionConnectionView: View {
                     if model.liveAccountState == .unavailable {
                         Button("Sign out", role: .destructive) { Task { await model.signOut() } }
                     }
-                } footer: { Text(model.liveAccountState == .unavailable ? "Retry your saved connection." : "Safari opens to approve the connection.") }
+                } footer: { Text(model.liveAccountState == .unavailable ? "Retry your saved connection." : "You get a code first, then your browser opens to approve the connection.") }
                     .transition(.opacity)
             }
             if let error = model.errorMessage {
@@ -90,8 +88,6 @@ struct CodexiOSSubscriptionConnectionView: View {
         .tint(CodexiOSTheme.actionTint)
         .animation(reduceMotion ? nil : .easeOut(duration: 0.18), value: model.hasPendingSignIn)
         .animation(reduceMotion ? nil : .easeOut(duration: 0.18), value: model.isSigningIn)
-        .onChange(of: scenePhase) { _, value in if value == .active && model.hasPendingSignIn { returnedFromSafari = true } }
-        .onAppear { returnedFromSafari = model.hasPendingSignIn }
     }
 
     private var signInFeedback: String? {

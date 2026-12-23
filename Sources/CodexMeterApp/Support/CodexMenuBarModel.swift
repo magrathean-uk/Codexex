@@ -916,7 +916,7 @@ final class CodexMenuBarModel {
             return
         }
         lastAPIRefreshAt = now
-        apiMonitor.refresh()
+        apiMonitor.refresh(automatic: manual == false)
     }
 
     private var automaticRefreshDelay: TimeInterval {

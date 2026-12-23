@@ -128,6 +128,11 @@ import Testing
         #expect(api.unit == "USD")
         #expect(api.checkedText.hasPrefix("Checked Today "))
         #expect(!api.isStale)
+        // A balance below one cent is not shown as nothing left.
+        for (amount, text) in [("0.0042", "<$0.01"), ("0.01", "$0.01"), ("0", "$0.00")] {
+            let small = MonitoringWidgetSnapshot(apiRemainingUSD: Decimal(string: amount), apiUpdatedAt: now)
+            #expect(small.apiPresentation(now: now, timeZone: utc, locale: locale).amountText == text)
+        }
         let none = MonitoringWidgetSnapshot.empty.apiPresentation(now: now)
         #expect(none.amountText == nil)
         #expect(none.discreetTitle == "Check needed")

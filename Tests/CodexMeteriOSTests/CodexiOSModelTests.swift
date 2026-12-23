@@ -226,12 +226,18 @@ final class CodexiOSModelTests: XCTestCase {
         XCTAssertEqual(model.signInApproval, .waiting)
         XCTAssertEqual(copiedValues, [])
         XCTAssertEqual(openedURLs, [], "Safari must not open before the person has seen the code.")
+        XCTAssertFalse(model.hasOpenedSignInPage)
+
+        // "Not now" only closes the code, so opening the browser stays the next step.
+        model.isSignInCodePresented = false
+        XCTAssertFalse(model.hasOpenedSignInPage)
 
         await model.copyCodeAndOpenSignInPage()
         let openedSignInURLs = await recorder.urls()
         XCTAssertEqual(copyRecorder.values, ["ABCD-1234"])
         XCTAssertEqual(openedSignInURLs, [url])
         XCTAssertFalse(model.isSignInCodePresented)
+        XCTAssertTrue(model.hasOpenedSignInPage)
         XCTAssertEqual(model.statusMessage, "Safari opened. Enter the device code to continue.")
 
         await model.handleSceneDidBecomeActive(
@@ -244,6 +250,7 @@ final class CodexiOSModelTests: XCTestCase {
         XCTAssertTrue(model.isSignedIn)
         XCTAssertTrue(model.hasCompletedOnboarding)
         XCTAssertFalse(model.hasPendingSignIn)
+        XCTAssertFalse(model.hasOpenedSignInPage)
         XCTAssertNotNil(model.snapshot)
         XCTAssertEqual(pollCount, 1)
         XCTAssertEqual(fetchCount, 1)

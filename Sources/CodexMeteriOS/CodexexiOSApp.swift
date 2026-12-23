@@ -122,7 +122,7 @@ final class CodexiOSAppDelegate: NSObject, UIApplicationDelegate {
         Task {
             // Sign-in, sign-out or reset may have started since the wake took the model.
             guard !model.isAccountChanging else { return }
-            await model.refresh()
+            await model.refresh(automatic: true)
         }
     }
 
@@ -137,7 +137,7 @@ final class CodexiOSAppDelegate: NSObject, UIApplicationDelegate {
               model.canAutoRefresh, !model.isRetryCoolingDown else { return }
         Task {
             guard !model.isAccountChanging else { return }
-            await model.refresh()
+            await model.refresh(automatic: true)
         }
     }
 
