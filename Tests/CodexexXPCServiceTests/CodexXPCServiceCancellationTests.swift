@@ -23,6 +23,22 @@ final class CodexXPCServiceCancellationTests: XCTestCase {
         XCTAssertEqual(try process.send("helper lookup succeeded"), "helper lookup succeeded")
     }
 
+    func testHelperDoesNotInheritVariablesOfTheCodexLibrary() throws {
+        let name = "CODEX_REFRESH_TOKEN_URL_OVERRIDE"
+        setenv(name, "https://example.invalid/token", 1)
+        defer { unsetenv(name) }
+        let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let helperURL = directory.appending(path: "codexex-helper")
+        try Data("#!/bin/sh\nread line\necho \"${\(name):-absent} ${HOME:+home}\"\n".utf8).write(to: helperURL)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: helperURL.path)
+
+        let process = CodexHelperProcess(helperURLProvider: { helperURL })
+
+        XCTAssertEqual(try process.send("{}"), "absent home")
+    }
+
     func testPersistedDeviceAuthCancellationUsesTypedHelperRequest() async {
         let helper = CancelRecordingHelperSession()
         let service = CodexXPCService(helper: helper)
@@ -37,6 +53,77 @@ final class CodexXPCServiceCancellationTests: XCTestCase {
         await fulfillment(of: [cancelled], timeout: 2)
         XCTAssertEqual(helper.request?.method, .cancelDeviceAuth)
         XCTAssertEqual(helper.request?.flowID, flowID)
+    }
+
+    func testHelperKeepsProxySettingsButNoAddedCertificateAuthority() {
+        let kept = CodexHelperProcess.helperEnvironment(from: [
+            "HTTPS_PROXY": "http://proxy.example.invalid:8080", "no_proxy": "localhost",
+            "SSL_CERT_FILE": "/example/ca.pem", "CODEX_CA_CERTIFICATE": "/example/ca.pem"
+        ])
+
+        XCTAssertEqual(Set(kept.keys), ["HTTPS_PROXY", "no_proxy"])
+    }
+
+    func testCancelSignsOutWhenTheSameFlowHadAlreadySignedIn() async {
+        let helper = SignedInHelperSession()
+        let service = CodexXPCService(helper: helper)
+        let flowID = "abcdefghijklmnopqrstuvwxyzABCDEFGH123456789"
+        let polled = expectation(description: "poll answered")
+        let cancelled = expectation(description: "flow cancelled")
+
+        service.completeChatGPTSignIn(flowID: flowID) { _, error in
+            XCTAssertNil(error)
+            polled.fulfill()
+        }
+        service.cancelChatGPTSignIn(flowID: flowID) { error in
+            XCTAssertNil(error)
+            cancelled.fulfill()
+        }
+
+        await fulfillment(of: [polled, cancelled], timeout: 2)
+        XCTAssertEqual(helper.methods, [.pollDeviceAuth, .signOut])
+    }
+
+    func testCancelSignsOutWhenAnUnansweredPollHadFinishedTheSignIn() async {
+        let helper = UnansweredPollHelperSession(
+            laterPoll: .init(type: .error, message: "Sign-in code expired. Start again.")
+        )
+
+        let cancelError = await cancelAfterAnUnansweredPoll(helper)
+
+        XCTAssertNil(cancelError)
+        XCTAssertEqual(helper.methods, [.pollDeviceAuth, .pollDeviceAuth, .signOut])
+    }
+
+    func testCancelKeepsAnEarlierSignInWhenAnUnansweredPollLeftTheFlowPending() async {
+        let helper = UnansweredPollHelperSession(laterPoll: .init(type: .deviceAuthPending))
+
+        let cancelError = await cancelAfterAnUnansweredPoll(helper)
+
+        XCTAssertNil(cancelError)
+        XCTAssertEqual(helper.methods, [.pollDeviceAuth, .pollDeviceAuth, .cancelDeviceAuth])
+    }
+
+    func testCancelFailsWhileTheOutcomeOfAPollStaysUnknown() async {
+        let helper = UnansweredPollHelperSession(laterPoll: nil)
+
+        let cancelError = await cancelAfterAnUnansweredPoll(helper)
+
+        XCTAssertNotNil(cancelError)
+        XCTAssertEqual(helper.methods, [.pollDeviceAuth, .pollDeviceAuth])
+    }
+
+    /// Returns the error of a cancel that follows a poll without an answer.
+    private func cancelAfterAnUnansweredPoll(_ helper: UnansweredPollHelperSession) async -> String? {
+        let service = CodexXPCService(helper: helper)
+        let flowID = "abcdefghijklmnopqrstuvwxyzABCDEFGH123456789"
+        let pollError = await withCheckedContinuation { (continuation: CheckedContinuation<String?, Never>) in
+            service.completeChatGPTSignIn(flowID: flowID) { _, error in continuation.resume(returning: error) }
+        }
+        XCTAssertNotNil(pollError)
+        return await withCheckedContinuation { (continuation: CheckedContinuation<String?, Never>) in
+            service.cancelChatGPTSignIn(flowID: flowID) { error in continuation.resume(returning: error) }
+        }
     }
 
     func testCancelInterruptsBlockedSendDrainsBeforeNextSendAndKeepsSessionReusable() async throws {
@@ -156,6 +243,66 @@ final class CodexXPCServiceCancellationTests: XCTestCase {
         XCTAssertEqual(try process.send("second"), "second")
         process.reset()
     }
+
+    func testCancelLetsTheHelperFinishItsRequestBeforeTheNextOneStarts() async throws {
+        let helperURL = try makeHelper(#"sleep 0.5; : > "$0.saved"; echo "$request""#)
+        defer { try? FileManager.default.removeItem(at: helperURL.deletingLastPathComponent()) }
+        let process = CodexHelperProcess(helperURLProvider: { helperURL })
+        let (outcome, sendFinished) = try await startSend(to: process, helperURL: helperURL)
+
+        process.reset()
+
+        XCTAssertTrue(FileManager.default.fileExists(atPath: helperURL.path + ".saved"))
+        await fulfillment(of: [sendFinished], timeout: 3)
+        XCTAssertEqual(outcome.value, "request")
+        XCTAssertEqual(try process.send("next"), "next")
+    }
+
+    func testCancelStopsAHelperThatDoesNotEndAndInterruptsTheBlockedRead() async throws {
+        let helperURL = try makeHelper("exec sleep 60")
+        defer { try? FileManager.default.removeItem(at: helperURL.deletingLastPathComponent()) }
+        let process = CodexHelperProcess(helperURLProvider: { helperURL }, terminationGrace: 0.2)
+        let (outcome, sendFinished) = try await startSend(to: process, helperURL: helperURL)
+
+        process.reset()
+
+        await fulfillment(of: [sendFinished], timeout: 3)
+        XCTAssertNotNil(outcome.error)
+    }
+
+    /// A helper that marks a request as received before it runs `script`.
+    private func makeHelper(_ script: String) throws -> URL {
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        let helperURL = directory.appendingPathComponent("codexex-helper")
+        let contents = "#!/bin/sh\nread -r request\n: > \"$0.received\"\n\(script)\n"
+        try Data(contents.utf8).write(to: helperURL)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: helperURL.path)
+        return helperURL
+    }
+
+    /// Returns when the helper has the request and the send waits for its answer.
+    private func startSend(
+        to process: CodexHelperProcess,
+        helperURL: URL
+    ) async throws -> (LockedSendOutcome, XCTestExpectation) {
+        let outcome = LockedSendOutcome()
+        let finished = expectation(description: "interrupted send finishes")
+        DispatchQueue.global().async {
+            do {
+                outcome.record(value: try process.send("request"))
+            } catch {
+                outcome.record(error: error)
+            }
+            finished.fulfill()
+        }
+        let deadline = Date().addingTimeInterval(5)
+        while FileManager.default.fileExists(atPath: helperURL.path + ".received") == false, Date() < deadline {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        return (outcome, finished)
+    }
 }
 
 private final class CancelRecordingHelperSession: CodexHelperSession {
@@ -178,6 +325,78 @@ private final class CancelRecordingHelperSession: CodexHelperSession {
         lock.lock()
         defer { lock.unlock() }
         return storedRequest
+    }
+}
+
+/// Answers a poll with a finished sign-in, as a helper does that was asked just before a cancel.
+private final class SignedInHelperSession: CodexHelperSession, @unchecked Sendable {
+    private let lock = NSLock()
+    private var storedMethods: [CodexHelperRequestMethod] = []
+
+    func send(_ request: CodexHelperRequest) throws -> CodexHelperResponseEnvelope {
+        lock.lock()
+        storedMethods.append(request.method)
+        lock.unlock()
+        return CodexHelperResponseEnvelope(
+            requestID: request.requestID,
+            type: request.method == .pollDeviceAuth ? .signedIn : .signedOut
+        )
+    }
+
+    func reset() {}
+
+    var methods: [CodexHelperRequestMethod] {
+        lock.lock()
+        defer { lock.unlock() }
+        return storedMethods
+    }
+}
+
+/// Leaves the first poll without an answer, as a helper does that ends after its time limit.
+private final class UnansweredPollHelperSession: CodexHelperSession, @unchecked Sendable {
+    struct Answer {
+        let type: CodexHelperResponseType
+        var message: String?
+    }
+
+    private let lock = NSLock()
+    private let laterPoll: Answer?
+    private var storedMethods: [CodexHelperRequestMethod] = []
+
+    /// Without an answer for them, the later polls time out too.
+    init(laterPoll: Answer?) {
+        self.laterPoll = laterPoll
+    }
+
+    func send(_ request: CodexHelperRequest) throws -> CodexHelperResponseEnvelope {
+        lock.lock()
+        let isFirst = storedMethods.isEmpty
+        storedMethods.append(request.method)
+        lock.unlock()
+
+        let answer: Answer
+        switch request.method {
+        case .pollDeviceAuth:
+            guard isFirst == false, let laterPoll else { throw FakeHelperError.timedOut }
+            answer = laterPoll
+        case .signOut:
+            answer = Answer(type: .signedOut)
+        default:
+            answer = Answer(type: .deviceAuthCancelled)
+        }
+        return CodexHelperResponseEnvelope(
+            requestID: request.requestID,
+            type: answer.type,
+            message: answer.message
+        )
+    }
+
+    func reset() {}
+
+    var methods: [CodexHelperRequestMethod] {
+        lock.lock()
+        defer { lock.unlock() }
+        return storedMethods
     }
 }
 

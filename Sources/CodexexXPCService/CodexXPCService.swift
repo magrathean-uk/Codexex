@@ -29,6 +29,13 @@ final class CodexXPCServiceDelegate: NSObject, NSXPCListenerDelegate {
 final class CodexXPCService: NSObject, CodexXPCServiceProtocol, @unchecked Sendable {
     private let helper: any CodexHelperSession
     private let operationQueue = DispatchQueue(label: "Codexex.xpc.service.operations")
+    /// The flow that ended in a stored sign-in. Used on `operationQueue` only.
+    private var signedInFlowID: String?
+    /// The flow whose last poll got no answer, so that the helper may have stored a sign-in
+    /// without a reply. Used on `operationQueue` only.
+    private var unansweredFlowID: String?
+    /// The helper's answer to a poll of a flow that it no longer has.
+    private static let endedFlowMessage = "Sign-in code expired. Start again."
 
     init(helper: any CodexHelperSession = CodexHelperProcessSession()) {
         self.helper = helper
@@ -62,8 +69,7 @@ final class CodexXPCService: NSObject, CodexXPCServiceProtocol, @unchecked Senda
         operationQueue.async { [self] in
             do {
                 let safeFlowID = try CodexXPCRequestGuards.validatedFlowID(flowID)
-                let envelope = try helper.send(CodexHelperRequest(method: .pollDeviceAuth, flowID: safeFlowID))
-                let result = try envelope.decodedDeviceAuthPollResult()
+                let result = try poll(safeFlowID)
                 reply(try JSONEncoder().encode(result), nil)
             } catch {
                 reply(nil, CodexXPCRequestGuards.redactedError(error))
@@ -71,10 +77,42 @@ final class CodexXPCService: NSObject, CodexXPCServiceProtocol, @unchecked Senda
         }
     }
 
+    /// Polls a flow and records what is known about its sign-in. Call on `operationQueue` only.
+    private func poll(_ flowID: String) throws -> CodexDeviceAuthPollResult {
+        let lastPollWasUnanswered = unansweredFlowID == flowID
+        unansweredFlowID = flowID
+        let envelope = try helper.send(CodexHelperRequest(method: .pollDeviceAuth, flowID: flowID))
+        unansweredFlowID = nil
+        if lastPollWasUnanswered, envelope.type == .error, envelope.message == Self.endedFlowMessage {
+            // The helper finished the flow after the service had stopped waiting for it.
+            signedInFlowID = flowID
+        }
+        let result = try envelope.decodedDeviceAuthPollResult()
+        if result.status == .signedIn { signedInFlowID = flowID }
+        return result
+    }
+
     func cancelChatGPTSignIn(flowID: String, reply: @escaping @Sendable (String?) -> Void) {
         operationQueue.async { [self] in
             do {
                 let safeFlowID = try CodexXPCRequestGuards.validatedFlowID(flowID)
+                if unansweredFlowID == safeFlowID {
+                    // A cancel succeeds for a finished flow too, so find out first if it finished.
+                    // Signing out without that could remove an earlier sign-in that is still valid.
+                    do {
+                        _ = try poll(safeFlowID)
+                    } catch {
+                        // An error from the helper is an answer. Without one, the cancel has to fail.
+                        if unansweredFlowID == safeFlowID { throw error }
+                    }
+                }
+                if signedInFlowID == safeFlowID {
+                    // The helper finished this sign-in while the cancel waited for it.
+                    try helper.send(CodexHelperRequest(method: .signOut)).requireResponse(.signedOut)
+                    signedInFlowID = nil
+                    reply(nil)
+                    return
+                }
                 let envelope = try helper.send(
                     CodexHelperRequest(method: .cancelDeviceAuth, flowID: safeFlowID)
                 )
