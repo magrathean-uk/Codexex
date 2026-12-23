@@ -318,6 +318,8 @@ struct OpenAIMonitorLifecycleTests {
             if offline.value { throw OpenAIAPIError.unavailable }
             return (Data(#"{"total_available":2.37}"#.utf8), HTTPURLResponse(url: request.url!, statusCode: rejected.value ? 401 : 200, httpVersion: nil, headerFields: nil)!)
         }, load: { .init(key: "sess-test-fixture", kind: .billingSession) }, persist: { _ in }, delete: {}, loadConsent: { true }, persistConsent: { _ in }, clock: { now })
+        // The menu bar asks to reconnect only after a refusal, not before the first check or without a network.
+        #expect(!monitor.needsReconnect)
         monitor.refresh()
         await monitor.waitForPendingRequest()
         offline.value = true
@@ -326,6 +328,7 @@ struct OpenAIMonitorLifecycleTests {
         await monitor.waitForPendingRequest()
         #expect(monitor.balance?.remainingUSD == Decimal(string: "2.37"))
         #expect(monitor.connectionStatus.phase == .retained)
+        #expect(!monitor.needsReconnect)
         offline.value = false
         rejected.value = true
         now.addTimeInterval(300)
@@ -333,6 +336,14 @@ struct OpenAIMonitorLifecycleTests {
         await monitor.waitForPendingRequest()
         #expect(monitor.balance == nil)
         #expect(monitor.error == OpenAIAPIError.unauthorized.localizedDescription)
+        #expect(monitor.needsReconnect)
+        rejected.value = false
+        now.addTimeInterval(300)
+        monitor.refresh()
+        await monitor.waitForPendingRequest()
+        #expect(!monitor.needsReconnect)
+        monitor.setUnofficialBalanceEnabled(false)
+        #expect(monitor.needsReconnect)
     }
 
     @Test(.timeLimit(.minutes(1))) func cancellingTheWaitStopsTheRequest() async {

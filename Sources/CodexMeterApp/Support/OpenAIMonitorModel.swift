@@ -6,6 +6,8 @@ import CodexMeterCore
 final class OpenAIMonitorModel {
     private(set) var hasKey = false
     private(set) var isValidated = false
+    /// OpenAI refused the saved credential at the last check.
+    private var wasRefused = false
     private(set) var deletionPending = false
     private(set) var isRefreshing = false
     private(set) var keyKind: OpenAIAPIKeyKind = .regular
@@ -77,6 +79,8 @@ final class OpenAIMonitorModel {
                                      balanceMonitoringEnabled: unofficialBalanceEnabled, hasError: error != nil,
                                      lastSuccessfulCheck: validatedAt))
     }
+    /// A new billing sign-in helps only when OpenAI refused the saved session or balance access is off.
+    var needsReconnect: Bool { hasKey && keyKind == .billingSession && (wasRefused || !unofficialBalanceEnabled) }
     /// Continue may only imply a verified choice when nothing is pending or failed.
     var canContinue: Bool { isValidated && !isRefreshing && error == nil && replacementError == nil && pendingReplacementKind == nil }
     /// Warning shown before saving a key of `kind` over the saved one.
@@ -94,6 +98,7 @@ final class OpenAIMonitorModel {
         cancelPendingRequest()
         lastAttempt = nil
         isValidated = false
+        wasRefused = false
         report = nil
         balance = nil
         balanceError = nil
@@ -157,6 +162,7 @@ final class OpenAIMonitorModel {
                 self.setDeletionPending(false)
                 self.error = nil
                 self.hasKey = true; self.keyKind = kind; self.organizationID = credential.organizationID; self.isValidated = true; self.report = result.report
+                self.wasRefused = false
                 self.balance = result.balance; self.balanceError = result.balanceError
                 self.validatedAt = now; self.lastAttempt = now; self.isRefreshing = false
                 self.pendingReplacementKind = nil
@@ -208,7 +214,7 @@ final class OpenAIMonitorModel {
     func disconnect() {
         guard !preview else { return }
         cancelPendingRequest()
-        hasKey = false; isValidated = false; organizationID = nil; report = nil; balance = nil; balanceError = nil; error = nil; validatedAt = nil; lastAttempt = nil
+        hasKey = false; isValidated = false; wasRefused = false; organizationID = nil; report = nil; balance = nil; balanceError = nil; error = nil; validatedAt = nil; lastAttempt = nil
         do { try deleteCredential(); setDeletionPending(false) }
         catch {
             setDeletionPending(true)
@@ -267,14 +273,14 @@ final class OpenAIMonitorModel {
                 guard let self, self.generation == currentGeneration, !Task.isCancelled else { return }
                 self.report = result.report; self.balance = result.balance; self.balanceError = result.balanceError
                 self.isValidated = true; self.validatedAt = now; self.isRefreshing = false
+                self.wasRefused = false
             } catch {
                 guard let self, self.generation == currentGeneration, !Task.isCancelled else { return }
                 self.error = (error as? OpenAIAPIError)?.localizedDescription ?? "The read-only API check failed. Try again later."
                 // The previous report and balance stay (with their own check times) so they are visibly retained, not silently dropped.
                 self.isValidated = false; self.balanceError = nil; self.isRefreshing = false
-                // Without a balance the menu bar asks to reconnect, which only helps when OpenAI rejected the session.
                 switch error as? OpenAIAPIError {
-                case .unauthorized, .permissionDenied: self.balance = nil
+                case .unauthorized, .permissionDenied: self.balance = nil; self.wasRefused = true
                 default: break
                 }
             }
