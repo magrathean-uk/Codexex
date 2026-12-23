@@ -35,7 +35,7 @@ final class CodexiOSModelTests: XCTestCase {
         XCTAssertEqual(snapshot.account.displayPlan, "PRO")
         XCTAssertFalse(snapshot.showsFiveHourLimit)
         XCTAssertNil(snapshot.codexLimit?.fiveHourWindow)
-        XCTAssertEqual(snapshot.codexLimit?.weeklyWindow?.remainingPercent, 60)
+        XCTAssertEqual(snapshot.codexLimit?.weeklyWindow?.remainingPercent, 32)
     }
 
     func testProAccountShowsReportedFiveHourWindow() {

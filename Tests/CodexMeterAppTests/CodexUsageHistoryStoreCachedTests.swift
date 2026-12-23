@@ -64,7 +64,8 @@ final class CodexUsageHistoryStorePersistenceTests: XCTestCase {
 
     func testDamagedHistoryIsKeptAsACopyWhileANewOneStarts() async throws {
         let fileURL = try makeHistoryFolder()
-        defer { try? FileManager.default.removeItem(at: fileURL.deletingLastPathComponent()) }
+        let folder = fileURL.deletingLastPathComponent()
+        defer { try? FileManager.default.removeItem(at: folder) }
         let corrupt = Data("sentinel-corrupt-history".utf8)
         try corrupt.write(to: fileURL)
         let store = CodexUsageHistoryStore(fileURL: fileURL)
@@ -84,7 +85,8 @@ final class CodexUsageHistoryStorePersistenceTests: XCTestCase {
 
     func testOneDamagedEntryDoesNotTakeTheOthersWithIt() async throws {
         let fileURL = try makeHistoryFolder()
-        defer { try? FileManager.default.removeItem(at: fileURL.deletingLastPathComponent()) }
+        let folder = fileURL.deletingLastPathComponent()
+        defer { try? FileManager.default.removeItem(at: folder) }
         let json = """
         [{"id":"\(UUID().uuidString)","capturedAt":"1970-01-12T13:00:00Z","fiveHour":{"usedPercent":31}},
          {"id":"\(UUID().uuidString)","capturedAt":"no date"},
@@ -103,7 +105,8 @@ final class CodexUsageHistoryStorePersistenceTests: XCTestCase {
 
     func testOversizedHistoryIsSetAsideWithoutReadingIt() async throws {
         let fileURL = try makeHistoryFolder()
-        defer { try? FileManager.default.removeItem(at: fileURL.deletingLastPathComponent()) }
+        let folder = fileURL.deletingLastPathComponent()
+        defer { try? FileManager.default.removeItem(at: folder) }
         XCTAssertTrue(FileManager.default.createFile(atPath: fileURL.path, contents: nil))
         let handle = try FileHandle(forWritingTo: fileURL)
         try handle.truncate(atOffset: 32 * 1_024 * 1_024 + 1)
@@ -123,7 +126,8 @@ final class CodexUsageHistoryStorePersistenceTests: XCTestCase {
 
     func testDamagedCopyExpiresWithTheReadingsInIt() async throws {
         let fileURL = try makeHistoryFolder()
-        defer { try? FileManager.default.removeItem(at: fileURL.deletingLastPathComponent()) }
+        let folder = fileURL.deletingLastPathComponent()
+        defer { try? FileManager.default.removeItem(at: folder) }
         let copy = damagedCopy(of: fileURL)
         try Data("damaged".utf8).write(to: copy)
         let store = CodexUsageHistoryStore(fileURL: fileURL)
@@ -209,7 +213,8 @@ final class CodexUsageHistoryStorePersistenceTests: XCTestCase {
 
     func testStartWithAClockThatIsBehindDeletesNothing() async throws {
         let fileURL = try makeHistoryFolder()
-        defer { try? FileManager.default.removeItem(at: fileURL.deletingLastPathComponent()) }
+        let folder = fileURL.deletingLastPathComponent()
+        defer { try? FileManager.default.removeItem(at: folder) }
         let now = Date(timeIntervalSince1970: 1_800_000_000)
         let snapshot = makeSnapshot(now: now, used: 10)
         _ = await CodexUsageHistoryStore(fileURL: fileURL).append(snapshot: snapshot, now: now)
@@ -222,7 +227,8 @@ final class CodexUsageHistoryStorePersistenceTests: XCTestCase {
 
     func testRescueThatWasInterruptedIsRepeated() async throws {
         let fileURL = try makeHistoryFolder()
-        defer { try? FileManager.default.removeItem(at: fileURL.deletingLastPathComponent()) }
+        let folder = fileURL.deletingLastPathComponent()
+        defer { try? FileManager.default.removeItem(at: folder) }
         let now = Date(timeIntervalSince1970: 1_800_000_000)
         let snapshot = makeSnapshot(now: now, used: 10)
         _ = await CodexUsageHistoryStore(fileURL: fileURL).append(snapshot: snapshot, now: now)

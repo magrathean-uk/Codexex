@@ -69,7 +69,7 @@ final class MacStoreCaptureTests: XCTestCase {
     }
 
     /// The same synthetic observation as the iPhone and iPad store set:
-    /// Plus 24% of 5-hour and 68% of weekly used; Pro 40% of weekly used; 12.50 credits.
+    /// 24% of 5-hour and 68% of weekly used on Plus, the same 68% on Pro, 12.50 credits.
     private static func snapshot(now: Date, plan: String) -> CodexSnapshot {
         let fiveHourReset = now.addingTimeInterval(118 * 60)
         let weeklyReset = now.addingTimeInterval(3 * 86_400)
@@ -84,7 +84,7 @@ final class MacStoreCaptureTests: XCTestCase {
                     rawLimitName: "Codex",
                     bucket: .codex,
                     primary: pro
-                        ? CodexQuotaWindow(usedPercent: 40, windowDurationMinutes: 10_080, resetsAt: weeklyReset)
+                        ? CodexQuotaWindow(usedPercent: 68, windowDurationMinutes: 10_080, resetsAt: weeklyReset)
                         : CodexQuotaWindow(usedPercent: 24, windowDurationMinutes: 300, resetsAt: fiveHourReset),
                     secondary: pro
                         ? nil
