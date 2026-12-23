@@ -9,13 +9,6 @@ import AppKit
 /// Semantic design roles shared by the Mac popup, menu item, iOS dashboard, widgets and Live Activity.
 /// Each platform maps the roles to its own controls; the roles themselves are defined once here.
 public enum CodexMeterDesign {
-    // MARK: Spacing (the existing 4 pt rhythm)
-
-    public static let spaceXS: CGFloat = 4
-    public static let spaceS: CGFloat = 8
-    public static let spaceM: CGFloat = 12
-    public static let spaceL: CGFloat = 16
-
     /// The quiet meter: six points tall on every surface.
     public static let meterHeight: CGFloat = 6
 
@@ -28,11 +21,6 @@ public enum CodexMeterDesign {
 
     /// A figure beside a title, such as a compact row amount.
     public static func metric(_ style: Font.TextStyle = .title2) -> Font {
-        .system(style, design: .rounded, weight: .semibold).monospacedDigit()
-    }
-
-    /// A small figure inside a widget or Live Activity row.
-    public static func compactMetric(_ style: Font.TextStyle = .headline) -> Font {
         .system(style, design: .rounded, weight: .semibold).monospacedDigit()
     }
 

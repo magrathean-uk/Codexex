@@ -301,10 +301,12 @@ struct CodexexiOSApp: App {
                             await model.start()
                             // Until a check has succeeded, a signed-in person would be counted as API only.
                             guard ![.checking, .unavailable].contains(model.liveAccountState) else { return }
+                            let defaults = UserDefaults.standard
+                            let refreshes = defaults.object(forKey: CodexiOSSettingsKeys.refreshWhenActive) as? Bool ?? true
                             CodexexTelemetry.recordSetup(
                                 signedIn: model.isSignedIn, apiKey: model.apiMonitor.hasKey,
                                 liveActivity: model.liveActivityID != nil,
-                                refreshSeconds: UserDefaults.standard.object(forKey: CodexiOSSettingsKeys.refreshIntervalSeconds) as? Int ?? 300)
+                                refreshSeconds: refreshes ? defaults.object(forKey: CodexiOSSettingsKeys.refreshIntervalSeconds) as? Int ?? 300 : nil)
                         }
                     }
             } else {
