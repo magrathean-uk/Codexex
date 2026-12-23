@@ -100,6 +100,9 @@ require_text "com.apple.security.app-sandbox" AppStore/Codexex.entitlements
 require_text "com.apple.security.app-sandbox" AppStore/CodexexXPCService.entitlements
 require_text "com.apple.security.inherit" AppStore/CodexexHelper.entitlements
 require_text "ChatGPT/OpenAI sign-in" PRIVACY.md
+require_file Sources/CodexMeterApp/ThirdPartyNotices.txt
+require_file Sources/CodexMeteriOS/ThirdPartyNotices.txt
+require_text "sentry-cocoa $(sed -nE 's/.*"version" : "([0-9.]+)".*/\1/p' Package.resolved | head -n 1)" Sources/CodexMeteriOS/ThirdPartyNotices.txt
 require_text "### Archive and export" docs/development/runbook.md
 require_text "umask 022" docs/development/runbook.md
 grep -Eq 'MARKETING_VERSION: [0-9]+\.[0-9]+\.[0-9]+' project.yml || fail "missing marketing version"

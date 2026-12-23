@@ -241,6 +241,10 @@ The normal path is:
 4. The embed script signs it when code signing is enabled, with the hardened runtime unless the build has only the local identity `-`.
 5. The app talks to the helper through the bundled XPC service.
 
+After a change of `Helper/CodexexHelper/Cargo.lock` or of the Sentry pin, run
+`Scripts/generate-third-party-notices.py` with a checkout of the pinned sentry-cocoa
+revision. It writes the licence texts that both apps show under About.
+
 The hardened runtime applies only to a build with a real signing identity. On the
 signed archive, confirm before a release that the helper starts and sign-in works.
 

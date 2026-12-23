@@ -23,7 +23,7 @@ let package = Package(
                 "CodexMeterCore",
                 .product(name: "MagratheanTelemetry", package: "magrathean-telemetry")
             ],
-            exclude: ["AppIcon.icon"],
+            exclude: ["AppIcon.icon", "ThirdPartyNotices.txt"],
             resources: [
                 .process("Assets.xcassets")
             ]
