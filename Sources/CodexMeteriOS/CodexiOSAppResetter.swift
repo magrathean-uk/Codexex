@@ -1,23 +1,10 @@
 import Foundation
-import CodexMeterCore
 
 enum CodexiOSAppResetter {
-    static func resetLocalData(
-        defaults: UserDefaults,
-        clearTokens: () throws -> Void,
-        clearPendingAuth: () throws -> Void,
-        clearHistory: () throws -> Void,
-        clearAPIKey: () throws -> Void,
-        clearNotifications: () -> Void = {}
-    ) throws {
-        var failures: [String] = []
+    /// Clears the preferences only. The model removes the sign-in, history, API key and notifications itself.
+    static func resetLocalData(defaults: UserDefaults) {
         defaults.removeObject(forKey: "codexex.unofficialOpenAIBalanceConsent.v1")
         defaults.removeObject(forKey: "codexex.unofficialOpenAIBalanceConsent.v2")
-        do { try clearAPIKey() } catch { failures.append("API key could not be removed from Keychain.") }
-        do { try clearTokens() } catch { failures.append(error.localizedDescription) }
-        do { try clearPendingAuth() } catch { failures.append(error.localizedDescription) }
-        do { try clearHistory() } catch { failures.append(error.localizedDescription) }
-        clearNotifications()
 
         if let bundleIdentifier = Bundle.main.bundleIdentifier {
             defaults.removePersistentDomain(forName: bundleIdentifier)
@@ -27,11 +14,22 @@ enum CodexiOSAppResetter {
             defaults.removeObject(forKey: key)
         }
         defaults.synchronize()
+    }
 
-        guard failures.isEmpty else {
-            throw CodexiOSError.secureStoreFailure(
-                "Some local data could not be deleted. \(failures.joined(separator: " "))"
-            )
-        }
+    /// The former signature, until its last callers use `resetLocalData(defaults:)`.
+    static func resetLocalData(
+        defaults: UserDefaults,
+        clearTokens: () throws -> Void,
+        clearPendingAuth: () throws -> Void,
+        clearHistory: () throws -> Void,
+        clearAPIKey: () throws -> Void,
+        clearNotifications: () -> Void
+    ) throws {
+        resetLocalData(defaults: defaults)
+        clearNotifications()
+        try clearTokens()
+        try clearPendingAuth()
+        try clearHistory()
+        try clearAPIKey()
     }
 }

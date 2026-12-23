@@ -29,16 +29,6 @@ extension CodexQuotaNotificationDelivering {
     func removeAll() { removeAllDelivered() }
 }
 
-struct CodexNoopQuotaNotificationDelivery: CodexQuotaNotificationDelivering {
-    func deliver(_ notifications: [CodexQuotaNotification]) async -> [CodexQuotaNotificationDeliveryResult] {
-        notifications.map { CodexQuotaNotificationDeliveryResult(notification: $0, delivered: true) }
-    }
-
-    func authorizationState(requestIfNeeded: Bool) async -> CodexNotificationAuthorizationState {
-        .authorized
-    }
-}
-
 final class CodexUserNotificationDelivery: CodexQuotaNotificationDelivering, @unchecked Sendable {
     private let centerProvider: @Sendable () -> UNUserNotificationCenter
 

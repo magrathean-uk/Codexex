@@ -240,7 +240,7 @@ import CodexMeterCore
             #expect(await service.fetchCallCount() == 1)
             #expect(await activity.recordedCalls().contains(.update(showFiveHour: true)))
             throw OpenAIAPIError.unavailable
-        }), load: { .init(key: "sk-test-widget-only", kind: .regular) },
+        }), load: { .init(key: "sess-test-widget-only", kind: .billingSession) },
             persist: { _ in }, delete: {}, loadConsent: { true }, persistConsent: { _ in })
         let model = CodexiOSModel(service: service,
             defaults: UserDefaults(suiteName: "QuotaFirstWidget.\(UUID().uuidString)")!,
@@ -279,11 +279,11 @@ import CodexMeterCore
         #expect(widgets.last?.apiRemainingUSD == nil)
     }
 
-    @Test func inaccessibleCredentialRetainsLastObservationAsStale() async {
+    @Test func lockedCredentialLeavesLastObservationUnchanged() async {
         let (_, widgets, _, _) = makeModel(installed: true, outcome: .signedOut)
         let date = Date().addingTimeInterval(-60)
         widgets.last = .init(apiRemainingUSD: Decimal(string: "2.37"), apiUpdatedAt: date)
-        let inaccessible = OpenAIMonitorModel(load: { throw OpenAIAPICredentialStore.CredentialError.unavailable },
+        let inaccessible = OpenAIMonitorModel(load: { throw OpenAIAPICredentialStore.CredentialError.locked },
             persist: { _ in }, delete: {}, loadConsent: { false }, persistConsent: { _ in })
         let lockedModel = CodexiOSModel(service: StubCodexiOSService(outcomeHandler: { .signedOut }),
             defaults: UserDefaults(suiteName: "LockedWidget.\(UUID().uuidString)")!,
@@ -293,7 +293,87 @@ import CodexMeterCore
         #expect(await lockedModel.refreshLiveActivityInBackground() == false)
         #expect(widgets.last?.apiRemainingUSD == Decimal(string: "2.37"))
         #expect(widgets.last?.apiUpdatedAt == date)
-        #expect(widgets.last?.apiStale == true)
+        #expect(widgets.last?.apiStale == false, "The age limit alone decides when this balance is old.")
+    }
+
+    /// A balance check that succeeds, then one that fails, and an organisation without prepaid credits.
+    @Test func balanceWidgetKeepsAFailedBalanceAsStaleAndShowsNoAmountWithoutPrepaidCredits() async {
+        let date = Date().addingTimeInterval(-60)
+        let cases: [(reply: String?, amount: Decimal?, stale: Bool)] = [
+            (#"{"total_available":2.37,"total_granted":5}"#, Decimal(string: "2.37"), false),
+            (nil, 4, true),
+            (#"{"total_available":0,"total_granted":0}"#, nil, false),
+            (#"{"total_available":0,"total_granted":5}"#, 0, false)
+        ]
+        for expected in cases {
+            let widgets = WidgetRecorder(installed: true)
+            widgets.last = .init(apiRemainingUSD: 4, apiUpdatedAt: date)
+            let model = makeBalanceModel(widgets: widgets, consent: true) { request in
+                guard let reply = expected.reply else { throw OpenAIAPIError.unavailable }
+                return (Data(reply.utf8), HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!)
+            }
+
+            await model.refresh()
+            await model.apiMonitor.waitForPendingRequest()
+            await publishesAPIReading(widgets, amount: expected.amount, stale: expected.stale)
+        }
+    }
+
+    @Test func balanceIsRequestedInTheBackgroundOnlyForItsOwnWidget() async {
+        let balanceWidget: Set<String> = [MonitoringWidgetStore.apiKind]
+        let cases: [(kinds: Set<String>, consent: Bool, requests: Int)] = [
+            ([MonitoringWidgetStore.quotaKind], true, 0), (balanceWidget, false, 0), (balanceWidget, true, 1)
+        ]
+        for expected in cases {
+            let requests = LockedCounter()
+            let widgets = WidgetRecorder(installed: true, kinds: expected.kinds)
+            let model = makeBalanceModel(widgets: widgets, consent: expected.consent) { _ in
+                requests.increment()
+                throw OpenAIAPIError.unavailable
+            }
+
+            _ = await model.refreshLiveActivityInBackground()
+            #expect(requests.value == expected.requests)
+        }
+    }
+
+    @Test func refreshIntervalReachesTheWidgetsAsTheirAgeLimit() async {
+        let defaults = UserDefaults(suiteName: "WidgetAgeLimit.\(UUID().uuidString)")!
+        let widgets = WidgetRecorder(installed: true)
+        let model = makeBalanceModel(widgets: widgets, consent: false, defaults: defaults) { _ in
+            throw OpenAIAPIError.unavailable
+        }
+        model.refreshIntervalDidChange()
+        #expect(widgets.last?.effectiveAgeLimit == 1_800.0)
+
+        defaults.set(3_600, forKey: CodexiOSSettingsKeys.refreshIntervalSeconds)
+        model.refreshIntervalDidChange()
+        #expect(widgets.last?.effectiveAgeLimit == 7_200.0)
+    }
+
+    private func makeBalanceModel(
+        widgets: WidgetRecorder, consent: Bool, defaults: UserDefaults? = nil,
+        transport: @escaping OpenAIAPIClient.Transport
+    ) -> CodexiOSModel {
+        let api = OpenAIMonitorModel(client: OpenAIAPIClient(transport: transport),
+            load: { .init(key: "sess-test-widget-only", kind: .billingSession) },
+            persist: { _ in }, delete: {}, loadConsent: { consent }, persistConsent: { _ in })
+        return CodexiOSModel(service: StubCodexiOSService(outcomeHandler: { .signedOut }),
+            defaults: defaults ?? UserDefaults(suiteName: "BalanceWidget.\(UUID().uuidString)")!,
+            historyStore: CodexUsageHistoryStore(fileURL: URL.temporaryDirectory.appendingPathComponent(UUID().uuidString).appendingPathComponent("history.json")),
+            liveActivityManager: StubCodexiOSLiveActivityManager(state: .init(isAvailable: true, activityID: nil)),
+            backgroundRefreshScheduler: StubBackgroundRefreshScheduler(), pushRegistrationManager: WidgetWakeRegistration(),
+            widgetPublisher: widgets, apiMonitor: api, openURLAction: { _ in true }, copyTextAction: { _ in })
+    }
+
+    /// The widget follows a change of the API monitor in a later turn of the main actor.
+    private func publishesAPIReading(_ widgets: WidgetRecorder, amount: Decimal?, stale: Bool) async {
+        let deadline = Date().addingTimeInterval(3)
+        while widgets.last?.apiRemainingUSD != amount || widgets.last?.apiStale != stale, Date() < deadline {
+            try? await Task.sleep(for: .milliseconds(5))
+        }
+        #expect(widgets.last?.apiRemainingUSD == amount)
+        #expect(widgets.last?.apiStale == stale)
     }
 }
 
@@ -305,17 +385,22 @@ private actor WidgetOutcomeSequence {
 
 @MainActor private final class WidgetRecorder: CodexiOSWidgetPublishing {
     let installed: Bool
+    let kinds: Set<String>
     var last: MonitoringWidgetSnapshot?
     var published: [MonitoringWidgetSnapshot] = []
     var onPublish: (() -> Void)?
     var clearCount = 0
-    init(installed: Bool) { self.installed = installed }
+    init(installed: Bool, kinds: Set<String> = [MonitoringWidgetStore.quotaKind, MonitoringWidgetStore.apiKind]) {
+        self.installed = installed
+        self.kinds = kinds
+    }
     func publish(_ value: MonitoringWidgetSnapshot) {
         last = value; published.append(value)
         let callback = onPublish; onPublish = nil; callback?()
     }
     func clear() { last = .empty; clearCount += 1 }
     func hasInstalledWidgets() async -> Bool { installed }
+    func installedWidgetKinds() async -> Set<String> { installed ? kinds : [] }
     func currentSnapshot() -> MonitoringWidgetSnapshot? { last }
 }
 

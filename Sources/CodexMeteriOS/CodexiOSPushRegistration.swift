@@ -327,8 +327,6 @@ final class CodexiOSPushRegistrationManager: CodexiOSPushRegistering {
         publishDiagnostics()
     }
 
-    func recordSystemState() { publishDiagnostics() }
-
     func clearLocalRecords() {
         testWakeCooldownTask?.cancel()
         testWakeCooldownTask = nil
@@ -412,7 +410,7 @@ final class CodexiOSPushRegistrationManager: CodexiOSPushRegistering {
 
     /// Called by the bounded retry task. A token is retried only while the corresponding Live Activity
     /// remains enabled. Opening the app does not come here: `enable()` asks iOS for the token again.
-    func retryPendingRegistration() async {
+    private func retryPendingRegistration() async {
         guard defaults.bool(forKey: Self.enabledKey), let pendingDeviceToken else { return }
         await registerPendingDeviceToken(
             pendingDeviceToken,

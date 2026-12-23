@@ -192,6 +192,7 @@ struct PopupRootView: View {
                 showFiveHour: showsFiveHourHistory,
                 historyFailure: model.usageHistoryFailure,
                 expectedResetAt: presentedSnapshot?.codexLimit?.resolvedPeriods.weekly?.resetsAt,
+                unassignedCount: model.previewModeEnabled ? 0 : model.unassignedHistoryCount,
                 onHistoryModeChange: { model.setDefaultHistoryMode($0) }
             )
         }

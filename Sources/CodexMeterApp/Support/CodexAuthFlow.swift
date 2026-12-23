@@ -36,10 +36,11 @@ enum CodexAuthFlow {
         response.errorMessage ?? "Not signed in. Use the button below."
     }
 
-    /// The helper's message is the only sign that a saved sign-in ended by itself.
+    /// Only this answer says that a saved sign-in ended by itself. The message counts when no code came with it.
     static func signedOutEvent(for response: CodexServiceSnapshotResponse) -> CodexAuthSessionEvent {
         let message = signedOutMessage(for: response)
-        return message.contains("expired or was revoked") ? .signInExpired(message) : .signedOut(message)
+        let hasExpired = response.errorCode.map { $0 == .signInExpired } ?? message.contains("expired or was revoked")
+        return hasExpired ? .signInExpired(message) : .signedOut(message)
     }
 }
 #endif

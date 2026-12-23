@@ -42,6 +42,20 @@ actor CodexHistoryRepository {
         return state(snapshot: snapshot, result: result, now: now)
     }
 
+    /// The stored series of an account whose reading is not known yet, such as before the first check of a launch.
+    func load(
+        scope: CodexAccountScope?,
+        now: Date = Date()
+    ) async -> CodexHistoryRepositoryState {
+        let result = CodexUsageHistoryResult(
+            samples: await store.load(now: now, scope: scope),
+            // `loadResult` hands out the report of a damaged file only once. It is left for the first check.
+            failure: scope == nil ? nil : await store.persistenceFailure(),
+            unassignedCount: await store.loadResult(now: now, scope: nil).unassignedCount
+        )
+        return state(snapshot: nil, result: result, now: now)
+    }
+
     func append(
         snapshot: CodexSnapshot,
         now: Date = Date()

@@ -223,22 +223,6 @@ public struct CodexLocalModelSummary: Codable, Sendable, Equatable, Identifiable
     }
 }
 
-public struct CodexLocalUsageBlock: Codable, Sendable, Equatable, Identifiable {
-    public let id: String
-    public let startsAt: Date
-    public let endsAt: Date
-    public let tokens: CodexLocalTokenUsage
-    public let entryCount: Int
-
-    public init(id: String, startsAt: Date, endsAt: Date, tokens: CodexLocalTokenUsage, entryCount: Int) {
-        self.id = id
-        self.startsAt = startsAt
-        self.endsAt = endsAt
-        self.tokens = tokens
-        self.entryCount = entryCount
-    }
-}
-
 public enum CodexLocalWasteSignalKind: String, Codable, Sendable, Equatable {
     case highCacheRead
     case toolLoop
@@ -354,12 +338,9 @@ public struct CodexLocalUsageSummary: Codable, Sendable, Equatable {
     public let capturedAt: Date
     public let dataPath: String
     public let total: CodexLocalUsagePeriodSummary
-    public let today: CodexLocalUsagePeriodSummary
-    public let week: CodexLocalUsagePeriodSummary
     public let sessions: [CodexLocalSessionSummary]
     public let projects: [CodexLocalProjectSummary]
     public let modelSummaries: [CodexLocalModelSummary]
-    public let fiveHourBlocks: [CodexLocalUsageBlock]
     public let wasteSignals: [CodexLocalWasteSignal]
     public let configReport: CodexLocalConfigReport
     public let latestProjectName: String?
@@ -373,12 +354,9 @@ public struct CodexLocalUsageSummary: Codable, Sendable, Equatable {
         capturedAt: Date,
         dataPath: String,
         total: CodexLocalUsagePeriodSummary,
-        today: CodexLocalUsagePeriodSummary = CodexLocalUsagePeriodSummary(entryCount: 0, tokens: .zero),
-        week: CodexLocalUsagePeriodSummary = CodexLocalUsagePeriodSummary(entryCount: 0, tokens: .zero),
         sessions: [CodexLocalSessionSummary],
         projects: [CodexLocalProjectSummary],
         modelSummaries: [CodexLocalModelSummary],
-        fiveHourBlocks: [CodexLocalUsageBlock] = [],
         wasteSignals: [CodexLocalWasteSignal],
         configReport: CodexLocalConfigReport,
         latestProjectName: String?,
@@ -391,12 +369,9 @@ public struct CodexLocalUsageSummary: Codable, Sendable, Equatable {
         self.capturedAt = capturedAt
         self.dataPath = dataPath
         self.total = total
-        self.today = today
-        self.week = week
         self.sessions = sessions
         self.projects = projects
         self.modelSummaries = modelSummaries
-        self.fiveHourBlocks = fiveHourBlocks
         self.wasteSignals = wasteSignals
         self.configReport = configReport
         self.latestProjectName = latestProjectName

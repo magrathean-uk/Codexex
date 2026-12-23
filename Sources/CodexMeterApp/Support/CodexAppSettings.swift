@@ -73,22 +73,6 @@ enum CodexAppearanceMode: String, CaseIterable {
     }
 }
 
-/// The settings that other files read from the standard defaults without a store of their own.
-enum CodexAppSettings {
-    static var launchAtLoginEnabled: Bool {
-        get { CodexAppSettingsStore().launchAtLoginEnabled }
-        set { CodexAppSettingsStore().setLaunchAtLoginEnabled(newValue) }
-    }
-
-    static var codexSessionsBookmark: Data? { CodexAppSettingsStore().codexSessionsBookmark }
-
-    static var codexSessionsURL: URL { CodexAppSettingsStore().codexSessionsURL }
-
-    static func codexSessionsSecurityScopedURL() -> URL? {
-        CodexAppSettingsStore().codexSessionsSecurityScopedURL()
-    }
-}
-
 struct CodexAppSettingsSnapshot: Equatable {
     let hasCompletedOnboarding: Bool
     let previewModeEnabled: Bool
@@ -101,6 +85,7 @@ struct CodexAppSettingsSnapshot: Equatable {
     let defaultHistoryMode: PopupHistoryMode
     let codexSessionsPath: String?
     let codexSessionsBookmark: Data?
+    let isLocalUsageStopped: Bool
     let summarySnoozeFingerprint: String?
     let summarySnoozeExpiresAt: Date?
     let quotaNotificationsEnabled: Bool
@@ -122,6 +107,8 @@ struct CodexAppSettingsStore {
         static let defaultHistoryMode = "codexex.defaultHistoryMode"
         static let codexSessionsPath = "codexex.codexSessionsPath"
         static let codexSessionsBookmark = "codexex.codexSessionsBookmark"
+        static let isLocalUsageStopped = "codexex.localUsageStopped"
+        static let lastAccountScope = "codexex.lastAccountScope"
         static let summarySnoozeFingerprint = "codexex.summarySnoozeFingerprint"
         static let summarySnoozeExpiresAt = "codexex.summarySnoozeExpiresAt"
         static let quotaNotificationsEnabled = "codexex.quotaNotificationsEnabled"
@@ -140,12 +127,14 @@ struct CodexAppSettingsStore {
             defaultHistoryMode,
             codexSessionsPath,
             codexSessionsBookmark,
+            isLocalUsageStopped,
+            lastAccountScope,
             summarySnoozeFingerprint,
             summarySnoozeExpiresAt,
             quotaNotificationsEnabled,
             quotaNotificationFingerprints,
             CodexDiscreetPreference.defaultsKey
-        ]
+        ] + CodexQuotaNotificationKind.allCases.map(\.enabledKey)
     }
 
     private static let minimumRefreshIntervalSeconds = 300
@@ -169,6 +158,7 @@ struct CodexAppSettingsStore {
             defaultHistoryMode: defaultHistoryMode,
             codexSessionsPath: codexSessionsPath,
             codexSessionsBookmark: codexSessionsBookmark,
+            isLocalUsageStopped: isLocalUsageStopped,
             summarySnoozeFingerprint: summarySnoozeFingerprint,
             summarySnoozeExpiresAt: summarySnoozeExpiresAt,
             quotaNotificationsEnabled: quotaNotificationsEnabled,
@@ -213,6 +203,16 @@ struct CodexAppSettingsStore {
 
     var codexSessionsBookmark: Data? {
         defaults.data(forKey: Key.codexSessionsBookmark)
+    }
+
+    /// The person ended local activity. Without this mark the default folder would be read again.
+    var isLocalUsageStopped: Bool {
+        bool(forKey: Key.isLocalUsageStopped, defaultValue: false)
+    }
+
+    /// The opaque mark of the account that was signed in at the last successful check.
+    var lastAccountScope: CodexAccountScope? {
+        defaults.string(forKey: Key.lastAccountScope).map(CodexAccountScope.init(rawValue:))
     }
 
     var codexSessionsURL: URL {
@@ -268,6 +268,15 @@ struct CodexAppSettingsStore {
 
     var quotaNotificationsEnabled: Bool {
         bool(forKey: Key.quotaNotificationsEnabled, defaultValue: false)
+    }
+
+    func isQuotaNotificationEnabled(_ kind: CodexQuotaNotificationKind) -> Bool {
+        bool(forKey: kind.enabledKey, defaultValue: true)
+    }
+
+    /// Notifications are on; the preferences hold which of them the person kept.
+    func quotaNotificationPreferences(discreet: Bool) -> CodexQuotaNotificationPreferences {
+        CodexQuotaNotificationPreferences(choicesIn: defaults, discreet: discreet)
     }
 
     var quotaNotificationReceipts: CodexQuotaNotificationReceipts {
@@ -340,6 +349,14 @@ struct CodexAppSettingsStore {
         setOptional(value, forKey: Key.codexSessionsBookmark)
     }
 
+    func setLocalUsageStopped(_ value: Bool) {
+        defaults.set(value, forKey: Key.isLocalUsageStopped)
+    }
+
+    func setLastAccountScope(_ value: CodexAccountScope?) {
+        setOptional(value?.rawValue, forKey: Key.lastAccountScope)
+    }
+
     func setCodexSessionsFolder(url: URL?) {
         guard let url else {
             setCodexSessionsPath(nil)
@@ -359,6 +376,10 @@ struct CodexAppSettingsStore {
 
     func setQuotaNotificationsEnabled(_ value: Bool) {
         defaults.set(value, forKey: Key.quotaNotificationsEnabled)
+    }
+
+    func setQuotaNotification(_ kind: CodexQuotaNotificationKind, enabled: Bool) {
+        defaults.set(enabled, forKey: kind.enabledKey)
     }
 
     func setQuotaNotificationReceipts(_ receipts: CodexQuotaNotificationReceipts) {

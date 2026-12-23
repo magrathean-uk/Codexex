@@ -38,13 +38,13 @@ enum CodexAppTermination {
 }
 
 enum CodexAppResetter {
-    /// Resets, then on full success clears the active presentation and terminates. On any failure
-    /// nothing is cleared, `resume` restores display updates and the errors are returned.
+    /// Resets, then on full success clears the active presentation and terminates. After a failure
+    /// some data can be gone already; `resume` restores display updates and the errors are returned.
     @discardableResult
     @MainActor
     static func resetAndQuit(
         disableLaunchAtLogin: () -> CodexLaunchAtLoginChangeResult = {
-            CodexLaunchAtLoginManager.isEnabled
+            CodexLaunchAtLoginManager.isRegistered
                 ? CodexLaunchAtLoginManager.setEnabled(false)
                 : CodexLaunchAtLoginChangeResult(isEnabled: false, errorMessage: nil)
         },

@@ -50,7 +50,6 @@ enum PopupSummaryKind: String {
     case weekly
     case weeklyUsedUp
     case fiveHour
-    case localActivity
 }
 
 struct PopupSummaryPresentation: Equatable {
@@ -151,8 +150,6 @@ enum PopupPresentation {
     static func summary(
         snapshot: CodexSnapshot?,
         insights: CodexUsageInsights?,
-        previewModeEnabled: Bool = false,
-        hasRefreshIssue: Bool = false,
         showFiveHour: Bool
     ) -> PopupSummaryPresentation? {
         guard let snapshot, let insights else { return nil }
@@ -233,38 +230,6 @@ enum PopupPresentation {
         case .tooEarly:
             return nil
         }
-    }
-
-    static func historyBarRect(
-        usedPercent: Double,
-        index: Int,
-        count: Int,
-        size: CGSize
-    ) -> CGRect {
-        guard count > 0, size.width > 0, size.height > 0 else {
-            return .zero
-        }
-
-        let preferredSpacing: CGFloat = count > 18 ? 4 : 5
-        let minimumReadableBarWidth: CGFloat = 3
-        let availableSpacing = size.width - (minimumReadableBarWidth * CGFloat(count))
-        let spacing = count > 1
-            ? min(preferredSpacing, max(0, availableSpacing / CGFloat(count - 1)))
-            : 0
-        let totalSpacing = spacing * CGFloat(max(count - 1, 0))
-        let barWidth = max(0, (size.width - totalSpacing) / CGFloat(count))
-        let clamped = min(max(usedPercent, 0), 100)
-        // A measured zero sits on the baseline with no height; any positive value stays visible.
-        let barHeight = clamped > 0 ? max(2, size.height * CGFloat(clamped / 100)) : 0
-        let x = CGFloat(index) * (barWidth + spacing)
-        let width = max(0, min(barWidth, size.width - x))
-
-        return CGRect(
-            x: x,
-            y: size.height - barHeight,
-            width: width,
-            height: barHeight
-        )
     }
 
     static func visibleHistorySeries(showFiveHour: Bool) -> [CodexUsageHistorySeries] {

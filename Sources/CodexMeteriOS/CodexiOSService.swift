@@ -252,16 +252,7 @@ actor CodexiOSService: CodexiOSServiceProtocol {
 
     private func hasUsableCredits(_ credits: CodexCredits?) -> Bool {
         guard let credits else { return false }
-        if credits.unlimited { return true }
-        guard let balance = credits.balance?.trimmingCharacters(in: .whitespacesAndNewlines),
-              balance.range(
-                of: #"^[+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?$"#,
-                options: .regularExpression
-              ) != nil,
-              let amount = Decimal(string: balance, locale: Locale(identifier: "en_US_POSIX")) else {
-            return false
-        }
-        return !amount.isNaN
+        return credits.unlimited || credits.balanceAmount != nil
     }
 
     private func refreshAfterUsageRejection(

@@ -120,31 +120,6 @@ final class CodexiOSCredentialStoreTests: XCTestCase {
         XCTAssertThrowsError(try CodexiOSPendingAuthStore(backend: backend).save(record))
     }
 
-    func testResetAttemptsEveryStoreAndSurfacesFailure() {
-        let suite = "CodexiOSCredentialStoreTests.\(UUID().uuidString)"
-        let defaults = UserDefaults(suiteName: suite)!
-        defaults.set(true, forKey: CodexiOSSettingsKeys.previewModeEnabled)
-        var didClearPending = false
-        var didClearHistory = false
-
-        XCTAssertThrowsError(
-            try CodexiOSAppResetter.resetLocalData(
-                defaults: defaults,
-                clearTokens: {
-                    throw CodexiOSError.secureStoreFailure("Token delete failed.")
-                },
-                clearPendingAuth: { didClearPending = true },
-                clearHistory: { didClearHistory = true },
-                clearAPIKey: {}
-            )
-        )
-
-        XCTAssertTrue(didClearPending)
-        XCTAssertTrue(didClearHistory)
-        XCTAssertNil(defaults.object(forKey: CodexiOSSettingsKeys.previewModeEnabled))
-        defaults.removePersistentDomain(forName: suite)
-    }
-
     func testCoordinatorSignOutAttemptsPendingDeletionWhenTokenDeletionFailsAndCanRetry() throws {
         let backend = InMemorySecureDataStore()
         let tokenStore = CodexiOSTokenStore(backend: backend)

@@ -39,8 +39,9 @@ struct CodexStatusItemViewState: Equatable {
         if !model.previewModeEnabled, canShowAPI, !model.isSignedIn, model.apiMonitor.hasKey {
             let monitor = model.apiMonitor
             let balance = monitor.unofficialBalanceEnabled ? monitor.balance : nil
-            let rawTitle = balance.map { OpenAIAPIFormatting.compactBalance($0.remainingUSD) }
-                ?? (monitor.needsReconnect ? "Reconnect API" : "API")
+            let rawTitle = balance.map {
+                $0.hasNoPrepaidCredits ? "No prepaid credits" : OpenAIAPIFormatting.compactBalance($0.remainingUSD)
+            } ?? (monitor.needsReconnect ? "Reconnect API" : "API")
             // With an API key this text only explains why there is no balance; no check has failed.
             let balanceError = monitor.unofficialBalanceEnabled && monitor.keyKind == .billingSession ? monitor.balanceError : nil
             title = StatusBarLabel.boundedTitle(rawTitle)
@@ -59,7 +60,8 @@ struct CodexStatusItemViewState: Equatable {
             sourceStatus = monitor.isValidated ? (balance == nil ? "Verified" : "Live") : "Not verified"
             var lines = ["Codexex API", monitor.keyKind == .billingSession ? "Unofficial billing session" : "API key connection"]
             if let balance {
-                lines.append("\(rawTitle) remaining · checked \(StatusBarLabel.absoluteTime(balance.fetchedAt))")
+                let balanceText = balance.hasNoPrepaidCredits ? rawTitle : "\(rawTitle) remaining"
+                lines.append("\(balanceText) · checked \(StatusBarLabel.absoluteTime(balance.fetchedAt))")
             }
             lines.append(monitor.isValidated ? "Connection verified" : "Connection not verified")
             if let apiError { lines.append("Last check failed: \(apiError)") }
@@ -125,8 +127,6 @@ struct CodexPopupSizingState: Equatable {
     let hasLocalUsageCard: Bool
     let limitCount: Int
     let hasHistory: Bool
-    let showHistory: Bool
-    let showHistoryChart: Bool
     let hasVisibleSummary: Bool
     let hasAPICard: Bool
     let hasAPIBalance: Bool
@@ -145,8 +145,6 @@ struct CodexPopupSizingState: Equatable {
         hasLocalUsageCard = false
         limitCount = 0
         hasHistory = false
-        showHistory = false
-        showHistoryChart = false
         hasVisibleSummary = false
         hasAPICard = false
         hasAPIBalance = false
@@ -167,8 +165,6 @@ struct CodexPopupSizingState: Equatable {
         hasLocalUsageCard = model.localUsageSummary != nil
         limitCount = model.snapshot?.limits.count ?? 0
         hasHistory = model.usageHistory.isEmpty == false
-        showHistory = model.showHistoryEnabled
-        showHistoryChart = model.showHistoryChartEnabled
         hasVisibleSummary = model.popupSummary != nil && model.isCurrentSummarySnoozed == false
         hasError = model.lastError != nil || model.apiMonitor.error != nil
         hasHistoryFailure = model.usageHistoryFailure != nil

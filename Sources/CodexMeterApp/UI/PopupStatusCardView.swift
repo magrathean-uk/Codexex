@@ -95,10 +95,9 @@ struct PopupStatusCardView: View {
             }
         } else if model.isSignedIn == false {
             HStack(spacing: 8) {
-                PopupActionButton(title: "Sign In", tone: .secondary) {
+                PopupActionButton(title: "Sign In", tone: .secondary, isDefaultAction: true) {
                     model.startChatGPTSignIn(opensBrowser: false)
                 }
-                .keyboardShortcut(.defaultAction)
                 .disabled(model.canStartChatGPTSignIn == false)
 
                 PopupActionButton(title: "Sample Data", tone: .secondary) {
@@ -118,6 +117,7 @@ private struct PopupActionButton: View {
     @Environment(\.isEnabled) private var isEnabled
     let title: String
     let tone: Tone
+    var isDefaultAction = false
     let action: () -> Void
 
     var body: some View {
@@ -128,6 +128,7 @@ private struct PopupActionButton: View {
             minimumWidth: 92,
             accessibilityIdentifier: nil,
             isEnabled: isEnabled,
+            isDefaultAction: isDefaultAction,
             action: action
         )
         .frame(maxWidth: .infinity, minHeight: GlassTokens.pillHeight)

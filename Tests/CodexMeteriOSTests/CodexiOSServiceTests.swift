@@ -881,7 +881,12 @@ final class CodexiOSServiceTests: XCTestCase {
         let first = Task { @Sendable in try await firstService.pollSignIn(flowID: flowID) }
         await fulfillment(of: [exchangeStarted], timeout: 2)
         try await Task.sleep(for: .seconds(1.1))
-        let second = Task { @Sendable in try await secondService.pollSignIn(flowID: flowID) }
+        let secondStarted = expectation(description: "second check started")
+        let second = Task { @Sendable in
+            secondStarted.fulfill()
+            return try await secondService.pollSignIn(flowID: flowID)
+        }
+        await fulfillment(of: [secondStarted], timeout: 2)
         try await Task.sleep(for: .milliseconds(100))
         responseGate.signal()
 
@@ -1191,21 +1196,6 @@ final class CodexiOSServiceTests: XCTestCase {
             )!,
             data
         )
-    }
-}
-
-extension CodexiOSSnapshotOutcome {
-    /// Lets the stub services answer with the reply that the Mac helper sends.
-    static func legacy(_ response: CodexServiceSnapshotResponse) -> CodexiOSSnapshotOutcome {
-        if let snapshot = response.snapshot { return .loaded(snapshot) }
-        if response.authMode == .chatGPT {
-            return .unavailable(
-                message: response.errorMessage ?? "No quota data yet.",
-                hasStoredCredentials: true,
-                retry: .immediate
-            )
-        }
-        return .signedOut
     }
 }
 

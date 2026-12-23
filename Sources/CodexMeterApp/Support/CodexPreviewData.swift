@@ -79,12 +79,9 @@ enum CodexPreviewData {
             capturedAt: now,
             dataPath: sessionsPath,
             total: period,
-            today: period,
-            week: period,
             sessions: [],
             projects: [],
             modelSummaries: [],
-            fiveHourBlocks: [],
             wasteSignals: [],
             configReport: CodexLocalConfigReport(severity: .warning, issues: [
                 CodexLocalConfigIssue(

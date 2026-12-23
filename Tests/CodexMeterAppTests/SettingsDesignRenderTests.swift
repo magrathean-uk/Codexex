@@ -21,7 +21,7 @@ final class SettingsDesignRenderTests: XCTestCase {
             for destination in [SettingsAccountDestination.subscription, .api] {
                 try capture(SettingsRootView(model: model, initialAccount: destination).defaultAppStorage(defaults), name: "codexex-account-\(destination)-\(appearance.rawValue)", appearance: appearance, width: 820, height: 540)
             }
-            for step in [OnboardingStep.welcome, .subscription, .api] {
+            for step in [OnboardingStep.welcome, .subscription, .api, .finished] {
                 try capture(OnboardingRootView(model: model, onDismiss: {}, initialStep: step), name: "codexex-onboarding-\(step)-\(appearance.rawValue)", appearance: appearance, width: 720, height: 620)
             }
         }

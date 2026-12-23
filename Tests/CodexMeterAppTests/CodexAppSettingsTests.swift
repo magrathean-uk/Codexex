@@ -1,4 +1,5 @@
 import XCTest
+import CodexMeterCore
 @testable import CodexMeterApp
 
 final class CodexAppSettingsTests: XCTestCase {
@@ -186,6 +187,10 @@ final class CodexAppSettingsTests: XCTestCase {
 
         defaults.set(true, forKey: "codexex.previewModeEnabled")
         defaults.set("pace", forKey: "codexex.menuBarDisplayMode")
+        let store = CodexAppSettingsStore(defaults: defaults)
+        store.setQuotaNotification(.fiveHourPressure, enabled: false)
+        store.setLocalUsageStopped(true)
+        store.setLastAccountScope(CodexAccountScope(rawValue: "synthetic-account-a"))
 
         let directory = FileManager.default.temporaryDirectory
             .appendingPathComponent("CodexexResetTests-\(UUID().uuidString)", isDirectory: true)
@@ -203,6 +208,9 @@ final class CodexAppSettingsTests: XCTestCase {
         XCTAssertEqual(credentialDeletions, 1)
         XCTAssertNil(defaults.object(forKey: "codexex.previewModeEnabled"))
         XCTAssertNil(defaults.object(forKey: "codexex.menuBarDisplayMode"))
+        XCTAssertTrue(store.isQuotaNotificationEnabled(.fiveHourPressure))
+        XCTAssertFalse(store.isLocalUsageStopped)
+        XCTAssertNil(store.lastAccountScope)
         XCTAssertFalse(FileManager.default.fileExists(atPath: directory.path))
     }
 

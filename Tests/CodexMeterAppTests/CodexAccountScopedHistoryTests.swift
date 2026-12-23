@@ -58,6 +58,35 @@ final class CodexAccountScopedHistoryTests: XCTestCase {
         XCTAssertEqual(restoredA.samples.map { $0.fiveHour?.usedPercent }, [40, 50, 60])
     }
 
+    func testRememberedAccountShowsItsSeriesBeforeAnyReading() async throws {
+        let url = fileURL()
+        defer { try? FileManager.default.removeItem(at: url.deletingLastPathComponent()) }
+        let earlier = CodexHistoryRepository(store: CodexUsageHistoryStore(fileURL: url))
+        for (email, used) in [("a@example.invalid", 40.0), ("b@example.invalid", 5)] {
+            _ = await earlier.append(snapshot: snapshot(email: email, at: now, used: used), now: now)
+        }
+
+        let scope = try XCTUnwrap(snapshot(email: "a@example.invalid", at: now, used: 0).accountScope)
+        let relaunched = CodexHistoryRepository(store: CodexUsageHistoryStore(fileURL: url))
+        let state = await relaunched.load(scope: CodexAccountScope(rawValue: scope.rawValue), now: now)
+        XCTAssertEqual(state.samples.map { $0.fiveHour?.usedPercent }, [40])
+        XCTAssertNil(state.insights, "without a reading there is no forecast")
+    }
+
+    func testDamagedFileIsStillReportedByTheFirstCheck() async throws {
+        let url = fileURL()
+        defer { try? FileManager.default.removeItem(at: url.deletingLastPathComponent()) }
+        try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try Data("damaged".utf8).write(to: url)
+        let repository = CodexHistoryRepository(store: CodexUsageHistoryStore(fileURL: url))
+        let reading = snapshot(email: "a@example.invalid", at: now, used: 20)
+
+        let atLaunch = await repository.load(scope: reading.accountScope, now: now)
+        XCTAssertNotNil(atLaunch.failure)
+        let firstCheck = await repository.append(snapshot: reading, now: now)
+        XCTAssertNotNil(firstCheck.failure)
+    }
+
     func testNoActiveAccountShowsNoSeries() async throws {
         let url = fileURL()
         defer { try? FileManager.default.removeItem(at: url.deletingLastPathComponent()) }

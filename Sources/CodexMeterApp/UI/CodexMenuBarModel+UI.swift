@@ -4,6 +4,10 @@ import Foundation
 extension CodexMenuBarModel {
     /// The selected folder with what was read from it; a previous folder's coverage never appears here.
     var localUsageSettingsDetail: String {
+        if isLocalUsageStopped {
+            if case .unavailable(let message) = localUsageLoadState { return message }
+            return "Off. Choose a folder to show local activity."
+        }
         let path = codexSessionsPath ?? "~/.codex/sessions"
         let presentation = CodexLocalUsagePresentation.resolve(
             summary: localUsageSummary, loadState: localUsageLoadState)

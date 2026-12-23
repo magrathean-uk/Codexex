@@ -23,6 +23,13 @@ struct PopupResetDashboardView: View {
                 ForEach(summary.rows) { row in
                     allowanceRow(row)
                 }
+                if let block = snapshot.codexLimit?.usageBlock {
+                    Text(block.message)
+                        .font(.callout)
+                        .foregroundStyle(CodexMeterDesign.Tone.exhausted.color)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .accessibilityIdentifier("mac.popup.usageBlock")
+                }
                 if let label = summary.nextResetLabel, let next = summary.nextReset {
                     HStack(alignment: .firstTextBaseline) {
                         Text(label)
@@ -66,7 +73,8 @@ struct PopupResetDashboardView: View {
             HStack(alignment: .firstTextBaseline, spacing: 8) {
                 Text(row.title)
                     .font(.callout.weight(.semibold))
-                    .frame(width: 72, alignment: .leading)
+                    .lineLimit(1)
+                    .frame(minWidth: 72, alignment: .leading)
                 Text(row.amountText)
                     .font(CodexMeterDesign.metric())
                     .foregroundStyle(accent)

@@ -11,6 +11,8 @@ struct UsageHistoryCardView: View {
     /// The active account's current weekly reset, when the caller has it. Stored readings of a
     /// different (older) cycle never drive the pace line.
     let expectedResetAt: Date?
+    /// Stored readings that name no account; they are never part of `samples`.
+    let unassignedCount: Int
     let onHistoryModeChange: (PopupHistoryMode) -> Void
 
     // Prepared once per history change; only the selected mode is derived.
@@ -22,6 +24,7 @@ struct UsageHistoryCardView: View {
         showFiveHour: Bool,
         historyFailure: String? = nil,
         expectedResetAt: Date? = nil,
+        unassignedCount: Int = 0,
         onHistoryModeChange: @escaping (PopupHistoryMode) -> Void
     ) {
         self.samples = samples
@@ -29,6 +32,7 @@ struct UsageHistoryCardView: View {
         self.showFiveHour = PopupPresentation.visibleHistorySeries(showFiveHour: showFiveHour).contains(.fiveHour)
         self.historyFailure = historyFailure
         self.expectedResetAt = expectedResetAt
+        self.unassignedCount = unassignedCount
         self.onHistoryModeChange = onHistoryModeChange
     }
 
@@ -48,6 +52,13 @@ struct UsageHistoryCardView: View {
             VStack(alignment: .leading, spacing: 6) {
                 forecastSummary(model, now: now)
                 contentSection(model, now: now)
+                if unassignedCount > 0 {
+                    Text("Earlier readings were recorded before accounts were kept apart and are not shown. They are deleted after 90 days.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .accessibilityIdentifier("mac.popup.history.unassigned")
+                }
             }
         }
     }

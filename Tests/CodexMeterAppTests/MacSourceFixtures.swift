@@ -27,7 +27,7 @@ enum LocalUsageFixtures {
                 commandCount: 1, tokens: tokens)
         }
         return CodexLocalUsageSummary(
-            capturedAt: now, dataPath: "/synthetic/data", total: period, today: period, week: period,
+            capturedAt: now, dataPath: "/synthetic/data", total: period,
             sessions: sessions,
             projects: sessionCount == 0 ? [] : [
                 CodexLocalProjectSummary(
@@ -36,7 +36,7 @@ enum LocalUsageFixtures {
                     sessionCount: sessionCount, commandCount: 1, tokens: tokens)
             ],
             modelSummaries: [CodexLocalModelSummary(model: modelName, entryCount: 1, tokens: tokens)],
-            fiveHourBlocks: [], wasteSignals: [],
+            wasteSignals: [],
             configReport: CodexLocalConfigReport(severity: .ok, issues: []),
             latestProjectName: projectName, latestModel: modelName, contextWindowPercent: 10,
             sessionAutopsies: [],
@@ -63,6 +63,9 @@ struct SyntheticFailure: LocalizedError {
 actor QueuedLocalUsageProvider: CodexLocalUsageProviding {
     private var continuations: [CheckedContinuation<CodexLocalUsageFetchResult, Never>] = []
     var startedCount: Int { continuations.count }
+    private(set) var deletionCount = 0
+
+    func deleteLocalUsageIndex() async throws { deletionCount += 1 }
 
     func fetchLocalUsageSummary() async -> CodexLocalUsageFetchResult {
         await withCheckedContinuation { continuations.append($0) }

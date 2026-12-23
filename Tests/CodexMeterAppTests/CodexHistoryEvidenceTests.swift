@@ -103,18 +103,17 @@ final class CodexHistoryEvidenceTests: XCTestCase {
 
     func testPassedResetsEndThePressureAndTheForecastWithoutANewReading() {
         let weeklyReset = now.addingTimeInterval(2 * 86_400)
+        let samples = (0...3).map { sample(daysAgo: Double($0) / 4, weekly: 30, weeklyReset: weeklyReset) }
         var state = CodexDashboardState()
         state.applySnapshot(
             snapshot(weeklyUsed: 30, weeklyReset: weeklyReset, fiveHourUsed: 95),
-            history: (0...3).map { sample(daysAgo: Double($0) / 4, weekly: 30, weeklyReset: weeklyReset) }
+            historyState: CodexHistoryRepositoryState(samples: samples, forecastSamples: samples, insights: nil)
         )
         func severity(afterFailedCheckAt moment: Date) -> CodexQuotaSeverity? {
             state.setError("offline", now: moment)
             return PopupPresentation.summary(
                 snapshot: state.snapshot,
                 insights: state.usageInsights,
-                previewModeEnabled: false,
-                hasRefreshIssue: true,
                 showFiveHour: true
             )?.severity
         }
@@ -146,8 +145,6 @@ final class CodexHistoryEvidenceTests: XCTestCase {
         let summary = PopupPresentation.summary(
             snapshot: snapshot(weeklyUsed: 2, weeklyReset: currentReset),
             insights: insights,
-            previewModeEnabled: false,
-            hasRefreshIssue: false,
             showFiveHour: false
         )
         XCTAssertEqual(summary?.severity, .tooEarly, "an old cycle must not set the status dot")
@@ -269,6 +266,28 @@ final class CodexHistoryEvidenceTests: XCTestCase {
         XCTAssertFalse(report.contains(url.lastPathComponent), report)
     }
 
+    @MainActor
+    func testDiagnosticsNamesTheLengthOfAnotherWindow() async {
+        let limit = CodexLimit(
+            id: "codex", rawLimitName: "Codex", bucket: .codex,
+            primary: CodexQuotaWindow(usedPercent: 40, windowDurationMinutes: 10_080, resetsAt: nil),
+            secondary: CodexQuotaWindow(usedPercent: 90, windowDurationMinutes: 43_200, resetsAt: nil)
+        )
+        let model = makeIsolatedModel(
+            service: ScriptedService(snapshot: CodexSnapshot(
+                capturedAt: SyntheticSnapshots.now, executablePath: "",
+                account: CodexAccount(authType: "chatGPT", email: "person@example.invalid", planType: "PRO"),
+                limits: [limit])),
+            provider: QueuedLocalUsageProvider()
+        )
+
+        await model.refreshNow(manual: true)
+        let report = model.diagnosticsReport(now: SyntheticSnapshots.now)
+
+        XCTAssertTrue(report.contains("  30 day window: 90% used, 10% left"), report)
+        XCTAssertFalse(report.contains("Unknown period"), report)
+    }
+
     func testEstimateNamesRangeAndResetTimeNotTheMethod() {
         let reset = now.addingTimeInterval(2 * 86_400)
         let forecast = CodexUsageForecast(
@@ -325,10 +344,6 @@ final class CodexHistoryEvidenceTests: XCTestCase {
         XCTAssertEqual(zero.height, 0)
         XCTAssertEqual(zero.maxY, geometry.plot.maxY)
         XCTAssertGreaterThan(geometry.barRect(usedPercent: 0.4, date: view.chart.fiveHourPoints[0].date).height, 0)
-        XCTAssertEqual(
-            PopupPresentation.historyBarRect(usedPercent: 0, index: 0, count: 3, size: CGSize(width: 60, height: 40)).height,
-            0
-        )
     }
 
     func testMonthlyStatisticsAndPlottedPointsShareOneInterval() {

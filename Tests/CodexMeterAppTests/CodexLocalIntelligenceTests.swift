@@ -148,8 +148,6 @@ final class CodexLocalIntelligenceTests: XCTestCase {
             fallback: PopupPresentation.summary(
                 snapshot: snapshot,
                 insights: insights,
-                previewModeEnabled: false,
-                hasRefreshIssue: false,
                 showFiveHour: true
             )
         )

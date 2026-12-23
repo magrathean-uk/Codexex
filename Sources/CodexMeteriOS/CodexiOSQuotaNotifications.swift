@@ -27,13 +27,6 @@ enum CodexiOSQuotaNotificationIdentifier {
     }
 
     static let all = CodexQuotaNotificationKind.allCases.map(identifier(for:))
-
-    /// Synchronous so the app resetter can use it without a model.
-    static func removeAllFromSystemCenter() {
-        let center = UNUserNotificationCenter.current()
-        center.removePendingNotificationRequests(withIdentifiers: all)
-        center.removeDeliveredNotifications(withIdentifiers: all)
-    }
 }
 
 struct CodexiOSSystemNotificationCenter: CodexiOSNotificationCenter {
@@ -140,11 +133,15 @@ final class CodexiOSQuotaNotificationScheduler {
 
     /// Re-plans from a fresh reading. Does nothing when the preference is off.
     /// A missing permission, another account or a moved reset removes what is now obsolete.
-    func update(snapshot: CodexSnapshot, insights: CodexUsageInsights?, now: Date) async {
+    /// `isCurrent` ends the update once the reading's sign-in is gone, also when another model removed it.
+    func update(
+        snapshot: CodexSnapshot, insights: CodexUsageInsights?, now: Date,
+        isCurrent: () -> Bool = { true }
+    ) async {
         guard isEnabled else { return }
         let startEpoch = epoch
         let authorization = await center.authorizationState(requestIfNeeded: false)
-        guard startEpoch == epoch else { return }
+        guard startEpoch == epoch, isCurrent() else { return }
         guard authorization == .authorized else {
             // Permission was withdrawn: nothing pending may still fire.
             center.removePending(identifiers: CodexiOSQuotaNotificationIdentifier.all)
@@ -185,12 +182,12 @@ final class CodexiOSQuotaNotificationScheduler {
 
         var updated = scopedReceipts
         for notification in plan.notifications {
-            guard startEpoch == epoch else { return }
+            guard startEpoch == epoch, isCurrent() else { return }
             if await center.add(request(for: notification, fireDate: nil)) {
                 updated = updated.recording(notification)
             }
         }
-        guard startEpoch == epoch else { return }
+        guard startEpoch == epoch, isCurrent() else { return }
         // A reset time that shifts a little just after the reminder arrived must not send it again.
         let alreadyAnnounced = scheduled.map { updated.hasDelivered($0.notification) } == true
             && CodexQuotaNotificationPlanner.resetReminderWasDue(receipts: updated, now: now)
@@ -210,7 +207,7 @@ final class CodexiOSQuotaNotificationScheduler {
             )
             updated = forgettingUndeliveredReminder(in: updated, now: now)
         }
-        guard startEpoch == epoch else { return }
+        guard startEpoch == epoch, isCurrent() else { return }
         receipts = updated
     }
 
@@ -228,7 +225,8 @@ final class CodexiOSQuotaNotificationScheduler {
         discreet: Bool,
         snapshot: CodexSnapshot,
         insights: CodexUsageInsights?,
-        now: Date
+        now: Date,
+        isCurrent: () -> Bool = { true }
     ) async {
         guard isEnabled else { return }
         if discreet {
@@ -237,7 +235,7 @@ final class CodexiOSQuotaNotificationScheduler {
             center.removePending(identifiers: [CodexiOSQuotaNotificationIdentifier.identifier(for: .fiveHourResetSoon)])
             receipts = receipts.removing(.fiveHourResetSoon)
         }
-        await update(snapshot: snapshot, insights: insights, now: now)
+        await update(snapshot: snapshot, insights: insights, now: now, isCurrent: isCurrent)
     }
 
     /// Removes every pending and delivered Codexex quota notification and

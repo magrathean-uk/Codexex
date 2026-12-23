@@ -96,19 +96,6 @@ public struct CodexAccount: Sendable, Equatable, Codable {
     public var displayPlan: String? {
         tier.displayName ?? planType?.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
     }
-
-    public var displaySubtitle: String {
-        let parts = [email, displayPlan].compactMap { value -> String? in
-            guard let value, value.isEmpty == false else { return nil }
-            return value
-        }
-
-        if parts.isEmpty {
-            return authType
-        }
-
-        return parts.joined(separator: " · ")
-    }
 }
 
 public struct CodexCredits: Sendable, Equatable, Codable {

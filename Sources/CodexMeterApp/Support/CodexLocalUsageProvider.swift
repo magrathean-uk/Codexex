@@ -43,12 +43,13 @@ struct CodexLocalUsageProvider: CodexLocalUsageProviding {
     }
 
     func fetchLocalUsageSummary() async -> CodexLocalUsageFetchResult {
-        let hasStoredBookmark = sessionsURL == nil && CodexAppSettings.codexSessionsBookmark != nil
-        let bookmarkURL = sessionsURL == nil ? CodexAppSettings.codexSessionsSecurityScopedURL() : nil
+        let settings = CodexAppSettingsStore()
+        let hasStoredBookmark = sessionsURL == nil && settings.codexSessionsBookmark != nil
+        let bookmarkURL = sessionsURL == nil ? settings.codexSessionsSecurityScopedURL() : nil
         if hasStoredBookmark, bookmarkURL == nil {
             return .unavailable("Sessions access expired. Choose the Codex sessions folder again.")
         }
-        let resolvedSessionsURL = sessionsURL ?? bookmarkURL ?? CodexAppSettings.codexSessionsURL
+        let resolvedSessionsURL = sessionsURL ?? bookmarkURL ?? settings.codexSessionsURL
         CodexLog.refresh.log(
             "local usage read start path=\(resolvedSessionsURL.path, privacy: .private(mask: .hash)) bookmarkStored=\(hasStoredBookmark, privacy: .public) bookmarkResolved=\((bookmarkURL != nil), privacy: .public)"
         )

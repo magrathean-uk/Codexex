@@ -23,7 +23,7 @@ struct CodexLocalUsageCardView: View {
     var folderPath: String?
 
     var body: some View {
-        GlassCard(style: .primary) {
+        PopupPlainSection {
             VStack(alignment: .leading, spacing: 10) {
                 header
 

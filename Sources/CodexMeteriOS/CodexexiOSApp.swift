@@ -66,7 +66,7 @@ final class CodexiOSAppDelegate: NSObject, UIApplicationDelegate {
             let model = Self.modelForWake()
             let result = await CodexiOSSilentPushQuotaCheck.run(on: model)
             if model === Self.openAppModel, UIApplication.shared.applicationState != .background {
-                Self.resumeSkippedRefresh(of: model, quotaCheckStopped: Task.isCancelled)
+                Self.resumeSkippedRefresh(of: model)
             }
             // Only the deadline cancels this work, and it has already recorded "timed-out".
             guard Task.isCancelled == false else { return .failed }
@@ -105,37 +105,22 @@ final class CodexiOSAppDelegate: NSObject, UIApplicationDelegate {
         await CodexiOSSilentPushQuotaCheck.waitForRunningRefresh(of: model)
         let succeeded = await model.refreshLiveActivityInBackground()
         if model === openAppModel, UIApplication.shared.applicationState != .background {
-            resumeSkippedRefresh(of: model, quotaCheckStopped: Task.isCancelled)
+            resumeSkippedRefresh(of: model)
         }
         return succeeded
     }
 
-    /// The visible app skips its own refresh while a wake checks quota on its model. The wake
-    /// covers quota unless the deadline stopped it, and never covers the API.
-    private static func resumeSkippedRefresh(of model: CodexiOSModel, quotaCheckStopped: Bool) {
-        guard quotaCheckStopped else {
-            model.apiMonitor.refresh(automatic: true)
-            return
-        }
-        Task {
-            // Sign-in, sign-out or reset may have started since the wake took the model.
-            guard !model.isAccountChanging else { return }
-            await model.refresh(automatic: true)
-        }
-    }
-
-    /// A failed wake leaves its error on the app's model beside a reading that can still be recent
-    /// enough for the view to skip its refresh on opening, so quota is checked again here.
-    static func retryQuotaErrorOnOpen(of model: CodexiOSModel) {
+    /// The visible app skips its own refresh while a wake checks quota on its model. Whatever that
+    /// wake did not cover and is due follows here.
+    private static func resumeSkippedRefresh(of model: CodexiOSModel) {
         let refreshesOnOpen = UserDefaults.standard.object(
             forKey: CodexiOSSettingsKeys.refreshWhenActive
         ) as? Bool ?? true
-        guard refreshesOnOpen, model.errorMessage != nil,
-              model.isSignedIn || model.liveAccountState == .unavailable,
-              model.canAutoRefresh, !model.isRetryCoolingDown else { return }
+        guard refreshesOnOpen else { return }
         Task {
+            // Sign-in, sign-out or reset may have started since the wake took the model.
             guard !model.isAccountChanging else { return }
-            await model.refresh(automatic: true)
+            await model.refreshDueSources()
         }
     }
 
@@ -147,7 +132,7 @@ final class CodexiOSAppDelegate: NSObject, UIApplicationDelegate {
             appState: appState, protectedDataAvailable: protectedDataAvailable
         ) else { return }
         do {
-            let url = URL.cachesDirectory.appending(path: "CodexexAPNsWake.json")
+            let url = CodexiOSPushRegistrationManager.wakeReceiptFileURL
             try receipt.write(to: url, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
         } catch {
             Self.logger.error("Could not save local background-wake receipt.")
@@ -311,7 +296,6 @@ struct CodexexiOSApp: App {
                 CodexiOSShellView(model: model)
                     .onChange(of: scenePhase, initial: true) { _, phase in
                         guard phase == .active else { return }
-                        CodexiOSAppDelegate.retryQuotaErrorOnOpen(of: model)
                         CodexexTelemetry.sceneBecameActive()
                         Task {
                             await model.start()

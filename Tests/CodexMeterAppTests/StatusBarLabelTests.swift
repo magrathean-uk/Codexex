@@ -223,6 +223,29 @@ final class StatusBarLabelTests: XCTestCase {
         XCTAssertNil(old.nextTimedUpdate)
     }
 
+    func testAccountWithoutPrepaidCreditsIsNotShownAsZeroDollars() async {
+        for (reply, title) in [
+            (#"{"total_available":0,"total_granted":0}"#, "No prepaid credits"),
+            (#"{"total_available":0,"total_granted":5}"#, "$0.00"),
+            (#"{"total_available":0}"#, "$0.00"),
+        ] {
+            let monitor = OpenAIMonitorModel(
+                client: OpenAIAPIClient { request in
+                    (Data(reply.utf8),
+                     HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!)
+                },
+                load: { OpenAIAPICredential(key: "sess-test-fixture", kind: .billingSession) },
+                persist: { _ in }, delete: {}, loadConsent: { true }, persistConsent: { _ in })
+            let model = makeIsolatedModel(provider: QueuedLocalUsageProvider(), apiMonitor: monitor)
+            await model.refreshNow(manual: true)
+            await monitor.waitForPendingRequest()
+
+            let state = CodexStatusItemViewState(model: model)
+            XCTAssertEqual(state.title, title)
+            XCTAssertEqual(state.tooltip.contains("remaining"), title == "$0.00", state.tooltip)
+        }
+    }
+
     func testSignedOutTitleIsIdentifiable() {
         let title = StatusBarLabel.makeTitle(
             snapshot: nil, isRefreshing: false, hasError: false, displayMode: .used,

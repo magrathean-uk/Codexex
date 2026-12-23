@@ -65,11 +65,6 @@ final class CodexiOSMatrixSpeedTests: XCTestCase {
         let window = CodexQuotaWindow(usedPercent: 91, windowDurationMinutes: 10_080, resetsAt: nil)
 
         XCTAssertEqual(CodexiOSQuotaDisplay.percent(for: window, showUsedQuota: false), 9)
-        XCTAssertEqual(CodexiOSQuotaDisplay.percentText(for: window, showUsedQuota: false), "9%")
-        XCTAssertEqual(CodexiOSQuotaDisplay.label(showUsedQuota: false), "left")
-
         XCTAssertEqual(CodexiOSQuotaDisplay.percent(for: window, showUsedQuota: true), 91)
-        XCTAssertEqual(CodexiOSQuotaDisplay.percentText(for: window, showUsedQuota: true), "91%")
-        XCTAssertEqual(CodexiOSQuotaDisplay.label(showUsedQuota: true), "used")
     }
 }

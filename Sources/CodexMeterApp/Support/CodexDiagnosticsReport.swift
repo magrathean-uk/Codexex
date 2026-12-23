@@ -93,13 +93,15 @@ extension CodexMenuBarModel {
             return ["  No allowance reading \(CodexDiagnosticsReport.unavailable)"]
         }
         let periods = limit.resolvedPeriods
+        let otherName = periods.unknown.flatMap { $0.windowDurationMinutes == nil ? nil : $0.windowText }
+            ?? "Unknown period"
         let sample = previewModeEnabled ? " (sample)" : ""
         return [
             ("5-hour", periods.fiveHour),
             ("Weekly", periods.weekly),
-            ("Unknown period", periods.unknown),
+            (otherName, periods.unknown),
         ].compactMap { name, window -> String? in
-            if window == nil, name == "Unknown period" { return nil }
+            if window == nil, name == otherName { return nil }
             guard let window else { return "  \(name): \(CodexDiagnosticsReport.unavailable)" }
             return "  \(name): \(window.percentText(.used)) used, \(window.percentText(.left)) left, "
                 + "reset \(resetText(window.resetsAt, now: now, formatter: formatter))\(sample)"
@@ -142,7 +144,7 @@ extension CodexMenuBarModel {
         }
         return [
             "  Sessions: \(summary.sessions.count)",
-            "  Projects: \(summary.projects.count)",
+            "  Folders: \(summary.projects.count)",
             "  Indexed tokens: \(summary.total.totalTokens)",
             "  Coverage: \(summary.coverage.label)",
             "  Attribution: \(summary.attributionConfidence.level.rawValue)",

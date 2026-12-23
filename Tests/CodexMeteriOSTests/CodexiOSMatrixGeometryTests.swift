@@ -212,8 +212,34 @@ final class CodexiOSMatrixGeometryTests: XCTestCase {
         XCTAssertTrue(CodexiOSMatrixLabel.make(.resolve(snapshot: fresh, showUsedQuota: false, error: nil, isSample: false), now: now).badges.isEmpty)
     }
 
+    func testMissingReadingShowsTheStatusAndAMissingWeekDoesNot() {
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        let status = "Sign-in expired. Sign in again."
+        func explanation(_ snapshot: CodexSnapshot?) -> String? {
+            CodexiOSMatrixLabel.make(
+                .resolve(snapshot: snapshot, showUsedQuota: false, error: nil, isSample: false, statusMessage: status), now: now
+            ).unavailableExplanation
+        }
+        XCTAssertEqual(explanation(nil), status)
+        XCTAssertTrue(explanation(snapshot(weeklyUsed: nil, capturedAt: now, resetsAt: nil))?.contains("No weekly reading") == true)
+    }
+
+    func testLabelAgeLimitFollowsTheRefreshInterval() {
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        let hourOld = snapshot(weeklyUsed: 10, capturedAt: now.addingTimeInterval(-3_600), resetsAt: now.addingTimeInterval(3_600))
+        let reading = CodexiOSMatrixReading.resolve(snapshot: hourOld, showUsedQuota: false, error: nil, isSample: false)
+        XCTAssertFalse(CodexiOSMatrixLabel.make(reading, now: now, ageLimit: MonitoringWidgetSnapshot.ageLimit(refreshInterval: 3_600)).isStale)
+        XCTAssertTrue(CodexiOSMatrixLabel.make(reading, now: now, ageLimit: MonitoringWidgetSnapshot.ageLimit(refreshInterval: 300)).isStale)
+    }
+
+    func testOnlyLinksToAnotherScreenLeaveTheTheme() {
+        XCTAssertEqual(
+            MonitoringWidgetLink.allCases.filter(CodexiOSMatrixClosePolicy.leavesTheme(for:)),
+            [.api, .connectSubscription, .connectAPI]
+        )
+    }
+
     func testClosingAlwaysTurnsTheThemeOff() {
-        XCTAssertTrue(CodexiOSMatrixClosePolicy.turnsThemeOff)
         XCTAssertTrue(CodexiOSMatrixClosePolicy.closeAccessibilityHint.contains("turns the Matrix theme off"))
     }
 
@@ -250,10 +276,5 @@ final class CodexiOSMatrixGeometryTests: XCTestCase {
         XCTAssertNil(message(after: 3_600, interval: 3_600))
         XCTAssertNotNil(message(after: 7_200, interval: 3_600))
         XCTAssertNotNil(message(after: 1_800, interval: 300))
-    }
-
-    func testDeviceCopyNamesTheActualDevice() {
-        XCTAssertTrue(CodexiOSDeviceCopy.liveActivityWarning(deviceName: CodexiOSDeviceCopy.name(for: .pad)).contains("on your iPad."))
-        XCTAssertTrue(CodexiOSDeviceCopy.liveActivityWarning(deviceName: CodexiOSDeviceCopy.name(for: .phone)).contains("on your iPhone."))
     }
 }

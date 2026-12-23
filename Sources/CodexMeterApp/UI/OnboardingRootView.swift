@@ -152,7 +152,7 @@ struct OnboardingRootView: View {
                     .buttonStyle(.borderedProminent)
                     .tint(CodexTheme.prominentTint)
                     .keyboardShortcut(.defaultAction)
-                    .disabled(!model.apiMonitor.isValidated)
+                    .disabled(!model.apiMonitor.canContinue)
                 }
             }
         }

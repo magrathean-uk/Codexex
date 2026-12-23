@@ -14,6 +14,8 @@ struct PopupAppKitButton: NSViewRepresentable {
     let minimumWidth: CGFloat
     let accessibilityIdentifier: String?
     let isEnabled: Bool
+    /// Return presses this button. SwiftUI's `keyboardShortcut` does not reach a wrapped control.
+    var isDefaultAction = false
     let action: () -> Void
 
     func makeNSView(context: Context) -> PopupAppKitButtonControl {
@@ -35,7 +37,8 @@ struct PopupAppKitButton: NSViewRepresentable {
                 tone: tone,
                 minimumWidth: minimumWidth,
                 accessibilityIdentifier: accessibilityIdentifier,
-                isEnabled: isEnabled
+                isEnabled: isEnabled,
+                isDefaultAction: isDefaultAction
             )
         )
     }
@@ -49,6 +52,7 @@ final class PopupAppKitButtonControl: NSButton {
         var minimumWidth: CGFloat
         var accessibilityIdentifier: String?
         var isEnabled: Bool
+        var isDefaultAction = false
     }
 
     var controlTitle = "" {
@@ -92,6 +96,9 @@ final class PopupAppKitButtonControl: NSButton {
         }
         if previous?.isEnabled != inputs.isEnabled {
             isEnabled = inputs.isEnabled
+        }
+        if previous?.isDefaultAction != inputs.isDefaultAction {
+            keyEquivalent = inputs.isDefaultAction ? "\r" : ""
         }
         if previous?.accessibilityIdentifier != inputs.accessibilityIdentifier {
             setAccessibilityIdentifier(inputs.accessibilityIdentifier)

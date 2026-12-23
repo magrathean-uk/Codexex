@@ -9,6 +9,8 @@ struct CodexiOSRootView: View {
     @AppStorage(CodexiOSSettingsKeys.matrixThemeEnabled) private var matrixThemeEnabled = false
     @Bindable var model: CodexiOSModel
     @State private var isShowingMatrixQuota = false
+    /// A widget link left the theme, which must not open again by itself over the linked screen.
+    @State private var hasLeftMatrixForLink = false
     @State private var isShowingLiveActivityStartWarning = false
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @State private var containerWidth: CGFloat = 0
@@ -54,13 +56,21 @@ struct CodexiOSRootView: View {
         .tint(CodexiOSTheme.actionTint)
         .onAppear {
             normalizeHistoryMode()
-            isShowingMatrixQuota = matrixThemeEnabled
+            isShowingMatrixQuota = matrixThemeEnabled && !hasLeftMatrixForLink
         }
         .onChange(of: matrixThemeEnabled) { _, enabled in
+            hasLeftMatrixForLink = false
+            // Without a subscription reading nothing else ends an API link, and the next tap must count as new.
+            if enabled, model.requestedWidgetLink == .api { model.clearWidgetLink() }
             isShowingMatrixQuota = enabled
         }
+        .onChange(of: model.requestedWidgetLink, initial: true) { _, link in
+            guard let link, CodexiOSMatrixClosePolicy.leavesTheme(for: link) else { return }
+            hasLeftMatrixForLink = true
+            isShowingMatrixQuota = false
+        }
         .fullScreenCover(isPresented: $isShowingMatrixQuota) {
-            // Closing always turns the theme off, so the saved choice matches what is on screen.
+            // Closing always turns the theme off, so the next launch opens the dashboard.
             CodexiOSMatrixThemeHost(model: model) {
                 matrixThemeEnabled = false
                 isShowingMatrixQuota = false
@@ -177,6 +187,7 @@ struct CodexiOSRootView: View {
                 mode: selectedHistoryMode,
                 showFiveHour: model.snapshot?.showsFiveHourLimit ?? false,
                 failure: model.usageHistoryFailure,
+                hidesUnassignedReadings: !model.previewModeEnabled && model.unassignedHistoryCount > 0,
                 onModeChange: { defaultHistoryMode = $0.rawValue }
             )
         }
@@ -451,14 +462,6 @@ enum CodexiOSQuotaDisplay {
     static func percent(for window: CodexQuotaWindow, showUsedQuota: Bool) -> Double {
         window.displayPercent(CodexQuotaDisplayDirection(showsUsedQuota: showUsedQuota))
     }
-
-    static func percentText(for window: CodexQuotaWindow, showUsedQuota: Bool) -> String {
-        window.percentText(CodexQuotaDisplayDirection(showsUsedQuota: showUsedQuota))
-    }
-
-    static func label(showUsedQuota: Bool) -> String {
-        CodexQuotaDisplayDirection(showsUsedQuota: showUsedQuota).label
-    }
 }
 
 enum CodexiOSQuotaPresentation {
@@ -487,6 +490,7 @@ struct CodexiOSHistoryScreen: View {
                     mode: CodexiOSHistoryMode(rawValue: mode) ?? .dailyPeaks,
                     showFiveHour: model.snapshot?.showsFiveHourLimit ?? false,
                     failure: model.usageHistoryFailure,
+                    hidesUnassignedReadings: !model.previewModeEnabled && model.unassignedHistoryCount > 0,
                     onModeChange: { mode = $0.rawValue }
                 )
                 .padding(.vertical, 6)
@@ -533,7 +537,8 @@ private struct CodexiOSHistoryCard: View {
     let samples: [CodexUsageHistorySample]
     let mode: CodexiOSHistoryMode
     let showFiveHour: Bool
-    var failure: String?
+    let failure: String?
+    let hidesUnassignedReadings: Bool
     let onModeChange: (CodexiOSHistoryMode) -> Void
 
     // Sorted observations are prepared once per history change; only this mode is derived.
@@ -560,6 +565,14 @@ private struct CodexiOSHistoryCard: View {
             .labelsHidden()
 
             historyContent(view, now: now)
+
+            if hidesUnassignedReadings {
+                Text("Readings that an earlier version saved without an account are not shown.")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .accessibilityIdentifier("ios.history.unassigned")
+            }
         }
     }
 

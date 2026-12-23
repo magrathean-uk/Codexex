@@ -349,9 +349,6 @@ final class CodexStatusItemController: NSObject {
         _ = model.authDeviceCode
         _ = model.authStatusMessage
         _ = model.previewModeEnabled
-        _ = model.showHistoryEnabled
-        _ = model.showHistoryChartEnabled
-        _ = model.hideIdleSecondaryLimits
         _ = model.appearanceMode
         _ = model.usageHistory
         _ = model.usageHistoryFailure
