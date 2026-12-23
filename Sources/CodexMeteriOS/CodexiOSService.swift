@@ -596,8 +596,10 @@ actor CodexiOSService: CodexiOSServiceProtocol {
     private static let authExpired = CodexiOSSnapshotOutcome.authExpired("Sign-in expired. Sign in again.")
 
     private func unavailable(_ error: Error, hasStoredCredentials: Bool) -> CodexiOSSnapshotOutcome {
-        let retryAfter = (error as? CodexiOSHTTPFailure)?.retryAfter
-        let transient = (error as? CodexiOSHTTPFailure)?.isTransient ?? true
+        let failure = error as? CodexiOSHTTPFailure
+        let retryAfter = failure?.retryAfter
+        // A rate limit without a waiting time is no reason to ask again before the next regular check.
+        let transient = failure.map { $0.isTransient && ($0.status != 429 || $0.retryAfter != nil) } ?? true
         return .unavailable(
             message: Self.message(for: error),
             hasStoredCredentials: hasStoredCredentials,

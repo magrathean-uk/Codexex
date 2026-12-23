@@ -215,8 +215,11 @@ final class CodexiOSModel {
 
     var canAutoRefresh: Bool {
         guard previewModeEnabled == false else { return false }
-        return canCheckQuotaAutomatically || apiMonitor.hasKey
+        return canCheckQuotaAutomatically || hasAPIKey
     }
+
+    /// A key that was locked when the app started is there, but was not read yet.
+    private var hasAPIKey: Bool { apiMonitor.hasKey || apiMonitor.keyIsLocked }
 
     private var canCheckQuotaAutomatically: Bool {
         isSignedIn || isAccountCheckMissing
@@ -258,8 +261,9 @@ final class CodexiOSModel {
     }
 
     private func isAPICheckDue(interval: TimeInterval, now: Date) -> Bool {
-        guard apiMonitor.hasKey else { return false }
-        let canPass = [OpenAIAPIError.unavailable, .rateLimited].contains { $0.localizedDescription == apiMonitor.error }
+        guard hasAPIKey else { return false }
+        // A rate limit names no waiting time here, so it keeps the chosen interval.
+        let canPass = apiMonitor.error == OpenAIAPIError.unavailable.localizedDescription
         return Self.isDue(
             after: canPass ? min(interval, Self.retryDelay(failures: earlierFailedAPIChecks + 1)) : interval,
             lastTry: apiMonitor.lastTriedAt, now: now
@@ -281,6 +285,7 @@ final class CodexiOSModel {
     /// The checks that nobody asked for: on returning to the app and while it stays open. Each source
     /// follows its own last try, so a failing one does not make the other ask again.
     func refreshDueSources() async {
+        adoptStoredRetryDeadline()
         let date = now()
         guard isResetting == false, canAutoRefresh,
               isRefreshDue(interval: liveActivityCadence, now: date) else { return }
@@ -493,7 +498,12 @@ final class CodexiOSModel {
     /// Asks once more when another check renewed or removed the sign-in meanwhile, but never a third time.
     private func checkSubscription(generation: UInt64) async {
         for _ in 0 ..< 2 {
-            if await refreshSubscription(generation: generation) { return }
+            guard await refreshSubscription(generation: generation) else { continue }
+            // The app started while this check ran and left the answer to it, but the check was ended by its deadline.
+            if Task.isCancelled, isAccountCheckMissing, generation == accountOperationGeneration {
+                failAccountCheck("Could not check the saved account. Try again.")
+            }
+            return
         }
         guard liveAccountState == .checking else { return }
         failAccountCheck("Could not check the saved account. Try again.")
@@ -555,13 +565,15 @@ final class CodexiOSModel {
     private func failAccountCheck(_ message: String) {
         liveAccountState = .unavailable
         retriesTransientAccountFailure = true
+        // The age of a stored reading must not put the next try off.
+        failedQuotaChecks = max(failedQuotaChecks, 1)
         applyError(message)
     }
 
     private func setRetryDeadline(_ date: Date?) {
         retryAvailableAt = date.map { min($0, now().addingTimeInterval(Self.longestRetryWait)) }
         if let retryAvailableAt {
-            defaults.set(retryAvailableAt, forKey: Self.retryDeadlineKey)
+            defaults.set([now(), retryAvailableAt], forKey: Self.retryDeadlineKey)
         } else {
             defaults.removeObject(forKey: Self.retryDeadlineKey)
         }
@@ -569,10 +581,11 @@ final class CodexiOSModel {
 
     /// Another model of this app, or an earlier launch, may have been told to wait.
     private func adoptStoredRetryDeadline() {
-        let stored = defaults.object(forKey: Self.retryDeadlineKey) as? Date
-        // One that is further ahead than any that is stored means that the clock was set back since.
-        let isPlausible = stored.map { $0 <= now().addingTimeInterval(Self.longestRetryWait) } ?? true
-        let deadline = isPlausible ? stored : nil
+        // The moment it was stored, then its end. A moment in the future means that the clock was set back since.
+        let stored = defaults.array(forKey: Self.retryDeadlineKey) as? [Date] ?? []
+        let isPlausible = stored.count == 2
+            && stored[0].timeIntervalSince(now()) <= CodexQuotaFreshness.futureTolerance
+        let deadline = isPlausible ? stored[1] : nil
         if retryAvailableAt != deadline { retryAvailableAt = deadline }
     }
 
@@ -1112,6 +1125,8 @@ final class CodexiOSModel {
                 showUsedQuota: showUsedQuotaInPresentation
             )
         }
+        // Also without a checked reading: an earlier run can have left notices that name figures.
+        if enabled, previewModeEnabled == false, isResetting == false { notificationScheduler.removeNoticesWithFigures() }
         if let snapshot = checkedSnapshot, readingIsCurrent(), previewModeEnabled == false, isResetting == false,
            notificationScheduler.isEnabled {
             await notificationScheduler.discreetPreferenceChanged(
@@ -1192,6 +1207,8 @@ final class CodexiOSModel {
     func setQuotaNotification(_ kind: CodexQuotaNotificationKind, enabled: Bool) {
         defaults.set(enabled, forKey: kind.enabledKey)
         disabledQuotaNotificationKinds = Self.disabledQuotaNotificationKinds(in: defaults)
+        // An earlier run may have planned it, and this one may have no checked reading yet.
+        if kind == .fiveHourResetSoon, enabled == false { notificationScheduler.cancelResetReminder(now: now()) }
         // One after the other, so that the plan of the last choice is the one that stays.
         let previous = quotaNotificationChoiceTask
         quotaNotificationChoiceTask = Task { [weak self] in

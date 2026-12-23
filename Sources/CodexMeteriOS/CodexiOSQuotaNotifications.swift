@@ -174,12 +174,6 @@ final class CodexiOSQuotaNotificationScheduler {
             receipts: scopedReceipts,
             now: now
         )
-        let scheduled = CodexQuotaNotificationPlanner.scheduledResetSoon(
-            snapshot: snapshot,
-            preferences: preferences,
-            now: now
-        )
-
         var updated = scopedReceipts
         for notification in plan.notifications {
             guard startEpoch == epoch, isCurrent() else { return }
@@ -188,6 +182,16 @@ final class CodexiOSQuotaNotificationScheduler {
             }
         }
         guard startEpoch == epoch, isCurrent() else { return }
+        // Read again: a switch can have changed while the notices above were handed over.
+        let latest = CodexQuotaNotificationPreferences(
+            choicesIn: defaults,
+            discreet: CodexDiscreetPreference.isEnabled(defaults)
+        )
+        let scheduled = CodexQuotaNotificationPlanner.scheduledResetSoon(
+            snapshot: snapshot,
+            preferences: latest,
+            now: now
+        )
         // A reset time that shifts a little just after the reminder arrived must not send it again.
         let alreadyAnnounced = scheduled.map { updated.hasDelivered($0.notification) } == true
             && CodexQuotaNotificationPlanner.resetReminderWasDue(receipts: updated, now: now)
@@ -198,7 +202,7 @@ final class CodexiOSQuotaNotificationScheduler {
                 updated = updated.recording(scheduled.notification)
             }
         } else if CodexQuotaNotificationPlanner.pendingResetReminderIsCurrent(
-            snapshot: snapshot, preferences: preferences, receipts: updated, now: now
+            snapshot: snapshot, preferences: latest, receipts: updated, now: now
         ) == false {
             // Only an obsolete pending reminder is removed. One scheduled for this very reset stays,
             // even inside the lead interval, so a refresh neither duplicates nor drops it.
@@ -229,13 +233,22 @@ final class CodexiOSQuotaNotificationScheduler {
         isCurrent: () -> Bool = { true }
     ) async {
         guard isEnabled else { return }
-        if discreet {
-            center.removeDelivered(identifiers: CodexiOSQuotaNotificationIdentifier.all)
-            // A reminder already pending was worded with figures; forget it so it is re-planned discreetly.
-            center.removePending(identifiers: [CodexiOSQuotaNotificationIdentifier.identifier(for: .fiveHourResetSoon)])
-            receipts = receipts.removing(.fiveHourResetSoon)
-        }
+        if discreet { removeNoticesWithFigures() }
         await update(snapshot: snapshot, insights: insights, now: now, isCurrent: isCurrent)
+    }
+
+    func removeNoticesWithFigures() {
+        guard isEnabled else { return }
+        center.removeDelivered(identifiers: CodexiOSQuotaNotificationIdentifier.all)
+        // A reminder already pending was worded with figures; forget it so it is re-planned discreetly.
+        center.removePending(identifiers: [CodexiOSQuotaNotificationIdentifier.identifier(for: .fiveHourResetSoon)])
+        receipts = receipts.removing(.fiveHourResetSoon)
+    }
+
+    /// The person turned the reset reminder off.
+    func cancelResetReminder(now: Date) {
+        center.removePending(identifiers: [CodexiOSQuotaNotificationIdentifier.identifier(for: .fiveHourResetSoon)])
+        receipts = forgettingUndeliveredReminder(in: receipts, now: now)
     }
 
     /// Removes every pending and delivered Codexex quota notification and

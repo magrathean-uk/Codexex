@@ -283,7 +283,7 @@ final class CodexMenuBarModel {
         guard isSigningOut == false, isCancellingPendingSignIn == false else { return }
         if manual == false {
             // A reading of the account that is still saved would end the sign-in that has just started.
-            guard authDeviceCode == nil, isSigningIn == false,
+            guard hasUsableDeviceCode == false, isSigningIn == false,
                   refreshBackoff.allowsAutomaticRefresh(now: clock.now()) else { return }
         }
         guard dashboard.isRefreshing == false else { return }
@@ -331,7 +331,7 @@ final class CodexMenuBarModel {
                 if let message = response.errorMessage {
                     let failureClass = CodexRefreshBackoff.classify(
                         errorCode: response.errorCode, errorMessage: message)
-                    refreshBackoff.recordFailure(failureClass, now: clock.now())
+                    recordFailure(failureClass, manual: manual)
                 } else {
                     refreshBackoff.recordSuccess()
                 }
@@ -340,9 +340,21 @@ final class CodexMenuBarModel {
             CodexLog.refresh.error("refresh failed message=\(error.localizedDescription, privacy: .public)")
             guard refreshCoordinator.isCurrent(generation) else { return }
             let failureClass = CodexRefreshBackoff.classify(errorMessage: error.localizedDescription)
-            refreshBackoff.recordFailure(failureClass, now: clock.now())
+            recordFailure(failureClass, manual: manual)
             dashboard.setError(error.localizedDescription)
         }
+    }
+
+    /// The helper keeps a code no longer than the polling runs. One that nobody polls would block every automatic check.
+    private var hasUsableDeviceCode: Bool {
+        guard let createdAt = authSession.currentDeviceCode?.createdAt else { return false }
+        return Date().timeIntervalSince(createdAt) < deviceAuthPollingConfiguration.timeoutSeconds
+    }
+
+    private func recordFailure(_ failureClass: CodexRefreshBackoff.FailureClass, manual: Bool) {
+        refreshBackoff.recordFailure(failureClass, now: clock.now())
+        // The timer still waits for the interval that was right before this check.
+        if manual, failureClass == .unreachable { restartRefreshLoop() }
     }
 
     /// The popup passes false: opening the page closes the popup, and with it the code that the page asks for.
@@ -824,6 +836,9 @@ final class CodexMenuBarModel {
 
     private func forgetDeletedData() {
         didResetRemoveSignIn = false
+        // The person ended local activity; a reset that did not finish must not start it again.
+        if isLocalUsageStopped { settingsStore.setLocalUsageStopped(true) }
+        refreshLaunchAtLoginStatus()
         let settings = settingsStore.snapshot()
         autoRefreshEnabled = settings.autoRefreshEnabled
         refreshIntervalSeconds = settings.refreshIntervalSeconds
@@ -1290,8 +1305,10 @@ final class CodexMenuBarModel {
             guard authFlowID == flowID, refreshCoordinator.isCurrent(generation) else { return .stale }
 
             lifecycle.deviceAuthPollTask = nil
+            // Only the next reading names this account; what is shown or remembered can belong to another one.
+            settingsStore.setLastAccountScope(nil)
+            dashboard.clearSnapshot(keepHistory: false)
             authSession.apply(.signedIn)
-            dashboard.setError(nil)
             completeOnboarding()
             CodexLog.auth.log("sign-in complete; refreshing snapshot")
             await refreshNow(manual: true)
