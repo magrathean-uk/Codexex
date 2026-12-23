@@ -328,7 +328,9 @@ The script needs an upload token in `SENTRY_AUTH_TOKEN` and `sentry-cli` or
 
 Crash reports arrive at `crash.magrathean.uk` and usage counts at
 `data.magrathean.uk`. The apps follow `https://data.magrathean.uk/config.json`,
-which can stop both for every installed copy without an app update.
+which can stop both for every installed copy without an app update. They send
+nothing unless `usage` and `crash` are `true` there, at the top level and in the
+entry `codexex`, and read it again at most once an hour.
 
 On 27 November 2026, the first macOS package was rejected with error 90255:
 the archive inherited umask 077, leaving CodeResources and the embedded profile

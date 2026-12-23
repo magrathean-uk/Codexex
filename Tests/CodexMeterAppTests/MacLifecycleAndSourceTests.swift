@@ -2,6 +2,7 @@ import Carbon
 import os
 import XCTest
 import CodexMeterCore
+import MagratheanTelemetry
 @testable import CodexMeterApp
 
 @MainActor
@@ -194,6 +195,65 @@ final class MacLifecycleAndSourceTests: XCTestCase {
     func testSetupStatisticsNameTenMinutesAndAutomaticRefreshOff() {
         XCTAssertEqual(CodexexTelemetry.refreshLabel(600), "10m")
         XCTAssertEqual(CodexexTelemetry.refreshLabel(nil), "manual")
+    }
+
+    /// The telemetry package drops a value of the wrong form without a word, so every setup goes through its real
+    /// reporter here and has to arrive whole. The requests go to a stand-in, never to the network.
+    func testEverySetupValuePassesTheUsageFilter() async throws {
+        let refreshes: [Int?] = CodexexTelemetry.refreshLabels.keys.sorted() + [nil]
+        for (signedIn, apiKey) in [(true, true), (true, false), (false, true)] {
+            for liveActivity in [true, false, nil] {
+                for refresh in refreshes {
+                    let data = try XCTUnwrap(CodexexTelemetry.setupData(
+                        signedIn: signedIn, apiKey: apiKey, liveActivity: liveActivity, refreshSeconds: refresh))
+                    let sent = try await sentSetup(data)
+                    XCTAssertEqual(sent, data)
+                }
+            }
+        }
+        XCTAssertNil(CodexexTelemetry.setupData(signedIn: false, apiKey: false, liveActivity: nil, refreshSeconds: 60))
+        // The filter is at work: a value with a space does not arrive.
+        let filtered = try await sentSetup(["mode": "api", "refresh": "10 min"])
+        XCTAssertEqual(filtered, ["mode": "api"])
+    }
+
+    /// The values of a `setup` event as the package sends them, two days after it was recorded.
+    private func sentSetup(_ data: [String: UsageValue]) async throws -> [String: UsageValue] {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let bodies = OSAllocatedUnfairLock<[Data]>(initialState: [])
+        let reporter = UsageReporter(
+            configuration: .init(app: "codexex", appName: "Codexex", websiteID: "test", appVersion: "1.0",
+                                 directory: directory),
+            send: { request in
+                bodies.withLock { $0.append(request.httpBody ?? Data()) }
+                let response = HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!
+                return (Data(), response)
+            },
+            pause: { _ in })
+        let day = Date(timeIntervalSince1970: 1_800_000_000)
+        reporter.daily("setup", data, now: day)
+        let count = await reporter.sendDue(now: day.addingTimeInterval(2 * 86_400), allowed: true)
+        XCTAssertEqual(count, 1)
+        struct Body: Decodable {
+            struct Payload: Decodable {
+                let name: String
+                let data: [String: Value]
+            }
+            let payload: Payload
+        }
+        /// JSON as it is sent: plain text or a flag.
+        struct Value: Decodable {
+            let usage: UsageValue
+            init(from decoder: any Decoder) throws {
+                let container = try decoder.singleValueContainer()
+                usage = if let flag = try? container.decode(Bool.self) { .bool(flag) }
+                    else { .string(try container.decode(String.self)) }
+            }
+        }
+        let body = try JSONDecoder().decode(Body.self, from: try XCTUnwrap(bodies.withLock { $0.first }))
+        XCTAssertEqual(body.payload.name, "setup")
+        return body.payload.data.mapValues(\.usage)
     }
 
     // MARK: #23 confirmed reset

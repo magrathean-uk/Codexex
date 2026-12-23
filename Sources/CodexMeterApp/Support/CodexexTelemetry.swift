@@ -28,7 +28,8 @@ enum CodexexTelemetry {
             usage: .init(app: "codexex", appName: "Codexex", websiteID: websiteID)))
     }
 
-    /// Call when the app comes to the foreground: counts the day's `active` and sends a due batch.
+    /// Call each time the app comes to the foreground, the first time after launch included: counts the day's `active`
+    /// and sends a due batch. `start` does neither.
     @MainActor
     static func sceneBecameActive() {
         Telemetry.shared?.sceneBecameActive()
@@ -46,12 +47,21 @@ enum CodexexTelemetry {
     /// automatic refresh is off.
     @MainActor
     static func recordSetup(signedIn: Bool, apiKey: Bool, liveActivity: Bool?, refreshSeconds: Int?) {
+        guard let data = setupData(signedIn: signedIn, apiKey: apiKey, liveActivity: liveActivity,
+                                   refreshSeconds: refreshSeconds) else { return }
+        Telemetry.daily("setup", data)
+    }
+
+    /// The values of the `setup` event. The package drops a text value that is not one short token of letters, digits
+    /// and `<>+_-`, so each new value also goes into the test of this function.
+    static func setupData(signedIn: Bool, apiKey: Bool, liveActivity: Bool?,
+                          refreshSeconds: Int?) -> [String: UsageValue]? {
         let mode: String
         switch (signedIn, apiKey) {
         case (true, true): mode = "both"
         case (false, true): mode = "api"
         case (true, false): mode = "subscription"
-        case (false, false): return
+        case (false, false): return nil
         }
         var data: [String: UsageValue] = ["mode": .string(mode)]
         #if os(macOS)
@@ -61,11 +71,12 @@ enum CodexexTelemetry {
         #endif
         if let liveActivity { data["live_activity"] = .bool(liveActivity) }
         data["refresh"] = .string(refreshLabel(refreshSeconds))
-        Telemetry.daily("setup", data)
+        return data
     }
 
+    static let refreshLabels = [60: "1m", 300: "5m", 600: "10m", 900: "15m", 1800: "30m", 3600: "60m"]
+
     static func refreshLabel(_ seconds: Int?) -> String {
-        let labels = [60: "1m", 300: "5m", 600: "10m", 900: "15m", 1800: "30m", 3600: "60m"]
-        return seconds.flatMap { labels[$0] } ?? "manual"
+        seconds.flatMap { refreshLabels[$0] } ?? "manual"
     }
 }
