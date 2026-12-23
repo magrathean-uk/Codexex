@@ -291,7 +291,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
 ==============================================================================
-Rust standard library, aead 0.5.2, aes 0.8.4, aes 0.9.4, aes-gcm 0.10.3, ahash 0.8.12, arc-swap 1.9.3, arrayvec 0.7.8, asn1-rs 0.7.2, asn1-rs-derive 0.6.0, async-channel 2.5.0, async-compression 0.4.54, atomic-waker 1.1.2, autocfg 1.5.1, base16ct 0.2.0, base64 0.22.1, base64 0.23.1, base64ct 1.8.3, bitflags 2.13.2, blake2 0.10.6, block-buffer 0.10.4, block-buffer 0.12.1, bstr 1.13.1, bumpalo 3.20.3, bytemuck 1.25.2, bytes-utils 0.1.4, bzip2 0.6.1, bzip2-sys 0.1.13+1.0.8, cc 1.9.0, cfg-if 1.0.5, chacha20 0.9.1, chacha20poly1305 0.10.1, chardetng 0.1.17, chunked_transfer 1.5.0, cipher 0.4.4, cipher 0.5.2, cmake 0.1.58, cmov 0.5.4, compression-codecs 0.4.49, compression-core 0.4.34, concurrent-queue 2.5.0, const-oid 0.10.2, const-oid 0.9.6, core-foundation 0.10.1, core-foundation 0.9.4, core-foundation-sys 0.8.7, core_detect 1.0.0, cpubits 0.1.1, cpufeatures 0.2.17, cpufeatures 0.3.1, critical-section 1.2.0, crossbeam-channel 0.5.17, crossbeam-deque 0.8.8, crossbeam-epoch 0.9.21, crossbeam-queue 0.3.14, crossbeam-utils 0.8.23, crypto-bigint 0.5.5, crypto-common 0.1.7, crypto-common 0.2.2, crypto_box 0.9.1, crypto_secretbox 0.1.1, ctr 0.9.2, ctutils 0.4.5, curve25519-dalek-derive 0.1.1, debugid 0.8.0, der 0.7.10, der-parser 10.0.0, digest 0.10.7, digest 0.11.3, displaydoc 0.2.7, dns-lookup 3.0.1, document-features 0.2.12, downcast-rs 1.2.1, either 1.19.0, elliptic-curve 0.13.8, encoding_rs 0.8.42, equivalent 1.0.3, errno 0.3.14, event-listener 5.4.2, event-listener-strategy 0.5.4, fastrand 2.5.0, ff 0.13.1, filetime 0.2.29, find-msvc-tools 0.1.15, flate2 1.1.10, flume 0.12.0, fnv 1.0.7, form_urlencoded 1.2.2, gethostname 1.1.0, ghash 0.5.1, gif 0.14.2, group 0.13.0, hash32 0.3.1, hashbrown 0.16.1, hashbrown 0.17.1, hashlink 0.11.1, heapless 0.8.0, heck 0.5.0, hkdf 0.12.4, hmac 0.12.1, hmac 0.13.0, httparse 1.10.1, httpdate 1.0.4, hybrid-array 0.2.3, hybrid-array 0.4.15, hyper-rustls 0.27.10, hyper-timeout 0.5.2, hyper-tls 0.6.0, idna 1.1.0, idna_adapter 1.2.2, indexmap 2.14.2, inout 0.1.4, inout 0.2.6, iri-string 0.7.14, itertools 0.14.0, jobserver 0.1.35, keccak 0.1.6, lazy_static 1.5.1, lock_api 0.4.14, log 0.4.34, lzma-rust2 0.25.0, mime 0.3.17, minimal-lexical 0.2.1, ml-kem 0.2.3, multimap 0.10.1, multiversion_no_op 1.0.0, num-bigint 0.4.8, num-integer 0.1.47, num-traits 0.2.19, oauth2 5.0.0, oid-registry 0.8.1, once_cell 1.21.4, opaque-debug 0.3.1, p256 0.13.2, parking 2.2.1, parking_lot 0.12.5, parking_lot_core 0.9.12, pbkdf2 0.12.2, pbkdf2 0.13.0, pem-rfc7468 0.7.0, percent-encoding 2.3.2, pkcs8 0.10.2, pkg-config 0.3.34, png 0.18.1, poly1305 0.8.0, polyval 0.6.2, primeorder 0.13.6, prost 0.14.4, prost-derive 0.14.4, psl-types 2.0.11, publicsuffix 2.3.0, rayon 1.12.0, rayon-core 1.13.0, regex 1.13.1, regex-automata 0.4.18, regex-lite 0.1.9, regex-syntax 0.8.11, rustc_version 0.4.1, rusticata-macros 4.1.0, rustix 1.1.5, rustls 0.23.46, rustls-native-certs 0.8.5, salsa20 0.10.2, scopeguard 1.2.0, scrypt 0.11.0, sec1 0.7.3, secrecy 0.10.3, security-framework 3.7.0, security-framework-sys 2.17.0, self_cell 1.3.0, serde_with 3.24.0, serde_with_macros 3.24.0, sha1 0.10.7, sha1 0.11.0, sha1dc 0.1.5, sha2 0.10.9, sha2 0.11.3, sha3 0.10.9, shell-words 1.1.1, signal-hook-registry 1.4.8, signature 2.2.0, similar 2.7.0, siphasher 1.0.5, smallvec 1.16.3, smol_str 0.3.7, socket2 0.6.5, spki 0.7.3, stable_deref_trait 1.2.1, string_cache 0.11.0, sys-locale 0.3.2, system-configuration 0.7.0, system-configuration-sys 0.6.0, tar 0.4.45, tempfile 3.27.0, thread_local 1.1.10, tiny_http 0.12.0, tinyvec 1.13.3, toml 0.5.11, tungstenite 0.27.0, unic-langid 0.9.6, unic-langid-impl 0.9.6, unicase 2.10.0, unicode-normalization 0.1.26, unicode-segmentation 1.13.3, unicode-xid 0.2.6, universal-hash 0.5.1, url 2.5.8, utf8_iter 1.0.4, uuid 1.28.0, vcpkg 0.2.15, version_check 0.9.5, weezl 0.1.12, wildcard 0.3.0, x509-parser 0.18.1, xmlparser 0.13.6, yasna 0.6.0, zeroize 1.9.1, zeroize_derive 1.5.0, zune-core 0.5.3, zune-jpeg 0.5.15
+Rust standard library, aead 0.5.2, aes 0.8.4, aes 0.9.4, aes-gcm 0.10.3, ahash 0.8.12, arc-swap 1.9.3, arrayvec 0.7.8, asn1-rs 0.7.2, asn1-rs-derive 0.6.0, async-channel 2.5.0, async-compression 0.4.54, atomic-waker 1.1.2, autocfg 1.5.1, base16ct 0.2.0, base64 0.22.1, base64 0.23.1, base64ct 1.8.3, bitflags 2.13.2, blake2 0.10.6, block-buffer 0.10.4, block-buffer 0.12.1, bstr 1.13.1, bumpalo 3.20.3, bytemuck 1.25.2, bytes-utils 0.1.4, bzip2 0.6.1, bzip2-sys 0.1.13+1.0.8, cc 1.9.0, cfg-if 1.0.5, chacha20 0.9.1, chacha20poly1305 0.10.1, chardetng 0.1.17, chunked_transfer 1.5.0, cipher 0.4.4, cipher 0.5.2, cmake 0.1.58, cmov 0.5.4, compression-codecs 0.4.49, compression-core 0.4.34, concurrent-queue 2.5.0, const-oid 0.10.2, const-oid 0.9.6, core-foundation 0.10.1, core-foundation 0.9.4, core-foundation-sys 0.8.7, core_detect 1.0.0, cpubits 0.1.1, cpufeatures 0.2.17, cpufeatures 0.3.1, critical-section 1.2.0, crossbeam-channel 0.5.17, crossbeam-deque 0.8.8, crossbeam-epoch 0.9.21, crossbeam-queue 0.3.14, crossbeam-utils 0.8.23, crypto-bigint 0.5.5, crypto-common 0.1.7, crypto-common 0.2.2, crypto_box 0.9.1, crypto_secretbox 0.1.1, ctr 0.9.2, ctutils 0.4.5, curve25519-dalek-derive 0.1.1, debugid 0.8.0, der 0.7.10, der-parser 10.0.0, digest 0.10.7, digest 0.11.3, displaydoc 0.2.7, dns-lookup 3.0.1, document-features 0.2.12, downcast-rs 1.2.1, either 1.19.0, elliptic-curve 0.13.8, encoding_rs 0.8.42, equivalent 1.0.3, errno 0.3.14, event-listener 5.4.2, event-listener-strategy 0.5.4, fastrand 2.5.0, ff 0.13.1, filetime 0.2.29, find-msvc-tools 0.1.15, flate2 1.1.10, flume 0.12.0, fnv 1.0.7, form_urlencoded 1.2.3, gethostname 1.1.0, ghash 0.5.1, gif 0.14.2, group 0.13.0, hash32 0.3.1, hashbrown 0.16.1, hashbrown 0.17.1, hashlink 0.11.1, heapless 0.8.0, heck 0.5.0, hkdf 0.12.4, hmac 0.12.1, hmac 0.13.0, httparse 1.10.1, httpdate 1.0.4, hybrid-array 0.2.3, hybrid-array 0.4.15, hyper-rustls 0.27.10, hyper-timeout 0.5.2, hyper-tls 0.6.0, idna 1.1.0, idna_adapter 1.2.2, indexmap 2.14.2, inout 0.1.4, inout 0.2.6, iri-string 0.7.14, itertools 0.14.0, jobserver 0.1.35, keccak 0.1.6, lazy_static 1.5.1, lock_api 0.4.14, log 0.4.34, lzma-rust2 0.25.0, mime 0.3.17, minimal-lexical 0.2.1, ml-kem 0.2.3, multimap 0.10.1, multiversion_no_op 1.0.0, num-bigint 0.4.8, num-integer 0.1.47, num-traits 0.2.19, oauth2 5.0.0, oid-registry 0.8.1, once_cell 1.21.4, opaque-debug 0.3.1, p256 0.13.2, parking 2.2.1, parking_lot 0.12.5, parking_lot_core 0.9.12, pbkdf2 0.12.2, pbkdf2 0.13.0, pem-rfc7468 0.7.0, percent-encoding 2.3.2, pkcs8 0.10.2, pkg-config 0.3.34, png 0.18.1, poly1305 0.8.0, polyval 0.6.2, primeorder 0.13.6, prost 0.14.4, prost-derive 0.14.4, psl-types 2.0.11, publicsuffix 2.3.0, rayon 1.12.0, rayon-core 1.13.0, regex 1.13.1, regex-automata 0.4.18, regex-lite 0.1.9, regex-syntax 0.8.11, rustc_version 0.4.1, rusticata-macros 4.1.0, rustix 1.1.6, rustls 0.23.46, rustls-native-certs 0.8.5, rustls-platform-verifier 0.7.1, salsa20 0.10.2, scopeguard 1.2.0, scrypt 0.11.0, sec1 0.7.3, secrecy 0.10.3, security-framework 3.7.0, security-framework-sys 2.17.0, self_cell 1.3.0, serde_with 3.24.0, serde_with_macros 3.24.0, sha1 0.10.7, sha1 0.11.0, sha1dc 0.1.5, sha2 0.10.9, sha2 0.11.3, sha3 0.10.9, shell-words 1.1.1, signal-hook-registry 1.4.8, signature 2.2.0, similar 2.7.0, siphasher 1.0.5, smallvec 1.16.3, smol_str 0.3.7, socket2 0.6.5, spki 0.7.3, stable_deref_trait 1.2.1, string_cache 0.11.0, sys-locale 0.3.2, system-configuration 0.7.0, system-configuration-sys 0.6.0, tar 0.4.45, tempfile 3.27.0, thread_local 1.1.10, tiny_http 0.12.0, tinyvec 1.13.3, toml 0.5.11, tungstenite 0.27.0, unic-langid 0.9.6, unic-langid-impl 0.9.6, unicase 2.10.0, unicode-normalization 0.1.26, unicode-segmentation 1.13.3, unicode-xid 0.2.6, universal-hash 0.5.1, url 2.5.9, utf8_iter 1.0.4, uuid 1.28.0, vcpkg 0.2.15, version_check 0.9.5, weezl 0.1.12, wildcard 0.3.0, x509-parser 0.18.1, xmlparser 0.13.6, yasna 0.6.0, zeroize 1.9.1, zeroize_derive 1.5.0, zune-core 0.5.3, zune-jpeg 0.5.15
 ==============================================================================
 
 Apache License
@@ -684,7 +684,7 @@ See the License for the specific language governing permissions and
 limitations under the License.
 
 ==============================================================================
-adler2 2.0.1, allocator-api2 0.2.21, anyhow 1.0.105, async-channel 2.5.0, async-trait 0.1.92, atomic-waker 1.1.2, basic-toml 0.1.10, concurrent-queue 2.5.0, const-hex 1.19.3, curve25519-dalek-derive 0.1.1, displaydoc 0.2.7, dyn-clone 1.0.20, event-listener 5.4.2, event-listener-strategy 0.5.4, fastrand 2.5.0, find-crate 0.6.3, flume 0.12.0, gix 0.90.0, gix-actor 0.44.1, gix-chunk 0.10.2, gix-command 0.12.2, gix-commitgraph 0.42.0, gix-config 0.62.2, gix-config-value 0.21.2, gix-date 0.18.1, gix-diff 0.70.0, gix-discover 0.57.1, gix-error 0.5.3, gix-fs 0.24.1, gix-glob 0.29.1, gix-hash 0.28.1, gix-hashtable 0.18.1, gix-lock 26.0.1, gix-macros 0.2.2, gix-object 0.66.1, gix-odb 0.87.0, gix-pack 0.77.0, gix-packetline 0.24.2, gix-parallel 0.50.2, gix-path 0.14.2, gix-protocol 0.68.0, gix-quote 0.10.2, gix-ref 0.69.1, gix-refspec 0.47.1, gix-revision 0.52.0, gix-revwalk 0.38.0, gix-sec 0.16.1, gix-shallow 0.15.1, gix-tempfile 26.0.1, gix-trace 0.3.2, gix-transport 0.62.0, gix-traverse 0.64.0, gix-url 0.40.1, gix-utils 0.5.3, gix-validate 0.13.2, gix-zlib 0.4.1, group 0.13.0, itoa 1.0.18, lazy_static 1.5.1, minimal-lexical 0.2.1, once_cell 1.21.4, parking 2.2.1, pin-project 1.1.13, pin-project-internal 1.1.13, pin-project-lite 0.2.17, portable-atomic 1.15.0, proc-macro-crate 3.5.0, proc-macro2 1.0.107, quote 1.0.47, ref-cast 1.0.27, ref-cast-impl 1.0.27, rustc-hash 2.1.3, rustix 1.1.5, rustversion 1.0.23, semver 1.0.28, serde 1.0.230, serde_core 1.0.230, serde_derive 1.0.230, serde_derive_internals 0.29.1, serde_html_form 0.3.2, serde_ignored 0.1.14, serde_json 1.0.157, serde_path_to_error 0.1.20, siphasher 1.0.5, smol_str 0.3.7, syn 2.0.119, syn 3.0.10, thiserror 1.0.69, thiserror 2.0.21, thiserror-impl 1.0.69, thiserror-impl 2.0.21, tinyvec 1.13.3, typed-path 0.13.0, unic-langid 0.9.6, unic-langid-impl 0.9.6, unicode-ident 1.0.27, utf-8 0.7.6, winnow 0.7.15, winnow 1.0.4, zmij 1.0.23
+adler2 2.0.1, allocator-api2 0.2.21, anyhow 1.0.105, async-channel 2.5.0, async-trait 0.1.92, atomic-waker 1.1.2, basic-toml 0.1.10, concurrent-queue 2.5.0, const-hex 1.19.3, curve25519-dalek-derive 0.1.1, displaydoc 0.2.7, dyn-clone 1.0.20, event-listener 5.4.2, event-listener-strategy 0.5.4, fastrand 2.5.0, find-crate 0.6.3, flume 0.12.0, gix 0.90.0, gix-actor 0.44.1, gix-chunk 0.10.2, gix-command 0.12.2, gix-commitgraph 0.42.0, gix-config 0.62.2, gix-config-value 0.21.2, gix-date 0.18.1, gix-diff 0.70.0, gix-discover 0.57.1, gix-error 0.5.3, gix-fs 0.24.1, gix-glob 0.29.1, gix-hash 0.28.1, gix-hashtable 0.18.1, gix-lock 26.0.1, gix-macros 0.2.2, gix-object 0.66.1, gix-odb 0.87.0, gix-pack 0.77.0, gix-packetline 0.24.2, gix-parallel 0.50.2, gix-path 0.14.2, gix-protocol 0.68.0, gix-quote 0.10.2, gix-ref 0.69.1, gix-refspec 0.47.1, gix-revision 0.52.0, gix-revwalk 0.38.0, gix-sec 0.16.1, gix-shallow 0.15.1, gix-tempfile 26.0.1, gix-trace 0.3.2, gix-transport 0.62.0, gix-traverse 0.64.0, gix-url 0.40.1, gix-utils 0.5.3, gix-validate 0.13.2, gix-zlib 0.4.1, group 0.13.0, itoa 1.0.18, lazy_static 1.5.1, minimal-lexical 0.2.1, once_cell 1.21.4, parking 2.2.1, pin-project 1.1.13, pin-project-internal 1.1.13, pin-project-lite 0.2.17, portable-atomic 1.15.0, proc-macro-crate 3.5.0, proc-macro2 1.0.107, quote 1.0.47, ref-cast 1.0.27, ref-cast-impl 1.0.27, rustc-hash 2.1.3, rustix 1.1.6, rustversion 1.0.23, semver 1.0.28, serde 1.0.230, serde_core 1.0.230, serde_derive 1.0.230, serde_derive_internals 0.29.1, serde_html_form 0.3.2, serde_ignored 0.1.14, serde_json 1.0.157, serde_path_to_error 0.1.20, siphasher 1.0.5, smol_str 0.3.7, syn 2.0.119, syn 3.0.10, thiserror 1.0.69, thiserror 2.0.21, thiserror-impl 1.0.69, thiserror-impl 2.0.21, tinyvec 1.13.3, typed-path 0.13.0, unic-langid 0.9.6, unic-langid-impl 0.9.6, unicode-ident 1.0.27, utf-8 0.7.6, winnow 0.7.15, winnow 1.0.4, zmij 1.0.23
 ==============================================================================
 
 Permission is hereby granted, free of charge, to any
@@ -4509,7 +4509,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 
 ==============================================================================
-codex-agent-identity 0.178.0, codex-api 0.178.0, codex-async-utils 0.178.0, codex-aws-auth 0.178.0, codex-backend-client 0.178.0, codex-backend-openapi-models 0.178.0, codex-client 0.178.0, codex-collaboration-mode-templates 0.178.0, codex-config 0.178.0, codex-context-fragments 0.178.0, codex-execpolicy-rules 0.178.0, codex-extension-items 0.178.0, codex-features 0.178.0, codex-feedback 0.178.0, codex-file-search 0.178.0, codex-file-system 0.178.0, codex-git-utils 0.178.0, codex-guardian-context 0.178.0, codex-history 0.178.0, codex-http-client 0.178.0, codex-http-headers-helper 0.178.0, codex-keyring-store 0.178.0, codex-login 0.178.0, codex-model-provider 0.178.0, codex-model-provider-info 0.178.0, codex-models-manager 0.178.0, codex-network-policy-types 0.178.0, codex-network-proxy 0.178.0, codex-otel 0.178.0, codex-prompts 0.178.0, codex-protocol 0.178.0, codex-response-debug-context 0.178.0, codex-rollout 0.178.0, codex-runtime-agent-instance 0.178.0, codex-secrets 0.178.0, codex-state 0.178.0, codex-terminal-detection 0.178.0, codex-thread-context-ids 0.178.0, codex-utils-absolute-path 0.178.0, codex-utils-cache 0.178.0, codex-utils-cached-str 0.178.0, codex-utils-home-dir 0.178.0, codex-utils-image 0.178.0, codex-utils-model-facing-id 0.178.0, codex-utils-output-truncation 0.178.0, codex-utils-path 0.178.0, codex-utils-path-uri 0.178.0, codex-utils-process 0.178.0, codex-utils-pty 0.178.0, codex-utils-redacted-string 0.178.0, codex-utils-rustls-provider 0.178.0, codex-utils-stream-parser 0.178.0, codex-utils-string 0.178.0, codex-utils-template 0.178.0, codex-websocket-client 0.178.0, codex-workload-identity 0.178.0
+codex-agent-identity 0.179.0, codex-api 0.179.0, codex-async-utils 0.179.0, codex-aws-auth 0.179.0, codex-backend-client 0.179.0, codex-backend-openapi-models 0.179.0, codex-client 0.179.0, codex-collaboration-mode-templates 0.179.0, codex-config 0.179.0, codex-context-fragments 0.179.0, codex-execpolicy-rules 0.179.0, codex-extension-items 0.179.0, codex-features 0.179.0, codex-feedback 0.179.0, codex-file-search 0.179.0, codex-file-system 0.179.0, codex-git-utils 0.179.0, codex-guardian-context 0.179.0, codex-history 0.179.0, codex-http-client 0.179.0, codex-http-headers-helper 0.179.0, codex-keyring-store 0.179.0, codex-login 0.179.0, codex-model-provider 0.179.0, codex-model-provider-info 0.179.0, codex-models-manager 0.179.0, codex-network-policy-types 0.179.0, codex-network-proxy 0.179.0, codex-otel 0.179.0, codex-prompts 0.179.0, codex-protocol 0.179.0, codex-response-debug-context 0.179.0, codex-rollout 0.179.0, codex-runtime-agent-instance 0.179.0, codex-secrets 0.179.0, codex-state 0.179.0, codex-terminal-detection 0.179.0, codex-thread-context-ids 0.179.0, codex-utils-absolute-path 0.179.0, codex-utils-cache 0.179.0, codex-utils-cached-str 0.179.0, codex-utils-home-dir 0.179.0, codex-utils-image 0.179.0, codex-utils-model-facing-id 0.179.0, codex-utils-output-truncation 0.179.0, codex-utils-path 0.179.0, codex-utils-path-uri 0.179.0, codex-utils-process 0.179.0, codex-utils-pty 0.179.0, codex-utils-redacted-string 0.179.0, codex-utils-rustls-provider 0.179.0, codex-utils-stream-parser 0.179.0, codex-utils-string 0.179.0, codex-utils-template 0.179.0, codex-websocket-client 0.179.0, codex-workload-identity 0.179.0
 ==============================================================================
 
                                  Apache License
@@ -4715,7 +4715,7 @@ See the License for the specific language governing permissions and
 limitations under the License.
 
 ==============================================================================
-codex-agent-identity 0.178.0, codex-api 0.178.0, codex-async-utils 0.178.0, codex-aws-auth 0.178.0, codex-backend-client 0.178.0, codex-backend-openapi-models 0.178.0, codex-client 0.178.0, codex-collaboration-mode-templates 0.178.0, codex-config 0.178.0, codex-context-fragments 0.178.0, codex-execpolicy-rules 0.178.0, codex-extension-items 0.178.0, codex-features 0.178.0, codex-feedback 0.178.0, codex-file-search 0.178.0, codex-file-system 0.178.0, codex-git-utils 0.178.0, codex-guardian-context 0.178.0, codex-history 0.178.0, codex-http-client 0.178.0, codex-http-headers-helper 0.178.0, codex-keyring-store 0.178.0, codex-login 0.178.0, codex-model-provider 0.178.0, codex-model-provider-info 0.178.0, codex-models-manager 0.178.0, codex-network-policy-types 0.178.0, codex-network-proxy 0.178.0, codex-otel 0.178.0, codex-prompts 0.178.0, codex-protocol 0.178.0, codex-response-debug-context 0.178.0, codex-rollout 0.178.0, codex-runtime-agent-instance 0.178.0, codex-secrets 0.178.0, codex-state 0.178.0, codex-terminal-detection 0.178.0, codex-thread-context-ids 0.178.0, codex-utils-absolute-path 0.178.0, codex-utils-cache 0.178.0, codex-utils-cached-str 0.178.0, codex-utils-home-dir 0.178.0, codex-utils-image 0.178.0, codex-utils-model-facing-id 0.178.0, codex-utils-output-truncation 0.178.0, codex-utils-path 0.178.0, codex-utils-path-uri 0.178.0, codex-utils-process 0.178.0, codex-utils-pty 0.178.0, codex-utils-redacted-string 0.178.0, codex-utils-rustls-provider 0.178.0, codex-utils-stream-parser 0.178.0, codex-utils-string 0.178.0, codex-utils-template 0.178.0, codex-websocket-client 0.178.0, codex-workload-identity 0.178.0
+codex-agent-identity 0.179.0, codex-api 0.179.0, codex-async-utils 0.179.0, codex-aws-auth 0.179.0, codex-backend-client 0.179.0, codex-backend-openapi-models 0.179.0, codex-client 0.179.0, codex-collaboration-mode-templates 0.179.0, codex-config 0.179.0, codex-context-fragments 0.179.0, codex-execpolicy-rules 0.179.0, codex-extension-items 0.179.0, codex-features 0.179.0, codex-feedback 0.179.0, codex-file-search 0.179.0, codex-file-system 0.179.0, codex-git-utils 0.179.0, codex-guardian-context 0.179.0, codex-history 0.179.0, codex-http-client 0.179.0, codex-http-headers-helper 0.179.0, codex-keyring-store 0.179.0, codex-login 0.179.0, codex-model-provider 0.179.0, codex-model-provider-info 0.179.0, codex-models-manager 0.179.0, codex-network-policy-types 0.179.0, codex-network-proxy 0.179.0, codex-otel 0.179.0, codex-prompts 0.179.0, codex-protocol 0.179.0, codex-response-debug-context 0.179.0, codex-rollout 0.179.0, codex-runtime-agent-instance 0.179.0, codex-secrets 0.179.0, codex-state 0.179.0, codex-terminal-detection 0.179.0, codex-thread-context-ids 0.179.0, codex-utils-absolute-path 0.179.0, codex-utils-cache 0.179.0, codex-utils-cached-str 0.179.0, codex-utils-home-dir 0.179.0, codex-utils-image 0.179.0, codex-utils-model-facing-id 0.179.0, codex-utils-output-truncation 0.179.0, codex-utils-path 0.179.0, codex-utils-path-uri 0.179.0, codex-utils-process 0.179.0, codex-utils-pty 0.179.0, codex-utils-redacted-string 0.179.0, codex-utils-rustls-provider 0.179.0, codex-utils-stream-parser 0.179.0, codex-utils-string 0.179.0, codex-utils-template 0.179.0, codex-websocket-client 0.179.0, codex-workload-identity 0.179.0
 ==============================================================================
 
 OpenAI Codex
@@ -8435,7 +8435,7 @@ the following restrictions:
 3. This notice may not be removed or altered from any source distribution.
 
 ==============================================================================
-form_urlencoded 1.2.2
+form_urlencoded 1.2.3
 ==============================================================================
 
 Copyright (c) 2013-2016 The rust-url developers
@@ -10715,7 +10715,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 
 ==============================================================================
-idna 1.1.0, percent-encoding 2.3.2, url 2.5.8
+idna 1.1.0, percent-encoding 2.3.2, url 2.5.9
 ==============================================================================
 
 Copyright (c) 2013-2025 The rust-url developers
@@ -16624,7 +16624,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
 ==============================================================================
-rustix 1.1.5
+rustix 1.1.6
 ==============================================================================
 
 Short version for non-lawyers:
@@ -16658,7 +16658,7 @@ is licensed under:
 at your option.
 
 ==============================================================================
-rustix 1.1.5
+rustix 1.1.6
 ==============================================================================
 
                                  Apache License
@@ -17129,6 +17129,32 @@ CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
 OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
 IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
+
+==============================================================================
+rustls-platform-verifier 0.7.1
+==============================================================================
+
+MIT License
+
+Copyright (c) 2022 1Password
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
 
 ==============================================================================
 rustls-webpki 0.103.16
@@ -21754,20 +21780,7 @@ zopfli 0.8.4
    limitations under the License.
 
 ==============================================================================
-zstd 0.13.3
-==============================================================================
-
-The MIT License (MIT)
-Copyright (c) 2016 Alexandre Bury
-
-Permission is hereby granted, free of charge, to any person obtaining a copy of this software and associated documentation files (the "Software"), to deal in the Software without restriction, including without limitation the rights to use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of the Software, and to permit persons to whom the Software is furnished to do so, subject to the following conditions:
-
-The above copyright notice and this permission notice shall be included in all copies or substantial portions of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
-
-==============================================================================
-zstd 0.14.5, zstd-safe 7.3.0, zstd-safe 8.4.0, zstd-sys 2.2.0+zstd.1.6.0
+zstd 0.13.4, zstd 0.14.5, zstd-safe 7.4.2, zstd-safe 8.4.0, zstd-sys 2.2.0+zstd.1.6.0
 ==============================================================================
 
 BSD 3-Clause License

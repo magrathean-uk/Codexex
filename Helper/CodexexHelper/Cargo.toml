@@ -11,10 +11,10 @@ internal-env-overrides = []
 anyhow = "1"
 base64 = "0.23"
 chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
-codex-protocol = { git = "https://github.com/openai/codex", rev = "1009efd55b938f3e7c7e04d2ca19e4e54b2d389d", package = "codex-protocol" }
-codex-backend-client = { git = "https://github.com/openai/codex", rev = "1009efd55b938f3e7c7e04d2ca19e4e54b2d389d", package = "codex-backend-client" }
-codex-client = { git = "https://github.com/openai/codex", rev = "1009efd55b938f3e7c7e04d2ca19e4e54b2d389d", package = "codex-client" }
-codex-login = { git = "https://github.com/openai/codex", rev = "1009efd55b938f3e7c7e04d2ca19e4e54b2d389d", package = "codex-login" }
+codex-protocol = { git = "https://github.com/openai/codex", rev = "def35dcf1e9d26e96d542cbe87d9db15d088cb6b", package = "codex-protocol" }
+codex-backend-client = { git = "https://github.com/openai/codex", rev = "def35dcf1e9d26e96d542cbe87d9db15d088cb6b", package = "codex-backend-client" }
+codex-client = { git = "https://github.com/openai/codex", rev = "def35dcf1e9d26e96d542cbe87d9db15d088cb6b", package = "codex-client" }
+codex-login = { git = "https://github.com/openai/codex", rev = "def35dcf1e9d26e96d542cbe87d9db15d088cb6b", package = "codex-login" }
 httpdate = "1"
 libc = "0.2"
 # Match codex-client public HTTP builder/client types and its custom-CA support.
