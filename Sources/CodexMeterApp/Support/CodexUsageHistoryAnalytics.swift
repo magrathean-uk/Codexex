@@ -638,7 +638,8 @@ enum CodexUsageHistoryAnalytics {
         let rawPaceProjectedPercentAtReset = max(currentPercent, currentPercent / max(elapsedFraction, 0.05))
         let historicalProjection = historicalProjection(
             observations: allObservations,
-            excludingResetAt: resetAt
+            excludingResetAt: resetAt,
+            cycleDuration: cycleDuration
         )
 
         guard observations.count >= 3, elapsedFraction >= 0.12 else {
@@ -981,20 +982,18 @@ enum CodexUsageHistoryAnalytics {
 
     private static func historicalProjection(
         observations: [Observation],
-        excludingResetAt currentResetAt: Date
+        excludingResetAt currentResetAt: Date,
+        cycleDuration: TimeInterval
     ) -> HistoricalProjection? {
-
-        let priorCyclePeaks = Dictionary(
-            grouping: observations.compactMap { observation -> (Date, Double)? in
-                guard let resetAt = observation.resetsAt else { return nil }
-                guard resetTimesMatch(resetAt, currentResetAt) == false else { return nil }
-                return (resetAt, observation.usedPercent)
-            },
-            by: \.0
-        )
-        .compactMap { _, cycleObservations in
-            cycleObservations.map(\.1).max()
+        let priorObservations = observations.filter { observation in
+            observation.resetsAt != nil
+                && resetTimesMatch(observation.resetsAt, currentResetAt) == false
         }
+        let priorCyclePeaks = Dictionary(grouping: priorObservations, by: \.resetsAt)
+            .compactMap { _, cycleObservations -> Double? in
+                guard wasSeenPastStart(cycleObservations, cycleDuration: cycleDuration) else { return nil }
+                return cycleObservations.map(\.usedPercent).max()
+            }
 
         guard priorCyclePeaks.count >= 2 else {
             return nil
@@ -1004,6 +1003,19 @@ enum CodexUsageHistoryAnalytics {
             projectedPercent: median(priorCyclePeaks),
             cycleCount: priorCyclePeaks.count
         )
+    }
+
+    /// A past cycle's peak stands in for its final use, which a cycle last seen in its first
+    /// quarter cannot support. A cycle that reached 100% is settled whenever it was seen.
+    private static func wasSeenPastStart(
+        _ cycleObservations: [Observation],
+        cycleDuration: TimeInterval
+    ) -> Bool {
+        cycleObservations.contains { observation in
+            guard let resetAt = observation.resetsAt else { return false }
+            return observation.usedPercent >= 100
+                || resetAt.timeIntervalSince(observation.date) <= cycleDuration * 0.75
+        }
     }
 
     private static func temperedPaceProjection(
@@ -1099,6 +1111,7 @@ enum CodexUsageHistoryAnalytics {
             guard targetPercent > 0 else { continue }
 
             let cycleDuration = TimeInterval(windowDurationMinutes * 60)
+            guard wasSeenPastStart(cycleObservations, cycleDuration: cycleDuration) else { continue }
             let cycleStart = resetAt.addingTimeInterval(-cycleDuration)
             cycleCount += 1
 
@@ -1256,8 +1269,10 @@ enum CodexUsageHistoryAnalytics {
                     && observation.windowDurationMinutes == windowDurationMinutes
             }
 
+        let cycleDuration = TimeInterval(windowDurationMinutes * 60)
         let priorCyclePeaks = Dictionary(grouping: observations, by: \.resetsAt)
             .compactMap { _, cycleObservations -> Double? in
+                guard wasSeenPastStart(cycleObservations, cycleDuration: cycleDuration) else { return nil }
                 let hasMatchingTime = cycleObservations.contains { observation in
                     let components = calendar.dateComponents([.weekday, .hour], from: observation.date)
                     guard components.weekday == latestWeekday,
@@ -1292,14 +1307,13 @@ enum CodexUsageHistoryAnalytics {
         cycleStart: Date,
         cycleDuration: TimeInterval
     ) -> Bool {
+        // Only readings that show a real pace are compared: before the forecast's own minimum
+        // coverage a projection is not meaningful, and a reading pinned at 100% no longer moves.
+        // Either would make steady use look like a swing.
         let projections = observations.compactMap { observation -> Double? in
-            let elapsedSeconds = observation.date.timeIntervalSince(cycleStart)
-            let elapsedFraction = (elapsedSeconds / cycleDuration).clamped(to: 0.12 ... 1)
-            guard elapsedFraction.isFinite else { return nil }
-            return max(
-                observation.usedPercent.clamped(to: 0 ... 100),
-                observation.usedPercent.clamped(to: 0 ... 100) / max(elapsedFraction, 0.05)
-            )
+            let elapsedFraction = observation.date.timeIntervalSince(cycleStart) / cycleDuration
+            guard elapsedFraction >= 0.12, observation.usedPercent < 100 else { return nil }
+            return max(observation.usedPercent, 0) / min(elapsedFraction, 1)
         }
 
         guard projections.count >= 4,
