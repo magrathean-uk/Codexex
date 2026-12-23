@@ -18,13 +18,17 @@ The helper embedded in the macOS app is built from Helper/CodexexHelper. It incl
   openai-oss-forks repositories.
 - 653 further Rust crates, including tokio, reqwest, rustls, serde and chrono, under MIT,
   Apache-2.0, BSD-2-Clause, BSD-3-Clause, ISC, Zlib, Unicode-3.0, CDLA-Permissive-2.0
-  and other permissive licences, and one crate under MPL-2.0 (below), as listed in
+  and other permissive licences, and three crates under MPL-2.0 (below), as listed in
   docs/legal/third-party-notices.md.
 - The Rust standard library — Apache-2.0 OR MIT.
 
 option-ext 0.2.0 is licensed under the Mozilla Public License 2.0 and is used
 unmodified. Its source code is available at https://crates.io/crates/option-ext/0.2.0
 and https://github.com/soc/option-ext.
+
+nucleo 0.5.0 and nucleo-matcher 0.3.1 are licensed under the Mozilla Public License 2.0 and
+are used unmodified. Their source code is available at
+https://github.com/helix-editor/nucleo at commit 4253de9faabb4e5c6d81d946a5e35a90f87347ee.
 
 The NOTICE file of openai/codex at that commit reads:
 

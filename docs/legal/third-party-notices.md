@@ -3,7 +3,7 @@
 This page lists the third-party material that Codexex ships and the licence each part is
 under.
 
-Last updated 2 December 2026.
+Last updated 23 December 2026.
 
 The attribution and notice text that must accompany a Codexex distribution is in
 [NOTICE](../../NOTICE). This page is the full inventory behind it.
@@ -15,13 +15,15 @@ helper (`Helper/CodexexHelper/`), built for `aarch64-apple-darwin` and
 `x86_64-apple-darwin`, in the app bundle and in its XPC service. The iOS app does not
 include the helper.
 
-The MatrixQuota prototype (`Prototypes/MatrixQuota/`) is not part of any app target or
-build script and is not distributed; its npm dependencies do not ship.
-
 ## Swift app
 
-`Package.swift` declares no third-party Swift packages, and both `Package.resolved` files
-(the repository root and `CodexMeter.xcodeproj`) contain no pinned packages.
+`Package.swift` names no third-party Swift package directly. Its `magrathean-telemetry`
+package (`Packages/magrathean-telemetry`) brings in one, which both `Package.resolved` files
+(the repository root and `CodexMeter.xcodeproj`) pin:
+
+| Component | Pinned version | Licence |
+| --- | --- | --- |
+| `sentry-cocoa` ([getsentry/sentry-cocoa](https://github.com/getsentry/sentry-cocoa) at `a7327a15685df1013bca6ed516bdb9ee44dcb186`) | 9.37.1 | MIT, with the parts named [below](#sentry-cocoa-crash-reports) |
 
 ### Icon asset
 
@@ -46,17 +48,18 @@ in `Helper/CodexexHelper/deny.toml`.
 
 | Dependency | Locked version | Licence |
 | --- | --- | --- |
-| `codex-protocol`, `codex-backend-client`, `codex-client`, `codex-login` ([openai/codex](https://github.com/openai/codex) at `1009efd55b938f3e7c7e04d2ca19e4e54b2d389d`) | 0.178.0 | Apache-2.0 |
-| `anyhow` | 1.0.104 | MIT OR Apache-2.0 |
+| `codex-protocol`, `codex-backend-client`, `codex-client`, `codex-login` ([openai/codex](https://github.com/openai/codex) at `def35dcf1e9d26e96d542cbe87d9db15d088cb6b`) | 0.179.0 | Apache-2.0 |
+| `anyhow` | 1.0.105 | MIT OR Apache-2.0 |
 | `base64` | 0.23.1 | MIT OR Apache-2.0 |
-| `chrono` | 0.4.45 | MIT OR Apache-2.0 |
-| `httpdate` | 1.0.3 | MIT OR Apache-2.0 |
-| `libc` | 0.2.191 | MIT OR Apache-2.0 |
+| `chrono` | 0.4.46 | MIT OR Apache-2.0 |
+| `httpdate` | 1.0.4 | MIT OR Apache-2.0 |
+| `libc` | 0.2.192 | MIT OR Apache-2.0 |
 | `reqwest` | 0.12.28 | MIT OR Apache-2.0 |
-| `serde` | 1.0.229 | MIT OR Apache-2.0 |
-| `serde_json` | 1.0.154 | MIT OR Apache-2.0 |
+| `serde` | 1.0.230 | MIT OR Apache-2.0 |
+| `serde_json` | 1.0.157 | MIT OR Apache-2.0 |
+| `sha2` | 0.11.3 | MIT OR Apache-2.0 |
 | `thiserror` | 2.0.21 | MIT OR Apache-2.0 |
-| `tokio` | 1.54.1 | MIT |
+| `tokio` | 1.55.0 | MIT |
 | `urlencoding` | 2.1.3 | MIT |
 
 `Cargo.toml` replaces four crates.io packages with forks or pinned upstream revisions:
@@ -73,12 +76,12 @@ and the extra `tokio` test features) are used only for tests and do not ship.
 
 ### OpenAI Codex crates
 
-The four direct `codex-*` dependencies bring in 57 crates from the
+The four direct `codex-*` dependencies bring in 56 crates from the
 [openai/codex](https://github.com/openai/codex) repository at commit
-`1009efd55b938f3e7c7e04d2ca19e4e54b2d389d`, all at version 0.178.0 and all under
+`def35dcf1e9d26e96d542cbe87d9db15d088cb6b`, all at version 0.179.0 and all under
 Apache-2.0:
 
-`codex-agent-identity`, `codex-api`, `codex-async-utils`, `codex-aws-auth`, `codex-backend-client`, `codex-backend-openapi-models`, `codex-client`, `codex-collaboration-mode-templates`, `codex-config`, `codex-context-fragments`, `codex-execpolicy-rules`, `codex-extension-items`, `codex-features`, `codex-feedback`, `codex-file-search`, `codex-file-system`, `codex-git-utils`, `codex-guardian-context`, `codex-history`, `codex-http-client`, `codex-http-headers-helper`, `codex-keyring-store`, `codex-login`, `codex-model-provider`, `codex-model-provider-info`, `codex-models-manager`, `codex-network-policy-types`, `codex-network-proxy`, `codex-otel`, `codex-prompts`, `codex-protocol`, `codex-response-debug-context`, `codex-rollout`, `codex-runtime-agent-instance`, `codex-secrets`, `codex-state`, `codex-terminal-detection`, `codex-thread-context-ids`, `codex-utils-absolute-path`, `codex-utils-cache`, `codex-utils-cached-str`, `codex-utils-home-dir`, `codex-utils-image`, `codex-utils-model-facing-id`, `codex-utils-output-truncation`, `codex-utils-path`, `codex-utils-path-uri`, `codex-utils-process`, `codex-utils-pty`, `codex-utils-redacted-string`, `codex-utils-rustls-provider`, `codex-utils-stream-parser`, `codex-utils-string`, `codex-utils-template`, `codex-websocket-client`, `codex-windows-sandbox`, `codex-workload-identity`
+`codex-agent-identity`, `codex-api`, `codex-async-utils`, `codex-aws-auth`, `codex-backend-client`, `codex-backend-openapi-models`, `codex-client`, `codex-collaboration-mode-templates`, `codex-config`, `codex-context-fragments`, `codex-execpolicy-rules`, `codex-extension-items`, `codex-features`, `codex-feedback`, `codex-file-search`, `codex-file-system`, `codex-git-utils`, `codex-guardian-context`, `codex-history`, `codex-http-client`, `codex-http-headers-helper`, `codex-keyring-store`, `codex-login`, `codex-model-provider`, `codex-model-provider-info`, `codex-models-manager`, `codex-network-policy-types`, `codex-network-proxy`, `codex-otel`, `codex-prompts`, `codex-protocol`, `codex-response-debug-context`, `codex-rollout`, `codex-runtime-agent-instance`, `codex-secrets`, `codex-state`, `codex-terminal-detection`, `codex-thread-context-ids`, `codex-utils-absolute-path`, `codex-utils-cache`, `codex-utils-cached-str`, `codex-utils-home-dir`, `codex-utils-image`, `codex-utils-model-facing-id`, `codex-utils-output-truncation`, `codex-utils-path`, `codex-utils-path-uri`, `codex-utils-process`, `codex-utils-pty`, `codex-utils-redacted-string`, `codex-utils-rustls-provider`, `codex-utils-stream-parser`, `codex-utils-string`, `codex-utils-template`, `codex-websocket-client`, `codex-workload-identity`
 
 The repository's `NOTICE` file at that commit is reproduced verbatim in
 [NOTICE](../../NOTICE).
@@ -91,17 +94,19 @@ copyleft licence noted below.
 | Crate | Licence | How Codexex complies |
 | --- | --- | --- |
 | `moka` 0.12.16 | (MIT OR Apache-2.0) AND Apache-2.0 | Two of its files are under Apache-2.0 only. Its `NOTICE` file is reproduced verbatim in [NOTICE](../../NOTICE). |
+| `nucleo` 0.5.0 and `nucleo-matcher` 0.3.1 | MPL-2.0 | Used unmodified. Their source code is available at [helix-editor/nucleo](https://github.com/helix-editor/nucleo) at `4253de9faabb4e5c6d81d946a5e35a90f87347ee`. |
 | `option-ext` 0.2.0 | MPL-2.0 | Used unmodified. Its source code is available at [crates.io](https://crates.io/crates/option-ext/0.2.0) and [soc/option-ext](https://github.com/soc/option-ext). |
 | `self_cell` 1.3.0 | Apache-2.0 OR GPL-2.0-only | Codexex uses it under Apache-2.0. |
 | `webpki-roots` 1.0.10 | CDLA-Permissive-2.0 | The licence text is in the crate's `LICENSE` file and at <https://cdla.dev/permissive-2-0/>. |
-| 20 crates from [unicode-org/icu4x](https://github.com/unicode-org/icu4x) | Unicode-3.0 | Listed in the inventory below; the licence text is in each crate's `LICENSE` file. |
+| 23 crates from [unicode-org/icu4x](https://github.com/unicode-org/icu4x) | Unicode-3.0 | Listed in the inventory below; the licence text is in each crate's `LICENSE` file. |
 
 ### Full inventory
 
-The table lists every crate compiled into the shipped helper binary, other than the
-OpenAI Codex crates above: 575 crates. It is the normal (non-development, non-build-script,
-non-procedural-macro) dependency graph resolved from `Cargo.lock` for both release targets
-with `cargo tree --locked --edges normal,no-proc-macro`. Licences are as declared in each
+The table lists every crate compiled into the shipped helper binary or used to build it,
+other than the OpenAI Codex crates above: 655 crates. It is the normal and build
+dependency graph, procedural macros included, resolved from `Cargo.lock` for both release
+targets with `cargo tree --locked --edges normal,build`, as `shipped_crates()` in
+`Scripts/generate-third-party-notices.py` counts it. Licences are as declared in each
 crate's manifest; a legacy `/` is written as `OR` and alternatives are sorted. Each crate's
 full licence text and copyright notice are in its published source at the version shown.
 
@@ -121,17 +126,21 @@ full licence text and copyright notice are in its published source at the versio
 | `anstyle` | 1.0.14 | Apache-2.0 OR MIT |
 | `anstyle-parse` | 1.0.0 | Apache-2.0 OR MIT |
 | `anstyle-query` | 1.1.5 | Apache-2.0 OR MIT |
-| `anyhow` | 1.0.104 | Apache-2.0 OR MIT |
+| `anyhow` | 1.0.105 | Apache-2.0 OR MIT |
 | `arc-swap` | 1.9.3 | Apache-2.0 OR MIT |
 | `arrayref` | 0.3.9 | BSD-2-Clause |
 | `arrayvec` | 0.7.8 | Apache-2.0 OR MIT |
 | `ascii` | 1.1.0 | Apache-2.0 OR MIT |
 | `asn1-rs` | 0.7.2 | Apache-2.0 OR MIT |
+| `asn1-rs-derive` | 0.6.0 | Apache-2.0 OR MIT |
+| `asn1-rs-impl` | 0.2.0 | Apache-2.0 OR MIT |
 | `async-channel` | 2.5.0 | Apache-2.0 OR MIT |
 | `async-compression` | 0.4.54 | Apache-2.0 OR MIT |
+| `async-trait` | 0.1.92 | Apache-2.0 OR MIT |
 | `asynk-strim` | 0.1.5 | Apache-2.0 OR MIT |
 | `atoi` | 2.0.0 | MIT |
 | `atomic-waker` | 1.1.2 | Apache-2.0 OR MIT |
+| `autocfg` | 1.5.1 | Apache-2.0 OR MIT |
 | `aws-config` | 1.13.0 | Apache-2.0 |
 | `aws-credential-types` | 1.3.1 | Apache-2.0 |
 | `aws-lc-rs` | 1.18.2 | ISC AND (Apache-2.0 OR ISC) |
@@ -150,6 +159,7 @@ full licence text and copyright notice are in its published source at the versio
 | `aws-smithy-query` | 0.64.0 | Apache-2.0 |
 | `aws-smithy-runtime` | 1.16.1 | Apache-2.0 |
 | `aws-smithy-runtime-api` | 1.19.1 | Apache-2.0 |
+| `aws-smithy-runtime-api-macros` | 1.1.0 | Apache-2.0 |
 | `aws-smithy-schema` | 1.1.0 | Apache-2.0 |
 | `aws-smithy-types` | 1.9.0 | Apache-2.0 |
 | `aws-smithy-xml` | 0.64.0 | Apache-2.0 |
@@ -159,6 +169,7 @@ full licence text and copyright notice are in its published source at the versio
 | `base64` | 0.23.1 | Apache-2.0 OR MIT |
 | `base64-simd` | 0.8.0 | MIT |
 | `base64ct` | 1.8.3 | Apache-2.0 OR MIT |
+| `basic-toml` | 0.1.10 | Apache-2.0 OR MIT |
 | `bech32` | 0.11.1 | MIT |
 | `bitflags` | 2.13.2 | Apache-2.0 OR MIT |
 | `blake2` | 0.10.6 | Apache-2.0 OR MIT |
@@ -176,18 +187,23 @@ full licence text and copyright notice are in its published source at the versio
 | `bzip2` | 0.6.1 | Apache-2.0 OR MIT |
 | `bzip2-sys` | 0.1.13+1.0.8 | Apache-2.0 OR MIT |
 | `caseless` | 0.2.2 | MIT |
+| `cc` | 1.9.0 | Apache-2.0 OR MIT |
 | `cfg-if` | 1.0.5 | Apache-2.0 OR MIT |
+| `cfg_aliases` | 0.1.1 | MIT |
+| `cfg_aliases` | 0.2.2 | MIT |
 | `chacha20` | 0.9.1 | Apache-2.0 OR MIT |
 | `chacha20poly1305` | 0.10.1 | Apache-2.0 OR MIT |
 | `chardetng` | 0.1.17 | Apache-2.0 OR MIT |
-| `chrono` | 0.4.45 | Apache-2.0 OR MIT |
+| `chrono` | 0.4.46 | Apache-2.0 OR MIT |
 | `chunked_transfer` | 1.5.0 | Apache-2.0 OR MIT |
 | `cipher` | 0.4.4 | Apache-2.0 OR MIT |
 | `cipher` | 0.5.2 | Apache-2.0 OR MIT |
 | `clap` | 4.6.7 | Apache-2.0 OR MIT |
 | `clap_builder` | 4.6.7 | Apache-2.0 OR MIT |
+| `clap_derive` | 4.6.7 | Apache-2.0 OR MIT |
 | `clap_lex` | 1.1.1 | Apache-2.0 OR MIT |
 | `clru` | 0.6.3 | MIT |
+| `cmake` | 0.1.58 | Apache-2.0 OR MIT |
 | `cmov` | 0.5.4 | Apache-2.0 OR MIT |
 | `color_quant` | 1.1.0 | MIT |
 | `colorchoice` | 1.0.5 | Apache-2.0 OR MIT |
@@ -198,6 +214,7 @@ full licence text and copyright notice are in its published source at the versio
 | `const-oid` | 0.10.2 | Apache-2.0 OR MIT |
 | `const-oid` | 0.9.6 | Apache-2.0 OR MIT |
 | `const_format` | 0.2.36 | Zlib |
+| `const_format_proc_macros` | 0.2.34 | Zlib |
 | `constant_time_eq` | 0.3.1 | Apache-2.0 OR CC0-1.0 OR MIT-0 |
 | `constant_time_eq` | 0.6.2 | Apache-2.0 OR CC0-1.0 OR MIT-0 |
 | `cookie` | 0.18.3 | Apache-2.0 OR MIT |
@@ -229,6 +246,10 @@ full licence text and copyright notice are in its published source at the versio
 | `ctr` | 0.9.2 | Apache-2.0 OR MIT |
 | `ctutils` | 0.4.5 | Apache-2.0 OR MIT |
 | `curve25519-dalek` | 4.1.3 | BSD-3-Clause |
+| `curve25519-dalek-derive` | 0.1.1 | Apache-2.0 OR MIT |
+| `darling` | 0.24.1 | MIT |
+| `darling_core` | 0.24.1 | MIT |
+| `darling_macro` | 0.24.1 | MIT |
 | `data-encoding` | 2.11.1 | MIT |
 | `debugid` | 0.8.0 | Apache-2.0 |
 | `deflate64` | 0.1.12 | MIT |
@@ -236,11 +257,15 @@ full licence text and copyright notice are in its published source at the versio
 | `der-parser` | 10.0.0 | Apache-2.0 OR MIT |
 | `deranged` | 0.5.9 | Apache-2.0 OR MIT |
 | `derive_more` | 2.1.1 | MIT |
+| `derive_more-impl` | 2.1.1 | MIT |
 | `digest` | 0.10.7 | Apache-2.0 OR MIT |
 | `digest` | 0.11.3 | Apache-2.0 OR MIT |
 | `dirs` | 6.0.0 | Apache-2.0 OR MIT |
 | `dirs-sys` | 0.5.0 | Apache-2.0 OR MIT |
+| `displaydoc` | 0.2.7 | Apache-2.0 OR MIT |
 | `dns-lookup` | 3.0.1 | Apache-2.0 OR MIT |
+| `document-features` | 0.2.12 | Apache-2.0 OR MIT |
+| `dotenvy` | 0.15.7 | MIT |
 | `downcast-rs` | 1.2.1 | Apache-2.0 OR MIT |
 | `dunce` | 1.0.5 | Apache-2.0 OR CC0-1.0 OR MIT-0 |
 | `dyn-clone` | 1.0.20 | Apache-2.0 OR MIT |
@@ -251,6 +276,7 @@ full licence text and copyright notice are in its published source at the versio
 | `elliptic-curve` | 0.13.8 | Apache-2.0 OR MIT |
 | `encoding_rs` | 0.8.42 | (Apache-2.0 OR MIT) AND BSD-3-Clause |
 | `endian-type` | 0.2.0 | MIT |
+| `enum-as-inner` | 0.6.1 | Apache-2.0 OR MIT |
 | `equivalent` | 1.0.3 | Apache-2.0 OR MIT |
 | `errno` | 0.3.14 | Apache-2.0 OR MIT |
 | `event-listener` | 5.4.2 | Apache-2.0 OR MIT |
@@ -264,6 +290,8 @@ full licence text and copyright notice are in its published source at the versio
 | `file-id` | 0.2.3 | Apache-2.0 OR MIT |
 | `filedescriptor` | 0.8.3 | MIT |
 | `filetime` | 0.2.29 | Apache-2.0 OR MIT |
+| `find-crate` | 0.6.3 | Apache-2.0 OR MIT |
+| `find-msvc-tools` | 0.1.15 | Apache-2.0 OR MIT |
 | `fixed_decimal` | 0.7.3 | Unicode-3.0 |
 | `flate2` | 1.1.10 | Apache-2.0 OR MIT |
 | `fluent` | 0.17.0 | Apache-2.0 OR MIT |
@@ -273,13 +301,15 @@ full licence text and copyright notice are in its published source at the versio
 | `flume` | 0.12.0 | Apache-2.0 OR MIT |
 | `fnv` | 1.0.7 | Apache-2.0 OR MIT |
 | `foldhash` | 0.2.0 | Zlib |
-| `form_urlencoded` | 1.2.2 | Apache-2.0 OR MIT |
+| `form_urlencoded` | 1.2.3 | Apache-2.0 OR MIT |
+| `fs_extra` | 1.3.0 | MIT |
 | `futures` | 0.3.34 | Apache-2.0 OR MIT |
 | `futures-channel` | 0.3.34 | Apache-2.0 OR MIT |
 | `futures-core` | 0.3.34 | Apache-2.0 OR MIT |
 | `futures-executor` | 0.3.34 | Apache-2.0 OR MIT |
 | `futures-intrusive` | 0.5.0 | Apache-2.0 OR MIT |
 | `futures-io` | 0.3.34 | Apache-2.0 OR MIT |
+| `futures-macro` | 0.3.34 | Apache-2.0 OR MIT |
 | `futures-sink` | 0.3.34 | Apache-2.0 OR MIT |
 | `futures-task` | 0.3.34 | Apache-2.0 OR MIT |
 | `futures-util` | 0.3.34 | Apache-2.0 OR MIT |
@@ -306,6 +336,7 @@ full licence text and copyright notice are in its published source at the versio
 | `gix-hash` | 0.28.1 | Apache-2.0 OR MIT |
 | `gix-hashtable` | 0.18.1 | Apache-2.0 OR MIT |
 | `gix-lock` | 26.0.1 | Apache-2.0 OR MIT |
+| `gix-macros` | 0.2.2 | Apache-2.0 OR MIT |
 | `gix-object` | 0.66.1 | Apache-2.0 OR MIT |
 | `gix-odb` | 0.87.0 | Apache-2.0 OR MIT |
 | `gix-pack` | 0.77.0 | Apache-2.0 OR MIT |
@@ -338,6 +369,7 @@ full licence text and copyright notice are in its published source at the versio
 | `headers` | 0.4.2 | MIT |
 | `headers-core` | 0.3.0 | MIT |
 | `heapless` | 0.8.0 | Apache-2.0 OR MIT |
+| `heck` | 0.5.0 | Apache-2.0 OR MIT |
 | `hex` | 0.4.3 | Apache-2.0 OR MIT |
 | `hickory-proto` | 0.25.2 | Apache-2.0 OR MIT |
 | `hickory-resolver` | 0.25.2 | Apache-2.0 OR MIT |
@@ -350,7 +382,7 @@ full licence text and copyright notice are in its published source at the versio
 | `http-body-util` | 0.1.5 | MIT |
 | `http-range-header` | 0.4.2 | MIT |
 | `httparse` | 1.10.1 | Apache-2.0 OR MIT |
-| `httpdate` | 1.0.3 | Apache-2.0 OR MIT |
+| `httpdate` | 1.0.4 | Apache-2.0 OR MIT |
 | `hybrid-array` | 0.2.3 | Apache-2.0 OR MIT |
 | `hybrid-array` | 0.4.15 | Apache-2.0 OR MIT |
 | `hyper` | 1.12.0 | MIT |
@@ -358,7 +390,10 @@ full licence text and copyright notice are in its published source at the versio
 | `hyper-timeout` | 0.5.2 | Apache-2.0 OR MIT |
 | `hyper-tls` | 0.6.0 | Apache-2.0 OR MIT |
 | `hyper-util` | 0.1.21 | MIT |
+| `i18n-config` | 0.4.8 | MIT |
 | `i18n-embed` | 0.16.0 | MIT |
+| `i18n-embed-fl` | 0.10.1 | MIT |
+| `i18n-embed-impl` | 0.8.4 | MIT |
 | `iana-time-zone` | 0.1.65 | Apache-2.0 OR MIT |
 | `icu_collections` | 2.4.0 | Unicode-3.0 |
 | `icu_decimal` | 2.4.0 | Unicode-3.0 |
@@ -371,6 +406,7 @@ full licence text and copyright notice are in its published source at the versio
 | `icu_properties` | 2.4.0 | Unicode-3.0 |
 | `icu_properties_data` | 2.4.0 | Unicode-3.0 |
 | `icu_provider` | 2.4.0 | Unicode-3.0 |
+| `ident_case` | 1.0.1 | Apache-2.0 OR MIT |
 | `idna` | 1.1.0 | Apache-2.0 OR MIT |
 | `idna_adapter` | 1.2.2 | Apache-2.0 OR MIT |
 | `ignore` | 0.4.33 | MIT OR Unlicense |
@@ -390,6 +426,7 @@ full licence text and copyright notice are in its published source at the versio
 | `itoa` | 1.0.18 | Apache-2.0 OR MIT |
 | `jiff` | 0.2.38 | MIT OR Unlicense |
 | `jiff-core` | 0.1.1 | MIT OR Unlicense |
+| `jobserver` | 0.1.35 | Apache-2.0 OR MIT |
 | `jsonwebtoken` | 9.3.1 | MIT |
 | `keccak` | 0.1.6 | Apache-2.0 OR MIT |
 | `kem` | 0.3.0-pre.0 | Apache-2.0 OR MIT |
@@ -398,9 +435,10 @@ full licence text and copyright notice are in its published source at the versio
 | `konst_macro_rules` | 0.2.19 | Zlib |
 | `lazy_static` | 1.5.1 | Apache-2.0 OR MIT |
 | `libbz2-rs-sys` | 0.2.7 | bzip2-1.0.6 |
-| `libc` | 0.2.191 | Apache-2.0 OR MIT |
+| `libc` | 0.2.192 | Apache-2.0 OR MIT |
 | `libsqlite3-sys` | 0.39.1 | MIT |
 | `litemap` | 0.8.3 | Unicode-3.0 |
+| `litrs` | 1.0.1 | Apache-2.0 OR MIT |
 | `lock_api` | 0.4.14 | Apache-2.0 OR MIT |
 | `log` | 0.4.34 | Apache-2.0 OR MIT |
 | `lru` | 0.18.5 | MIT |
@@ -415,11 +453,12 @@ full licence text and copyright notice are in its published source at the versio
 | `minimal-lexical` | 0.2.1 | Apache-2.0 OR MIT |
 | `miniz_oxide` | 0.8.9 | Apache-2.0 OR MIT OR Zlib |
 | `miniz_oxide` | 0.9.1 | Apache-2.0 OR MIT OR Zlib |
-| `mio` | 1.2.4 | MIT |
+| `mio` | 1.2.6 | MIT |
 | `ml-kem` | 0.2.3 | Apache-2.0 OR MIT |
 | `moka` | 0.12.16 | (MIT OR Apache-2.0) AND Apache-2.0 |
 | `moxcms` | 0.7.11 | Apache-2.0 OR BSD-3-Clause |
 | `multimap` | 0.10.1 | Apache-2.0 OR MIT |
+| `multiversion_no_op` | 1.0.0 | Apache-2.0 OR MIT |
 | `native-tls` | 0.2.18 | Apache-2.0 OR MIT |
 | `new_debug_unreachable` | 1.0.6 | MIT |
 | `nibble_vec` | 0.1.0 | MIT |
@@ -467,8 +506,10 @@ full licence text and copyright notice are in its published source at the versio
 | `percent-encoding` | 2.3.2 | Apache-2.0 OR MIT |
 | `phf_shared` | 0.14.0 | MIT |
 | `pin-project` | 1.1.13 | Apache-2.0 OR MIT |
+| `pin-project-internal` | 1.1.13 | Apache-2.0 OR MIT |
 | `pin-project-lite` | 0.2.17 | Apache-2.0 OR MIT |
 | `pkcs8` | 0.10.2 | Apache-2.0 OR MIT |
+| `pkg-config` | 0.3.34 | Apache-2.0 OR MIT |
 | `png` | 0.18.1 | Apache-2.0 OR MIT |
 | `poly1305` | 0.8.0 | Apache-2.0 OR MIT |
 | `polyval` | 0.6.2 | Apache-2.0 OR MIT |
@@ -479,14 +520,20 @@ full licence text and copyright notice are in its published source at the versio
 | `ppv-lite86` | 0.2.21 | Apache-2.0 OR MIT |
 | `precomputed-hash` | 0.1.1 | MIT |
 | `primeorder` | 0.13.6 | Apache-2.0 OR MIT |
+| `proc-macro-crate` | 3.5.0 | Apache-2.0 OR MIT |
+| `proc-macro-error-attr3` | 3.1.1 | Apache-2.0 OR MIT |
+| `proc-macro-error3` | 3.1.1 | Apache-2.0 OR MIT |
+| `proc-macro2` | 1.0.107 | Apache-2.0 OR MIT |
 | `prodash` | 31.0.1 | MIT |
 | `prost` | 0.14.4 | Apache-2.0 |
+| `prost-derive` | 0.14.4 | Apache-2.0 |
 | `psl` | 2.1.245 | Apache-2.0 OR MIT |
 | `psl-types` | 2.0.11 | Apache-2.0 OR MIT |
 | `publicsuffix` | 2.3.0 | Apache-2.0 OR MIT |
 | `pxfm` | 0.1.30 | Apache-2.0 OR BSD-3-Clause |
 | `quick-error` | 2.0.1 | Apache-2.0 OR MIT |
 | `quick-xml` | 0.41.0 | MIT |
+| `quote` | 1.0.47 | Apache-2.0 OR MIT |
 | `radix_trie` | 0.3.0 | MIT |
 | `rama-core` | 0.3.0-alpha.4 | Apache-2.0 OR MIT |
 | `rama-dns` | 0.3.0-alpha.4 | Apache-2.0 OR MIT |
@@ -496,6 +543,7 @@ full licence text and copyright notice are in its published source at the versio
 | `rama-http-core` | 0.3.0-alpha.4 | Apache-2.0 OR MIT |
 | `rama-http-headers` | 0.3.0-alpha.4 | Apache-2.0 OR MIT |
 | `rama-http-types` | 0.3.0-alpha.4 | Apache-2.0 OR MIT |
+| `rama-macros` | 0.3.0-alpha.4 | Apache-2.0 OR MIT |
 | `rama-net` | 0.3.0-alpha.4 | Apache-2.0 OR MIT |
 | `rama-socks5` | 0.3.0-alpha.4 | Apache-2.0 OR MIT |
 | `rama-tcp` | 0.3.0-alpha.4 | Apache-2.0 OR MIT |
@@ -514,6 +562,7 @@ full licence text and copyright notice are in its published source at the versio
 | `rayon-core` | 1.13.0 | Apache-2.0 OR MIT |
 | `rcgen` | 0.14.10 | Apache-2.0 OR MIT |
 | `ref-cast` | 1.0.27 | Apache-2.0 OR MIT |
+| `ref-cast-impl` | 1.0.27 | Apache-2.0 OR MIT |
 | `regex` | 1.13.1 | Apache-2.0 OR MIT |
 | `regex-automata` | 0.4.18 | Apache-2.0 OR MIT |
 | `regex-lite` | 0.1.9 | Apache-2.0 OR MIT |
@@ -523,18 +572,23 @@ full licence text and copyright notice are in its published source at the versio
 | `rfc6979` | 0.4.0 | Apache-2.0 OR MIT |
 | `ring` | 0.17.14 | Apache-2.0 AND ISC |
 | `rust-embed` | 8.13.0 | MIT |
+| `rust-embed-impl` | 8.13.0 | MIT |
 | `rust-embed-utils` | 8.13.0 | MIT |
 | `rustc-hash` | 2.1.3 | Apache-2.0 OR MIT |
+| `rustc_version` | 0.4.1 | Apache-2.0 OR MIT |
 | `rusticata-macros` | 4.1.0 | Apache-2.0 OR MIT |
-| `rustix` | 1.1.5 | Apache-2.0 OR Apache-2.0 WITH LLVM-exception OR MIT |
+| `rustix` | 1.1.6 | Apache-2.0 OR Apache-2.0 WITH LLVM-exception OR MIT |
 | `rustls` | 0.23.46 | Apache-2.0 OR ISC OR MIT |
 | `rustls-native-certs` | 0.8.5 | Apache-2.0 OR ISC OR MIT |
 | `rustls-pki-types` | 1.15.1 | Apache-2.0 OR MIT |
+| `rustls-platform-verifier` | 0.7.1 | Apache-2.0 OR MIT |
 | `rustls-webpki` | 0.103.16 | ISC |
+| `rustversion` | 1.0.23 | Apache-2.0 OR MIT |
 | `ryu` | 1.0.23 | Apache-2.0 OR BSL-1.0 |
 | `salsa20` | 0.10.2 | Apache-2.0 OR MIT |
 | `same-file` | 1.0.6 | MIT OR Unlicense |
 | `schemars` | 0.8.22 | MIT |
+| `schemars_derive` | 0.8.22 | MIT |
 | `scopeguard` | 1.2.0 | Apache-2.0 OR MIT |
 | `scrypt` | 0.11.0 | Apache-2.0 OR MIT |
 | `sec1` | 0.7.3 | Apache-2.0 OR MIT |
@@ -542,11 +596,14 @@ full licence text and copyright notice are in its published source at the versio
 | `security-framework` | 3.7.0 | Apache-2.0 OR MIT |
 | `security-framework-sys` | 2.17.0 | Apache-2.0 OR MIT |
 | `self_cell` | 1.3.0 | Apache-2.0 OR GPL-2.0-only |
+| `semver` | 1.0.28 | Apache-2.0 OR MIT |
 | `sentry` | 0.46.2 | MIT |
 | `sentry-core` | 0.46.2 | MIT |
 | `sentry-types` | 0.46.2 | MIT |
-| `serde` | 1.0.229 | Apache-2.0 OR MIT |
-| `serde_core` | 1.0.229 | Apache-2.0 OR MIT |
+| `serde` | 1.0.230 | Apache-2.0 OR MIT |
+| `serde_core` | 1.0.230 | Apache-2.0 OR MIT |
+| `serde_derive` | 1.0.230 | Apache-2.0 OR MIT |
+| `serde_derive_internals` | 0.29.1 | Apache-2.0 OR MIT |
 | `serde_html_form` | 0.3.2 | MIT |
 | `serde_ignored` | 0.1.14 | Apache-2.0 OR MIT |
 | `serde_json` | 1.0.157 | Apache-2.0 OR MIT |
@@ -554,17 +611,19 @@ full licence text and copyright notice are in its published source at the versio
 | `serde_spanned` | 1.1.2 | Apache-2.0 OR MIT |
 | `serde_urlencoded` | 0.7.1 | Apache-2.0 OR MIT |
 | `serde_with` | 3.24.0 | Apache-2.0 OR MIT |
+| `serde_with_macros` | 3.24.0 | Apache-2.0 OR MIT |
 | `serial2` | 0.2.38 | Apache-2.0 OR BSD-2-Clause |
 | `sha1` | 0.10.7 | Apache-2.0 OR MIT |
 | `sha1` | 0.11.0 | Apache-2.0 OR MIT |
 | `sha1_smol` | 1.0.1 | BSD-3-Clause |
 | `sha1dc` | 0.1.5 | Apache-2.0 OR MIT |
 | `sha2` | 0.10.9 | Apache-2.0 OR MIT |
-| `sha2` | 0.11.1 | Apache-2.0 OR MIT |
+| `sha2` | 0.11.3 | Apache-2.0 OR MIT |
 | `sha3` | 0.10.9 | Apache-2.0 OR MIT |
 | `sharded-slab` | 0.1.7 | MIT |
 | `shell-words` | 1.1.1 | Apache-2.0 OR MIT |
 | `shlex` | 1.3.0 | Apache-2.0 OR MIT |
+| `shlex` | 2.0.1 | Apache-2.0 OR MIT |
 | `signal-hook-registry` | 1.4.8 | Apache-2.0 OR MIT |
 | `signature` | 2.2.0 | Apache-2.0 OR MIT |
 | `simd-adler32` | 0.3.10 | MIT |
@@ -581,39 +640,55 @@ full licence text and copyright notice are in its published source at the versio
 | `spki` | 0.7.3 | Apache-2.0 OR MIT |
 | `sqlx` | 0.9.0 | Apache-2.0 OR MIT |
 | `sqlx-core` | 0.9.0 | Apache-2.0 OR MIT |
+| `sqlx-macros` | 0.9.0 | Apache-2.0 OR MIT |
+| `sqlx-macros-core` | 0.9.0 | Apache-2.0 OR MIT |
 | `sqlx-sqlite` | 0.9.0 | Apache-2.0 OR MIT |
 | `stable_deref_trait` | 1.2.1 | Apache-2.0 OR MIT |
 | `string_cache` | 0.11.0 | Apache-2.0 OR MIT |
 | `strsim` | 0.11.1 | MIT |
 | `strum` | 0.27.2 | MIT |
+| `strum_macros` | 0.27.2 | MIT |
+| `strum_macros` | 0.28.0 | MIT |
 | `subtle` | 2.6.1 | BSD-3-Clause |
 | `supports-color` | 3.0.2 | Apache-2.0 |
+| `syn` | 2.0.119 | Apache-2.0 OR MIT |
+| `syn` | 3.0.10 | Apache-2.0 OR MIT |
 | `sync_wrapper` | 1.0.2 | Apache-2.0 |
+| `synstructure` | 0.13.2 | MIT |
+| `synstructure` | 0.14.0 | MIT |
 | `sys-locale` | 0.3.2 | Apache-2.0 OR MIT |
 | `system-configuration` | 0.7.0 | Apache-2.0 OR MIT |
 | `system-configuration-sys` | 0.6.0 | Apache-2.0 OR MIT |
 | `tagptr` | 0.2.0 | Apache-2.0 OR MIT |
 | `tar` | 0.4.45 | Apache-2.0 OR MIT |
 | `tempfile` | 3.27.0 | Apache-2.0 OR MIT |
+| `termcolor` | 1.4.1 | MIT OR Unlicense |
 | `thiserror` | 1.0.69 | Apache-2.0 OR MIT |
 | `thiserror` | 2.0.21 | Apache-2.0 OR MIT |
+| `thiserror-impl` | 1.0.69 | Apache-2.0 OR MIT |
+| `thiserror-impl` | 2.0.21 | Apache-2.0 OR MIT |
 | `thread_local` | 1.1.10 | Apache-2.0 OR MIT |
 | `time` | 0.3.55 | Apache-2.0 OR MIT |
 | `time-core` | 0.1.9 | Apache-2.0 OR MIT |
+| `time-macros` | 0.2.32 | Apache-2.0 OR MIT |
 | `tiny_http` | 0.12.0 | Apache-2.0 OR MIT |
 | `tinystr` | 0.8.5 | Unicode-3.0 |
 | `tinyvec` | 1.13.3 | Apache-2.0 OR MIT OR Zlib |
-| `tokio` | 1.54.1 | MIT |
+| `tokio` | 1.55.0 | MIT |
 | `tokio-graceful` | 0.2.2 | Apache-2.0 OR MIT |
+| `tokio-macros` | 2.7.2 | MIT |
 | `tokio-native-tls` | 0.3.1 | MIT |
 | `tokio-rustls` | 0.26.6 | Apache-2.0 OR MIT |
 | `tokio-stream` | 0.1.19 | MIT |
 | `tokio-test` | 0.4.6 | MIT |
 | `tokio-tungstenite` | 0.28.0 | MIT |
 | `tokio-util` | 0.7.20 | MIT |
+| `toml` | 0.5.11 | Apache-2.0 OR MIT |
 | `toml` | 0.9.12+spec-1.1.0 | Apache-2.0 OR MIT |
 | `toml_datetime` | 0.7.5+spec-1.1.0 | Apache-2.0 OR MIT |
+| `toml_datetime` | 1.1.2+spec-1.1.0 | Apache-2.0 OR MIT |
 | `toml_edit` | 0.24.1+spec-1.1.0 | Apache-2.0 OR MIT |
+| `toml_edit` | 0.25.17+spec-1.1.0 | Apache-2.0 OR MIT |
 | `toml_parser` | 1.1.5+spec-1.1.0 | Apache-2.0 OR MIT |
 | `toml_writer` | 1.1.3+spec-1.1.0 | Apache-2.0 OR MIT |
 | `tonic` | 0.14.6 | MIT |
@@ -623,12 +698,14 @@ full licence text and copyright notice are in its published source at the versio
 | `tower-layer` | 0.3.3 | MIT |
 | `tower-service` | 0.3.3 | MIT |
 | `tracing` | 0.1.44 | MIT |
+| `tracing-attributes` | 0.1.31 | MIT |
 | `tracing-core` | 0.1.36 | MIT |
 | `tracing-log` | 0.2.0 | MIT |
 | `tracing-opentelemetry` | 0.32.1 | MIT |
 | `tracing-subscriber` | 0.3.23 | MIT |
 | `try-lock` | 0.2.5 | MIT |
 | `ts-rs` | 11.1.0 | MIT |
+| `ts-rs-macros` | 11.1.0 | MIT |
 | `tungstenite` | 0.27.0 | Apache-2.0 OR MIT |
 | `type-map` | 0.5.1 | Apache-2.0 OR MIT |
 | `typed-path` | 0.13.0 | Apache-2.0 OR MIT |
@@ -638,17 +715,21 @@ full licence text and copyright notice are in its published source at the versio
 | `unicase` | 2.10.0 | Apache-2.0 OR MIT |
 | `unicode-bom` | 2.0.3 | Apache-2.0 |
 | `unicode-general-category` | 1.1.0 | Apache-2.0 |
+| `unicode-ident` | 1.0.27 | (Apache-2.0 OR MIT) AND Unicode-3.0 |
 | `unicode-normalization` | 0.1.26 | (MIT OR Apache-2.0) AND Unicode-3.0 |
 | `unicode-segmentation` | 1.13.3 | Apache-2.0 OR MIT |
+| `unicode-xid` | 0.2.6 | Apache-2.0 OR MIT |
 | `universal-hash` | 0.5.1 | Apache-2.0 OR MIT |
 | `untrusted` | 0.7.1 | ISC |
 | `untrusted` | 0.9.0 | ISC |
-| `url` | 2.5.8 | Apache-2.0 OR MIT |
+| `url` | 2.5.9 | Apache-2.0 OR MIT |
 | `urlencoding` | 2.1.3 | MIT |
 | `utf-8` | 0.7.6 | Apache-2.0 OR MIT |
 | `utf8_iter` | 1.0.4 | Apache-2.0 OR MIT |
 | `utf8parse` | 0.2.2 | Apache-2.0 OR MIT |
 | `uuid` | 1.28.0 | Apache-2.0 OR MIT |
+| `vcpkg` | 0.2.15 | Apache-2.0 OR MIT |
+| `version_check` | 0.9.5 | Apache-2.0 OR MIT |
 | `vsimd` | 0.8.0 | MIT |
 | `walkdir` | 2.5.0 | MIT OR Unlicense |
 | `want` | 0.3.2 | MIT |
@@ -666,18 +747,22 @@ full licence text and copyright notice are in its published source at the versio
 | `xmlparser` | 0.13.6 | Apache-2.0 OR MIT |
 | `yasna` | 0.6.0 | Apache-2.0 OR MIT |
 | `yoke` | 0.8.4 | Unicode-3.0 |
+| `yoke-derive` | 0.8.4 | Unicode-3.0 |
 | `zerocopy` | 0.8.63 | Apache-2.0 OR BSD-2-Clause OR MIT |
 | `zerofrom` | 0.1.8 | Unicode-3.0 |
+| `zerofrom-derive` | 0.1.8 | Unicode-3.0 |
 | `zeroize` | 1.9.1 | Apache-2.0 OR MIT |
+| `zeroize_derive` | 1.5.0 | Apache-2.0 OR MIT |
 | `zerotrie` | 0.2.5 | Unicode-3.0 |
 | `zerovec` | 0.11.9 | Unicode-3.0 |
+| `zerovec-derive` | 0.11.7 | Unicode-3.0 |
 | `zip` | 9.9.0 | MIT |
 | `zlib-rs` | 0.6.8 | Zlib |
 | `zmij` | 1.0.23 | MIT |
 | `zopfli` | 0.8.4 | Apache-2.0 |
 | `zstd` | 0.13.3 | MIT |
 | `zstd` | 0.14.5 | BSD-3-Clause |
-| `zstd-safe` | 7.3.0 | BSD-3-Clause |
+| `zstd-safe` | 7.4.2 | BSD-3-Clause |
 | `zstd-safe` | 8.4.0 | BSD-3-Clause |
 | `zstd-sys` | 2.2.0+zstd.1.6.0 | BSD-3-Clause AND BSD-2-Clause |
 | `zune-core` | 0.5.3 | Apache-2.0 OR MIT OR Zlib |
@@ -694,11 +779,11 @@ Unicode-3.0).
 
 Regenerate the helper inventory whenever `Helper/CodexexHelper/Cargo.lock` changes, and
 check any new licence or `NOTICE` file before the next release. This page reflects
-`Cargo.lock` as changed for 2026.12.0 (OpenAI Codex crates at rust-v0.178.0).
+`Cargo.lock` as changed for 2027.1.0 (OpenAI Codex crates at rust-v0.179.0).
 
 ## sentry-cocoa (crash reports)
 
-Used through Magrathean's own magrathean-telemetry package, which pins sentry-cocoa 9.x (9.37.0 when
+Used through Magrathean's own magrathean-telemetry package, which pins sentry-cocoa 9.x (9.37.1 when
 this was written) and links its prebuilt `Sentry` framework. Source: https://github.com/getsentry/sentry-cocoa.
 Licence: MIT, Copyright (c) 2015 Sentry. The framework includes SentryCrash, a modified KSCrash (MIT, Karl
 Stenerud), code derived from YANDEX LLC (MIT) and facebook/fishhook (BSD 3-Clause), and portions under the Apple
