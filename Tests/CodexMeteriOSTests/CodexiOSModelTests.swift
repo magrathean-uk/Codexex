@@ -1640,7 +1640,8 @@ extension CodexiOSModel {
         notificationCenter: any CodexiOSNotificationCenter = SilentNotificationCenter(),
         apiMonitor: OpenAIMonitorModel = makeIsolatedMonitor(),
         openURLAction: @escaping CodexiOSOpenURLAction = { _ in true },
-        copyTextAction: @escaping CodexiOSCopyTextAction = { _ in }
+        copyTextAction: @escaping CodexiOSCopyTextAction = { _ in },
+        now: @escaping @MainActor () -> Date = { Date() }
     ) -> CodexiOSModel {
         CodexiOSModel(
             service: service,
@@ -1653,7 +1654,8 @@ extension CodexiOSModel {
             notificationCenter: notificationCenter,
             apiMonitor: apiMonitor,
             openURLAction: openURLAction,
-            copyTextAction: copyTextAction
+            copyTextAction: copyTextAction,
+            now: now
         )
     }
 }
@@ -1950,8 +1952,6 @@ actor StubCodexiOSService: CodexiOSServiceProtocol {
     private var cancelCount = 0
 
     init(
-        // The former label of `outcomeHandler`, still used by CodexiOSWidgetTests.
-        fetchHandler: OutcomeHandler? = nil,
         outcomeHandler: @escaping OutcomeHandler = { .signedOut },
         beginHandler: @escaping BeginHandler = {
             CodexiOSDeviceAuthStart(
@@ -1968,7 +1968,7 @@ actor StubCodexiOSService: CodexiOSServiceProtocol {
         cancelHandler: @escaping CancelHandler = {},
         storedAccount: CodexAccount? = nil
     ) {
-        self.outcomeHandler = fetchHandler ?? outcomeHandler
+        self.outcomeHandler = outcomeHandler
         self.beginHandler = beginHandler
         self.pollHandler = pollHandler
         self.signOutHandler = signOutHandler

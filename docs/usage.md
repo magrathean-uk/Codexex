@@ -25,7 +25,9 @@ the source of truth in your OpenAI account dashboard or invoices.
   context-window pressure when the relevant data is present. Signals and
   context-window pressure describe the last 24 hours and never change the state of
   your quota. The popup shows a Local activity section once a scan has
-  started, with or without a quota snapshot.
+  started, with or without a quota snapshot. Stop Reading ends local activity and
+  deletes what Codexex saved about the folder. Your session files stay as they are,
+  and nothing is read again until you choose a folder.
 
 ## Sign-in modes
 

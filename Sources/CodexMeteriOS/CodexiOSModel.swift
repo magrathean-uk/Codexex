@@ -33,15 +33,6 @@ extension CodexiOSServiceProtocol {
 }
 
 extension CodexiOSService {
-    /// Reads the app's own saved sign-in and names the account exactly as `fetchSnapshot` does,
-    /// so both resolve to the same history scope.
-    func savedAccount() async -> CodexAccount? {
-        guard let tokens = try? CodexiOSCredentialCoordinator.shared.loadTokens(from: CodexiOSTokenStore()).tokens else {
-            return nil
-        }
-        return tokens.account
-    }
-
     func savedReadingCheck() async -> @Sendable () -> Bool { lastReadingCheck() }
 }
 
@@ -150,7 +141,7 @@ final class CodexiOSModel {
     /// API checks that had failed in a row before the latest one started.
     private var earlierFailedAPIChecks = 0
     /// The waiting time that OpenAI asked for, so that a background wake and the open app both keep to it.
-    private static let retryDeadlineKey = "ios.quotaRetryNotBefore"
+    nonisolated static let retryDeadlineKey = "ios.quotaRetryNotBefore"
     private static let longestRetryWait: TimeInterval = 24 * 60 * 60
 
     init(
@@ -821,18 +812,7 @@ final class CodexiOSModel {
             failures.append(message(for: error))
         }
 
-        do {
-            try CodexiOSAppResetter.resetLocalData(
-                defaults: defaults,
-                clearTokens: {},
-                clearPendingAuth: {},
-                clearHistory: {},
-                clearAPIKey: {}, // The injected monitor owns credential removal above.
-                clearNotifications: {} // The injected scheduler cleared them above.
-            )
-        } catch {
-            failures.append(message(for: error))
-        }
+        CodexiOSAppResetter.resetLocalData(defaults: defaults)
         apiMonitor.keepPendingRemoval()
         pushRegistrationManager.clearLocalRecords()
 

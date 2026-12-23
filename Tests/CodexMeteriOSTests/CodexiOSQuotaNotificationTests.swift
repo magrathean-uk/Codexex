@@ -285,19 +285,6 @@ final class CodexiOSQuotaNotificationTests: XCTestCase {
         XCTAssertNil(defaults.object(forKey: CodexiOSSettingsKeys.quotaNotificationFingerprints))
     }
 
-    func testAppResetterClearsNotifications() throws {
-        var cleared = false
-        try CodexiOSAppResetter.resetLocalData(
-            defaults: UserDefaults(suiteName: "CodexiOSQuotaNotificationTests.\(UUID().uuidString)")!,
-            clearTokens: {},
-            clearPendingAuth: {},
-            clearHistory: {},
-            clearAPIKey: {},
-            clearNotifications: { cleared = true }
-        )
-        XCTAssertTrue(cleared)
-    }
-
     func testPreviewModeNeverSchedules() async {
         let center = RecordingNotificationCenter()
         let (model, _, defaults) = makeModelWithDefaults(

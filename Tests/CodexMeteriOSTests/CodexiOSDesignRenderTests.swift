@@ -219,7 +219,7 @@ final class CodexiOSDesignRenderTests: XCTestCase {
         let service = StubCodexiOSService(outcomeHandler: { outcome }, recoverHandler: {
             pending ? CodexiOSDeviceAuthStart(flowID: "fixture-flow", verificationURL: URL(string: "https://fixture.invalid/device")!, userCode: "ABCD-1234") : nil
         })
-        return CodexiOSModel(service: service, defaults: defaults,
+        return CodexiOSModel.forTests(service: service, defaults: defaults,
             historyStore: CodexUsageHistoryStore(fileURL: historyRoot.appendingPathComponent("fixture-history-\(UUID().uuidString).json")),
             liveActivityManager: StubCodexiOSLiveActivityManager(state: .init(isAvailable: true, activityID: nil)),
             backgroundRefreshScheduler: StubBackgroundRefreshScheduler(),

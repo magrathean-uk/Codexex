@@ -108,7 +108,7 @@ struct SettingsRootView: View {
         } message: {
             Text(
                 (resetErrorMessage ?? "Codexex could not finish the reset.")
-                    + " Codexex is still running and was not reset. Fix this, then choose Reset again."
+                    + " The reset is incomplete and some data has already been removed. Choose Reset again to finish it."
             )
         }
     }

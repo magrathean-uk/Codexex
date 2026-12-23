@@ -109,8 +109,8 @@ final class CodexHistoryEvidenceTests: XCTestCase {
             snapshot(weeklyUsed: 30, weeklyReset: weeklyReset, fiveHourUsed: 95),
             historyState: CodexHistoryRepositoryState(samples: samples, forecastSamples: samples, insights: nil)
         )
-        func severity(afterFailedCheckAt moment: Date) -> CodexQuotaSeverity? {
-            state.setError("offline", now: moment)
+        func severity(at moment: Date) -> CodexQuotaSeverity? {
+            state.refreshInsights(now: moment)
             return PopupPresentation.summary(
                 snapshot: state.snapshot,
                 insights: state.usageInsights,
@@ -118,12 +118,12 @@ final class CodexHistoryEvidenceTests: XCTestCase {
             )?.severity
         }
 
-        XCTAssertEqual(severity(afterFailedCheckAt: now.addingTimeInterval(1_800)), .risk)
+        XCTAssertEqual(severity(at: now.addingTimeInterval(1_800)), .risk)
         // The 5-hour window has reset; the week still runs.
-        XCTAssertEqual(severity(afterFailedCheckAt: now.addingTimeInterval(3_601)), .safe)
+        XCTAssertEqual(severity(at: now.addingTimeInterval(3_601)), .safe)
         XCTAssertNotNil(state.usageInsights?.weeklyPace.projectedPercentAtReset)
         // The week has reset as well.
-        XCTAssertEqual(severity(afterFailedCheckAt: weeklyReset.addingTimeInterval(1)), .tooEarly)
+        XCTAssertEqual(severity(at: weeklyReset.addingTimeInterval(1)), .tooEarly)
         XCTAssertNil(state.usageInsights?.weeklyPace.projectedPercentAtReset)
     }
 

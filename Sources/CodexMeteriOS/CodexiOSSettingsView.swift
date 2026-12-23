@@ -32,6 +32,7 @@ enum CodexiOSSettingsKeys {
         quotaNotificationFingerprints,
         discreetExternalSummary,
         CodexiOSSignInExpiryMarker.key,
+        CodexiOSModel.retryDeadlineKey,
         // Written by earlier versions; a reset still deletes them.
         "ios.resetDisplayStyle",
         "ios.showPaceConfidence",
@@ -368,7 +369,7 @@ private struct CodexiOSRefreshSettingsView: View {
                     Text("10 minutes").tag(600)
                     Text("1 hour").tag(3600)
                 }.disabled(!refreshWhenActive)
-            } footer: { Text("Opening the app checks every connected source if its last check is older than the interval. While the app stays open, the same interval repeats. Background updates are separate.") }
+            } footer: { Text("Opening the app checks every connected source if its last check is older than the interval. While the app stays open, the same interval repeats. After a check that failed for a passing reason, Codexex tries again sooner. Background updates are separate.") }
         }
         .navigationTitle("Refresh").navigationBarTitleDisplayMode(.inline)
         .onChange(of: interval) { model.refreshIntervalDidChange() }

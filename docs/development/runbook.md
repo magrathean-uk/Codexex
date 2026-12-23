@@ -152,7 +152,8 @@ notifications, not direct ActivityKit content pushes. Timing is controlled by
 iOS. Tapping a stale activity opens Codexex and requests a manual refresh.
 The activity shows account quota, not Mac-only session-log token usage.
 Silent wakes fetch subscription quota without waiting for API billing requests.
-BGAppRefresh also fetches quota first, then refreshes any installed API widgets.
+BGAppRefresh also fetches quota first. It then checks the API balance only when the API
+balance widget is installed and the billing sign-in with balance access can answer.
 Settings shows `Background updates` as Disabled, Pending or Registered; only an
 accepted relay registration is Registered. Reopening the app retries both SDK
 token registration and a pending relay request without discarding its retry. An
@@ -221,7 +222,8 @@ window, regardless of plan name, and the weekly value beside it unless Settings
 turns that off.
 With a quota snapshot, the popup presents the reset dashboard, reported credits,
 the last check and refresh controls. Settings → Data → Local activity contains
-the Sessions folder access status and chooser. The popup shows a Local activity
+the Sessions folder access status, the chooser and Stop Reading, which also deletes
+the saved index. The popup shows a Local activity
 section once a scan has started, with or without a quota snapshot. Quota history
 and forecasts are in the popup's History section on the Mac and in a separate
 Usage history view on iPhone and iPad.

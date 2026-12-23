@@ -92,7 +92,7 @@ struct CodexDashboardState {
     }
 
     /// The forecast stays as it is: a failed check changes none of its inputs.
-    mutating func setError(_ message: String?, now: Date = Date()) {
+    mutating func setError(_ message: String?) {
         lastError = message
     }
 

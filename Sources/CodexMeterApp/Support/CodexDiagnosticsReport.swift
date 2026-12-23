@@ -6,11 +6,6 @@ import CodexMeterCore
 /// sources answer, how old the latest reading is, and allowance used and remaining. It carries no
 /// email, project name, model name, folder path or other local label.
 enum CodexDiagnosticsReport {
-    /// The category headings in the report, in order. Settings describes exactly these.
-    static let categories = [
-        "Version", "Refresh", "Sources", "Allowance", "Forecast", "Local activity",
-    ]
-
     static let scopeDescription =
         "Copies a plain-text report with the app version, refresh state, which sources are available, "
         + "the age of the latest reading, allowance used and remaining for each window, and counts of "
@@ -125,6 +120,7 @@ extension CodexMenuBarModel {
 
     private var localSourceText: String {
         if previewModeEnabled { return "sample data" }
+        if isLocalUsageStopped { return "off" }
         let presentation = CodexLocalUsagePresentation.resolve(
             summary: localUsageSummary, loadState: localUsageLoadState)
         switch presentation.state {

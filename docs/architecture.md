@@ -19,8 +19,8 @@ Home Screen widgets share only display values and observation timestamps through
 `group.com.magrathean.CodexexApp`; credentials remain in the app. They update after
 app refreshes and request background refresh when installed, independently of
 Live Activity. iOS controls when those background requests run. Timelines mark
-old observations stale after 30 minutes or a quota reset and never invent a new
-balance. Tap a widget to open the app and refresh. Enable the matching App Group
+old observations stale after twice the refresh interval, at least 30 minutes, or after a
+quota reset, and never invent a new balance. Tap a widget to open the app and refresh. Enable the matching App Group
 for both app and extension when provisioning a signed device build.
 API keys and billing sessions can be read once the phone has been unlocked after
 a restart. Until then, widgets keep the last observed balance with its original

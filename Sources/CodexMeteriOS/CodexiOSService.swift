@@ -188,6 +188,11 @@ actor CodexiOSService: CodexiOSServiceProtocol {
         return outcome
     }
 
+    /// Names the account exactly as `fetchSnapshot` does, so both resolve to the same history scope.
+    func savedAccount() async -> CodexAccount? {
+        (try? credentialCoordinator.loadTokens(from: keychain))?.tokens?.account
+    }
+
     /// Tells at any later moment whether the last loaded reading still belongs to the saved sign-in.
     /// A sign-out or a new sign-in through any service in this process ends that; a token renewal does not.
     func lastReadingCheck() -> @Sendable () -> Bool {

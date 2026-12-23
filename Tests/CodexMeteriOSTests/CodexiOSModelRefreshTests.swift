@@ -188,7 +188,7 @@ final class CodexiOSModelRefreshTests: XCTestCase {
     func testLeavingSampleDataDuringACheckAsksAgainOnceThatCheckHasEnded() async throws {
         let gate = SnapshotFetchGate()
         let answer = reading(at: start, used: 20)
-        let service = StubCodexiOSService(fetchHandler: { await gate.wait() })
+        let service = StubCodexiOSService(outcomeHandler: { await gate.wait() })
         let model = makeModel(service: service)
         let running = Task { await model.refresh() }
         try await waitUntil { model.isRefreshing }
@@ -268,7 +268,7 @@ final class CodexiOSModelRefreshTests: XCTestCase {
         api: OpenAIMonitorModel? = nil,
         clock: SteppedTestClock? = nil
     ) -> CodexiOSModel {
-        CodexiOSModel(
+        CodexiOSModel.forTests(
             service: service,
             defaults: defaults ?? makeDefaults(),
             historyStore: history ?? makeHistory(),

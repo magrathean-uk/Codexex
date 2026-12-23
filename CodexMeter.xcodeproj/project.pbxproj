@@ -117,6 +117,7 @@
 		716B7AF5F2046CE75797FDF9 /* CodexiOSMatrixPresentation.swift in Sources */ = {isa = PBXBuildFile; fileRef = 041DA933F4D8CE4E4E346625 /* CodexiOSMatrixPresentation.swift */; };
 		716C2E176279DDAD9C47DB32 /* CodexQuotaPeriodAndFormatterTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6F8FB1425C67C354ECA17211 /* CodexQuotaPeriodAndFormatterTests.swift */; };
 		71B3E39977240A141201FC7A /* CodexPreviewData.swift in Sources */ = {isa = PBXBuildFile; fileRef = A0F373CE46619902781235BE /* CodexPreviewData.swift */; };
+		71D689BDAE39C44B04B3C769 /* ThirdPartyNoticesView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2B81AE4E04C80092F21DD6DA /* ThirdPartyNoticesView.swift */; };
 		7305C2F98649F08FE80D04A0 /* CodexHelperSession.swift in Sources */ = {isa = PBXBuildFile; fileRef = C9B6AEA0C51A476054836FAF /* CodexHelperSession.swift */; };
 		730F3BE8815401FF450C0155 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 9AADE08E274111411DA1BFE4 /* Assets.xcassets */; };
 		7340F5E13BD54E00F55F4A20 /* PopupAppKitButton.swift in Sources */ = {isa = PBXBuildFile; fileRef = D85320EC804D1E5A66FA96B1 /* PopupAppKitButton.swift */; };
@@ -233,6 +234,7 @@
 		E5D8D6566626B1B8D9B953B1 /* CodexiOSSampleDataBanner.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7C427BD8E4636EC8B6E4DEE0 /* CodexiOSSampleDataBanner.swift */; };
 		E803119B1675A51782C88BF8 /* MagratheanTelemetry in Frameworks */ = {isa = PBXBuildFile; productRef = 095BFDF459369EA4633C32B4 /* MagratheanTelemetry */; };
 		E89A3AEC81CD97A517303EA6 /* CodexiOSShellView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 30FA00E5AFF9B1C21950BAC4 /* CodexiOSShellView.swift */; };
+		E89F0F48F3A12175EE57EC6D /* CodexiOSModelRefreshTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = BA80840B53009D7A1C87981E /* CodexiOSModelRefreshTests.swift */; };
 		E8F5016AC60762C59DD97921 /* CodexLocalUsageCoreTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 231B176B0CB7C478BD570492 /* CodexLocalUsageCoreTests.swift */; };
 		E906DEEB74DBB7C138F0283E /* PopupPresentationTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 45ECD99179170D7137CE6A6B /* PopupPresentationTests.swift */; };
 		EA57C43DAEA8F80A1FD9A21A /* CodexMeterCore.framework in Embed Frameworks */ = {isa = PBXBuildFile; fileRef = 6869618B2897346A3AB60D26 /* CodexMeterCore.framework */; settings = {ATTRIBUTES = (CodeSignOnCopy, RemoveHeadersOnCopy, ); }; };
@@ -477,6 +479,7 @@
 		28B7443C1DFA45611DC9D51A /* CodexXPCClientIdentityRequirementTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CodexXPCClientIdentityRequirementTests.swift; sourceTree = "<group>"; };
 		28C8C0A190E2CBBFBD0F5242 /* CodexFormatting.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CodexFormatting.swift; sourceTree = "<group>"; };
 		295D954EC0543BF657520000 /* CodexiOSWidgetPublisher.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CodexiOSWidgetPublisher.swift; sourceTree = "<group>"; };
+		2B81AE4E04C80092F21DD6DA /* ThirdPartyNoticesView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ThirdPartyNoticesView.swift; sourceTree = "<group>"; };
 		2D4239A5022878524982EB35 /* PopupUsageHistoryCardView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PopupUsageHistoryCardView.swift; sourceTree = "<group>"; };
 		2F0AE4487635A4E64CD34285 /* OpenAIMonitorView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OpenAIMonitorView.swift; sourceTree = "<group>"; };
 		2F11D4461703FF707B59579E /* CodexHelperProcess.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CodexHelperProcess.swift; sourceTree = "<group>"; };
@@ -593,6 +596,7 @@
 		B8BD8FEAB21ED8DB832B7D71 /* PopupFitAndAllowanceTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PopupFitAndAllowanceTests.swift; sourceTree = "<group>"; };
 		B9857579CEAC5FEDB2692441 /* OpenAIMonitorModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OpenAIMonitorModel.swift; sourceTree = "<group>"; };
 		B99D28DCEF73F61E20CA25CA /* CodexiOSPresentationTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CodexiOSPresentationTests.swift; sourceTree = "<group>"; };
+		BA80840B53009D7A1C87981E /* CodexiOSModelRefreshTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CodexiOSModelRefreshTests.swift; sourceTree = "<group>"; };
 		BCB4FE21B88B0399C5E302AF /* CodexLocalUsageCardView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CodexLocalUsageCardView.swift; sourceTree = "<group>"; };
 		BD7AF4DA13F828E33CF7DB89 /* CodexAccountScope.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CodexAccountScope.swift; sourceTree = "<group>"; };
 		BDAD19C107E25B335856C22D /* CodexiOSModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CodexiOSModel.swift; sourceTree = "<group>"; };
@@ -853,6 +857,7 @@
 				2D4239A5022878524982EB35 /* PopupUsageHistoryCardView.swift */,
 				4A0EFEAE8F340B06D8800306 /* SettingsRootView.swift */,
 				3134479F012B906A7D8DD00F /* StatusBarLabel.swift */,
+				2B81AE4E04C80092F21DD6DA /* ThirdPartyNoticesView.swift */,
 			);
 			path = UI;
 			sourceTree = "<group>";
@@ -1031,6 +1036,7 @@
 				F7AD65D6DEC390846F69F4CA /* CodexiOSDesignRenderTests.swift */,
 				0B0BB1C699FCEC5618101E32 /* CodexiOSMatrixGeometryTests.swift */,
 				A092CDBC525B474DC8DEE8D4 /* CodexiOSMatrixSpeedTests.swift */,
+				BA80840B53009D7A1C87981E /* CodexiOSModelRefreshTests.swift */,
 				C56D6F6EAAF8E18B5234FE95 /* CodexiOSModelTests.swift */,
 				B99D28DCEF73F61E20CA25CA /* CodexiOSPresentationTests.swift */,
 				1C1A89CCFBDE0DDF2167A4FC /* CodexiOSPushRegistrationTests.swift */,
@@ -1564,6 +1570,7 @@
 				F55AFF29F54237991EFDB250 /* SettingsRootView.swift in Sources */,
 				7CBC557D3EBEE8CA7F57E6D4 /* SettingsWindowController.swift in Sources */,
 				4B1A1E766C201D31CDE00E6E /* StatusBarLabel.swift in Sources */,
+				71D689BDAE39C44B04B3C769 /* ThirdPartyNoticesView.swift in Sources */,
 				EEF3FBB667330AC39D0617F6 /* main.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
@@ -1615,6 +1622,7 @@
 				C53D42FDFE7B397CCFACC811 /* CodexiOSDesignRenderTests.swift in Sources */,
 				752EBC781AA94031A1378142 /* CodexiOSMatrixGeometryTests.swift in Sources */,
 				2E9FDA240C252B85DD619C6C /* CodexiOSMatrixSpeedTests.swift in Sources */,
+				E89F0F48F3A12175EE57EC6D /* CodexiOSModelRefreshTests.swift in Sources */,
 				AB2FE6A4B740DD6D70A380AF /* CodexiOSModelTests.swift in Sources */,
 				1FB1CD389834B848B7FF7A63 /* CodexiOSPresentationTests.swift in Sources */,
 				148B3445AF8CF0D4BA52770E /* CodexiOSPushRegistrationTests.swift in Sources */,

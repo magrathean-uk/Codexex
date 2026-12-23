@@ -14,7 +14,7 @@ import CodexMeterCore
         widgets.last = cached
         let scheduler = StubBackgroundRefreshScheduler()
         let api = OpenAIMonitorModel(load: { nil }, persist: { _ in }, delete: {}, loadConsent: { false }, persistConsent: { _ in })
-        let model = CodexiOSModel(service: service, defaults: defaults,
+        let model = CodexiOSModel.forTests(service: service, defaults: defaults,
             historyStore: CodexUsageHistoryStore(fileURL: URL.temporaryDirectory.appendingPathComponent(UUID().uuidString).appendingPathComponent("history.json")),
             liveActivityManager: StubCodexiOSLiveActivityManager(state: .init(isAvailable: true, activityID: nil)),
             backgroundRefreshScheduler: scheduler, pushRegistrationManager: WidgetWakeRegistration(), widgetPublisher: widgets, apiMonitor: api,
@@ -85,7 +85,7 @@ import CodexMeterCore
     @Test func failedWakeWithOnlyAQuotaWidgetKeepsItsSchedule() async {
         let cached = MonitoringWidgetSnapshot(snapshot: CodexiOSPreviewData.snapshot())
         let (model, _, scheduler, _) = makeModel(installed: true,
-            service: StubCodexiOSService(fetchHandler: { throw CodexiOSError.requestFailed(500) }), cached: cached)
+            service: StubCodexiOSService(outcomeHandler: { throw CodexiOSError.requestFailed(500) }), cached: cached)
 
         #expect(await model.refreshLiveActivityInBackground() == false)
         #expect(!scheduler.scheduledCadences.isEmpty)
@@ -221,7 +221,7 @@ import CodexMeterCore
             throw OpenAIAPIError.unavailable
         }), load: { .init(key: "sk-test-widget-only", kind: .regular) },
             persist: { _ in }, delete: {}, loadConsent: { false }, persistConsent: { _ in })
-        let model = CodexiOSModel(service: service,
+        let model = CodexiOSModel.forTests(service: service,
             defaults: UserDefaults(suiteName: "SilentWakeWidget.\(UUID().uuidString)")!,
             liveActivityManager: activity, backgroundRefreshScheduler: scheduler,
             pushRegistrationManager: WidgetWakeRegistration(), widgetPublisher: widgets, apiMonitor: api,
@@ -242,7 +242,7 @@ import CodexMeterCore
             throw OpenAIAPIError.unavailable
         }), load: { .init(key: "sess-test-widget-only", kind: .billingSession) },
             persist: { _ in }, delete: {}, loadConsent: { true }, persistConsent: { _ in })
-        let model = CodexiOSModel(service: service,
+        let model = CodexiOSModel.forTests(service: service,
             defaults: UserDefaults(suiteName: "QuotaFirstWidget.\(UUID().uuidString)")!,
             liveActivityManager: activity, backgroundRefreshScheduler: StubBackgroundRefreshScheduler(),
             pushRegistrationManager: WidgetWakeRegistration(), widgetPublisher: WidgetRecorder(installed: true),
@@ -255,7 +255,7 @@ import CodexMeterCore
 
     @Test func cancelledBackgroundRecoveryDoesNotUnregisterThePhone() async {
         let push = WidgetWakeRegistration()
-        let model = CodexiOSModel(service: StubCodexiOSService(outcomeHandler: { .signedOut }),
+        let model = CodexiOSModel.forTests(service: StubCodexiOSService(outcomeHandler: { .signedOut }),
             defaults: UserDefaults(suiteName: "CancelledWake.\(UUID().uuidString)")!,
             liveActivityManager: StubCodexiOSLiveActivityManager(state: .init(isAvailable: true, activityID: "running")),
             backgroundRefreshScheduler: StubBackgroundRefreshScheduler(), pushRegistrationManager: push,
@@ -285,7 +285,7 @@ import CodexMeterCore
         widgets.last = .init(apiRemainingUSD: Decimal(string: "2.37"), apiUpdatedAt: date)
         let inaccessible = OpenAIMonitorModel(load: { throw OpenAIAPICredentialStore.CredentialError.locked },
             persist: { _ in }, delete: {}, loadConsent: { false }, persistConsent: { _ in })
-        let lockedModel = CodexiOSModel(service: StubCodexiOSService(outcomeHandler: { .signedOut }),
+        let lockedModel = CodexiOSModel.forTests(service: StubCodexiOSService(outcomeHandler: { .signedOut }),
             defaults: UserDefaults(suiteName: "LockedWidget.\(UUID().uuidString)")!,
             liveActivityManager: StubCodexiOSLiveActivityManager(state: .init(isAvailable: true, activityID: nil)),
             backgroundRefreshScheduler: StubBackgroundRefreshScheduler(), pushRegistrationManager: WidgetWakeRegistration(), widgetPublisher: widgets, apiMonitor: inaccessible,
@@ -358,7 +358,7 @@ import CodexMeterCore
         let api = OpenAIMonitorModel(client: OpenAIAPIClient(transport: transport),
             load: { .init(key: "sess-test-widget-only", kind: .billingSession) },
             persist: { _ in }, delete: {}, loadConsent: { consent }, persistConsent: { _ in })
-        return CodexiOSModel(service: StubCodexiOSService(outcomeHandler: { .signedOut }),
+        return CodexiOSModel.forTests(service: StubCodexiOSService(outcomeHandler: { .signedOut }),
             defaults: defaults ?? UserDefaults(suiteName: "BalanceWidget.\(UUID().uuidString)")!,
             historyStore: CodexUsageHistoryStore(fileURL: URL.temporaryDirectory.appendingPathComponent(UUID().uuidString).appendingPathComponent("history.json")),
             liveActivityManager: StubCodexiOSLiveActivityManager(state: .init(isAvailable: true, activityID: nil)),
