@@ -771,9 +771,13 @@ final class CodexMenuBarModel {
     func cancelAppReset() {
         guard isResetInProgress else { return }
         isResetInProgress = false
-        // The reset stopped a running sign-in check, so the code waits for the next one.
-        if isSigningIn, authDeviceCode != nil {
+        // The reset stopped these, and their answers no longer count. Each can be started again.
+        if isSigningOut {
+            authSession.apply(.signedIn)
+        } else if isAuthBusy, authDeviceCode != nil {
             authSession.apply(.pollingPending(CodexSignInApprovalOutcome.waiting.message))
+        } else if isSigningIn {
+            authSession.apply(.clearDeviceCode)
         }
         restartRefreshLoop()
         scheduleStaleDeadline()
@@ -911,9 +915,10 @@ final class CodexMenuBarModel {
     /// An early retry of the quota service does not read the API connection more often as well.
     private func refreshAPIConnection(manual: Bool) {
         let now = clock.now()
-        if manual == false, let lastAPIRefreshAt,
-           now.timeIntervalSince(lastAPIRefreshAt) < TimeInterval(refreshIntervalSeconds) - 60 {
-            return
+        if manual == false, let lastAPIRefreshAt {
+            let age = now.timeIntervalSince(lastAPIRefreshAt)
+            // A negative age means that the clock was set back, which must not block checks.
+            guard age < 0 || age >= TimeInterval(refreshIntervalSeconds) - 60 else { return }
         }
         lastAPIRefreshAt = now
         apiMonitor.refresh(automatic: manual == false)

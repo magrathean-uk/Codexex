@@ -74,8 +74,12 @@ final class CodexAppSettingsTests: XCTestCase {
             accountScope: "synthetic-account-b"
         ))
 
+        XCTAssertTrue(store.quotaNotificationReceipts.deliveredFingerprints.isEmpty)
+        // The account stays noted, so a later reading without an account still belongs to it.
+        XCTAssertEqual(store.quotaNotificationReceipts.accountScope, "synthetic-account-b")
+
+        store.setQuotaNotificationReceipts(.empty)
         XCTAssertEqual(store.quotaNotificationReceipts, .empty)
-        XCTAssertFalse(store.quotaNotificationReceipts.belongsToOtherAccount(than: nil))
     }
 
     func testCodexSessionsPathPersistsAndClears() {

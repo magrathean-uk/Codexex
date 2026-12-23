@@ -356,6 +356,62 @@ final class CodexMenuBarModelAuthRestoreTests: XCTestCase {
         XCTAssertTrue(failure?.contains("helper unavailable") == true)
     }
 
+    func testAFailedResetFreesASignInACancelAndASignOutThatItInterrupted() async throws {
+        let service = DeviceAuthService(snapshot: makeRiskSnapshot(), pollResults: [])
+        let model = testModel(service: service)
+
+        model.startChatGPTSignIn()
+        model.beginAppReset()
+        model.cancelAppReset()
+        XCTAssertFalse(model.isAuthBusy, "the start has no code yet")
+
+        model.startChatGPTSignIn()
+        try await waitUntil(timeout: 1) { model.authDeviceCode == "CODE-123" }
+        model.cancelPendingChatGPTSignIn()
+        model.beginAppReset()
+        model.cancelAppReset()
+        XCTAssertFalse(model.isAuthBusy)
+        XCTAssertEqual(model.authDeviceCode, "CODE-123", "the cancel can be repeated")
+
+        await model.refreshNow(manual: true)
+        model.signOut()
+        model.beginAppReset()
+        model.cancelAppReset()
+        XCTAssertFalse(model.isAuthBusy)
+        model.signOut()
+        try await waitUntil(timeout: 1) { model.isSigningOut == false }
+        XCTAssertFalse(model.isSignedIn)
+    }
+
+    func testAutomaticAPICheckContinuesAfterTheClockIsSetBack() async {
+        let time = OSAllocatedUnfairLock(initialState: Date(timeIntervalSince1970: 1_800_000_000))
+        let requests = OSAllocatedUnfairLock(initialState: 0)
+        let monitor = OpenAIMonitorModel(
+            client: OpenAIAPIClient { _ in
+                requests.withLock { $0 += 1 }
+                throw OpenAIAPIError.unavailable
+            },
+            load: { OpenAIAPICredential(key: "sk-test-fixture", kind: .regular) },
+            persist: { _ in }, delete: {}, loadConsent: { false }, persistConsent: { _ in },
+            clock: { time.withLock { $0 } })
+        let model = makeIsolatedModel(
+            service: FailingService(), provider: StaticLocalUsageProvider(summary: nil),
+            clock: CodexMenuBarClock(now: { time.withLock { $0 } }, sleep: { _ in }), apiMonitor: monitor)
+        await model.refreshNow()
+        await monitor.waitForPendingRequest()
+        let first = requests.withLock { $0 }
+
+        time.withLock { $0 += 120 }
+        await model.refreshNow()
+        await monitor.waitForPendingRequest()
+        XCTAssertEqual(requests.withLock { $0 }, first, "an early quota retry leaves the API alone")
+
+        time.withLock { $0 -= 3600 }
+        await model.refreshNow()
+        await monitor.waitForPendingRequest()
+        XCTAssertGreaterThan(requests.withLock { $0 }, first)
+    }
+
     func testRefreshDeliversQuotaNotificationOncePerFingerprint() async throws {
         let suiteName = "CodexMenuBarModelNotifications.\(UUID().uuidString)"
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
