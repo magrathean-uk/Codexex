@@ -760,7 +760,7 @@ full licence text and copyright notice are in its published source at the versio
 | `zlib-rs` | 0.6.8 | Zlib |
 | `zmij` | 1.0.23 | MIT |
 | `zopfli` | 0.8.4 | Apache-2.0 |
-| `zstd` | 0.13.3 | MIT |
+| `zstd` | 0.13.4 | BSD-3-Clause |
 | `zstd` | 0.14.5 | BSD-3-Clause |
 | `zstd-safe` | 7.4.2 | BSD-3-Clause |
 | `zstd-safe` | 8.4.0 | BSD-3-Clause |
