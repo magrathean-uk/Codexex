@@ -62,7 +62,7 @@ and its locked-device limitation.
 
 Signing out removes the ChatGPT sign-in from the device and asks OpenAI to revoke it. It
 keeps the usage history on the device, stored apart for each account. Readings older than
-90 days are deleted when Codexex next opens or updates the history of a signed-in account.
+90 days are deleted at the next start or check, also when nobody is signed in.
 Reset App deletes the history together with the settings, the sign-in and the API connection.
 
 Deleting the app does not remove everything. On a Mac, sign out and disconnect the API

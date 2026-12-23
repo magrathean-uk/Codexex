@@ -2,7 +2,8 @@ Codexex 2027.1.0 has a new menu bar popup.
 
 - See your 5-hour and weekly allowance together, each with its meter and reset time. History and Local activity open in the same popup.
 - The menu bar item always shows a short title, also while Codexex checks or after a failed check.
-- All settings are in one native window.
+- When an allowance is used up, the menu bar shows the time until it resets.
+- All settings are in one native window, and you can choose which quota alerts you get.
 - Discreet external summaries, off by default, keep percentages and balances out of notifications.
 - Usage history is kept apart for each account. Readings that an earlier version saved without an account are not shown.
 
