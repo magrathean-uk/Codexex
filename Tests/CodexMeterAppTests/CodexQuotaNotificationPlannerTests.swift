@@ -211,7 +211,73 @@ final class CodexQuotaNotificationPlannerTests: XCTestCase {
 
     func testResetOnAnotherDayNamesTheDay() throws {
         let body = try XCTUnwrap(pressurePlan(resetOffset: 20 * 60 * 60)).body
-        XCTAssertTrue(body.contains("Resets Tomorrow "), body)
+        // Read after midnight, "Tomorrow" would name the wrong day.
+        XCTAssertTrue(body.hasSuffix("Resets Sat, Jan 16 \(clock(20 * 60 * 60))."), body)
+    }
+
+    func testUsedUpAllowancesAreNamedWithoutAForecast() {
+        func plan(discreet: Bool) -> [CodexQuotaNotification] {
+            CodexQuotaNotificationPlanner.plan(
+                snapshot: makeSnapshot(fiveHourUsed: 100, fiveHourResetOffset: 2 * 60 * 60, weeklyUsed: 100, email: "a@example.test"),
+                insights: nil,
+                preferences: CodexQuotaNotificationPreferences(isEnabled: true, discreet: discreet),
+                receipts: .empty, now: now, formatting: formatting
+            ).notifications
+        }
+
+        XCTAssertEqual(plan(discreet: false).map(\.title), ["5-hour allowance used up", "Weekly allowance used up"])
+        XCTAssertEqual(
+            plan(discreet: false).last?.body,
+            "Weekly window was 100% used at last check (\(clock(0))). Resets Tue, Jan 19 \(clock(4 * 24 * 60 * 60))."
+        )
+        XCTAssertEqual(plan(discreet: true).map(\.kind), [.fiveHourPressure, .weeklyForecastRisk])
+        for notification in plan(discreet: true) {
+            XCTAssertFalse((notification.title + notification.body).lowercased().contains("used"), notification.body)
+        }
+    }
+
+    func testDiscreetUsedUpWeekIsNotCalledAnEstimate() throws {
+        func weekly(used: Double, insights: CodexUsageInsights?) throws -> CodexQuotaNotification {
+            try XCTUnwrap(CodexQuotaNotificationPlanner.plan(
+                snapshot: makeSnapshot(fiveHourUsed: 24, fiveHourResetOffset: 2 * 60 * 60, weeklyUsed: used, email: "a@example.test"),
+                insights: insights,
+                preferences: CodexQuotaNotificationPreferences(isEnabled: true, discreet: true),
+                receipts: .empty, now: now, formatting: formatting
+            ).notifications.first { $0.kind == .weeklyForecastRisk })
+        }
+        let forecast = try weekly(used: 81, insights: makeInsights(projectedWeeklyPercent: 116))
+        XCTAssertEqual(forecast.title, "Codexex: Weekly check suggested")
+        XCTAssertTrue(forecast.body.hasPrefix("Estimate: "), forecast.body)
+
+        for insights in [nil, makeInsights(projectedWeeklyPercent: 116)] {
+            let usedUp = try weekly(used: 100, insights: insights)
+            XCTAssertEqual(usedUp.title, "Codexex: Running low")
+            XCTAssertEqual(
+                usedUp.body,
+                "Weekly allowance is running low. Resets Tue, Jan 19 \(clock(4 * 24 * 60 * 60))."
+            )
+        }
+    }
+
+    func testEstimateFromEarlierWeeksDoesNotUseUpTheWeeklyNotice() {
+        let plan = CodexQuotaNotificationPlanner.plan(
+            snapshot: makeSnapshot(fiveHourUsed: 0, fiveHourResetOffset: 2 * 60 * 60, weeklyUsed: 0, email: "a@example.test"),
+            insights: makeInsights(projectedWeeklyPercent: 100, confidence: .estimatedFromHistory),
+            preferences: .enabled, receipts: .empty, now: now, formatting: formatting
+        )
+        XCTAssertTrue(plan.notifications.isEmpty)
+    }
+
+    func testWeeklyRiskLeavesOutARangeWithoutWidth() throws {
+        func body(_ likely: ClosedRange<Double>) throws -> String {
+            try XCTUnwrap(CodexQuotaNotificationPlanner.plan(
+                snapshot: makeSnapshot(fiveHourUsed: 24, fiveHourResetOffset: 2 * 60 * 60, weeklyUsed: 81, email: "a@example.test"),
+                insights: makeInsights(projectedWeeklyPercent: 176, likely: likely),
+                preferences: .enabled, receipts: .empty, now: now, formatting: formatting
+            ).notifications.first).body
+        }
+        XCTAssertTrue(try body(168 ... 184).contains(", likely 168-184%."))
+        XCTAssertFalse(try body(175.6 ... 176.4).contains("likely"))
     }
 
     func testReminderReadLateNeverClaimsMinutesRemaining() throws {
@@ -413,19 +479,23 @@ final class CodexQuotaNotificationPlannerTests: XCTestCase {
     private func makeInsights(
         projectedWeeklyPercent: Double,
         evidence: CodexForecastEvidence = .currentCycle,
-        resetOffset: TimeInterval? = 4 * 24 * 60 * 60
+        resetOffset: TimeInterval? = 4 * 24 * 60 * 60,
+        confidence: CodexForecastConfidence = .stable,
+        likely: ClosedRange<Double>? = nil
     ) -> CodexUsageInsights {
         CodexUsageInsights(
             weeklyPace: CodexUsageForecast(
                 message: "Projected \(Int(projectedWeeklyPercent.rounded()))% by reset",
                 tone: .danger,
-                confidence: .stable,
+                confidence: confidence,
                 currentPercent: 81,
                 projectedPercentAtReset: projectedWeeklyPercent,
                 paceVariancePercent: 16,
                 sampleCount: 6,
                 resetAt: resetOffset.map { now.addingTimeInterval($0) },
                 detail: "16% over pace",
+                likelyLowerPercent: likely?.lowerBound,
+                likelyUpperPercent: likely?.upperBound,
                 evidence: evidence
             ),
             fiveHourPressure: CodexUsageInsightRow(

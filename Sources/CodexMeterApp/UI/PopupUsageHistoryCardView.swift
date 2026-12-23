@@ -129,10 +129,8 @@ struct UsageHistoryCardView: View {
         switch forecast.confidence {
         case .tooEarly, .learning, .estimatedFromHistory:
             return Color.primary.opacity(0.84)
-        case .patternMatched, .machineLearned, .stable:
+        case .patternMatched, .machineLearned, .stable, .volatile:
             return forecast.tone.color.opacity(0.95)
-        case .volatile:
-            return CodexMeterDesign.Tone.attention.color
         }
     }
 
@@ -206,6 +204,7 @@ struct UsageHistoryCardView: View {
 
     private func likelyRangeChipValue(for forecast: CodexUsageForecast) -> String? {
         guard forecast.evidence == .currentCycle,
+              forecast.isMeasuredZeroPressure == false,
               let lower = forecast.likelyLowerPercent,
               let upper = forecast.likelyUpperPercent,
               upper - lower >= 2 else {
@@ -369,12 +368,7 @@ private struct MiniUsageHistoryGraph: View {
             )
         )
         .accessibilityValue(
-            PopupUsageHistoryAccessibility.graphAccessibilityValue(
-                fiveHourPoints: chart.fiveHourPoints,
-                weeklyPoints: chart.weeklyPoints,
-                axisStartLabel: ticks.first?.label ?? "Start",
-                axisEndLabel: ticks.last?.label ?? "Today"
-            )
+            PopupUsageHistoryAccessibility.graphAccessibilityValue(chart: chart, calendar: calendar)
         )
         .accessibilityIdentifier("mac.popup.history.graph")
     }
@@ -393,15 +387,16 @@ enum PopupUsageHistoryAccessibility {
     }
 
     static func graphAccessibilityValue(
-        fiveHourPoints: [CodexUsageHistoryPoint],
-        weeklyPoints: [CodexUsageHistoryPoint],
-        axisStartLabel: String,
-        axisEndLabel: String
+        chart: CodexHistoryChart,
+        calendar: Calendar,
+        locale: Locale = .autoupdatingCurrent
     ) -> String {
-        let range = "\(axisStartLabel) to \(axisEndLabel)"
+        // The drawn axis leaves out days to save room, so the spoken period reads the full list.
+        let days = chart.domain.ticks(maxCount: .max, calendar: calendar, locale: locale)
+        let range = "\(days.first?.label ?? "Start") to \(days.last?.label ?? "Today")"
         let summaries = [
-            seriesSummary(name: "5-hour", points: fiveHourPoints),
-            seriesSummary(name: "Weekly", points: weeklyPoints)
+            seriesSummary(name: "5-hour", latest: chart.latestFiveHour, peak: chart.fiveHourPeak),
+            seriesSummary(name: "Weekly", latest: chart.latestWeekly, peak: chart.weeklyPeak)
         ].compactMap { $0 }
 
         guard summaries.isEmpty == false else {
@@ -411,13 +406,9 @@ enum PopupUsageHistoryAccessibility {
         return ([range] + summaries).joined(separator: ". ") + "."
     }
 
-    private static func seriesSummary(name: String, points: [CodexUsageHistoryPoint]) -> String? {
-        guard let latest = points.max(by: { $0.date < $1.date }),
-              let peak = points.max(by: { $0.usedPercent < $1.usedPercent }) else {
-            return nil
-        }
-
-        return "\(name) latest \(percentText(latest.usedPercent)), peak \(percentText(peak.usedPercent))"
+    private static func seriesSummary(name: String, latest: CodexUsageHistoryPoint?, peak: Double?) -> String? {
+        guard let latest, let peak else { return nil }
+        return "\(name) latest \(percentText(latest.usedPercent)), peak \(percentText(peak))"
     }
 
     private static func percentText(_ percent: Double) -> String {

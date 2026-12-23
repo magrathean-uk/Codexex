@@ -9,6 +9,7 @@ struct CodexLocalIntelligenceSummary: Equatable {
     let supportingLabel: String
     let supportingValue: String
     let supportingDetail: String?
+    let kind: PopupSummaryKind
 }
 
 enum CodexLocalIntelligence {
@@ -23,10 +24,10 @@ enum CodexLocalIntelligence {
             return nil
         }
 
-        // Only a reading of the current cycle is measured pressure. A forecast without one is
+        // Only a projection from the current cycle is measured pressure. A forecast without one is
         // caution-toned by construction and a local signal only describes activity, so neither
         // may raise a severity of its own.
-        let isMeasured = weekly?.evidence == .currentCycle
+        let isMeasured = weekly?.isMeasured ?? false
         let forecastSeverity: CodexQuotaSeverity = isMeasured
             ? CodexQuotaSeverity.from(weekly?.tone ?? .safe)
             : .tooEarly
@@ -49,6 +50,8 @@ enum CodexLocalIntelligence {
         let forecastSentence: String
         if let weekly, isZeroPressureForecast(weekly) {
             forecastSentence = "No weekly pressure yet."
+        } else if let weekly, weekly.isUsedUp {
+            forecastSentence = "Weekly allowance is used up."
         } else if let rangeText {
             forecastSentence = "Likely \(rangeText) by reset."
         } else if let weekly {
@@ -68,7 +71,8 @@ enum CodexLocalIntelligence {
             message: message,
             supportingLabel: "",
             supportingValue: supportingValue(rangeText: rangeText, weekly: weekly, burnSignal: burnSignal),
-            supportingDetail: burnSignal?.detail ?? weekly?.detail
+            supportingDetail: burnSignal?.detail ?? weekly?.detail,
+            kind: severity != forecastSeverity ? .localActivity : (weekly?.isUsedUp == true ? .weeklyUsedUp : .weekly)
         )
     }
 
@@ -91,7 +95,9 @@ enum CodexLocalIntelligence {
             message: summary.message,
             supportingLabel: summary.supportingLabel,
             supportingValue: summary.supportingValue,
-            supportingDetail: summary.supportingDetail
+            supportingDetail: summary.supportingDetail,
+            kind: summary.kind,
+            accountScope: fallback?.accountScope
         )
     }
 
@@ -123,6 +129,9 @@ enum CodexLocalIntelligence {
     ) -> String {
         if let weekly, isZeroPressureForecast(weekly) {
             return "Low"
+        }
+        if let weekly, weekly.isUsedUp {
+            return "Used up"
         }
         return rangeText ?? burnSignal?.title ?? weekly?.confidence.label ?? "Learning"
     }

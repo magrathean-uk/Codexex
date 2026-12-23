@@ -80,6 +80,14 @@ enum CodexQuotaSeverity: Int, Equatable {
     }
 }
 
+/// What a summary warns about. It stays the same while the figures in the text move.
+enum PopupSummaryKind: String {
+    case weekly
+    case weeklyUsedUp
+    case fiveHour
+    case localActivity
+}
+
 struct PopupSummaryPresentation: Equatable {
     let severity: CodexQuotaSeverity
     let title: String
@@ -87,6 +95,9 @@ struct PopupSummaryPresentation: Equatable {
     let supportingLabel: String
     let supportingValue: String
     let supportingDetail: String?
+    var kind: PopupSummaryKind = .weekly
+    /// Opaque scope of the account the summary describes.
+    var accountScope: String?
 }
 
 enum PopupPresentation {
@@ -150,6 +161,9 @@ enum PopupPresentation {
             if forecast.isMeasuredZeroPressure {
                 return PopupHistoryForecastPresentation(headline: "No pressure", detail: nil, showsProjection: false)
             }
+            if forecast.isUsedUp {
+                return PopupHistoryForecastPresentation(headline: forecast.message, detail: nil, showsProjection: false)
+            }
             var parts: [String] = []
             if let sentence = forecast.likelyUseSentence(now: now, timeZone: timeZone) {
                 parts.append(capitalized(sentence))
@@ -189,12 +203,20 @@ enum PopupPresentation {
         hasRefreshIssue: Bool,
         showFiveHour: Bool
     ) -> PopupSummaryPresentation? {
-        guard snapshot != nil, let insights else { return nil }
+        guard let snapshot, let insights else { return nil }
 
         let weekly = insights.weeklyPace
+        let accountScope = snapshot.accountScope?.rawValue
+        // Without a running window or a projection the tone is caution by construction; it never
+        // raises a severity.
+        let fiveHourSeverity = showFiveHour && insights.fiveHourPressure.evidence == .currentCycle
+            ? CodexQuotaSeverity.from(insights.fiveHourPressure.tone)
+            : .tooEarly
+        let weeklySeverity = weekly.isMeasured ? CodexQuotaSeverity.from(weekly.tone) : .tooEarly
         // Refresh belongs to the pinned footer, the one owner of that action.
 
-        if weekly.confidence == .tooEarly || weekly.confidence == .learning {
+        if weekly.confidence == .tooEarly || weekly.confidence == .learning,
+           fiveHourSeverity.rawValue < CodexQuotaSeverity.watch.rawValue {
             return PopupSummaryPresentation(
                 severity: .tooEarly,
                 title: CodexQuotaSeverity.tooEarly.title,
@@ -203,17 +225,11 @@ enum PopupPresentation {
                     : "Still learning this cycle.",
                 supportingLabel: "Weekly pace",
                 supportingValue: weekly.message,
-                supportingDetail: weekly.detail
+                supportingDetail: weekly.detail,
+                accountScope: accountScope
             )
         }
 
-        // A forecast with no current-cycle evidence is caution-toned; it never raises a severity.
-        let weeklySeverity: CodexQuotaSeverity = weekly.evidence == .currentCycle
-            ? CodexQuotaSeverity.from(weekly.tone)
-            : .tooEarly
-        let fiveHourSeverity = showFiveHour
-            ? CodexQuotaSeverity.from(insights.fiveHourPressure.tone)
-            : .tooEarly
         let severity = fiveHourSeverity.rawValue > weeklySeverity.rawValue
             ? fiveHourSeverity
             : weeklySeverity
@@ -229,7 +245,8 @@ enum PopupPresentation {
                 message: "You are on track for this cycle.",
                 supportingLabel: weeklySupport.label,
                 supportingValue: weeklySupport.value,
-                supportingDetail: weeklySupport.detail
+                supportingDetail: weeklySupport.detail,
+                accountScope: accountScope
             )
         case .watch:
             return PopupSummaryPresentation(
@@ -242,7 +259,9 @@ enum PopupPresentation {
                 supportingValue: usesFiveHourPressure ? insights.fiveHourPressure.message : weeklySupport.value,
                 supportingDetail: usesFiveHourPressure
                     ? insights.fiveHourPressure.detail
-                    : weeklySupport.detail
+                    : weeklySupport.detail,
+                kind: usesFiveHourPressure ? .fiveHour : .weekly,
+                accountScope: accountScope
             )
         case .risk:
             return PopupSummaryPresentation(
@@ -255,7 +274,9 @@ enum PopupPresentation {
                 supportingValue: usesFiveHourPressure ? insights.fiveHourPressure.message : weeklySupport.value,
                 supportingDetail: usesFiveHourPressure
                     ? insights.fiveHourPressure.detail
-                    : weeklySupport.detail
+                    : weeklySupport.detail,
+                kind: usesFiveHourPressure ? .fiveHour : .weekly,
+                accountScope: accountScope
             )
         case .tooEarly:
             return nil

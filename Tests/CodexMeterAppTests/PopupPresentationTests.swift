@@ -327,24 +327,30 @@ final class PopupPresentationTests: XCTestCase {
 
     func testHistoryGraphAccessibilityValueSummarizesVisibleSeriesData() {
         let now = Date(timeIntervalSince1970: 1_800_000_000)
-        let value = PopupUsageHistoryAccessibility.graphAccessibilityValue(
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(identifier: "UTC")!
+        let chart = CodexHistoryChart(
+            domain: CodexUsageHistoryAnalytics.trailingDomain(now: now, calendar: calendar),
             fiveHourPoints: [
-                makeHistoryPoint(id: "5h-old", date: now.addingTimeInterval(-7_200), usedPercent: 44),
-                makeHistoryPoint(id: "5h-peak", date: now.addingTimeInterval(-3_600), usedPercent: 72),
-                makeHistoryPoint(id: "5h-current", date: now, usedPercent: 61)
+                makeHistoryPoint(id: "5h-old", date: now.addingTimeInterval(-86_400), usedPercent: 44),
+                makeHistoryPoint(id: "5h-peak", date: now, usedPercent: 72)
             ],
             weeklyPoints: [
-                makeHistoryPoint(id: "w-old", date: now.addingTimeInterval(-7_200), usedPercent: 38),
-                makeHistoryPoint(id: "w-current", date: now, usedPercent: 47),
-                makeHistoryPoint(id: "w-peak", date: now.addingTimeInterval(-3_600), usedPercent: 83)
+                makeHistoryPoint(id: "w-old", date: now.addingTimeInterval(-86_400), usedPercent: 38),
+                makeHistoryPoint(id: "w-peak", date: now, usedPercent: 83)
             ],
-            axisStartLabel: "30d",
-            axisEndLabel: "Today"
+            latestFiveHour: makeHistoryPoint(id: "5h-latest", date: now, usedPercent: 61),
+            latestWeekly: makeHistoryPoint(id: "w-latest", date: now, usedPercent: 47)
         )
 
+        // The period covers all 30 days, not only the days that fit on the drawn axis.
         XCTAssertEqual(
-            value,
-            "30d to Today. 5-hour latest 61%, peak 72%. Weekly latest 47%, peak 83%."
+            PopupUsageHistoryAccessibility.graphAccessibilityValue(
+                chart: chart,
+                calendar: calendar,
+                locale: Locale(identifier: "en_GB")
+            ),
+            "17 Dec to 15 Jan. 5-hour latest 61%, peak 72%. Weekly latest 47%, peak 83%."
         )
     }
 

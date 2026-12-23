@@ -752,18 +752,23 @@ private struct CodexiOSHistoryGraph: View {
 
     private var accessibilitySummary: String {
         [
-            seriesSummary(name: "Weekly", points: chart.weeklyPoints),
-            chart.fiveHourPoints.isEmpty ? nil : seriesSummary(name: "5-hour", points: chart.fiveHourPoints)
+            seriesSummary(name: "Weekly", points: chart.weeklyPoints, latest: chart.latestWeekly),
+            chart.fiveHourPoints.isEmpty
+                ? nil : seriesSummary(name: "5-hour", points: chart.fiveHourPoints, latest: chart.latestFiveHour)
         ]
         .compactMap { $0 }
         .joined(separator: ". ")
     }
 
-    private func seriesSummary(name: String, points: [CodexUsageHistoryPoint]) -> String {
-        guard let latest = points.last else { return "\(name) data unavailable" }
+    private func seriesSummary(
+        name: String, points: [CodexUsageHistoryPoint], latest: CodexUsageHistoryPoint?
+    ) -> String {
+        guard let latest else { return "\(name) data unavailable" }
         let peak = points.map(\.usedPercent).max() ?? latest.usedPercent
         let range: String
-        if let first = points.first, first.date != latest.date {
+        // A daily point sits at the start of its day, the latest reading at its own instant.
+        if let first = points.first,
+           Calendar.autoupdatingCurrent.isDate(first.date, inSameDayAs: latest.date) == false {
             range = "\(first.date.formatted(date: .abbreviated, time: .omitted)) to \(latest.date.formatted(date: .abbreviated, time: .omitted))"
         } else {
             range = latest.date.formatted(date: .abbreviated, time: .omitted)
