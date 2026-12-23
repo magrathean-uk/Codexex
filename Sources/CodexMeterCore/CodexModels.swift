@@ -78,11 +78,15 @@ public struct CodexAccount: Sendable, Equatable, Codable {
     public let authType: String
     public let email: String?
     public let planType: String?
+    /// SHA-256 of the provider's account identifier, which names a workspace and not a person.
+    /// The identifier itself is never kept. Nil when the sign-in carries none.
+    public let workspaceHash: String?
 
-    public init(authType: String, email: String?, planType: String?) {
+    public init(authType: String, email: String?, planType: String?, workspaceHash: String? = nil) {
         self.authType = authType
         self.email = email
         self.planType = planType
+        self.workspaceHash = workspaceHash
     }
 
     public var tier: CodexAccountTier {
@@ -186,6 +190,20 @@ public enum CodexUntaggedQuotaWindowFallback: String, Codable, Sendable {
     case disabled
 }
 
+/// Why the provider refuses further use although a window may still show allowance.
+public enum CodexUsageBlock: String, Codable, Sendable, Equatable {
+    case rateLimit
+    case workspaceCredits
+    case workspaceLimit
+    case spendLimit
+    case other
+
+    public init(from decoder: Decoder) throws {
+        let value = try decoder.singleValueContainer().decode(String.self)
+        self = Self(rawValue: value) ?? .other
+    }
+}
+
 public struct CodexLimit: Sendable, Equatable, Codable, Identifiable {
     public let id: String
     public let rawLimitName: String?
@@ -194,6 +212,8 @@ public struct CodexLimit: Sendable, Equatable, Codable, Identifiable {
     public let secondary: CodexQuotaWindow?
     public let credits: CodexCredits?
     public let untaggedWindowFallback: CodexUntaggedQuotaWindowFallback?
+    /// Nil when the provider reports no block.
+    public let usageBlock: CodexUsageBlock?
 
     public init(
         id: String,
@@ -202,7 +222,8 @@ public struct CodexLimit: Sendable, Equatable, Codable, Identifiable {
         primary: CodexQuotaWindow?,
         secondary: CodexQuotaWindow?,
         credits: CodexCredits? = nil,
-        untaggedWindowFallback: CodexUntaggedQuotaWindowFallback? = nil
+        untaggedWindowFallback: CodexUntaggedQuotaWindowFallback? = nil,
+        usageBlock: CodexUsageBlock? = nil
     ) {
         self.id = id
         self.rawLimitName = rawLimitName
@@ -211,6 +232,7 @@ public struct CodexLimit: Sendable, Equatable, Codable, Identifiable {
         self.secondary = secondary
         self.credits = credits
         self.untaggedWindowFallback = untaggedWindowFallback
+        self.usageBlock = usageBlock
     }
 
     public var displayName: String {

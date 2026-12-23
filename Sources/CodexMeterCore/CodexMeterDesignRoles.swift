@@ -57,6 +57,13 @@ public enum CodexMeterDesign {
             case .unconfirmed: .secondary
             }
         }
+
+        /// The one rule for the colour of an allowance figure and its meter, on every surface.
+        /// A window whose reset has passed or that has no figure says nothing about what is left now.
+        public static func allowance(usedPercent: Double?, resetPassed: Bool = false) -> Tone {
+            guard let usedPercent, usedPercent.isFinite, resetPassed == false else { return .allowance }
+            return usedPercent >= 100 ? .exhausted : .allowance
+        }
     }
 
     /// Allowance green, tuned for contrast in each appearance.
