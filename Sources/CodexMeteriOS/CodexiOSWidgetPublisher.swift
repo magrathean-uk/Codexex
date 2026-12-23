@@ -45,7 +45,8 @@ struct CodexiOSWidgetPublisher: CodexiOSWidgetPublishing {
         await withCheckedContinuation { continuation in
             WidgetCenter.shared.getCurrentConfigurations { result in
                 let kinds = [MonitoringWidgetStore.quotaKind, MonitoringWidgetStore.apiKind]
-                let installed = (try? result.get().contains { kinds.contains($0.kind) }) ?? false
+                // Without an answer, assume a widget: a needless check is better than ending the background updates.
+                let installed = (try? result.get().contains { kinds.contains($0.kind) }) ?? true
                 continuation.resume(returning: installed)
             }
         }

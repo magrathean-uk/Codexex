@@ -13,7 +13,7 @@ struct CodexiOSShellView: View {
 
     var body: some View {
         Group {
-            if model.isCheckingSavedAccount && !showsAPIWhileChecking {
+            if model.isCheckingSavedAccount && !model.hasFinishedStart && !showsAPIWhileChecking {
                 CodexiOSLaunchLoadingView(message: model.statusMessage)
                     .transition(.opacity)
             } else if hasCompletedOnboarding {
@@ -93,8 +93,9 @@ struct CodexiOSShellView: View {
         model.hasCompletedOnboarding || storedHasCompletedOnboarding
     }
 
+    /// Contains the scene phase, because the running loop would only see the phase it was started with.
     private var refreshTaskID: String {
-        "\(refreshWhenActive)-\(max(refreshIntervalSeconds, 300))"
+        "\(scenePhase == .active)-\(refreshWhenActive)-\(max(refreshIntervalSeconds, 300))"
     }
 
     #if DEBUG
@@ -143,12 +144,13 @@ struct CodexiOSShellView: View {
     #endif
 
     private func runAutoRefreshLoop() async {
-        guard refreshWhenActive else { return }
+        guard refreshWhenActive, scenePhase == .active else { return }
         while Task.isCancelled == false {
             try? await Task.sleep(for: .seconds(Double(max(refreshIntervalSeconds, 300))))
             guard Task.isCancelled == false else { return }
-            if scenePhase == .active, model.canAutoRefresh {
-                await model.refresh()
+            if model.canAutoRefresh {
+                // A phase change ends this timer, but not a check that has started.
+                await Task { await model.refresh() }.value
             }
         }
     }

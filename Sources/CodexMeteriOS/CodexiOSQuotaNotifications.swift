@@ -83,6 +83,22 @@ struct CodexiOSSystemNotificationCenter: CodexiOSNotificationCenter {
     }
 }
 
+/// iOS shows no notice while the app is open unless a delegate asks for it. Most notices are planned right
+/// after a check in the open app and are announced once, so a hidden one would be lost.
+final class CodexiOSNotificationPresenter: NSObject, UNUserNotificationCenterDelegate {
+    static func presentationOptions(for identifier: String) -> UNNotificationPresentationOptions {
+        CodexiOSQuotaNotificationIdentifier.all.contains(identifier) ? [.banner, .list, .sound] : []
+    }
+
+    func userNotificationCenter(
+        _ center: UNUserNotificationCenter,
+        willPresent notification: UNNotification,
+        withCompletionHandler completionHandler: @escaping (UNNotificationPresentationOptions) -> Void
+    ) {
+        completionHandler(Self.presentationOptions(for: notification.request.identifier))
+    }
+}
+
 /// Plans quota notifications after a refresh and hands them to the notification
 /// centre. All computation is local; nothing leaves the device.
 @MainActor

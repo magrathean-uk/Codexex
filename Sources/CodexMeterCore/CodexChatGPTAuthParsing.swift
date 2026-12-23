@@ -32,6 +32,7 @@ public struct CodexDeviceApprovedResponse: Decodable, Equatable {
 }
 
 public struct CodexTokenExchangeResponse: Decodable, Equatable {
+    /// Empty when a refresh reply leaves it out.
     public let idToken: String
     public let accessToken: String
     public let refreshToken: String?
@@ -46,7 +47,7 @@ public struct CodexTokenExchangeResponse: Decodable, Equatable {
 
     public init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
-        idToken = try container.decode(String.self, forKey: .idToken)
+        idToken = try container.decodeIfPresent(String.self, forKey: .idToken) ?? ""
         accessToken = try container.decode(String.self, forKey: .accessToken)
         refreshToken = try container.decodeIfPresent(String.self, forKey: .refreshToken)
         expiresIn = try container.decodeFlexibleIntIfPresent(forKey: .expiresIn)

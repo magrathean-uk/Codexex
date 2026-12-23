@@ -5,8 +5,14 @@ import CodexMeterCore
 @MainActor
 private final class RecordingWakeRegistration: CodexiOSPushRegistering {
     private(set) var disableCount = 0
+    private let relay: LiveActivityCallGate?
+    /// `relay` keeps a removal waiting for its answer.
+    init(relay: LiveActivityCallGate? = nil) { self.relay = relay }
     func enable() async {}
-    func disable() async { disableCount += 1 }
+    func disable() async {
+        disableCount += 1
+        await relay?.wait()
+    }
     func didRegister(deviceToken: Data) async {}
 }
 
@@ -522,6 +528,66 @@ final class CodexiOSModelTests: XCTestCase {
         XCTAssertEqual(model.errorMessage, "OpenAI is having trouble right now. Try again soon.")
     }
 
+    func testSignOutDeletesTokensBeforeTheLiveActivityAndTheRelay() async {
+        let relay = LiveActivityCallGate()
+        let push = RecordingWakeRegistration(relay: relay)
+        let liveActivity = StubCodexiOSLiveActivityManager(
+            state: .init(isAvailable: true, activityID: "running")
+        )
+        let service = StubCodexiOSService(signOutHandler: {
+            let calls = await liveActivity.recordedCalls()
+            XCTAssertEqual(calls, [])
+        })
+        let model = CodexiOSModel(
+            service: service,
+            defaults: makeDefaults(),
+            liveActivityManager: liveActivity,
+            backgroundRefreshScheduler: StubBackgroundRefreshScheduler(),
+            pushRegistrationManager: push,
+            apiMonitor: makeIsolatedMonitor(),
+            openURLAction: { _ in true }, copyTextAction: { _ in }
+        )
+
+        let signOut = Task { @MainActor in await model.signOut() }
+        while push.disableCount == 0 { await Task.yield() }
+        let signOutCount = await service.signOutCallCount()
+        await relay.release()
+        await signOut.value
+
+        XCTAssertEqual(signOutCount, 1)
+        let calls = await liveActivity.recordedCalls()
+        XCTAssertEqual(calls, [.stop])
+    }
+
+    func testSlowRelayDoesNotDelayTheFirstQuotaCheck() async {
+        let relay = LiveActivityCallGate()
+        let push = RecordingWakeRegistration(relay: relay)
+        let service = makeSignedInService()
+        let model = CodexiOSModel(
+            service: service,
+            defaults: makeDefaults(),
+            liveActivityManager: StubCodexiOSLiveActivityManager(
+                state: .init(isAvailable: true, activityID: nil)
+            ),
+            backgroundRefreshScheduler: StubBackgroundRefreshScheduler(),
+            pushRegistrationManager: push,
+            apiMonitor: makeIsolatedMonitor(),
+            openURLAction: { _ in true }, copyTextAction: { _ in }
+        )
+
+        let start = Task { @MainActor in await model.start() }
+        let deadline = Date().addingTimeInterval(3)
+        while await service.fetchCallCount() == 0, Date() < deadline {
+            try? await Task.sleep(for: .milliseconds(5))
+        }
+        let fetchCount = await service.fetchCallCount()
+        await relay.release()
+        await start.value
+
+        XCTAssertEqual(push.disableCount, 1)
+        XCTAssertEqual(fetchCount, 1)
+    }
+
     func testSignOutWinsOverAnInFlightStart() async {
         let defaults = makeDefaults()
         let liveActivity = StubCodexiOSLiveActivityManager(
@@ -688,6 +754,110 @@ final class CodexiOSModelTests: XCTestCase {
         XCTAssertEqual(showUsedQuotaValues, [true])
     }
 
+    func testDiscreetChangeReachesTheActivityWhenTheModelHasNoReading() async {
+        let liveActivity = StubCodexiOSLiveActivityManager(
+            state: .init(isAvailable: true, activityID: "existing")
+        )
+        let model = CodexiOSModel(
+            service: StubCodexiOSService(fetchHandler: {
+                throw CodexiOSError.requestFailed(500)
+            }),
+            defaults: makeDefaults(),
+            liveActivityManager: liveActivity,
+            backgroundRefreshScheduler: StubBackgroundRefreshScheduler(),
+            pushRegistrationManager: RecordingWakeRegistration(),
+            widgetPublisher: ResetTestWidgetPublisher(),
+            apiMonitor: makeIsolatedMonitor(),
+            openURLAction: { _ in true }, copyTextAction: { _ in }
+        )
+        await model.start()
+        await liveActivity.resetCalls()
+
+        await model.discreetExternalSummaryDidChange(true)
+
+        let calls = await liveActivity.recordedCalls()
+        XCTAssertEqual(calls, [.redraw(showUsedQuota: false, afterFailure: false)])
+    }
+
+    func testReadingWithoutAWeeklyPeriodKeepsTheActivityAsStale() async {
+        let fiveHourOnly = CodexSnapshot(
+            capturedAt: Date(),
+            executablePath: "Codexex iOS Tests",
+            account: CodexAccount(authType: "chatgpt", email: nil, planType: "pro"),
+            limits: [
+                CodexLimit(
+                    id: "codex",
+                    rawLimitName: "Codex",
+                    bucket: .codex,
+                    primary: CodexQuotaWindow(usedPercent: 20, windowDurationMinutes: 300, resetsAt: nil),
+                    secondary: nil
+                )
+            ]
+        )
+        let model = CodexiOSModel(
+            service: StubCodexiOSService(outcomeHandler: { .loaded(fiveHourOnly) }),
+            defaults: makeDefaults(),
+            liveActivityManager: StubCodexiOSLiveActivityManager(
+                state: .init(isAvailable: true, activityID: "running")
+            ),
+            backgroundRefreshScheduler: StubBackgroundRefreshScheduler(),
+            pushRegistrationManager: RecordingWakeRegistration(),
+            apiMonitor: makeIsolatedMonitor(),
+            openURLAction: { _ in true }, copyTextAction: { _ in }
+        )
+
+        await model.refresh()
+
+        XCTAssertTrue(model.isLiveActivityRunning)
+        XCTAssertTrue(model.isLiveActivityStale)
+    }
+
+    func testBackgroundReadingWithoutAWeeklyPeriodReportsSuccessUntilACheckFails() async {
+        let fiveHourOnly = CodexSnapshot(
+            capturedAt: Date(),
+            executablePath: "Codexex iOS Tests",
+            account: CodexAccount(authType: "chatgpt", email: nil, planType: "pro"),
+            limits: [
+                CodexLimit(
+                    id: "codex",
+                    rawLimitName: "Codex",
+                    bucket: .codex,
+                    primary: CodexQuotaWindow(usedPercent: 20, windowDurationMinutes: 300, resetsAt: nil),
+                    secondary: nil
+                )
+            ]
+        )
+        let sequence = FetchSequence([
+            .success(CodexiOSPreviewData.snapshot()), .success(fiveHourOnly), .failure(500)
+        ])
+        let model = CodexiOSModel(
+            service: StubCodexiOSService(fetchHandler: { try await sequence.next() }),
+            defaults: makeDefaults(),
+            liveActivityManager: StubCodexiOSLiveActivityManager(
+                state: .init(isAvailable: true, activityID: "running")
+            ),
+            backgroundRefreshScheduler: StubBackgroundRefreshScheduler(),
+            pushRegistrationManager: RecordingWakeRegistration(),
+            widgetPublisher: ResetTestWidgetPublisher(),
+            apiMonitor: makeIsolatedMonitor(),
+            openURLAction: { _ in true }, copyTextAction: { _ in }
+        )
+        await model.refresh()
+        XCTAssertFalse(model.isLiveActivityStale)
+
+        let fetched = await model.refreshLiveActivityInBackground()
+
+        XCTAssertTrue(fetched)
+        XCTAssertEqual(model.snapshot, fiveHourOnly)
+        XCTAssertTrue(model.isLiveActivityRunning)
+        XCTAssertTrue(model.isLiveActivityStale)
+
+        let failed = await model.refreshLiveActivityInBackground()
+
+        XCTAssertFalse(failed)
+        XCTAssertTrue(model.isLiveActivityStale)
+    }
+
     func testSampleModeNeverDrivesTheLiveActivity() async {
         let defaults = makeDefaults()
         defaults.set(true, forKey: CodexiOSSettingsKeys.previewModeEnabled)
@@ -753,6 +923,7 @@ final class CodexiOSModelTests: XCTestCase {
                 state: .init(isAvailable: true, activityID: nil)
             ),
             pushRegistrationManager: push,
+            widgetPublisher: ResetTestWidgetPublisher(),
             apiMonitor: makeIsolatedMonitor(),
             openURLAction: { _ in true }, copyTextAction: { _ in }
         )
@@ -945,6 +1116,51 @@ final class CodexiOSModelTests: XCTestCase {
         XCTAssertNil(model.flowID)
         XCTAssertNil(model.deviceCode)
         XCTAssertEqual(cancelCount, 1)
+    }
+
+    func testStartAgainGetsANewCodeWhileACheckIsRunning() async {
+        let reply = LiveActivityCallGate()
+        let service = StubCodexiOSService(pollHandler: { _ in
+            await reply.wait()
+            return .pending("Still waiting.")
+        })
+        let model = CodexiOSModel(
+            service: service,
+            defaults: makeDefaults(),
+            apiMonitor: makeIsolatedMonitor(),
+            openURLAction: { _ in true },
+            copyTextAction: { _ in }
+        )
+        await model.beginSignIn()
+        let check = Task { @MainActor in await model.checkSignIn() }
+        while await service.pollCallCount() == 0 { await Task.yield() }
+
+        await model.restartSignIn()
+
+        XCTAssertTrue(model.hasPendingSignIn)
+        XCTAssertEqual(model.deviceCode, "CODE-0000")
+        XCTAssertFalse(model.isSigningIn)
+        await reply.release()
+        await check.value
+        XCTAssertTrue(model.hasPendingSignIn)
+        XCTAssertFalse(model.isSigningIn)
+    }
+
+    func testOnboardingAnswersTheWidgetsRequestToConnect() async {
+        let model = CodexiOSModel(
+            service: makeSignedInService(),
+            defaults: makeDefaults(),
+            apiMonitor: makeIsolatedMonitor(),
+            openURLAction: { _ in true },
+            copyTextAction: { _ in }
+        )
+        await model.handleWidgetLink(.connectSubscription)
+        XCTAssertEqual(model.requestedWidgetLink, .connectSubscription)
+
+        await model.refresh()
+
+        XCTAssertTrue(model.hasCompletedOnboarding)
+        XCTAssertNil(model.requestedWidgetLink)
     }
 
     func testCopyIsOnlyPerformedByExplicitCopyAction() async {
@@ -1351,6 +1567,10 @@ final class CodexiOSModelTests: XCTestCase {
         XCTAssertFalse(success)
         XCTAssertEqual(scheduler.scheduledCadences.count, 1)
         XCTAssertEqual(scheduler.scheduledCadences.last, 300)
+        // The model of a background wake has no reading, so the activity marks its own as old.
+        let calls = await liveActivity.recordedCalls()
+        XCTAssertEqual(calls, [.recover, .redraw(showUsedQuota: false, afterFailure: true)])
+        XCTAssertTrue(model.isLiveActivityStale)
     }
 
     func testResetClearsDefaultsHistoryAndCredentialsWithoutExiting() async throws {
@@ -1407,6 +1627,7 @@ final class CodexiOSModelTests: XCTestCase {
 
         XCTAssertEqual(model.liveAccountState, .unavailable)
         XCTAssertEqual(model.errorMessage, "Some local data could not be deleted. Keychain deletion failed.")
+        XCTAssertEqual(model.resetFailureMessage, model.errorMessage)
         XCTAssertFalse(fileManager.fileExists(atPath: fileURL.path))
         XCTAssertNil(defaults.object(forKey: CodexiOSSettingsKeys.hasCompletedOnboarding))
         XCTAssertTrue(model.hasCompletedOnboarding)
@@ -1588,6 +1809,7 @@ actor StubCodexiOSLiveActivityManager: CodexiOSLiveActivityManaging {
         case start(showFiveHour: Bool)
         case update(showFiveHour: Bool)
         case markStale(showFiveHour: Bool)
+        case redraw(showUsedQuota: Bool, afterFailure: Bool)
         case stop
     }
 
@@ -1658,6 +1880,11 @@ actor StubCodexiOSLiveActivityManager: CodexiOSLiveActivityManaging {
     ) async -> CodexiOSLiveActivityRuntimeState {
         calls.append(.markStale(showFiveHour: showFiveHour))
         showUsedQuotaValues.append(showUsedQuota)
+        return state
+    }
+
+    func redraw(showUsedQuota: Bool, failedCheckStartedAt: Date?) async -> CodexiOSLiveActivityRuntimeState {
+        calls.append(.redraw(showUsedQuota: showUsedQuota, afterFailure: failedCheckStartedAt != nil))
         return state
     }
 

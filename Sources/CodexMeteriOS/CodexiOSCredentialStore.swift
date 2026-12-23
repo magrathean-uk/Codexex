@@ -1,5 +1,6 @@
 import Foundation
 import Security
+import UIKit
 import CodexMeterCore
 
 enum CodexiOSSecureRandom {
@@ -276,24 +277,43 @@ private struct CodexiOSTokenRefreshLease: Sendable {
 }
 
 private actor CodexiOSTokenRefreshSingleFlight {
-    private var leases: [UInt64: CodexiOSTokenRefreshLease] = [:]
+    // Keyed by the refresh token, which may be used only once, so a new epoch joins a running refresh.
+    private var leases: [String: CodexiOSTokenRefreshLease] = [:]
 
     func lease(
-        generation: UInt64,
+        refreshToken: String,
         operation: @escaping @Sendable () async throws -> CodexiOSTokens
     ) -> CodexiOSTokenRefreshLease {
-        if let existing = leases[generation] { return existing }
+        if let existing = leases[refreshToken] { return existing }
         let lease = CodexiOSTokenRefreshLease(
             id: UUID(),
             task: Task { try await operation() }
         )
-        leases[generation] = lease
+        leases[refreshToken] = lease
         return lease
     }
 
-    func remove(generation: UInt64, id: UUID) {
-        guard leases[generation]?.id == id else { return }
-        leases[generation] = nil
+    func remove(refreshToken: String, id: UUID) {
+        guard leases[refreshToken]?.id == id else { return }
+        leases[refreshToken] = nil
+    }
+}
+
+/// Asks iOS not to suspend the app between a token request and the Keychain save that follows it.
+@MainActor
+final class CodexiOSBackgroundAssertion {
+    private var identifier = UIBackgroundTaskIdentifier.invalid
+
+    init(name: String) {
+        identifier = UIApplication.shared.beginBackgroundTask(withName: name) { [weak self] in
+            self?.end()
+        }
+    }
+
+    func end() {
+        guard identifier != .invalid else { return }
+        UIApplication.shared.endBackgroundTask(identifier)
+        identifier = .invalid
     }
 }
 
@@ -371,36 +391,43 @@ final class CodexiOSCredentialCoordinator: @unchecked Sendable {
         store: CodexiOSTokenStore,
         operation: @escaping @Sendable (CodexiOSTokens) async throws -> CodexiOSTokens
     ) async throws -> CodexiOSCredentialRefreshResult {
+        let assertion = await CodexiOSBackgroundAssertion(name: "Token refresh")
+        defer { Task { await assertion.end() } }
+
         let mayRefresh = try lock.withLock {
             guard generation == expectedGeneration else { return false }
             return try store.load() == originalTokens
         }
         guard mayRefresh else { return .superseded }
 
-        let lease = await tokenRefreshSingleFlight.lease(generation: expectedGeneration) {
+        let refreshToken = originalTokens.refreshToken
+        let lease = await tokenRefreshSingleFlight.lease(refreshToken: refreshToken) {
             try await operation(originalTokens)
         }
 
+        let refreshedTokens: CodexiOSTokens
         do {
-            let refreshedTokens = try await lease.task.value
-            let result = try lock.withLock { () throws -> CodexiOSCredentialRefreshResult in
-                if generation != expectedGeneration {
-                    guard let current = try store.load(), current == refreshedTokens else {
-                        return .superseded
-                    }
-                    return .ready(generation: generation, tokens: current)
-                }
-                guard try store.load() == originalTokens else { return .superseded }
-                try store.save(refreshedTokens)
-                generation &+= 1
-                return .ready(generation: generation, tokens: refreshedTokens)
-            }
-            await tokenRefreshSingleFlight.remove(generation: expectedGeneration, id: lease.id)
-            return result
+            refreshedTokens = try await lease.task.value
         } catch {
-            await tokenRefreshSingleFlight.remove(generation: expectedGeneration, id: lease.id)
+            await tokenRefreshSingleFlight.remove(refreshToken: refreshToken, id: lease.id)
             throw error
         }
+        // A Keychain failure leaves the lease in place, so the next check saves these tokens
+        // instead of sending a refresh token that has already been used.
+        let result = try lock.withLock { () throws -> CodexiOSCredentialRefreshResult in
+            let current = try store.load()
+            if current == refreshedTokens {
+                return .ready(generation: generation, tokens: refreshedTokens)
+            }
+            guard current == originalTokens else { return .superseded }
+            try store.save(refreshedTokens)
+            // Sample data or a cancelled sign-in began a new epoch: keep the tokens, but not this check.
+            guard generation == expectedGeneration else { return .superseded }
+            generation &+= 1
+            return .ready(generation: generation, tokens: refreshedTokens)
+        }
+        await tokenRefreshSingleFlight.remove(refreshToken: refreshToken, id: lease.id)
+        return result
     }
 
     func savePending(
