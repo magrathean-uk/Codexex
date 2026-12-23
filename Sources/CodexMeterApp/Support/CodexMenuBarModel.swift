@@ -4,7 +4,51 @@ import Foundation
 import Observation
 import ServiceManagement
 import SwiftUI
+import UserNotifications
 import CodexMeterCore
+
+/// Delivery that can hand the 5-hour reset reminder to the system ahead of time, so it does not
+/// depend on a check landing in the last minutes before the reset.
+@MainActor
+protocol CodexQuotaResetReminderScheduling {
+    /// Adds the reminder in place of any pending one. Returns whether the system accepted it.
+    func scheduleResetReminder(_ reminder: CodexQuotaScheduledNotification) async -> Bool
+    func cancelResetReminder()
+}
+
+extension CodexUserNotificationDelivery: CodexQuotaResetReminderScheduling {
+    /// One stable identifier, so a later check replaces the pending reminder instead of adding another.
+    private static let resetReminderIdentifier = "com.magrathean.CodexexApp.quota.fiveHourResetSoon"
+
+    @MainActor
+    func scheduleResetReminder(_ reminder: CodexQuotaScheduledNotification) async -> Bool {
+        // Never asks: an unanswered prompt would hold the refresh that waits for this request.
+        guard await authorizationState(requestIfNeeded: false) == .authorized else { return false }
+        let content = UNMutableNotificationContent()
+        content.title = reminder.notification.title
+        content.body = reminder.notification.body
+        content.sound = .default
+        let trigger = UNTimeIntervalNotificationTrigger(
+            timeInterval: max(1, reminder.fireDate.timeIntervalSinceNow),
+            repeats: false
+        )
+        do {
+            try await UNUserNotificationCenter.current().add(
+                UNNotificationRequest(identifier: Self.resetReminderIdentifier, content: content, trigger: trigger)
+            )
+            return true
+        } catch {
+            return false
+        }
+    }
+
+    @MainActor
+    func cancelResetReminder() {
+        UNUserNotificationCenter.current().removePendingNotificationRequests(
+            withIdentifiers: [Self.resetReminderIdentifier]
+        )
+    }
+}
 
 @MainActor
 @Observable
@@ -77,6 +121,7 @@ final class CodexMenuBarModel {
     /// The generation that waits for an answer to the macOS permission prompt.
     private var openPermissionRequest: Int?
     private var lastAPIRefreshAt: Date?
+    private var resetReminderUpdate: Task<Void, Never>?
 
     init(
         service: any CodexServiceClient = CodexXPCClient(),
@@ -264,6 +309,9 @@ final class CodexMenuBarModel {
                 completeOnboarding()
                 scheduleStaleDeadline()
                 refreshBackoff.recordSuccess()
+                removeNoticesOfPreviousAccount(for: result)
+                await updateResetReminder(snapshot: result, now: result.capturedAt, generation: generation)
+                guard refreshCoordinator.isCurrent(generation) else { return }
                 await deliverQuotaNotificationsIfNeeded(snapshot: result)
             } else {
                 CodexLog.refresh.log(
@@ -499,6 +547,7 @@ final class CodexMenuBarModel {
         guard enabled else {
             quotaNotificationsEnabled = false
             settingsStore.setQuotaNotificationsEnabled(false)
+            cancelResetReminder()
             return
         }
 
@@ -514,6 +563,15 @@ final class CodexMenuBarModel {
             let granted = state == .authorized
             self.quotaNotificationsEnabled = granted
             self.settingsStore.setQuotaNotificationsEnabled(granted)
+            if granted, let snapshot = self.snapshot {
+                await self.updateResetReminder(
+                    snapshot: snapshot,
+                    now: self.clock.now(),
+                    generation: self.refreshCoordinator.token()
+                )
+            } else if granted == false {
+                self.cancelResetReminder()
+            }
         }
     }
 
@@ -633,6 +691,7 @@ final class CodexMenuBarModel {
         lifecycle.localUsageTask?.cancel()
         lifecycle.localUsageTask = nil
         localUsageGeneration += 1
+        cancelResetReminder()
         settingsStore.setPreviewModeEnabled(true)
         previewModeEnabled = true
         apiMonitor.setPreview(true)
@@ -681,6 +740,7 @@ final class CodexMenuBarModel {
                 CodexLog.auth.log("signOut complete")
                 // The active subscription series leaves the display; it stays on disk under its own scope.
                 dashboard.clearSnapshot(keepHistory: false)
+                cancelResetReminder()
                 authSession.apply(.signedOut("Signed out."))
                 notificationDelivery.removeAllDelivered()
                 scheduleStaleDeadline()
@@ -743,6 +803,8 @@ final class CodexMenuBarModel {
         invalidateRefreshResults(cancelHelper: true)
         do {
             try await service.signOut()
+            // Before the settings are erased: they record whether a reminder is pending.
+            cancelResetReminder()
             CodexLog.auth.log("reset helper sign-out complete")
             notificationDelivery.removeAllDelivered()
             return nil
@@ -768,6 +830,7 @@ final class CodexMenuBarModel {
             }
             dashboard.clearSnapshot(keepHistory: false)
             dashboard.setError(nil)
+            cancelResetReminder()
             authSession.apply(CodexAuthFlow.signedOutEvent(for: response))
             scheduleStaleDeadline()
             return
@@ -907,14 +970,115 @@ final class CodexMenuBarModel {
         return stored.scoped(to: scope)
     }
 
-    private func deliverQuotaNotificationsIfNeeded(snapshot: CodexSnapshot) async {
-        if let scope = snapshot.accountScope,
-           settingsStore.quotaNotificationReceipts.belongsToOtherAccount(than: scope) {
-            notificationDelivery.removeAllDelivered()
-            // The receipts leave with their notices, also when nothing is delivered below. Otherwise each later
-            // reading repeats the removal, and a reading without a scope is recorded for the previous account.
-            settingsStore.setQuotaNotificationReceipts(quotaNotificationReceipts(for: snapshot))
+    /// Notices and the pending reminder describe one account, so they leave with it. This comes before
+    /// anything is planned, because planning records its receipts for the account of the new reading.
+    private func removeNoticesOfPreviousAccount(for snapshot: CodexSnapshot) {
+        guard let scope = snapshot.accountScope,
+              settingsStore.quotaNotificationReceipts.belongsToOtherAccount(than: scope) else { return }
+        cancelResetReminder()
+        notificationDelivery.removeAllDelivered()
+        // The receipts leave with their notices, also when nothing is delivered later. Otherwise each later
+        // reading repeats the removal, and a reading without a scope is recorded for the previous account.
+        settingsStore.setQuotaNotificationReceipts(quotaNotificationReceipts(for: snapshot))
+    }
+
+    /// Keeps the one pending reset reminder in step with the latest reading. The system holds it, so
+    /// it arrives even when no check runs before the reset.
+    ///
+    /// Every reminder shares one system identifier, so updates run one at a time: a call left over
+    /// from an earlier session finishes, and cleans up after itself, before a newer one schedules.
+    private func updateResetReminder(snapshot: CodexSnapshot, now: Date, generation: Int) async {
+        guard allowsResetReminder(generation: generation) else { return }
+        let previous = resetReminderUpdate
+        let update = Task { @MainActor [weak self] in
+            await previous?.value
+            await self?.applyResetReminder(snapshot: snapshot, now: now, generation: generation)
         }
+        resetReminderUpdate = update
+        await update.value
+    }
+
+    private func allowsResetReminder(generation: Int) -> Bool {
+        refreshCoordinator.isCurrent(generation) && quotaNotificationsEnabled && previewModeEnabled == false
+    }
+
+    private func applyResetReminder(snapshot: CodexSnapshot, now: Date, generation: Int) async {
+        guard allowsResetReminder(generation: generation),
+              let scheduler = notificationDelivery as? any CodexQuotaResetReminderScheduling else {
+            return
+        }
+        // A reading that names no account says nothing about a reminder planned for a known one.
+        guard snapshot.accountScope != nil || settingsStore.quotaNotificationReceipts.accountScope == nil else { return }
+
+        // Worded without figures: usage can move, or the discreet preference can be turned on,
+        // between scheduling and delivery.
+        let preferences = CodexQuotaNotificationPreferences(isEnabled: true, discreet: true)
+        guard let reminder = CodexQuotaNotificationPlanner.scheduledResetSoon(
+            snapshot: snapshot,
+            preferences: preferences,
+            now: now
+        ) else {
+            if CodexQuotaNotificationPlanner.pendingResetReminderIsCurrent(
+                snapshot: snapshot,
+                preferences: preferences,
+                receipts: settingsStore.quotaNotificationReceipts,
+                now: now
+            ) == false {
+                cancelResetReminder()
+            }
+            return
+        }
+
+        let pendingIsCurrent = CodexQuotaNotificationPlanner.pendingResetReminderIsCurrent(
+            snapshot: snapshot,
+            preferences: preferences,
+            receipts: settingsStore.quotaNotificationReceipts,
+            now: now
+        )
+        // Recorded before the request, so a reminder the system accepted as the app quit can still be
+        // cancelled after a relaunch.
+        recordResetReminder(reminder, snapshot: snapshot)
+        let accepted = await scheduler.scheduleResetReminder(reminder)
+
+        // Signed out, switched to sample data or turned off while the system handled the request. That
+        // may already have removed the receipt, so the request is removed without consulting it.
+        guard allowsResetReminder(generation: generation) else {
+            removeResetReminder(from: scheduler)
+            return
+        }
+        if accepted {
+            // Turning reminders off and on again during the request removes the first receipt.
+            recordResetReminder(reminder, snapshot: snapshot)
+        } else if pendingIsCurrent == false {
+            // Nothing replaced the earlier request, and it is for a reset that has since moved.
+            removeResetReminder(from: scheduler)
+        }
+    }
+
+    /// The receipt also keeps a check inside the last minutes from announcing the same reset again.
+    private func recordResetReminder(_ reminder: CodexQuotaScheduledNotification, snapshot: CodexSnapshot) {
+        let receipts = quotaNotificationReceipts(for: snapshot)
+        settingsStore.setQuotaNotificationReceipts(receipts.recording(reminder.notification))
+    }
+
+    /// Removes the pending reset reminder and forgets it, so a later check can plan it again.
+    /// The receipt is written before a reminder is requested; without it there is nothing to remove.
+    private func cancelResetReminder() {
+        guard settingsStore.quotaNotificationReceipts.deliveredFingerprints[.fiveHourResetSoon] != nil,
+              let scheduler = notificationDelivery as? any CodexQuotaResetReminderScheduling else {
+            return
+        }
+        removeResetReminder(from: scheduler)
+    }
+
+    private func removeResetReminder(from scheduler: any CodexQuotaResetReminderScheduling) {
+        scheduler.cancelResetReminder()
+        settingsStore.setQuotaNotificationReceipts(
+            settingsStore.quotaNotificationReceipts.removing(.fiveHourResetSoon)
+        )
+    }
+
+    private func deliverQuotaNotificationsIfNeeded(snapshot: CodexSnapshot) async {
         guard quotaNotificationsEnabled,
               previewModeEnabled == false else {
             return
@@ -955,6 +1119,7 @@ final class CodexMenuBarModel {
             if state == .denied, self.quotaNotificationsEnabled {
                 self.quotaNotificationsEnabled = false
                 self.settingsStore.setQuotaNotificationsEnabled(false)
+                self.cancelResetReminder()
             }
         }
     }
