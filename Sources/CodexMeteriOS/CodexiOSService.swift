@@ -157,7 +157,8 @@ actor CodexiOSService: CodexiOSServiceProtocol {
                     store: keychain,
                     operation: { [self] tokens in
                         try await refresh(tokens: tokens)
-                    }
+                    },
+                    revoke: { [self] in revokeRefreshToken(of: $0) }
                 )
                 switch refreshResult {
                 case .ready(let refreshedGeneration, let refreshedTokens):
@@ -220,11 +221,10 @@ actor CodexiOSService: CodexiOSServiceProtocol {
                 expectedGeneration: generation,
                 store: pendingStore
             )
-            guard let limit = snapshot.codexLimit,
-                  limit.resolvedPeriods.isEmpty == false
-                    || hasUsableCredits(limit.credits) else {
+            let limit = snapshot.codexLimit
+            guard limit?.resolvedPeriods.isEmpty == false || hasUsableCredits(limit?.credits) else {
                 return .unavailable(
-                    message: "No quota data yet. Try again.",
+                    message: limit?.usageBlock?.message ?? "No quota data yet. Try again.",
                     hasStoredCredentials: true,
                     retry: .immediate
                 )
@@ -275,7 +275,8 @@ actor CodexiOSService: CodexiOSServiceProtocol {
                 store: keychain,
                 operation: { [self] tokens in
                     try await refresh(tokens: tokens)
-                }
+                },
+                revoke: { [self] in revokeRefreshToken(of: $0) }
             )
             switch refreshResult {
             case .ready(let refreshedGeneration, let refreshedTokens):
@@ -452,7 +453,7 @@ actor CodexiOSService: CodexiOSServiceProtocol {
     }
 
     /// Sends the revocation of the Codex client. Sign-out neither waits for it nor depends on its result.
-    private func revokeRefreshToken(of tokens: CodexiOSTokens) {
+    private nonisolated func revokeRefreshToken(of tokens: CodexiOSTokens) {
         guard tokens.hasUsableRefreshToken,
               let payload = try? JSONEncoder().encode(
                 RevokeTokenRequest(token: tokens.refreshToken, clientID: clientID)
@@ -499,7 +500,11 @@ actor CodexiOSService: CodexiOSServiceProtocol {
             flowID: flowID,
             expectedGeneration: generation,
             store: pendingStore
-        ) else { throw CancellationError() }
+        ) else {
+            // Signed out or cancelled meanwhile: nobody will use these tokens.
+            revokeRefreshToken(of: tokens)
+            throw CancellationError()
+        }
         return try persistExchangedTokens(tokens, generation: generation)
     }
 

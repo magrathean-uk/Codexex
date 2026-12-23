@@ -16,13 +16,13 @@ require_file() {
 require_text() {
   local needle="$1"
   local file="$2"
-  grep -Fq "$needle" "$file" || fail "expected '$needle' in $file"
+  grep -Fq -- "$needle" "$file" || fail "expected '$needle' in $file"
 }
 
 reject_text() {
   local needle="$1"
   local file="$2"
-  if grep -Fq "$needle" "$file"; then
+  if grep -Fq -- "$needle" "$file"; then
     fail "unexpected '$needle' in $file"
   fi
 }

@@ -494,6 +494,22 @@ fn fetch_snapshot_does_not_treat_credits_without_a_balance_as_a_reading() {
 
 #[test]
 #[serial]
+fn fetch_snapshot_names_the_block_when_the_reply_holds_nothing_else() {
+    let usage = serde_json::json!({
+        "plan_type": "business",
+        "rate_limit": null,
+        "credits": null,
+        "rate_limit_reached_type": { "type": "workspace_member_credits_depleted" }
+    });
+    let value = snapshot_payload_for_usage(ResponseTemplate::new(200).set_body_json(usage));
+
+    assert_eq!(value["snapshot"], Value::Null);
+    assert_eq!(value["errorMessage"], "Your workspace has no credits left.");
+    assert_eq!(value["errorCode"], "noQuota");
+}
+
+#[test]
+#[serial]
 fn fetch_snapshot_tolerates_unknown_plan_type_when_no_quota_is_returned() {
     let _guard = EnvGuard::new();
     let temp_dir = TempDir::new().unwrap();
@@ -665,6 +681,30 @@ fn sign_out_asks_openai_to_cancel_the_token_and_ignores_its_failure() {
 
     assert!(!temp_dir.path().join("auth.json").exists());
     runtime.block_on(server.verify());
+}
+
+#[test]
+#[serial]
+fn sign_out_does_not_wait_long_for_an_answer_from_openai() {
+    let _guard = EnvGuard::new();
+    let temp_dir = TempDir::new().unwrap();
+    // Accepts connections and never answers.
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    EnvGuard::set(
+        "CODEXEX_HELPER_STATE_DIR",
+        temp_dir.path().display().to_string(),
+    );
+    EnvGuard::set(
+        "CODEX_REVOKE_TOKEN_URL_OVERRIDE",
+        format!("http://{}/oauth/revoke", listener.local_addr().unwrap()),
+    );
+    persist_chatgpt_auth(temp_dir.path());
+
+    let started = std::time::Instant::now();
+    assert_eq!(auth::sign_out().unwrap(), HelperResponse::SignedOut);
+
+    assert!(started.elapsed() < std::time::Duration::from_secs(8));
+    assert!(!temp_dir.path().join("auth.json").exists());
 }
 
 #[test]
