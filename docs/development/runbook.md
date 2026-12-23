@@ -19,7 +19,8 @@ Building the apps needs:
 
 - Xcode with the iOS 27 SDK. The deployment target is iOS 26, but the widgets read
   an environment value that iOS 27 introduced, so an older Xcode cannot compile
-  them. The current design was checked with Xcode 27.3.
+  them. `Package.swift` needs Swift 6.4, which Xcode 27 brings.
+  The current design was checked with Xcode 27.3.
 - XcodeGen. The repository does not record which version generated the project, so
   read the project diff after regenerating it.
 - rustup with the `stable` toolchain and both Apple targets:
