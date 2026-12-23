@@ -104,7 +104,7 @@ enum CodexiOSBackgroundRefresh {
         submit(earliestBeginDate: CodexiOSBackgroundRefreshPolicy.earliestBeginDate(cadence: TimeInterval(cadence)))
         let completion = Completion(task)
         let refreshOperation = Task { @MainActor in
-            completion.finish(success: await CodexiOSModel().refreshLiveActivityInBackground())
+            completion.finish(success: await CodexiOSAppDelegate.runScheduledRefresh())
         }
         task.expirationHandler = { @Sendable in
             refreshOperation.cancel()

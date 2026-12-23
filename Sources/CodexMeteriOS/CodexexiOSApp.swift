@@ -112,6 +112,17 @@ final class CodexiOSAppDelegate: NSObject, UIApplicationDelegate {
         return openAppModel
     }
 
+    /// The scheduled background check runs on the same model as a wake. It also covers the API balance.
+    static func runScheduledRefresh() async -> Bool {
+        let model = modelForWake()
+        await CodexiOSSilentPushQuotaCheck.waitForRunningRefresh(of: model)
+        let succeeded = await model.refreshLiveActivityInBackground()
+        if model === openAppModel, UIApplication.shared.applicationState != .background {
+            resumeSkippedRefresh(of: model, quotaCheckStopped: Task.isCancelled)
+        }
+        return succeeded
+    }
+
     /// The visible app skips its own refresh while a wake checks quota on its model. The wake
     /// covers quota unless the deadline stopped it, and never covers the API.
     private static func resumeSkippedRefresh(of model: CodexiOSModel, quotaCheckStopped: Bool) {
@@ -213,7 +224,7 @@ enum CodexiOSSilentPushQuotaCheck {
         model.lastUpdatedAt != nil && model.lastUpdatedAt != previousReading && model.errorMessage == nil
     }
 
-    private static func waitForRunningRefresh(of model: CodexiOSModel) async {
+    static func waitForRunningRefresh(of model: CodexiOSModel) async {
         while model.isRefreshing, Task.isCancelled == false {
             try? await Task.sleep(for: .milliseconds(100))
         }
