@@ -76,6 +76,28 @@ struct OpenAIAPIClientTests {
         }
         await #expect(throws: OpenAIAPIError.self) { try await client.report(key: "sk-test-fixture") }
     }
+    @Test func reportAddsUpEveryPage() async throws {
+        let client = OpenAIAPIClient { request in
+            let items = URLComponents(url: request.url!, resolvingAgainstBaseURL: false)!.queryItems!
+            let isLast = items.contains(URLQueryItem(name: "page", value: "second"))
+            let result = request.url!.path.contains("usage")
+                ? #"{"input_tokens":100,"input_cached_tokens":40,"output_tokens":25,"num_model_requests":2,"model":"example"}"#
+                : #"{"amount":{"value":0.25,"currency":"usd"}}"#
+            let paging = isLast ? #""has_more":false"# : #""has_more":true,"next_page":"second""#
+            return (Data("{\"data\":[{\"results\":[\(result)]}],\(paging)}".utf8), Self.response(request))
+        }
+        let report = try await client.report(key: "sk-test-fixture", now: Date(timeIntervalSince1970: 1_800_000_000))
+        #expect(report.usage.inputTokens == 200 && report.usage.cachedInputTokens == 80 && report.usage.outputTokens == 50)
+        #expect(report.usage.byModel == ["example": 4])
+        #expect(report.costsByCurrency == ["USD": Decimal(string: "0.5")!])
+    }
+    @Test func removedEndpointIsNotReportedAsAConnectionProblem() async {
+        let expectations: [(Int, OpenAIAPIError)] = [(404, .endpointChanged), (410, .endpointChanged), (500, .unavailable)]
+        for (status, expected) in expectations {
+            let client = OpenAIAPIClient { request in (Data(), Self.response(request, status: status)) }
+            await #expect(throws: expected) { try await client.balance(key: "sess-test-fixture", allowUnofficial: true) }
+        }
+    }
     @Test func integerOverflowIsRejected() async {
         let client = OpenAIAPIClient { request in
             let body = request.url!.path.contains("usage") ? #"{"data":[{"results":[{"input_tokens":9223372036854775807,"output_tokens":0,"num_model_requests":0},{"input_tokens":1,"output_tokens":0,"num_model_requests":0}]}],"has_more":false}"# : #"{"data":[],"has_more":false}"#

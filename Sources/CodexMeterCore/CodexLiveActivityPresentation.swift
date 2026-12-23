@@ -123,6 +123,23 @@ public struct CodexLiveActivityAttributes: Codable, Hashable, Sendable {
             self.lastUpdatedAt = lastUpdatedAt
             self.fiveHourUsedFraction = fiveHourUsedFraction
         }
+
+        /// The same reading with the current display settings. It becomes stale when a check that
+        /// began after it has failed, so a late failure cannot mark a newer reading as old.
+        public func redrawn(showsUsedQuota: Bool, discreet: Bool, failedCheckStartedAt: Date? = nil) -> Self {
+            Self(
+                weeklyPercentLeft: weeklyPercentLeft,
+                weeklyUsedFraction: weeklyUsedFraction,
+                weeklyResetAt: weeklyResetAt,
+                fiveHourPercentLeft: fiveHourPercentLeft,
+                fiveHourResetAt: fiveHourResetAt,
+                isStale: isStale || failedCheckStartedAt.map { (lastUpdatedAt ?? .distantPast) < $0 } ?? false,
+                showsUsedQuota: showsUsedQuota,
+                lastUpdatedAt: lastUpdatedAt,
+                fiveHourUsedFraction: fiveHourUsedFraction,
+                isDiscreet: discreet
+            )
+        }
     }
 
     public let name: String

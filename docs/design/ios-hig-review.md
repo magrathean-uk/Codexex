@@ -30,14 +30,14 @@ Reviewed 14 October 2026 against the current Apple Human Interface Guidelines, u
 
 | Finding | Baseline screenshot | Final screenshot |
 | --- | --- | --- |
-| Fragmented account name | [Codex Settings, large text](~/.codex/visualizations/2026/10/14/codexex-claudexex-hig-review/images/before/codexex/settings-iphone-ax3-light.png) | [Adaptive account rows](~/.codex/visualizations/2026/10/14/codexex-claudexex-hig-review/images/after/codexex/settings-iphone-ax3-light.png) |
-| Split balance amount | [Codex API, large text](~/.codex/visualizations/2026/10/14/codexex-claudexex-hig-review/images/before/codexex/api-landing-iphone-ax3-light.png) | [Complete amount](~/.codex/visualizations/2026/10/14/codexex-claudexex-hig-review/images/after/codexex/api-landing-iphone-ax3-light.png) |
-| Wrapped reset time | [Claude dashboard, large text](~/.codex/visualizations/2026/10/14/codexex-claudexex-hig-review/images/before/claudexex/claudexex-before-dashboard-accessibility3-light.png) | [Single-line time](~/.codex/visualizations/2026/10/14/codexex-claudexex-hig-review/images/after/claudexex/claudexex-before-dashboard-accessibility3-light.png) |
-| Pale action text | [Claude Safari introduction](~/.codex/visualizations/2026/10/14/codexex-claudexex-hig-review/images/before/claudexex/claudexex-before-oauth-introduction-phone-light.png) | [Readable action](~/.codex/visualizations/2026/10/14/codexex-claudexex-hig-review/images/after/claudexex/claudexex-before-oauth-introduction-phone-light.png) |
-| Dense small widget | [Codex quota widget, large text](~/.codex/visualizations/2026/10/14/codexex-claudexex-hig-review/images/before/codexex/codexex-widget-subscription-fresh-small-ax3.png) | [Focused three rows](~/.codex/visualizations/2026/10/14/codexex-claudexex-hig-review/images/after/codexex/codexex-widget-subscription-fresh-small-ax3.png) |
-| Activity overflow | [Codex expanded activity, large text](~/.codex/visualizations/2026/10/14/codexex-claudexex-hig-review/images/before/codexex/codexex-live-activity-used-stale-expanded-ax3.png) | [Complete bounded content](~/.codex/visualizations/2026/10/14/codexex-claudexex-hig-review/images/after/codexex/codexex-live-activity-used-stale-expanded-ax3.png) |
+| Fragmented account name | Codex Settings, large text | Adaptive account rows |
+| Split balance amount | Codex API, large text | Complete amount |
+| Wrapped reset time | Claude dashboard, large text | Single-line time |
+| Pale action text | Claude Safari introduction | Readable action |
+| Dense small widget | Codex quota widget, large text | Focused three rows |
+| Activity overflow | Codex expanded activity, large text | Complete bounded content |
 
-The gallery preserves original PNG bytes and includes a SHA-256 manifest. The accepted baseline contains 200 app screens and 80 corrected widget/Live Activity captures. The initial widget harness produced incorrect viewport clipping; those images were rejected. The final harness asserts exact content bounds. Settings-bottom captures target the actual final native list item and wait for stable layout.
+The screenshot gallery is not part of this repository. It preserves original PNG bytes and includes a SHA-256 manifest. The accepted baseline contains 200 app screens and 80 corrected widget/Live Activity captures. The initial widget harness produced incorrect viewport clipping; those images were rejected. The final harness asserts exact content bounds. Settings-bottom captures target the actual final native list item and wait for stable layout.
 
 App fixtures cover standard phone (393×852), narrow phone (375×667), tablet width (1024×768), and phone accessibility text size 3, each in light and dark appearance. Widget fixtures cover small/medium, standard/accessibility text, quota/API, and fresh/stale/empty. Live Activity fixtures cover used/remaining, fresh/stale, and Lock Screen/expanded content bounds.
 
@@ -49,11 +49,8 @@ Validation passed:
 - Claude: 132 non-capture XCTest cases in the final complete verification pass, plus its two passing native capture cases. Stale copied text/URL expectations were updated without relaxing behavior assertions.
 - Both iOS app and widget targets build in Release for generic iOS devices with signing disabled.
 - Both repository diff checks and gallery JavaScript syntax/reference/hash checks pass.
-- All disposable simulator devices recorded for this review were removed by Clean Development. The simulator owned by another task was preserved.
 
 The final passing Codex result is `d7d7d28d-e6d4-4545-845d-6db9e6b5c2b9`; Claude behavior verification is `362bdfcb-fb88-4855-8db5-a66d615a6c86`; the final widget capture is `c71664db-a958-4697-b609-3d9c02d39c15`. Native Claude app captures are retained in `c0890e77-34bb-43aa-8655-bfb564f5c2ae`; that earlier run reported the stale expectations and stalled during diagnostic collection after the test summary. Its capture cases passed. Diagnostic collection was disabled for the successful verification run.
-
-Environment checks pass. Global project checks retain two pre-existing third-party issues (`gopro-gpr` policy marker; `groma.md` markers/global-install references). The home audit retains six existing entries (`.aws`, `.claude-science`, `.gemini`, `.opencode`, `.cache/antigravity`, `.local/bin/agy`). There are no new home-audit entries relative to this task's baseline. Unrelated maintenance removed the earlier extra Antigravity backup and two project findings while this review ran.
 
 ## Limits
 

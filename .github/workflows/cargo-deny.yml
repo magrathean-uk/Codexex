@@ -1,10 +1,13 @@
-name: 🛡️ License & Vulnerability Compliance
+name: Rust helper checks
 
 on:
   push:
     branches: [main]
   pull_request:
     branches: [main]
+
+permissions:
+  contents: read
 
 jobs:
   cargo-deny:
@@ -14,8 +17,26 @@ jobs:
       - uses: actions/checkout@v7.0.1
       - name: Install cargo-deny
         run: |
-          curl -fsSL https://github.com/EmbarkStudios/cargo-deny/releases/download/0.20.2/cargo-deny-0.20.2-x86_64-unknown-linux-musl.tar.gz | tar -xz --strip-components=1
+          curl -fsSLo cargo-deny.tar.gz https://github.com/EmbarkStudios/cargo-deny/releases/download/0.20.2/cargo-deny-0.20.2-x86_64-unknown-linux-musl.tar.gz
+          echo "9f12ed4c49936e09b48bf862b595cde2fe64fcbd9d74dfacac6131ca824c8d5f  cargo-deny.tar.gz" | sha256sum --check
+          tar -xzf cargo-deny.tar.gz --strip-components=1
           sudo mv cargo-deny /usr/local/bin/
       - name: Run cargo-deny check
         run: |
           cargo-deny --manifest-path Helper/CodexexHelper/Cargo.toml check licenses bans sources
+      # The pinned Codex crates bring in versions with open advisories that only a later Codex release
+      # can clear. This step therefore lists the advisories in the log and never fails the job; the
+      # runbook says why the open security alerts are accepted.
+      - name: Report advisories
+        continue-on-error: true
+        run: |
+          cargo-deny --manifest-path Helper/CodexexHelper/Cargo.toml check advisories
+
+  helper-tests:
+    name: Helper tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - name: Run the helper tests
+        run: |
+          cargo test --locked --manifest-path Helper/CodexexHelper/Cargo.toml

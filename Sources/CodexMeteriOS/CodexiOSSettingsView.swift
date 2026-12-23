@@ -52,6 +52,8 @@ enum CodexiOSLiveActivityCopy {
         + "iOS controls update timing, so an old reading is marked rather than refreshed silently."
     static let startWarning =
         "This is temporary and iOS controls when it updates, so it can lag and ends after about 8 hours. Please do not manually close Codexex from the app switcher."
+    static let backgroundRefreshBlocked =
+        "iOS blocks background checks for Codexex, so figures change only while the app is open. Check Background App Refresh in iOS Settings."
 }
 
 enum CodexiOSLegalLinks {
@@ -169,7 +171,7 @@ struct CodexiOSSettingsView: View {
                 Toggle("Quota notifications", isOn: quotaNotificationsBinding)
                     .disabled(model.isUpdatingQuotaNotifications)
                     .accessibilityIdentifier("ios.settings.quotaNotifications")
-                if model.quotaNotificationAuthorizationState == .denied {
+                if model.quotaNotificationStatusMessage != nil {
                     Button("Open Settings") { Task { await model.openNotificationSettings() } }
                         .accessibilityIdentifier("ios.settings.notificationSettings")
                 }
@@ -238,6 +240,9 @@ struct CodexiOSSettingsView: View {
             Button("Not now", role: .cancel) {}
             Button("Start Live Activity") { Task { await model.startLiveActivity() } }
         } message: { Text(CodexiOSLiveActivityCopy.startWarning) }
+        .alert("Reset not finished", isPresented: resetFailureBinding) {
+            Button("OK", role: .cancel) {}
+        } message: { Text(model.resetFailureMessage ?? "") }
     }
 
     private func connectionRow(_ title: String, symbol: String, status: String) -> some View {
@@ -264,7 +269,12 @@ struct CodexiOSSettingsView: View {
         if !model.isLiveActivityRunning && !model.isLiveActivityAvailable {
             return "Live Activities are unavailable. Check iOS Settings."
         }
-        return model.isLiveActivityRunning ? CodexiOSLiveActivityCopy.runningFooter : CodexiOSLiveActivityCopy.startFooter
+        let footer = model.isLiveActivityRunning ? CodexiOSLiveActivityCopy.runningFooter : CodexiOSLiveActivityCopy.startFooter
+        return model.isBackgroundRefreshBlocked ? "\(CodexiOSLiveActivityCopy.backgroundRefreshBlocked) \(footer)" : footer
+    }
+
+    private var resetFailureBinding: Binding<Bool> {
+        Binding(get: { model.resetFailureMessage != nil }, set: { if !$0 { model.resetFailureMessage = nil } })
     }
 
     private var quotaNotificationsBinding: Binding<Bool> {
@@ -312,9 +322,12 @@ private struct CodexiOSBackgroundUpdateSettingsView: View {
         Form {
             Section {
                 LabeledContent("Registration", value: codexiOSSharedPushRegistrationManager.registrationState.title)
-                LabeledContent("Last wake", value: codexiOSSharedPushRegistrationManager.lastWake?.summary ?? "Not received")
+                LabeledContent("Last wake", value: codexiOSSharedPushRegistrationManager.lastWake?.summary() ?? "Not received")
             } footer: {
-                Text("Registration, wake and test results describe delivery only. They do not show how fresh your allowance is.")
+                VStack(alignment: .leading, spacing: 8) {
+                    if model.isBackgroundRefreshBlocked { Text(CodexiOSLiveActivityCopy.backgroundRefreshBlocked) }
+                    Text("Registration, wake and test results describe delivery only. They do not show how fresh your allowance is.")
+                }
             }
             if model.isLiveActivityRunning {
                 Section {

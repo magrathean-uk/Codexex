@@ -3,14 +3,15 @@ import Foundation
 import CodexMeterCore
 
 /// What the Local activity section is showing. Each case is a different statement about the
-/// selected folder, so loading, recent indexing, complete indexing, no sessions and unavailable
-/// never read as one another.
+/// selected folder, so loading, recent indexing, complete indexing, no sessions, sessions without
+/// token usage and unavailable never read as one another.
 enum CodexLocalUsageState: Equatable {
     case notChecked
     case loading
     case recent
     case complete
-    case noSessions
+    /// No session reports token usage; `filesFound` tells whether there are session files at all.
+    case noSessions(filesFound: Bool)
     case unavailable(String)
 }
 
@@ -34,7 +35,10 @@ struct CodexLocalUsagePresentation: Equatable {
         }
         let coverage = summary.coverage
         if summary.sessions.isEmpty, coverage.isSelectedSetIndexed || coverage.isKnown == false {
-            return CodexLocalUsagePresentation(state: .noSessions, showsSummary: false)
+            return CodexLocalUsagePresentation(
+                state: .noSessions(filesFound: coverage.discoveredFileCount > 0),
+                showsSummary: false
+            )
         }
         return CodexLocalUsagePresentation(
             state: coverage.isComplete ? .complete : .recent,
@@ -49,7 +53,7 @@ struct CodexLocalUsagePresentation: Equatable {
         case .loading: "Indexing…"
         case .recent: "Recent sessions"
         case .complete: "All sessions"
-        case .noSessions: "No sessions"
+        case .noSessions(let filesFound): filesFound ? "No token usage" : "No sessions"
         case .unavailable: "Unavailable"
         }
     }
@@ -58,17 +62,18 @@ struct CodexLocalUsagePresentation: Equatable {
         switch state {
         case .notChecked: "Local activity has not been read yet."
         case .loading: "Indexing local sessions in the selected folder."
-        case .noSessions: "No Codex sessions were found in the selected folder."
+        case .noSessions(filesFound: false): "No Codex sessions were found in the selected folder."
+        case .noSessions(filesFound: true): "Session files were found, but none of them reports token usage."
         case .unavailable(let message): message
         case .recent, .complete: nil
         }
     }
 
-    /// Every failure and empty result offers exactly one folder action.
+    /// Every failure and empty folder offers exactly one folder action.
     var showsFolderAction: Bool {
         switch state {
-        case .notChecked, .noSessions, .unavailable: true
-        case .loading, .recent, .complete: false
+        case .notChecked, .noSessions(filesFound: false), .unavailable: true
+        case .loading, .recent, .complete, .noSessions(filesFound: true): false
         }
     }
 
@@ -76,8 +81,8 @@ struct CodexLocalUsagePresentation: Equatable {
         "Counted from session files on this Mac. This is not your subscription allowance."
 }
 
-/// Counts for the Local activity card. Compact forms keep three significant digits and never
-/// round across a unit boundary; the exact figure is always available in detail.
+/// Counts for the Local activity card. The exact figure behind a compact one is always available
+/// in detail.
 enum CodexLocalUsageText {
     static func headerSummary(sessions: Int, projects: Int) -> String {
         "\(count(sessions, "session")) · \(count(projects, "project"))"
@@ -92,29 +97,7 @@ enum CodexLocalUsageText {
     }
 
     static func compactTokens(_ value: Int) -> String {
-        guard value >= 1_000 else { return String(max(value, 0)) }
-        let units: [(suffix: String, size: Double)] = [("K", 1e3), ("M", 1e6), ("B", 1e9)]
-        let index = value >= 1_000_000_000 ? 2 : value >= 1_000_000 ? 1 : 0
-        let scaled = Double(value) / units[index].size
-        let decimals = scaled < 10 ? 2 : scaled < 100 ? 1 : 0
-        let factor = pow(10.0, Double(decimals))
-        let rounded = (scaled * factor).rounded() / factor
-        // Rounding up to 1000 would read as the next unit (1000K for 999,999). Keep the lower
-        // unit and its extra digits instead.
-        if rounded >= 1000 {
-            let floored = (scaled * 1000).rounded(.down) / 1000
-            return trimmed(floored, decimals: 3) + units[index].suffix
-        }
-        return trimmed(rounded, decimals: decimals) + units[index].suffix
-    }
-
-    private static func trimmed(_ value: Double, decimals: Int) -> String {
-        var text = String(format: "%.\(decimals)f", value)
-        if text.contains(".") {
-            while text.hasSuffix("0") { text.removeLast() }
-            if text.hasSuffix(".") { text.removeLast() }
-        }
-        return text
+        CodexLocalUsageAggregator.compactTokens(value)
     }
 }
 #endif

@@ -2,6 +2,7 @@ use anyhow::Result;
 use codex_backend_client::Client as BackendClient;
 use codex_login::{
     AuthCredentialsStoreMode, AuthKeyringBackendKind, AuthManager, RefreshTokenError,
+    load_auth_dot_json,
 };
 use serde::Serialize;
 use tokio::runtime::Builder;
@@ -77,8 +78,9 @@ pub fn fetch_snapshot() -> Result<HelperResponse> {
 
 async fn fetch_snapshot_payload() -> Result<ServiceSnapshotPayload> {
     let http_client_factory = state::http_client_factory();
+    let codex_home = state::codex_home()?;
     let auth_manager = AuthManager::shared(
-        state::codex_home()?,
+        codex_home.clone(),
         false,
         AuthCredentialsStoreMode::File,
         None,
@@ -88,10 +90,16 @@ async fn fetch_snapshot_payload() -> Result<ServiceSnapshotPayload> {
     )
     .await;
     let Some(mut auth) = auth_manager.auth().await else {
-        return Ok(ServiceSnapshotPayload {
-            auth_mode: None,
-            snapshot: None,
-            error_message: Some("Not signed in. Use the button below.".to_string()),
+        // The library treats a saved sign-in that it cannot read like a missing one.
+        let saved_auth = load_auth_dot_json(
+            &codex_home,
+            AuthCredentialsStoreMode::File,
+            AuthKeyringBackendKind::default(),
+        );
+        return Ok(if saved_auth.is_err() {
+            unreadable_sign_in_payload()
+        } else {
+            signed_out_payload()
         });
     };
 
@@ -156,7 +164,14 @@ async fn fetch_snapshot_payload() -> Result<ServiceSnapshotPayload> {
         }
     };
 
-    if raw_limit.primary.is_none() && raw_limit.secondary.is_none() && raw_limit.credits.is_none() {
+    let has_usable_credits = raw_limit.credits.as_ref().is_some_and(|credits| {
+        credits.unlimited
+            || credits
+                .balance
+                .as_deref()
+                .is_some_and(|balance| balance.trim().parse::<f64>().is_ok_and(f64::is_finite))
+    });
+    if raw_limit.primary.is_none() && raw_limit.secondary.is_none() && !has_usable_credits {
         return Ok(ServiceSnapshotPayload {
             auth_mode: Some("chatGPT".to_string()),
             snapshot: None,
@@ -214,6 +229,17 @@ fn signed_out_payload() -> ServiceSnapshotPayload {
         auth_mode: None,
         snapshot: None,
         error_message: Some("Not signed in. Use the button below.".to_string()),
+    }
+}
+
+fn unreadable_sign_in_payload() -> ServiceSnapshotPayload {
+    ServiceSnapshotPayload {
+        auth_mode: None,
+        snapshot: None,
+        error_message: Some(
+            "Your saved sign-in could not be read. Refresh to try again, or sign in again."
+                .to_string(),
+        ),
     }
 }
 

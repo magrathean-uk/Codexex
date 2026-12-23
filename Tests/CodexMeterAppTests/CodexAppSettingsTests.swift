@@ -2,22 +2,6 @@ import XCTest
 @testable import CodexMeterApp
 
 final class CodexAppSettingsTests: XCTestCase {
-    override func setUp() {
-        super.setUp()
-        UserDefaults.standard.removeObject(forKey: "codexex.showHistoryChartEnabled")
-        UserDefaults.standard.removeObject(forKey: "codexex.defaultHistoryMode")
-        UserDefaults.standard.removeObject(forKey: "codexex.showPaceConfidence")
-        UserDefaults.standard.removeObject(forKey: "codexex.hideIdleSecondaryLimits")
-        UserDefaults.standard.removeObject(forKey: "codexex.menuBarDisplayMode")
-        UserDefaults.standard.removeObject(forKey: "codexex.resetDisplayStyle")
-        UserDefaults.standard.removeObject(forKey: "codexex.codexSessionsPath")
-        UserDefaults.standard.removeObject(forKey: "codexex.codexSessionsBookmark")
-        UserDefaults.standard.removeObject(forKey: "codexex.summarySnoozeFingerprint")
-        UserDefaults.standard.removeObject(forKey: "codexex.summarySnoozeExpiresAt")
-        UserDefaults.standard.removeObject(forKey: "codexex.quotaNotificationsEnabled")
-        UserDefaults.standard.removeObject(forKey: "codexex.quotaNotificationFingerprints")
-    }
-
     func testPopupSettingsDefaults() {
         let store = CodexAppSettingsStore(defaults: makeDefaults())
         let snapshot = store.snapshot()
@@ -75,6 +59,29 @@ final class CodexAppSettingsTests: XCTestCase {
         XCTAssertTrue(store.quotaNotificationReceipts.deliveredFingerprints.isEmpty)
     }
 
+    func testEmptyReceiptsForNextAccountReplaceThePreviousAccount() {
+        let store = CodexAppSettingsStore(defaults: makeDefaults())
+        store.setQuotaNotificationReceipts(CodexQuotaNotificationReceipts(
+            deliveredFingerprints: [.fiveHourPressure: "fiveHourPressure|1800007200"],
+            accountScope: "synthetic-account-a"
+        ))
+        XCTAssertEqual(store.quotaNotificationReceipts.accountScope, "synthetic-account-a")
+        XCTAssertTrue(store.quotaNotificationReceipts.belongsToOtherAccount(than: nil))
+
+        // What a confirmed switch stores when the next account has nothing to deliver.
+        store.setQuotaNotificationReceipts(CodexQuotaNotificationReceipts(
+            deliveredFingerprints: [:],
+            accountScope: "synthetic-account-b"
+        ))
+
+        XCTAssertTrue(store.quotaNotificationReceipts.deliveredFingerprints.isEmpty)
+        // The account stays noted, so a later reading without an account still belongs to it.
+        XCTAssertEqual(store.quotaNotificationReceipts.accountScope, "synthetic-account-b")
+
+        store.setQuotaNotificationReceipts(.empty)
+        XCTAssertEqual(store.quotaNotificationReceipts, .empty)
+    }
+
     func testCodexSessionsPathPersistsAndClears() {
         let store = CodexAppSettingsStore(defaults: makeDefaults())
 
@@ -106,9 +113,7 @@ final class CodexAppSettingsTests: XCTestCase {
     }
 
     func testStaleCodexSessionsBookmarkRequiresFolderSelectionAgain() {
-        CodexAppSettings.codexSessionsBookmark = Data([1, 2, 3])
-
-        let resolved = CodexAppSettings.codexSessionsSecurityScopedURL { _, isStale in
+        let resolved = CodexAppSettings.codexSessionsSecurityScopedURL(bookmark: Data([1, 2, 3])) { _, isStale in
             isStale = true
             return URL(fileURLWithPath: "/tmp/stale-sessions", isDirectory: true)
         }
@@ -144,13 +149,16 @@ final class CodexAppSettingsTests: XCTestCase {
             .appendingPathComponent("CodexexResetTests-\(UUID().uuidString)", isDirectory: true)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         try Data("history".utf8).write(to: directory.appendingPathComponent("usage-history.json"))
+        var credentialDeletions = 0
 
         CodexAppResetter.resetLocalData(
             defaults: defaults,
             applicationSupportURL: directory,
-            bundleIdentifier: nil
+            bundleIdentifier: nil,
+            deleteCredential: { credentialDeletions += 1 }
         )
 
+        XCTAssertEqual(credentialDeletions, 1)
         XCTAssertNil(defaults.object(forKey: "codexex.previewModeEnabled"))
         XCTAssertNil(defaults.object(forKey: "codexex.menuBarDisplayMode"))
         XCTAssertFalse(FileManager.default.fileExists(atPath: directory.path))
@@ -185,6 +193,7 @@ final class CodexAppSettingsTests: XCTestCase {
             defaults: defaults,
             applicationSupportURL: directory,
             bundleIdentifier: nil,
+            deleteCredential: {},
             removeItem: { _ in throw CocoaError(.fileWriteNoPermission) }
         )
 

@@ -39,10 +39,14 @@ static PROCESS_LOCK: Mutex<()> = Mutex::new(());
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum FlowAction {
-    Wait { retry_after: Duration },
+    Wait {
+        retry_after: Duration,
+    },
     Poll(StoredDeviceCode, FlowClaim),
     Exchange(ApprovedDeviceCode, FlowClaim),
     Persist(TokenExchangeResp, FlowClaim),
+    /// This flow has already stored its sign-in.
+    Finished,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -68,7 +72,13 @@ struct PendingFlow {
 #[derive(Debug, Default, Serialize, Deserialize)]
 struct RegistryState {
     version: u8,
+    #[serde(default)]
+    saved_at_unix_secs: u64,
     flows: HashMap<String, PendingFlow>,
+    /// The flow that stored the saved sign-in. A caller that got no answer asks again and must not
+    /// take this flow for an expired one. A new flow and a sign-out clear it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    finished_flow_id: Option<String>,
 }
 
 #[derive(Debug, Clone)]
@@ -92,7 +102,9 @@ impl FlowRegistry {
         let device_code = normalized_device_code(device_code)?;
         self.with_lock(|| {
             let mut state = self.load(now)?;
+            state.saved_at_unix_secs = now;
             state.flows.clear();
+            state.finished_flow_id = None;
             for _ in 0..4 {
                 let flow_id = random_flow_id()?;
                 if !state.flows.contains_key(&flow_id) {
@@ -124,6 +136,9 @@ impl FlowRegistry {
         validate_flow_id(flow_id)?;
         self.with_lock(|| {
             let mut state = self.load(now)?;
+            if state.finished_flow_id.as_deref() == Some(flow_id) {
+                return Ok(FlowAction::Finished);
+            }
             let action = state.flows.get_mut(flow_id).map(|flow| {
                 if now < flow.operation_lease_until_unix_secs {
                     return FlowAction::Wait {
@@ -211,7 +226,8 @@ impl FlowRegistry {
                 return Ok(false);
             }
             flow.approved_code = Some(approved_code);
-            renew_claim(flow, now);
+            flow.next_poll_at_unix_secs = now;
+            flow.operation_lease_until_unix_secs = 0;
             self.save(&state)?;
             Ok(true)
         })
@@ -291,16 +307,31 @@ impl FlowRegistry {
             }
 
             state.flows.remove(flow_id);
+            state.finished_flow_id = Some(flow_id.to_string());
             self.save(&state)?;
             Ok(true)
         })
     }
 
-    fn remove(&self, flow_id: &str, now: u64) -> Result<()> {
+    /// Removes a flow. `discard_sign_in` runs for a flow that may already have stored its sign-in.
+    /// It gets the tokens of that flow, or nothing if the flow has finished and the saved sign-in
+    /// is known to be its own. If it fails, the flow stays, so that the cancel can be repeated.
+    fn remove(
+        &self,
+        flow_id: &str,
+        now: u64,
+        discard_sign_in: impl FnOnce(Option<&TokenExchangeResp>) -> Result<()>,
+    ) -> Result<()> {
         validate_flow_id(flow_id)?;
         self.with_lock(|| {
             let mut state = self.load(now)?;
-            state.flows.remove(flow_id);
+            let removed_flow = state.flows.remove(flow_id);
+            if state.finished_flow_id.as_deref() == Some(flow_id) {
+                discard_sign_in(None)?;
+                state.finished_flow_id = None;
+            } else if let Some(tokens) = removed_flow.and_then(|flow| flow.exchanged_tokens) {
+                discard_sign_in(Some(&tokens))?;
+            }
             self.save(&state)
         })
     }
@@ -309,8 +340,10 @@ impl FlowRegistry {
         self.with_lock(|| {
             let operation_result = operation();
             let clear_result = self.remove_state_file();
+            let leftover_result = self.remove_leftover_files();
             operation_result?;
-            clear_result
+            clear_result?;
+            leftover_result
         })
     }
 
@@ -350,10 +383,7 @@ impl FlowRegistry {
         let metadata = match fs::symlink_metadata(&path) {
             Ok(metadata) => metadata,
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-                return Ok(RegistryState {
-                    version: REGISTRY_VERSION,
-                    flows: HashMap::new(),
-                });
+                return Ok(empty_state());
             }
             Err(error) => return Err(error).context("failed to inspect pending sign-in state"),
         };
@@ -397,14 +427,25 @@ impl FlowRegistry {
             return Ok(empty_state());
         }
         let mut state = match serde_json::from_slice::<RegistryState>(&bytes) {
-            Ok(state) => state,
-            Err(_) => {
+            Ok(state) if state.version == REGISTRY_VERSION => state,
+            _ => {
                 self.remove_state_file()?;
                 return Ok(empty_state());
             }
         };
-        if state.version != REGISTRY_VERSION {
-            bail!("pending sign-in state uses an unsupported version")
+        // A save from the future means that the clock was set back. Move the stored
+        // times by the same step, so that a flow keeps its age and its schedule.
+        let clock_step = state.saved_at_unix_secs.saturating_sub(now);
+        state.saved_at_unix_secs = now;
+        for flow in state.flows.values_mut() {
+            for time in [
+                &mut flow.created_at_unix_secs,
+                &mut flow.expires_at_unix_secs,
+                &mut flow.next_poll_at_unix_secs,
+                &mut flow.operation_lease_until_unix_secs,
+            ] {
+                *time = time.saturating_sub(clock_step);
+            }
         }
         state.flows.retain(|flow_id, flow| {
             valid_flow_id(flow_id)
@@ -428,11 +469,18 @@ impl FlowRegistry {
             };
             state.flows.remove(&oldest_flow_id);
         }
+        state.finished_flow_id = state
+            .finished_flow_id
+            .filter(|flow_id| valid_flow_id(flow_id));
+        // A throttled poll does not save, so the moved times are stored here.
+        if clock_step > 0 {
+            self.save(&state)?;
+        }
         Ok(state)
     }
 
     fn save(&self, state: &RegistryState) -> Result<()> {
-        if state.flows.is_empty() {
+        if state.flows.is_empty() && state.finished_flow_id.is_none() {
             return self.remove_state_file();
         }
 
@@ -482,6 +530,21 @@ impl FlowRegistry {
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
             Err(error) => Err(error).context("failed to clear pending sign-in state"),
         }
+    }
+
+    /// A helper that is stopped during a save leaves a temporary file that can hold tokens:
+    /// its own, or the `.auth-` file that the Codex library renames to `auth.json`.
+    fn remove_leftover_files(&self) -> Result<()> {
+        let own_prefix = format!(".{REGISTRY_FILE_NAME}.");
+        for entry in fs::read_dir(&self.root).context("failed to list helper state")? {
+            let entry = entry.context("failed to list helper state")?;
+            let name = entry.file_name();
+            let name = name.to_string_lossy();
+            if name.starts_with(&own_prefix) || name.starts_with(".auth-") {
+                fs::remove_file(entry.path()).context("failed to remove leftover sign-in file")?;
+            }
+        }
+        Ok(())
     }
 
     fn state_path(&self) -> PathBuf {
@@ -534,8 +597,11 @@ pub(crate) fn finish_if_claimed(
     FlowRegistry::helper()?.finish_if_claimed(flow_id, claim, now_unix_secs()?, operation)
 }
 
-pub(crate) fn remove(flow_id: &str) -> Result<()> {
-    FlowRegistry::helper()?.remove(flow_id, now_unix_secs()?)
+pub(crate) fn remove(
+    flow_id: &str,
+    discard_sign_in: impl FnOnce(Option<&TokenExchangeResp>) -> Result<()>,
+) -> Result<()> {
+    FlowRegistry::helper()?.remove(flow_id, now_unix_secs()?, discard_sign_in)
 }
 
 pub(crate) fn clear_all_with(operation: impl FnOnce() -> Result<()>) -> Result<()> {
@@ -558,7 +624,9 @@ fn duration_secs_ceil(duration: Duration) -> u64 {
 fn empty_state() -> RegistryState {
     RegistryState {
         version: REGISTRY_VERSION,
+        saved_at_unix_secs: 0,
         flows: HashMap::new(),
+        finished_flow_id: None,
     }
 }
 
@@ -716,6 +784,13 @@ mod tests {
         match action {
             FlowAction::Poll(_, claim) => claim,
             other => panic!("expected poll claim, got {other:?}"),
+        }
+    }
+
+    fn exchange_claim(action: FlowAction) -> FlowClaim {
+        match action {
+            FlowAction::Exchange(_, claim) => claim,
+            other => panic!("expected exchange claim, got {other:?}"),
         }
     }
 
@@ -913,14 +988,72 @@ mod tests {
     }
 
     #[test]
+    fn flow_keeps_its_age_and_schedule_when_the_clock_is_set_back() {
+        let temp_dir = tempfile::tempdir().unwrap();
+        let registry = FlowRegistry::new(temp_dir.path());
+        let flow_id = registry.insert(sample_code(5), 1_000).unwrap();
+
+        // This step is larger than the age of the flow, and the next one is smaller.
+        let claim = poll_claim(registry.begin_poll(&flow_id, 400).unwrap());
+        assert!(registry.defer(&flow_id, claim, None, false, 500).unwrap());
+
+        assert_eq!(
+            registry.begin_poll(&flow_id, 450).unwrap(),
+            FlowAction::Wait {
+                retry_after: Duration::from_secs(5)
+            }
+        );
+        assert!(matches!(
+            registry.begin_poll(&flow_id, 455).unwrap(),
+            FlowAction::Poll(..)
+        ));
+    }
+
+    #[test]
     fn removed_flow_cannot_be_replayed() {
         let temp_dir = tempfile::tempdir().unwrap();
         let registry = FlowRegistry::new(temp_dir.path());
         let flow_id = registry.insert(sample_code(3), 100).unwrap();
 
-        registry.remove(&flow_id, 101).unwrap();
+        registry
+            .remove(&flow_id, 101, |_| bail!("this flow has no tokens"))
+            .unwrap();
 
         assert!(registry.begin_poll(&flow_id, 101).is_err());
+    }
+
+    #[test]
+    fn flow_stays_when_its_stored_sign_in_cannot_be_discarded() {
+        let temp_dir = tempfile::tempdir().unwrap();
+        let registry = FlowRegistry::new(temp_dir.path());
+        let flow_id = registry.insert(sample_code(1), 100).unwrap();
+        let claim = poll_claim(registry.begin_poll(&flow_id, 100).unwrap());
+        assert!(
+            registry
+                .mark_approved(&flow_id, claim, approved_code(), 100)
+                .unwrap()
+        );
+        let claim = exchange_claim(registry.begin_poll(&flow_id, 100).unwrap());
+        assert!(
+            registry
+                .mark_exchanged(&flow_id, claim, exchanged_tokens(), 100)
+                .unwrap()
+        );
+
+        assert!(
+            registry
+                .remove(&flow_id, 101, |_| bail!("simulated logout failure"))
+                .is_err()
+        );
+        assert!(registry.state_path().exists());
+
+        registry
+            .remove(&flow_id, 102, |tokens| {
+                assert_eq!(tokens, Some(&exchanged_tokens()));
+                Ok(())
+            })
+            .unwrap();
+        assert!(!registry.state_path().exists());
     }
 
     #[test]
@@ -972,6 +1105,20 @@ mod tests {
     }
 
     #[test]
+    fn registry_file_of_another_version_does_not_block_a_new_sign_in() {
+        let temp_dir = tempfile::tempdir().unwrap();
+        let registry = FlowRegistry::new(temp_dir.path());
+        fs::write(registry.state_path(), br#"{"version":2,"flows":{}}"#).unwrap();
+
+        let flow_id = registry.insert(sample_code(3), 100).unwrap();
+
+        assert!(matches!(
+            registry.begin_poll(&flow_id, 100).unwrap(),
+            FlowAction::Poll(..)
+        ));
+    }
+
+    #[test]
     fn oversized_persisted_secret_invalidates_the_flow() {
         let temp_dir = tempfile::tempdir().unwrap();
         let registry = FlowRegistry::new(temp_dir.path());
@@ -1000,6 +1147,7 @@ mod tests {
                 .mark_approved(&flow_id, claim, approved_code(), 101)
                 .unwrap()
         );
+        let claim = exchange_claim(registry.begin_poll(&flow_id, 101).unwrap());
         assert!(
             registry
                 .mark_exchanged(&flow_id, claim, exchanged_tokens(), 102)
@@ -1028,13 +1176,7 @@ mod tests {
                 .mark_approved(&flow_id, poll_claim, approved_code.clone(), 100)
                 .unwrap()
         );
-        assert_eq!(
-            registry.begin_poll(&flow_id, 129).unwrap(),
-            FlowAction::Wait {
-                retry_after: Duration::from_secs(1)
-            }
-        );
-        let exchange_claim = match registry.begin_poll(&flow_id, 130).unwrap() {
+        let exchange_claim = match registry.begin_poll(&flow_id, 100).unwrap() {
             FlowAction::Exchange(actual_code, claim) => {
                 assert_eq!(actual_code, approved_code);
                 claim
@@ -1112,12 +1254,13 @@ mod tests {
                 .mark_approved(&flow_id, claim, approved_code(), 100)
                 .unwrap()
         );
+        let claim = exchange_claim(registry.begin_poll(&flow_id, 100).unwrap());
         assert!(
             registry
                 .mark_exchanged(&flow_id, claim, exchanged_tokens(), 100)
                 .unwrap()
         );
-        registry.remove(&flow_id, 101).unwrap();
+        registry.remove(&flow_id, 101, |_| Ok(())).unwrap();
 
         let operation_ran = Cell::new(false);
         let finished = registry
@@ -1144,6 +1287,7 @@ mod tests {
                 .mark_approved(&flow_id, claim, approved_code(), 100)
                 .unwrap()
         );
+        let claim = exchange_claim(registry.begin_poll(&flow_id, 100).unwrap());
         assert!(
             registry
                 .mark_exchanged(&flow_id, claim, exchanged_tokens(), 100)
@@ -1161,8 +1305,90 @@ mod tests {
         );
 
         assert!(operation_ran.get());
+        let state = std::fs::read_to_string(registry.state_path())
+            .unwrap()
+            .replace(&flow_id, "");
+        for secret in ["token", "code", "id-", "verifier"] {
+            assert!(!state.contains(secret), "{state}");
+        }
+        assert_eq!(
+            registry.begin_poll(&flow_id, 101).unwrap(),
+            FlowAction::Finished
+        );
+        assert!(
+            !registry
+                .finish_if_claimed(&flow_id, claim, 101, || bail!("must not run twice"))
+                .unwrap()
+        );
+    }
+
+    fn finished_flow(registry: &FlowRegistry) -> String {
+        let flow_id = registry.insert(sample_code(1), 100).unwrap();
+        let claim = poll_claim(registry.begin_poll(&flow_id, 100).unwrap());
+        registry
+            .mark_approved(&flow_id, claim, approved_code(), 100)
+            .unwrap();
+        let claim = exchange_claim(registry.begin_poll(&flow_id, 100).unwrap());
+        registry
+            .mark_exchanged(&flow_id, claim, exchanged_tokens(), 100)
+            .unwrap();
+        assert!(
+            registry
+                .finish_if_claimed(&flow_id, claim, 101, || Ok(()))
+                .unwrap()
+        );
+        flow_id
+    }
+
+    #[test]
+    fn finished_flow_is_told_from_an_expired_one_until_a_new_flow_or_a_sign_out() {
+        let temp_dir = tempfile::tempdir().unwrap();
+        let registry = FlowRegistry::new(temp_dir.path());
+        let long_after = 101 + 2 * FLOW_TTL.as_secs();
+
+        let finished = finished_flow(&registry);
+        assert_eq!(
+            registry.begin_poll(&finished, long_after).unwrap(),
+            FlowAction::Finished
+        );
+        let expired = registry.insert(sample_code(1), 100).unwrap();
+        assert!(registry.begin_poll(&finished, 100).is_err());
+        assert!(registry.begin_poll(&expired, long_after).is_err());
+
+        let finished = finished_flow(&registry);
+        registry.clear_with(|| Ok(())).unwrap();
+        assert!(registry.begin_poll(&finished, 101).is_err());
+    }
+
+    #[test]
+    fn cancel_discards_the_sign_in_of_a_finished_flow_only() {
+        let temp_dir = tempfile::tempdir().unwrap();
+        let registry = FlowRegistry::new(temp_dir.path());
+        let long_after = 101 + 2 * FLOW_TTL.as_secs();
+
+        let finished = finished_flow(&registry);
+        assert!(
+            registry
+                .remove(&finished, 102, |_| bail!("simulated logout failure"))
+                .is_err()
+        );
+        let mut discarded = false;
+        registry
+            .remove(&finished, 102, |tokens| {
+                discarded = true;
+                assert_eq!(tokens, None);
+                Ok(())
+            })
+            .unwrap();
+        assert!(discarded);
         assert!(!registry.state_path().exists());
-        assert!(registry.begin_poll(&flow_id, 101).is_err());
+
+        let expired = registry.insert(sample_code(1), 100).unwrap();
+        registry
+            .remove(&expired, long_after, |_| {
+                bail!("an earlier sign-in must stay")
+            })
+            .unwrap();
     }
 
     #[test]
@@ -1176,6 +1402,7 @@ mod tests {
                 .mark_approved(&flow_id, claim, approved_code(), 100)
                 .unwrap()
         );
+        let claim = exchange_claim(registry.begin_poll(&flow_id, 100).unwrap());
         assert!(
             registry
                 .mark_exchanged(&flow_id, claim, exchanged_tokens(), 100)
@@ -1213,6 +1440,23 @@ mod tests {
                 .is_err()
         );
         assert!(!registry.state_path().exists());
+    }
+
+    #[test]
+    fn sign_out_cleanup_removes_files_left_by_an_interrupted_save() {
+        let temp_dir = tempfile::tempdir().unwrap();
+        let registry = FlowRegistry::new(temp_dir.path());
+        for name in [".pending-device-auth.json.flow.tmp", ".auth-a1b2c3"] {
+            fs::write(temp_dir.path().join(name), b"{}").unwrap();
+        }
+
+        registry.clear_with(|| Ok(())).unwrap();
+
+        let remaining: Vec<_> = fs::read_dir(temp_dir.path())
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name())
+            .collect();
+        assert_eq!(remaining, [REGISTRY_LOCK_NAME]);
     }
 
     #[cfg(unix)]

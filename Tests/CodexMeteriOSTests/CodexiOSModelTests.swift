@@ -1,3 +1,4 @@
+import ActivityKit
 import XCTest
 import CodexMeterCore
 @testable import Codexex
@@ -5,8 +6,14 @@ import CodexMeterCore
 @MainActor
 private final class RecordingWakeRegistration: CodexiOSPushRegistering {
     private(set) var disableCount = 0
+    private let relay: LiveActivityCallGate?
+    /// `relay` keeps a removal waiting for its answer.
+    init(relay: LiveActivityCallGate? = nil) { self.relay = relay }
     func enable() async {}
-    func disable() async { disableCount += 1 }
+    func disable() async {
+        disableCount += 1
+        await relay?.wait()
+    }
     func didRegister(deviceToken: Data) async {}
 }
 
@@ -54,6 +61,7 @@ final class CodexiOSModelTests: XCTestCase {
         let model = CodexiOSModel(
             service: StubCodexiOSService(),
             defaults: makeDefaults(),
+            pushRegistrationManager: RecordingWakeRegistration(),
             apiMonitor: makeIsolatedMonitor(),
             openURLAction: { _ in true },
             copyTextAction: { _ in }
@@ -73,6 +81,7 @@ final class CodexiOSModelTests: XCTestCase {
         let model = CodexiOSModel(
             service: StubCodexiOSService(),
             defaults: defaults,
+            pushRegistrationManager: RecordingWakeRegistration(),
             apiMonitor: makeIsolatedMonitor(),
             openURLAction: { _ in true },
             copyTextAction: { _ in }
@@ -92,6 +101,7 @@ final class CodexiOSModelTests: XCTestCase {
         let model = CodexiOSModel(
             service: service,
             defaults: makeDefaults(),
+            pushRegistrationManager: RecordingWakeRegistration(),
             apiMonitor: makeIsolatedMonitor(),
             openURLAction: { _ in true },
             copyTextAction: { _ in }
@@ -117,6 +127,7 @@ final class CodexiOSModelTests: XCTestCase {
         let model = CodexiOSModel(
             service: service,
             defaults: defaults,
+            pushRegistrationManager: RecordingWakeRegistration(),
             apiMonitor: makeIsolatedMonitor(),
             openURLAction: { _ in true },
             copyTextAction: { _ in }
@@ -142,6 +153,7 @@ final class CodexiOSModelTests: XCTestCase {
         let model = CodexiOSModel(
             service: service,
             defaults: makeDefaults(),
+            pushRegistrationManager: RecordingWakeRegistration(),
             apiMonitor: makeIsolatedMonitor(),
             openURLAction: { _ in true },
             copyTextAction: { _ in }
@@ -166,6 +178,7 @@ final class CodexiOSModelTests: XCTestCase {
         let model = CodexiOSModel(
             service: service,
             defaults: defaults,
+            pushRegistrationManager: RecordingWakeRegistration(),
             apiMonitor: makeIsolatedMonitor(),
             openURLAction: { _ in true },
             copyTextAction: { _ in }
@@ -201,6 +214,7 @@ final class CodexiOSModelTests: XCTestCase {
         let model = CodexiOSModel(
             service: service,
             defaults: makeDefaults(),
+            pushRegistrationManager: RecordingWakeRegistration(),
             apiMonitor: makeIsolatedMonitor(),
             openURLAction: { url in
                 await recorder.record(url)
@@ -216,13 +230,23 @@ final class CodexiOSModelTests: XCTestCase {
         let copiedValues = copyRecorder.values
         XCTAssertTrue(model.hasPendingSignIn)
         XCTAssertEqual(model.deviceCode, "ABCD-1234")
+        XCTAssertTrue(model.isSignInCodePresented)
+        XCTAssertEqual(model.signInApproval, .waiting)
         XCTAssertEqual(copiedValues, [])
-        XCTAssertEqual(model.statusMessage, "Safari opened. Enter the device code to continue.")
-        XCTAssertEqual(openedURLs, [url])
+        XCTAssertEqual(openedURLs, [], "Safari must not open before the person has seen the code.")
+        XCTAssertFalse(model.hasOpenedSignInPage)
 
-        await model.openSignInPage()
+        // "Not now" only closes the code, so opening the browser stays the next step.
+        model.isSignInCodePresented = false
+        XCTAssertFalse(model.hasOpenedSignInPage)
+
+        await model.copyCodeAndOpenSignInPage()
         let openedSignInURLs = await recorder.urls()
-        XCTAssertEqual(openedSignInURLs, [url, url])
+        XCTAssertEqual(copyRecorder.values, ["ABCD-1234"])
+        XCTAssertEqual(openedSignInURLs, [url])
+        XCTAssertFalse(model.isSignInCodePresented)
+        XCTAssertTrue(model.hasOpenedSignInPage)
+        XCTAssertEqual(model.statusMessage, "Safari opened. Enter the device code to continue.")
 
         await model.handleSceneDidBecomeActive(
             autoCheckSignInOnReturn: true,
@@ -234,6 +258,7 @@ final class CodexiOSModelTests: XCTestCase {
         XCTAssertTrue(model.isSignedIn)
         XCTAssertTrue(model.hasCompletedOnboarding)
         XCTAssertFalse(model.hasPendingSignIn)
+        XCTAssertFalse(model.hasOpenedSignInPage)
         XCTAssertNotNil(model.snapshot)
         XCTAssertEqual(pollCount, 1)
         XCTAssertEqual(fetchCount, 1)
@@ -251,6 +276,7 @@ final class CodexiOSModelTests: XCTestCase {
         let model = CodexiOSModel(
             service: service,
             defaults: defaults,
+            pushRegistrationManager: RecordingWakeRegistration(),
             apiMonitor: makeIsolatedMonitor(),
             openURLAction: { _ in true },
             copyTextAction: { text in
@@ -265,8 +291,157 @@ final class CodexiOSModelTests: XCTestCase {
         XCTAssertFalse(model.previewModeEnabled)
         XCTAssertTrue(model.hasPendingSignIn)
         XCTAssertEqual(model.deviceCode, "WXYZ-9876")
+        XCTAssertTrue(model.isSignInCodePresented)
         XCTAssertEqual(copyRecorder.values, [])
-        XCTAssertEqual(model.statusMessage, "Safari opened. Enter the device code to continue.")
+        XCTAssertEqual(model.statusMessage, "Copy the code, then open your browser to enter it.")
+    }
+
+    func testColdStartShowsLastReadingOfSavedAccountUntilTheCheckEnds() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let history = CodexUsageHistoryStore(fileURL: root.appendingPathComponent("usage-history.json"))
+        // Stored check times keep whole seconds.
+        let now = Date(timeIntervalSince1970: floor(Date().timeIntervalSince1970))
+        let earlier = makeHistorySnapshot(capturedAt: now.addingTimeInterval(-7_200), usedPercent: 12)
+        let last = makeHistorySnapshot(capturedAt: now.addingTimeInterval(-3_600), usedPercent: 34)
+        let otherAccount = makeHistorySnapshot(
+            capturedAt: now.addingTimeInterval(-60), usedPercent: 90, email: "history-b@example.test"
+        )
+        for snapshot in [earlier, last, otherAccount] { _ = await history.append(snapshot: snapshot) }
+        let gate = SnapshotFetchGate()
+        let service = StubCodexiOSService(fetchHandler: { await gate.wait() }, storedAccount: last.account)
+        let model = CodexiOSModel(
+            service: service,
+            defaults: makeDefaults(),
+            historyStore: history,
+            liveActivityManager: StubCodexiOSLiveActivityManager(state: .init(isAvailable: true, activityID: nil)),
+            pushRegistrationManager: RecordingWakeRegistration(),
+            apiMonitor: makeIsolatedMonitor(),
+            openURLAction: { _ in true },
+            copyTextAction: { _ in }
+        )
+        XCTAssertTrue(CodexiOSShellView.showsLaunchLoading(for: model, hasCompletedOnboarding: true))
+
+        let start = Task { @MainActor in await model.start() }
+        while await service.fetchCallCount() == 0 { await Task.yield() }
+
+        XCTAssertTrue(model.isCheckingSavedAccount)
+        XCTAssertFalse(CodexiOSShellView.showsLaunchLoading(for: model, hasCompletedOnboarding: true))
+        XCTAssertTrue(CodexiOSShellView.showsLaunchLoading(for: model, hasCompletedOnboarding: false))
+        XCTAssertEqual(model.snapshot?.capturedAt, last.capturedAt)
+        XCTAssertEqual(model.lastUpdatedAt, last.capturedAt)
+        XCTAssertEqual(model.snapshot?.codexLimit?.weeklyWindow?.usedPercent, 34)
+        XCTAssertEqual(model.snapshot?.codexLimit?.fiveHourWindow?.usedPercent, 34)
+        XCTAssertEqual(model.usageHistory.compactMap { $0.weekly?.usedPercent }, [12, 34])
+
+        let fresh = makeHistorySnapshot(capturedAt: now, usedPercent: 41)
+        await gate.release(snapshot: fresh)
+        await start.value
+
+        XCTAssertTrue(model.isSignedIn)
+        XCTAssertEqual(model.snapshot, fresh)
+        XCTAssertEqual(model.lastUpdatedAt, fresh.capturedAt)
+    }
+
+    func testOfflineColdStartKeepsLastReadingWithoutRepublishingIt() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let history = CodexUsageHistoryStore(fileURL: root.appendingPathComponent("usage-history.json"))
+        let now = Date(timeIntervalSince1970: floor(Date().timeIntervalSince1970))
+        // The reset has passed since the last check.
+        let last = makeHistorySnapshot(
+            capturedAt: now.addingTimeInterval(-3_600), usedPercent: 34, resetsAt: now.addingTimeInterval(-600)
+        )
+        _ = await history.append(snapshot: last)
+        let liveActivity = StubCodexiOSLiveActivityManager(state: .init(isAvailable: true, activityID: "running"))
+        let widgets = ColdStartWidgetRecorder()
+        let model = CodexiOSModel(
+            service: StubCodexiOSService(
+                outcomeHandler: {
+                    .unavailable(message: "No internet connection.", hasStoredCredentials: true, retry: .immediate)
+                },
+                storedAccount: last.account
+            ),
+            defaults: makeDefaults(),
+            historyStore: history,
+            liveActivityManager: liveActivity,
+            backgroundRefreshScheduler: StubBackgroundRefreshScheduler(),
+            pushRegistrationManager: RecordingWakeRegistration(),
+            widgetPublisher: widgets,
+            apiMonitor: makeIsolatedMonitor(),
+            openURLAction: { _ in true },
+            copyTextAction: { _ in }
+        )
+
+        await model.start()
+
+        XCTAssertEqual(model.liveAccountState, .unavailable)
+        XCTAssertEqual(model.errorMessage, "No internet connection.")
+        XCTAssertEqual(model.lastUpdatedAt, last.capturedAt)
+        let weekly = try XCTUnwrap(model.snapshot?.codexLimit?.weeklyWindow)
+        XCTAssertEqual(weekly.usedPercent, 34)
+        XCTAssertEqual(CodexiOSResetDashboardView.resetText(for: weekly.resetsAt, now: now), CodexTimeText.resetPassed)
+        let calls = await liveActivity.recordedCalls()
+        // The activity marks its own reading as old; one rebuilt from history must not reach it.
+        XCTAssertEqual(calls, [.recover, .redraw(showUsedQuota: false, afterFailure: true)])
+        XCTAssertFalse(widgets.updates.isEmpty)
+        XCTAssertTrue(widgets.updates.allSatisfy { if case .updated = $0.quota { false } else { true } })
+    }
+
+    func testColdStartNeverShowsAnotherAccountsReading() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let history = CodexUsageHistoryStore(fileURL: root.appendingPathComponent("usage-history.json"))
+        _ = await history.append(snapshot: makeHistorySnapshot(capturedAt: Date(), usedPercent: 34))
+        let model = CodexiOSModel(
+            service: StubCodexiOSService(
+                outcomeHandler: {
+                    .unavailable(message: "No internet connection.", hasStoredCredentials: true, retry: .immediate)
+                },
+                storedAccount: CodexAccount(authType: "chatgpt", email: "history-b@example.test", planType: "pro")
+            ),
+            defaults: makeDefaults(),
+            historyStore: history,
+            liveActivityManager: StubCodexiOSLiveActivityManager(state: .init(isAvailable: true, activityID: nil)),
+            pushRegistrationManager: RecordingWakeRegistration(),
+            apiMonitor: makeIsolatedMonitor(),
+            openURLAction: { _ in true },
+            copyTextAction: { _ in }
+        )
+
+        await model.start()
+
+        XCTAssertNil(model.snapshot)
+        XCTAssertNil(model.lastUpdatedAt)
+        XCTAssertTrue(model.usageHistory.isEmpty)
+    }
+
+    func testColdStartRemovesLastReadingWhenTheCheckFindsNoSignIn() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let history = CodexUsageHistoryStore(fileURL: root.appendingPathComponent("usage-history.json"))
+        let last = makeHistorySnapshot(capturedAt: Date(), usedPercent: 34)
+        _ = await history.append(snapshot: last)
+        let model = CodexiOSModel(
+            service: StubCodexiOSService(
+                outcomeHandler: { .authExpired("Sign-in expired. Sign in again.") },
+                storedAccount: last.account
+            ),
+            defaults: makeDefaults(),
+            historyStore: history,
+            liveActivityManager: StubCodexiOSLiveActivityManager(state: .init(isAvailable: true, activityID: nil)),
+            pushRegistrationManager: RecordingWakeRegistration(),
+            apiMonitor: makeIsolatedMonitor(),
+            openURLAction: { _ in true },
+            copyTextAction: { _ in }
+        )
+
+        await model.start()
+
+        XCTAssertEqual(model.liveAccountState, .authExpired)
+        XCTAssertNil(model.snapshot)
+        XCTAssertNil(model.lastUpdatedAt)
+        XCTAssertTrue(model.usageHistory.isEmpty)
     }
 
     func testRefreshUsesAuthModeInsteadOfStatusText() async {
@@ -282,6 +457,7 @@ final class CodexiOSModelTests: XCTestCase {
         let model = CodexiOSModel(
             service: service,
             defaults: makeDefaults(),
+            pushRegistrationManager: RecordingWakeRegistration(),
             apiMonitor: makeIsolatedMonitor(),
             openURLAction: { _ in true },
             copyTextAction: { _ in }
@@ -305,6 +481,7 @@ final class CodexiOSModelTests: XCTestCase {
         let model = CodexiOSModel(
             service: service,
             defaults: makeDefaults(),
+            pushRegistrationManager: RecordingWakeRegistration(),
             apiMonitor: makeIsolatedMonitor(),
             openURLAction: { _ in true },
             copyTextAction: { _ in }
@@ -326,6 +503,7 @@ final class CodexiOSModelTests: XCTestCase {
             service: makeSignedInService(),
             defaults: defaults,
             liveActivityManager: liveActivity,
+            pushRegistrationManager: RecordingWakeRegistration(),
             apiMonitor: makeIsolatedMonitor(),
             openURLAction: { _ in true },
             copyTextAction: { _ in }
@@ -362,6 +540,7 @@ final class CodexiOSModelTests: XCTestCase {
             service: makeSignedInService(),
             defaults: defaults,
             liveActivityManager: liveActivity,
+            pushRegistrationManager: RecordingWakeRegistration(),
             apiMonitor: makeIsolatedMonitor(),
             openURLAction: { _ in true },
             copyTextAction: { _ in }
@@ -390,6 +569,7 @@ final class CodexiOSModelTests: XCTestCase {
             service: makeSignedInService(),
             defaults: defaults,
             liveActivityManager: liveActivity,
+            pushRegistrationManager: RecordingWakeRegistration(),
             apiMonitor: makeIsolatedMonitor(),
             openURLAction: { _ in true },
             copyTextAction: { _ in }
@@ -432,6 +612,7 @@ final class CodexiOSModelTests: XCTestCase {
             service: service,
             defaults: makeDefaults(),
             liveActivityManager: liveActivity,
+            pushRegistrationManager: RecordingWakeRegistration(),
             apiMonitor: makeIsolatedMonitor(),
             openURLAction: { _ in true },
             copyTextAction: { _ in }
@@ -455,6 +636,7 @@ final class CodexiOSModelTests: XCTestCase {
             }),
             defaults: makeDefaults(),
             liveActivityManager: liveActivity,
+            pushRegistrationManager: RecordingWakeRegistration(),
             apiMonitor: makeIsolatedMonitor(),
             openURLAction: { _ in true },
             copyTextAction: { _ in }
@@ -485,6 +667,7 @@ final class CodexiOSModelTests: XCTestCase {
             }),
             defaults: makeDefaults(),
             liveActivityManager: liveActivity,
+            pushRegistrationManager: RecordingWakeRegistration(),
             apiMonitor: makeIsolatedMonitor(),
             openURLAction: { _ in true },
             copyTextAction: { _ in }
@@ -509,6 +692,7 @@ final class CodexiOSModelTests: XCTestCase {
             }),
             defaults: makeDefaults(),
             liveActivityManager: liveActivity,
+            pushRegistrationManager: RecordingWakeRegistration(),
             apiMonitor: makeIsolatedMonitor(),
             openURLAction: { _ in true },
             copyTextAction: { _ in }
@@ -522,6 +706,66 @@ final class CodexiOSModelTests: XCTestCase {
         XCTAssertEqual(model.errorMessage, "OpenAI is having trouble right now. Try again soon.")
     }
 
+    func testSignOutDeletesTokensBeforeTheLiveActivityAndTheRelay() async {
+        let relay = LiveActivityCallGate()
+        let push = RecordingWakeRegistration(relay: relay)
+        let liveActivity = StubCodexiOSLiveActivityManager(
+            state: .init(isAvailable: true, activityID: "running")
+        )
+        let service = StubCodexiOSService(signOutHandler: {
+            let calls = await liveActivity.recordedCalls()
+            XCTAssertEqual(calls, [])
+        })
+        let model = CodexiOSModel(
+            service: service,
+            defaults: makeDefaults(),
+            liveActivityManager: liveActivity,
+            backgroundRefreshScheduler: StubBackgroundRefreshScheduler(),
+            pushRegistrationManager: push,
+            apiMonitor: makeIsolatedMonitor(),
+            openURLAction: { _ in true }, copyTextAction: { _ in }
+        )
+
+        let signOut = Task { @MainActor in await model.signOut() }
+        while push.disableCount == 0 { await Task.yield() }
+        let signOutCount = await service.signOutCallCount()
+        await relay.release()
+        await signOut.value
+
+        XCTAssertEqual(signOutCount, 1)
+        let calls = await liveActivity.recordedCalls()
+        XCTAssertEqual(calls, [.stop])
+    }
+
+    func testSlowRelayDoesNotDelayTheFirstQuotaCheck() async {
+        let relay = LiveActivityCallGate()
+        let push = RecordingWakeRegistration(relay: relay)
+        let service = makeSignedInService()
+        let model = CodexiOSModel(
+            service: service,
+            defaults: makeDefaults(),
+            liveActivityManager: StubCodexiOSLiveActivityManager(
+                state: .init(isAvailable: true, activityID: nil)
+            ),
+            backgroundRefreshScheduler: StubBackgroundRefreshScheduler(),
+            pushRegistrationManager: push,
+            apiMonitor: makeIsolatedMonitor(),
+            openURLAction: { _ in true }, copyTextAction: { _ in }
+        )
+
+        let start = Task { @MainActor in await model.start() }
+        let deadline = Date().addingTimeInterval(3)
+        while await service.fetchCallCount() == 0, Date() < deadline {
+            try? await Task.sleep(for: .milliseconds(5))
+        }
+        let fetchCount = await service.fetchCallCount()
+        await relay.release()
+        await start.value
+
+        XCTAssertEqual(push.disableCount, 1)
+        XCTAssertEqual(fetchCount, 1)
+    }
+
     func testSignOutWinsOverAnInFlightStart() async {
         let defaults = makeDefaults()
         let liveActivity = StubCodexiOSLiveActivityManager(
@@ -533,6 +777,7 @@ final class CodexiOSModelTests: XCTestCase {
             service: makeSignedInService(),
             defaults: defaults,
             liveActivityManager: liveActivity,
+            pushRegistrationManager: RecordingWakeRegistration(),
             apiMonitor: makeIsolatedMonitor(),
             openURLAction: { _ in true },
             copyTextAction: { _ in }
@@ -569,6 +814,7 @@ final class CodexiOSModelTests: XCTestCase {
             service: StubCodexiOSService(),
             defaults: defaults,
             liveActivityManager: liveActivity,
+            pushRegistrationManager: RecordingWakeRegistration(),
             apiMonitor: makeIsolatedMonitor(),
             openURLAction: { _ in true },
             copyTextAction: { _ in }
@@ -605,6 +851,7 @@ final class CodexiOSModelTests: XCTestCase {
             liveActivityManager: StubCodexiOSLiveActivityManager(
                 state: .init(isAvailable: true, activityID: nil)
             ),
+            pushRegistrationManager: RecordingWakeRegistration(),
             apiMonitor: makeIsolatedMonitor(),
             openURLAction: { _ in true },
             copyTextAction: { _ in }
@@ -639,6 +886,7 @@ final class CodexiOSModelTests: XCTestCase {
             }),
             defaults: defaults,
             liveActivityManager: liveActivity,
+            pushRegistrationManager: RecordingWakeRegistration(),
             apiMonitor: makeIsolatedMonitor(),
             openURLAction: { _ in true },
             copyTextAction: { _ in }
@@ -672,6 +920,7 @@ final class CodexiOSModelTests: XCTestCase {
             ),
             defaults: makeDefaults(),
             liveActivityManager: liveActivity,
+            pushRegistrationManager: RecordingWakeRegistration(),
             apiMonitor: makeIsolatedMonitor(),
             openURLAction: { _ in true },
             copyTextAction: { _ in }
@@ -688,6 +937,110 @@ final class CodexiOSModelTests: XCTestCase {
         XCTAssertEqual(showUsedQuotaValues, [true])
     }
 
+    func testDiscreetChangeReachesTheActivityWhenTheModelHasNoReading() async {
+        let liveActivity = StubCodexiOSLiveActivityManager(
+            state: .init(isAvailable: true, activityID: "existing")
+        )
+        let model = CodexiOSModel(
+            service: StubCodexiOSService(fetchHandler: {
+                throw CodexiOSError.requestFailed(500)
+            }),
+            defaults: makeDefaults(),
+            liveActivityManager: liveActivity,
+            backgroundRefreshScheduler: StubBackgroundRefreshScheduler(),
+            pushRegistrationManager: RecordingWakeRegistration(),
+            widgetPublisher: ResetTestWidgetPublisher(),
+            apiMonitor: makeIsolatedMonitor(),
+            openURLAction: { _ in true }, copyTextAction: { _ in }
+        )
+        await model.start()
+        await liveActivity.resetCalls()
+
+        await model.discreetExternalSummaryDidChange(true)
+
+        let calls = await liveActivity.recordedCalls()
+        XCTAssertEqual(calls, [.redraw(showUsedQuota: false, afterFailure: false)])
+    }
+
+    func testReadingWithoutAWeeklyPeriodKeepsTheActivityAsStale() async {
+        let fiveHourOnly = CodexSnapshot(
+            capturedAt: Date(),
+            executablePath: "Codexex iOS Tests",
+            account: CodexAccount(authType: "chatgpt", email: nil, planType: "pro"),
+            limits: [
+                CodexLimit(
+                    id: "codex",
+                    rawLimitName: "Codex",
+                    bucket: .codex,
+                    primary: CodexQuotaWindow(usedPercent: 20, windowDurationMinutes: 300, resetsAt: nil),
+                    secondary: nil
+                )
+            ]
+        )
+        let model = CodexiOSModel(
+            service: StubCodexiOSService(outcomeHandler: { .loaded(fiveHourOnly) }),
+            defaults: makeDefaults(),
+            liveActivityManager: StubCodexiOSLiveActivityManager(
+                state: .init(isAvailable: true, activityID: "running")
+            ),
+            backgroundRefreshScheduler: StubBackgroundRefreshScheduler(),
+            pushRegistrationManager: RecordingWakeRegistration(),
+            apiMonitor: makeIsolatedMonitor(),
+            openURLAction: { _ in true }, copyTextAction: { _ in }
+        )
+
+        await model.refresh()
+
+        XCTAssertTrue(model.isLiveActivityRunning)
+        XCTAssertTrue(model.isLiveActivityStale)
+    }
+
+    func testBackgroundReadingWithoutAWeeklyPeriodReportsSuccessUntilACheckFails() async {
+        let fiveHourOnly = CodexSnapshot(
+            capturedAt: Date(),
+            executablePath: "Codexex iOS Tests",
+            account: CodexAccount(authType: "chatgpt", email: nil, planType: "pro"),
+            limits: [
+                CodexLimit(
+                    id: "codex",
+                    rawLimitName: "Codex",
+                    bucket: .codex,
+                    primary: CodexQuotaWindow(usedPercent: 20, windowDurationMinutes: 300, resetsAt: nil),
+                    secondary: nil
+                )
+            ]
+        )
+        let sequence = FetchSequence([
+            .success(CodexiOSPreviewData.snapshot()), .success(fiveHourOnly), .failure(500)
+        ])
+        let model = CodexiOSModel(
+            service: StubCodexiOSService(fetchHandler: { try await sequence.next() }),
+            defaults: makeDefaults(),
+            liveActivityManager: StubCodexiOSLiveActivityManager(
+                state: .init(isAvailable: true, activityID: "running")
+            ),
+            backgroundRefreshScheduler: StubBackgroundRefreshScheduler(),
+            pushRegistrationManager: RecordingWakeRegistration(),
+            widgetPublisher: ResetTestWidgetPublisher(),
+            apiMonitor: makeIsolatedMonitor(),
+            openURLAction: { _ in true }, copyTextAction: { _ in }
+        )
+        await model.refresh()
+        XCTAssertFalse(model.isLiveActivityStale)
+
+        let fetched = await model.refreshLiveActivityInBackground()
+
+        XCTAssertTrue(fetched)
+        XCTAssertEqual(model.snapshot, fiveHourOnly)
+        XCTAssertTrue(model.isLiveActivityRunning)
+        XCTAssertTrue(model.isLiveActivityStale)
+
+        let failed = await model.refreshLiveActivityInBackground()
+
+        XCTAssertFalse(failed)
+        XCTAssertTrue(model.isLiveActivityStale)
+    }
+
     func testSampleModeNeverDrivesTheLiveActivity() async {
         let defaults = makeDefaults()
         defaults.set(true, forKey: CodexiOSSettingsKeys.previewModeEnabled)
@@ -698,6 +1051,7 @@ final class CodexiOSModelTests: XCTestCase {
             service: StubCodexiOSService(),
             defaults: defaults,
             liveActivityManager: liveActivity,
+            pushRegistrationManager: RecordingWakeRegistration(),
             apiMonitor: makeIsolatedMonitor(),
             openURLAction: { _ in true },
             copyTextAction: { _ in }
@@ -728,6 +1082,7 @@ final class CodexiOSModelTests: XCTestCase {
             service: service,
             defaults: makeDefaults(),
             liveActivityManager: liveActivity,
+            pushRegistrationManager: RecordingWakeRegistration(),
             apiMonitor: makeIsolatedMonitor(),
             openURLAction: { _ in true },
             copyTextAction: { _ in }
@@ -753,6 +1108,7 @@ final class CodexiOSModelTests: XCTestCase {
                 state: .init(isAvailable: true, activityID: nil)
             ),
             pushRegistrationManager: push,
+            widgetPublisher: ResetTestWidgetPublisher(),
             apiMonitor: makeIsolatedMonitor(),
             openURLAction: { _ in true }, copyTextAction: { _ in }
         )
@@ -762,6 +1118,68 @@ final class CodexiOSModelTests: XCTestCase {
         XCTAssertEqual(push.disableCount, 1)
         let fetchCount = await service.fetchCallCount()
         XCTAssertEqual(fetchCount, 0)
+    }
+
+    func testSilentPushOnTheOpenModelReportsOnlyWhatThisCheckDid() async {
+        let now = Date()
+        let outcomes = SnapshotOutcomeQueue([
+            .loaded(makeHistorySnapshot(capturedAt: now.addingTimeInterval(-600), usedPercent: 20)),
+            .loaded(makeHistorySnapshot(capturedAt: now, usedPercent: 30)),
+            .unavailable(
+                message: "Try again later.", hasStoredCredentials: true,
+                retry: .init(retryAfter: now.addingTimeInterval(3_600), isTransient: true)
+            )
+        ])
+        let service = StubCodexiOSService(outcomeHandler: { await outcomes.next() })
+        let model = CodexiOSModel(
+            service: service,
+            defaults: makeDefaults(),
+            liveActivityManager: StubCodexiOSLiveActivityManager(state: .init(isAvailable: true, activityID: "running")),
+            backgroundRefreshScheduler: StubBackgroundRefreshScheduler(),
+            pushRegistrationManager: RecordingWakeRegistration(),
+            widgetPublisher: ResetTestWidgetPublisher(),
+            apiMonitor: makeIsolatedMonitor(),
+            openURLAction: { _ in true }, copyTextAction: { _ in }
+        )
+        await model.refresh()
+
+        let updated = await CodexiOSSilentPushQuotaCheck.run(on: model)
+        XCTAssertEqual(updated, .newData)
+        XCTAssertEqual(model.lastUpdatedAt, now)
+
+        // A failed check keeps the old reading, which must not count as new.
+        let failed = await CodexiOSSilentPushQuotaCheck.run(on: model)
+        XCTAssertEqual(failed, .failed)
+        XCTAssertEqual(model.lastUpdatedAt, now)
+
+        let waiting = await CodexiOSSilentPushQuotaCheck.run(on: model)
+        let fetchCount = await service.fetchCallCount()
+        XCTAssertEqual(waiting, .noData)
+        XCTAssertEqual(fetchCount, 3, "Nothing is asked during the cooldown.")
+    }
+
+    func testSilentPushLeavesAPendingSignInAlone() async {
+        let service = StubCodexiOSService(outcomeHandler: { .signedOut })
+        let model = CodexiOSModel(
+            service: service,
+            defaults: makeDefaults(),
+            liveActivityManager: StubCodexiOSLiveActivityManager(state: .init(isAvailable: true, activityID: "running")),
+            backgroundRefreshScheduler: StubBackgroundRefreshScheduler(),
+            pushRegistrationManager: RecordingWakeRegistration(),
+            widgetPublisher: ResetTestWidgetPublisher(),
+            apiMonitor: makeIsolatedMonitor(),
+            openURLAction: { _ in true }, copyTextAction: { _ in }
+        )
+        await model.beginSignIn()
+        XCTAssertTrue(model.hasPendingSignIn)
+
+        let result = await CodexiOSSilentPushQuotaCheck.run(on: model)
+        _ = await model.refreshLiveActivityInBackground(refreshAPIWidgets: false)
+        let fetchCount = await service.fetchCallCount()
+        XCTAssertEqual(result, .noData)
+        XCTAssertEqual(fetchCount, 0)
+        XCTAssertTrue(model.hasPendingSignIn)
+        XCTAssertNotNil(model.deviceCode)
     }
 
     func testBackgroundSignOutDoesNotReportSuccessfulRefresh() async {
@@ -809,6 +1227,7 @@ final class CodexiOSModelTests: XCTestCase {
                 .authExpired("Sign-in expired. Sign in again.")
             }),
             defaults: makeDefaults(),
+            pushRegistrationManager: RecordingWakeRegistration(),
             apiMonitor: makeIsolatedMonitor(),
             openURLAction: { _ in true },
             copyTextAction: { _ in }
@@ -834,6 +1253,7 @@ final class CodexiOSModelTests: XCTestCase {
                 )
             }),
             defaults: makeDefaults(),
+            pushRegistrationManager: RecordingWakeRegistration(),
             apiMonitor: makeIsolatedMonitor(),
             openURLAction: { _ in true },
             copyTextAction: { _ in }
@@ -857,6 +1277,7 @@ final class CodexiOSModelTests: XCTestCase {
         let model = CodexiOSModel(
             service: service,
             defaults: makeDefaults(),
+            pushRegistrationManager: RecordingWakeRegistration(),
             apiMonitor: makeIsolatedMonitor(),
             openURLAction: { _ in true },
             copyTextAction: { _ in }
@@ -882,6 +1303,7 @@ final class CodexiOSModelTests: XCTestCase {
         let model = CodexiOSModel(
             service: service,
             defaults: makeDefaults(),
+            pushRegistrationManager: RecordingWakeRegistration(),
             apiMonitor: makeIsolatedMonitor(),
             openURLAction: { _ in true },
             copyTextAction: { _ in }
@@ -911,6 +1333,7 @@ final class CodexiOSModelTests: XCTestCase {
         let model = CodexiOSModel(
             service: service,
             defaults: makeDefaults(),
+            pushRegistrationManager: RecordingWakeRegistration(),
             apiMonitor: makeIsolatedMonitor(),
             openURLAction: { _ in
                 XCTFail("Recovered sign-in must not open Safari without a tap.")
@@ -932,6 +1355,7 @@ final class CodexiOSModelTests: XCTestCase {
         let model = CodexiOSModel(
             service: service,
             defaults: makeDefaults(),
+            pushRegistrationManager: RecordingWakeRegistration(),
             apiMonitor: makeIsolatedMonitor(),
             openURLAction: { _ in true },
             copyTextAction: { _ in }
@@ -941,10 +1365,58 @@ final class CodexiOSModelTests: XCTestCase {
         await model.cancelSignIn()
         let cancelCount = await service.cancelCallCount()
 
+        XCTAssertFalse(model.isSignInCodePresented)
         XCTAssertEqual(model.liveAccountState, .signedOut)
         XCTAssertNil(model.flowID)
         XCTAssertNil(model.deviceCode)
         XCTAssertEqual(cancelCount, 1)
+    }
+
+    func testStartAgainGetsANewCodeWhileACheckIsRunning() async {
+        let reply = LiveActivityCallGate()
+        let service = StubCodexiOSService(pollHandler: { _ in
+            await reply.wait()
+            return .pending("Still waiting.")
+        })
+        let model = CodexiOSModel(
+            service: service,
+            defaults: makeDefaults(),
+            pushRegistrationManager: RecordingWakeRegistration(),
+            apiMonitor: makeIsolatedMonitor(),
+            openURLAction: { _ in true },
+            copyTextAction: { _ in }
+        )
+        await model.beginSignIn()
+        let check = Task { @MainActor in await model.checkSignIn() }
+        while await service.pollCallCount() == 0 { await Task.yield() }
+
+        await model.restartSignIn()
+
+        XCTAssertTrue(model.hasPendingSignIn)
+        XCTAssertEqual(model.deviceCode, "CODE-0000")
+        XCTAssertFalse(model.isSigningIn)
+        await reply.release()
+        await check.value
+        XCTAssertTrue(model.hasPendingSignIn)
+        XCTAssertFalse(model.isSigningIn)
+    }
+
+    func testOnboardingAnswersTheWidgetsRequestToConnect() async {
+        let model = CodexiOSModel(
+            service: makeSignedInService(),
+            defaults: makeDefaults(),
+            pushRegistrationManager: RecordingWakeRegistration(),
+            apiMonitor: makeIsolatedMonitor(),
+            openURLAction: { _ in true },
+            copyTextAction: { _ in }
+        )
+        await model.handleWidgetLink(.connectSubscription)
+        XCTAssertEqual(model.requestedWidgetLink, .connectSubscription)
+
+        await model.refresh()
+
+        XCTAssertTrue(model.hasCompletedOnboarding)
+        XCTAssertNil(model.requestedWidgetLink)
     }
 
     func testCopyIsOnlyPerformedByExplicitCopyAction() async {
@@ -952,6 +1424,7 @@ final class CodexiOSModelTests: XCTestCase {
         let model = CodexiOSModel(
             service: StubCodexiOSService(),
             defaults: makeDefaults(),
+            pushRegistrationManager: RecordingWakeRegistration(),
             apiMonitor: makeIsolatedMonitor(),
             openURLAction: { _ in true },
             copyTextAction: { copyRecorder.record($0) }
@@ -969,22 +1442,24 @@ final class CodexiOSModelTests: XCTestCase {
         let model = CodexiOSModel(
             service: StubCodexiOSService(),
             defaults: makeDefaults(),
+            pushRegistrationManager: RecordingWakeRegistration(),
             apiMonitor: makeIsolatedMonitor(),
             openURLAction: { _ in false },
             copyTextAction: { copyRecorder.record($0) }
         )
 
         await model.beginSignIn()
+        XCTAssertTrue(copyRecorder.values.isEmpty)
+
+        await model.copyCodeAndOpenSignInPage()
 
         XCTAssertTrue(model.hasPendingSignIn)
         XCTAssertNil(model.errorMessage)
+        XCTAssertEqual(model.signInApproval, .browserUnavailable)
         XCTAssertEqual(
             model.statusMessage,
             "Could not open Safari. Copy the code, then open auth.openai.com/codex/device manually."
         )
-        XCTAssertTrue(copyRecorder.values.isEmpty)
-
-        model.copyCode()
         XCTAssertEqual(copyRecorder.values, ["CODE-0000"])
     }
 
@@ -997,6 +1472,7 @@ final class CodexiOSModelTests: XCTestCase {
             service: service,
             defaults: makeDefaults(),
             liveActivityManager: liveActivity,
+            pushRegistrationManager: RecordingWakeRegistration(),
             apiMonitor: makeIsolatedMonitor(),
             openURLAction: { _ in true },
             copyTextAction: { _ in }
@@ -1036,6 +1512,7 @@ final class CodexiOSModelTests: XCTestCase {
             service: service,
             defaults: makeDefaults(),
             liveActivityManager: liveActivity,
+            pushRegistrationManager: RecordingWakeRegistration(),
             apiMonitor: makeIsolatedMonitor(),
             openURLAction: { _ in true },
             copyTextAction: { _ in }
@@ -1078,6 +1555,7 @@ final class CodexiOSModelTests: XCTestCase {
         let first = CodexiOSModel(
             service: StubCodexiOSService(),
             defaults: makeDefaults(),
+            pushRegistrationManager: RecordingWakeRegistration(),
             apiMonitor: makeIsolatedMonitor(),
             openURLAction: { _ in true },
             copyTextAction: { _ in }
@@ -1085,6 +1563,7 @@ final class CodexiOSModelTests: XCTestCase {
         let second = CodexiOSModel(
             service: StubCodexiOSService(),
             defaults: makeDefaults(),
+            pushRegistrationManager: RecordingWakeRegistration(),
             apiMonitor: makeIsolatedMonitor(),
             openURLAction: { _ in true },
             copyTextAction: { _ in }
@@ -1097,6 +1576,7 @@ final class CodexiOSModelTests: XCTestCase {
         let first = CodexiOSModel(
             service: StubCodexiOSService(),
             defaults: makeDefaults(),
+            pushRegistrationManager: RecordingWakeRegistration(),
             apiMonitor: makeIsolatedMonitor(),
             openURLAction: { _ in true },
             copyTextAction: { _ in }
@@ -1104,6 +1584,7 @@ final class CodexiOSModelTests: XCTestCase {
         let second = CodexiOSModel(
             service: StubCodexiOSService(),
             defaults: makeDefaults(),
+            pushRegistrationManager: RecordingWakeRegistration(),
             apiMonitor: makeIsolatedMonitor(),
             openURLAction: { _ in true },
             copyTextAction: { _ in }
@@ -1128,6 +1609,7 @@ final class CodexiOSModelTests: XCTestCase {
             service: StubCodexiOSService(),
             defaults: makeDefaults(),
             liveActivityCoordinator: coordinator,
+            pushRegistrationManager: RecordingWakeRegistration(),
             apiMonitor: makeIsolatedMonitor(),
             openURLAction: { _ in true },
             copyTextAction: { _ in }
@@ -1136,6 +1618,7 @@ final class CodexiOSModelTests: XCTestCase {
             service: StubCodexiOSService(),
             defaults: makeDefaults(),
             liveActivityCoordinator: coordinator,
+            pushRegistrationManager: RecordingWakeRegistration(),
             apiMonitor: makeIsolatedMonitor(),
             openURLAction: { _ in true },
             copyTextAction: { _ in }
@@ -1172,6 +1655,7 @@ final class CodexiOSModelTests: XCTestCase {
             service: StubCodexiOSService(fetchHandler: { await backgroundGate.wait() }),
             defaults: makeDefaults(),
             liveActivityCoordinator: coordinator,
+            pushRegistrationManager: RecordingWakeRegistration(),
             apiMonitor: makeIsolatedMonitor(),
             openURLAction: { _ in true },
             copyTextAction: { _ in }
@@ -1180,6 +1664,7 @@ final class CodexiOSModelTests: XCTestCase {
             service: StubCodexiOSService(outcomeHandler: { .loaded(newer) }),
             defaults: makeDefaults(),
             liveActivityCoordinator: coordinator,
+            pushRegistrationManager: RecordingWakeRegistration(),
             apiMonitor: makeIsolatedMonitor(),
             openURLAction: { _ in true },
             copyTextAction: { _ in }
@@ -1278,6 +1763,7 @@ final class CodexiOSModelTests: XCTestCase {
             liveActivityManager: StubCodexiOSLiveActivityManager(
                 state: .init(isAvailable: true, activityID: nil)
             ),
+            pushRegistrationManager: RecordingWakeRegistration(),
             apiMonitor: makeIsolatedMonitor(),
             openURLAction: { _ in true },
             copyTextAction: { _ in }
@@ -1289,6 +1775,7 @@ final class CodexiOSModelTests: XCTestCase {
             liveActivityManager: StubCodexiOSLiveActivityManager(
                 state: .init(isAvailable: true, activityID: "running")
             ),
+            pushRegistrationManager: RecordingWakeRegistration(),
             apiMonitor: makeIsolatedMonitor(),
             openURLAction: { _ in true },
             copyTextAction: { _ in }
@@ -1311,6 +1798,7 @@ final class CodexiOSModelTests: XCTestCase {
         let model = CodexiOSModel(
             service: service,
             defaults: makeDefaults(),
+            pushRegistrationManager: RecordingWakeRegistration(),
             apiMonitor: makeIsolatedMonitor(),
             openURLAction: { _ in true },
             copyTextAction: { _ in }
@@ -1341,6 +1829,7 @@ final class CodexiOSModelTests: XCTestCase {
             defaults: makeDefaults(),
             liveActivityManager: liveActivity,
             backgroundRefreshScheduler: scheduler,
+            pushRegistrationManager: RecordingWakeRegistration(),
             apiMonitor: makeIsolatedMonitor(),
             openURLAction: { _ in true },
             copyTextAction: { _ in }
@@ -1351,6 +1840,10 @@ final class CodexiOSModelTests: XCTestCase {
         XCTAssertFalse(success)
         XCTAssertEqual(scheduler.scheduledCadences.count, 1)
         XCTAssertEqual(scheduler.scheduledCadences.last, 300)
+        // The model of a background wake has no reading, so the activity marks its own as old.
+        let calls = await liveActivity.recordedCalls()
+        XCTAssertEqual(calls, [.recover, .redraw(showUsedQuota: false, afterFailure: true)])
+        XCTAssertTrue(model.isLiveActivityStale)
     }
 
     func testResetClearsDefaultsHistoryAndCredentialsWithoutExiting() async throws {
@@ -1367,6 +1860,7 @@ final class CodexiOSModelTests: XCTestCase {
             service: service,
             defaults: defaults,
             historyStore: history,
+            pushRegistrationManager: RecordingWakeRegistration(),
             apiMonitor: makeIsolatedMonitor(),
             openURLAction: { _ in true },
             copyTextAction: { _ in }
@@ -1398,6 +1892,7 @@ final class CodexiOSModelTests: XCTestCase {
             }),
             defaults: defaults,
             historyStore: history,
+            pushRegistrationManager: RecordingWakeRegistration(),
             apiMonitor: makeIsolatedMonitor(),
             openURLAction: { _ in true },
             copyTextAction: { _ in }
@@ -1407,6 +1902,7 @@ final class CodexiOSModelTests: XCTestCase {
 
         XCTAssertEqual(model.liveAccountState, .unavailable)
         XCTAssertEqual(model.errorMessage, "Some local data could not be deleted. Keychain deletion failed.")
+        XCTAssertEqual(model.resetFailureMessage, model.errorMessage)
         XCTAssertFalse(fileManager.fileExists(atPath: fileURL.path))
         XCTAssertNil(defaults.object(forKey: CodexiOSSettingsKeys.hasCompletedOnboarding))
         XCTAssertTrue(model.hasCompletedOnboarding)
@@ -1422,6 +1918,7 @@ final class CodexiOSModelTests: XCTestCase {
         defaults.set(true, forKey: CodexiOSSettingsKeys.previewModeEnabled)
         defaults.set(true, forKey: CodexiOSSettingsKeys.hasCompletedOnboarding)
         defaults.set(600, forKey: CodexiOSSettingsKeys.refreshIntervalSeconds)
+        let pendingKey = "codexex.openAIAPIKeyRemovalPending"
         var deletionAttempts = 0
         let api = OpenAIMonitorModel(client: OpenAIAPIClient(transport: { _ in
             XCTFail("Reset must not contact the provider.")
@@ -1429,7 +1926,8 @@ final class CodexiOSModelTests: XCTestCase {
         }), load: { .init(key: "sk-preview-reset-fixture", kind: .regular) },
             persist: { _ in XCTFail("Reset must not save a credential.") },
             delete: { deletionAttempts += 1; throw OpenAIAPICredentialStore.CredentialError.unavailable },
-            loadConsent: { false }, persistConsent: { _ in })
+            loadConsent: { false }, persistConsent: { _ in },
+            loadDeletionPending: { false }, persistDeletionPending: { defaults.set($0, forKey: pendingKey) })
         let service = StubCodexiOSService()
         let model = CodexiOSModel(service: service, defaults: defaults, historyStore: history,
             liveActivityManager: StubCodexiOSLiveActivityManager(state: .init(isAvailable: true, activityID: nil)),
@@ -1442,6 +1940,7 @@ final class CodexiOSModelTests: XCTestCase {
 
         XCTAssertEqual(deletionAttempts, 1, "Reset must attempt the injected API store even while Preview was active.")
         XCTAssertTrue(api.deletionPending)
+        XCTAssertTrue(defaults.bool(forKey: pendingKey), "The next launch must finish the removal.")
         XCTAssertEqual(model.liveAccountState, .unavailable)
         XCTAssertEqual(model.errorMessage, "Some local data could not be deleted. API key could not be removed from Keychain.")
         XCTAssertFalse(FileManager.default.fileExists(atPath: fileURL.path))
@@ -1449,6 +1948,122 @@ final class CodexiOSModelTests: XCTestCase {
         XCTAssertNil(defaults.object(forKey: CodexiOSSettingsKeys.refreshIntervalSeconds))
         let signOutCount = await service.signOutCallCount()
         XCTAssertEqual(signOutCount, 1)
+    }
+
+    func testEndedActivitiesDoNotCountAsRunning() {
+        XCTAssertTrue(CodexiOSLiveActivity.isRunning(.active))
+        XCTAssertTrue(CodexiOSLiveActivity.isRunning(.stale))
+        XCTAssertFalse(CodexiOSLiveActivity.isRunning(.ended))
+        XCTAssertFalse(CodexiOSLiveActivity.isRunning(.dismissed))
+    }
+
+    func testRefusedQuotaRequestKeepsTheWidgetReadingAsStale() async {
+        let observedAt = Date(timeIntervalSince1970: 1_800_000_000)
+        let widgets = HeldReadingWidgetPublisher(observedAt: observedAt)
+        let refused = refusedOutcome
+        let model = makeWidgetModel(
+            service: StubCodexiOSService(outcomeHandler: { refused }),
+            widgets: widgets
+        )
+
+        await model.refresh()
+
+        XCTAssertNil(model.snapshot)
+        XCTAssertEqual(model.liveAccountState, .unavailable)
+        // The sign-in is still stored, so the regular checks go on.
+        XCTAssertTrue(model.canAutoRefresh)
+        XCTAssertEqual(widgets.last.weeklyPercentLeft, 32)
+        XCTAssertEqual(widgets.last.fiveHourPercentLeft, 76)
+        XCTAssertEqual(widgets.last.quotaUpdatedAt, observedAt)
+        XCTAssertTrue(widgets.last.quotaStale)
+        XCTAssertEqual(widgets.last.quotaLink, .subscription)
+    }
+
+    func testCreditsOnlyReadingKeepsTheWidgetReadingAndItsCheckTime() async {
+        let observedAt = Date(timeIntervalSince1970: 1_800_000_000)
+        let widgets = HeldReadingWidgetPublisher(observedAt: observedAt)
+        let creditsOnly = CodexSnapshot(
+            capturedAt: observedAt.addingTimeInterval(60),
+            executablePath: "Codexex iOS Tests",
+            account: CodexAccount(authType: "chatgpt", email: "credits@example.test", planType: "pro"),
+            limits: [
+                CodexLimit(
+                    id: "codex",
+                    rawLimitName: "Codex",
+                    bucket: .codex,
+                    primary: nil,
+                    secondary: nil,
+                    credits: CodexCredits(hasCredits: true, unlimited: false, balance: "8.40")
+                )
+            ]
+        )
+        let model = makeWidgetModel(
+            service: StubCodexiOSService(outcomeHandler: { .loaded(creditsOnly) }),
+            widgets: widgets
+        )
+
+        await model.refresh()
+
+        XCTAssertEqual(model.snapshot, creditsOnly)
+        XCTAssertTrue(model.isSignedIn)
+        XCTAssertEqual(widgets.last.weeklyPercentLeft, 32)
+        XCTAssertEqual(widgets.last.quotaUpdatedAt, observedAt)
+        XCTAssertEqual(widgets.last.quotaLink, .subscription)
+    }
+
+    func testFailedSignOutStillRemovesTheHeldWidgetReading() async {
+        let widgets = HeldReadingWidgetPublisher(observedAt: Date(timeIntervalSince1970: 1_800_000_000))
+        let refused = refusedOutcome
+        let model = makeWidgetModel(
+            service: StubCodexiOSService(
+                outcomeHandler: { refused },
+                signOutHandler: { throw CodexiOSError.secureStoreFailure("Could not delete saved sign-in.") }
+            ),
+            widgets: widgets
+        )
+        await model.refresh()
+        XCTAssertEqual(widgets.last.weeklyPercentLeft, 32)
+
+        await model.signOut()
+        XCTAssertEqual(model.liveAccountState, .unavailable)
+        XCTAssertNil(widgets.last.weeklyPercentLeft)
+
+        await model.refresh()
+        XCTAssertNil(widgets.last.weeklyPercentLeft)
+        XCTAssertNil(widgets.last.quotaUpdatedAt)
+    }
+
+    /// What the service reports for HTTP 403: the credentials stay stored, and no early retry follows.
+    private var refusedOutcome: CodexiOSSnapshotOutcome {
+        .unavailable(
+            message: "OpenAI denied access to quota data. Try again later.",
+            hasStoredCredentials: true,
+            retry: .init(retryAfter: nil, isTransient: false)
+        )
+    }
+
+    private func makeWidgetModel(
+        service: StubCodexiOSService,
+        widgets: HeldReadingWidgetPublisher
+    ) -> CodexiOSModel {
+        CodexiOSModel(
+            service: service,
+            defaults: makeDefaults(),
+            historyStore: CodexUsageHistoryStore(
+                fileURL: FileManager.default.temporaryDirectory
+                    .appendingPathComponent(UUID().uuidString, isDirectory: true)
+                    .appendingPathComponent("usage-history.json")
+            ),
+            liveActivityManager: StubCodexiOSLiveActivityManager(
+                state: .init(isAvailable: true, activityID: nil)
+            ),
+            backgroundRefreshScheduler: StubBackgroundRefreshScheduler(),
+            pushRegistrationManager: RecordingWakeRegistration(),
+            widgetPublisher: widgets,
+            apiMonitor: makeIsolatedMonitor(),
+            openURLAction: { _ in true },
+            copyTextAction: { _ in }
+        )
     }
 
     private func makeIsolatedMonitor() -> OpenAIMonitorModel {
@@ -1479,11 +2094,16 @@ final class CodexiOSModelTests: XCTestCase {
         return defaults
     }
 
-    private func makeHistorySnapshot(capturedAt: Date, usedPercent: Double) -> CodexSnapshot {
+    private func makeHistorySnapshot(
+        capturedAt: Date,
+        usedPercent: Double,
+        email: String = "history-a@example.test",
+        resetsAt: Date? = nil
+    ) -> CodexSnapshot {
         CodexSnapshot(
             capturedAt: capturedAt,
             executablePath: "Codexex iOS Tests",
-            account: CodexAccount(authType: "chatgpt", email: "history-a@example.test", planType: "pro"),
+            account: CodexAccount(authType: "chatgpt", email: email, planType: "pro"),
             limits: [
                 CodexLimit(
                     id: "codex",
@@ -1492,12 +2112,12 @@ final class CodexiOSModelTests: XCTestCase {
                     primary: CodexQuotaWindow(
                         usedPercent: usedPercent,
                         windowDurationMinutes: 300,
-                        resetsAt: nil
+                        resetsAt: resetsAt
                     ),
                     secondary: CodexQuotaWindow(
                         usedPercent: usedPercent,
                         windowDurationMinutes: 10_080,
-                        resetsAt: nil
+                        resetsAt: resetsAt
                     )
                 )
             ]
@@ -1505,10 +2125,37 @@ final class CodexiOSModelTests: XCTestCase {
     }
 }
 
+/// Starts with a stored reading, as after an earlier successful check in another process.
+@MainActor private final class HeldReadingWidgetPublisher: CodexiOSWidgetPublishing {
+    private(set) var last: MonitoringWidgetSnapshot
+    init(observedAt: Date) {
+        last = MonitoringWidgetSnapshot(snapshot: CodexiOSPreviewData.snapshot(now: observedAt))
+    }
+    func publish(_ value: MonitoringWidgetSnapshot) { last = value }
+    func clear() { last = .empty }
+    func hasInstalledWidgets() async -> Bool { true }
+    func currentSnapshot() -> MonitoringWidgetSnapshot? { last }
+}
+
 @MainActor private struct ResetTestWidgetPublisher: CodexiOSWidgetPublishing {
     func publish(_ value: MonitoringWidgetSnapshot) {}
     func clear() {}
     func hasInstalledWidgets() async -> Bool { false }
+}
+
+@MainActor private final class ColdStartWidgetRecorder: CodexiOSWidgetPublishing {
+    private(set) var updates: [MonitoringWidgetUpdate] = []
+    func publish(_ value: MonitoringWidgetSnapshot) {}
+    func publish(_ update: MonitoringWidgetUpdate) { updates.append(update) }
+    func clear() {}
+    func hasInstalledWidgets() async -> Bool { true }
+}
+
+/// Answers each check with the next outcome.
+private actor SnapshotOutcomeQueue {
+    private var outcomes: [CodexiOSSnapshotOutcome]
+    init(_ outcomes: [CodexiOSSnapshotOutcome]) { self.outcomes = outcomes }
+    func next() -> CodexiOSSnapshotOutcome { outcomes.removeFirst() }
 }
 
 actor SnapshotFetchGate {
@@ -1585,6 +2232,7 @@ actor StubCodexiOSLiveActivityManager: CodexiOSLiveActivityManaging {
         case start(showFiveHour: Bool)
         case update(showFiveHour: Bool)
         case markStale(showFiveHour: Bool)
+        case redraw(showUsedQuota: Bool, afterFailure: Bool)
         case stop
     }
 
@@ -1658,6 +2306,11 @@ actor StubCodexiOSLiveActivityManager: CodexiOSLiveActivityManaging {
         return state
     }
 
+    func redraw(showUsedQuota: Bool, failedCheckStartedAt: Date?) async -> CodexiOSLiveActivityRuntimeState {
+        calls.append(.redraw(showUsedQuota: showUsedQuota, afterFailure: failedCheckStartedAt != nil))
+        return state
+    }
+
     func stop() async -> CodexiOSLiveActivityRuntimeState {
         calls.append(.stop)
         state = CodexiOSLiveActivityRuntimeState(
@@ -1697,6 +2350,7 @@ actor StubCodexiOSService: CodexiOSServiceProtocol {
     private let signOutHandler: SignOutHandler
     private let recoverHandler: RecoverHandler
     private let cancelHandler: CancelHandler
+    private let storedAccount: CodexAccount?
 
     private var fetchCount = 0
     private var pollCount = 0
@@ -1720,7 +2374,8 @@ actor StubCodexiOSService: CodexiOSServiceProtocol {
         },
         signOutHandler: @escaping SignOutHandler = {},
         recoverHandler: @escaping RecoverHandler = { nil },
-        cancelHandler: @escaping CancelHandler = {}
+        cancelHandler: @escaping CancelHandler = {},
+        storedAccount: CodexAccount? = nil
     ) {
         self.fetchHandler = fetchHandler
         self.outcomeHandler = outcomeHandler
@@ -1729,7 +2384,10 @@ actor StubCodexiOSService: CodexiOSServiceProtocol {
         self.signOutHandler = signOutHandler
         self.recoverHandler = recoverHandler
         self.cancelHandler = cancelHandler
+        self.storedAccount = storedAccount
     }
+
+    func savedAccount() async -> CodexAccount? { storedAccount }
 
     func fetchSnapshot() async throws -> CodexiOSSnapshotOutcome {
         fetchCount += 1

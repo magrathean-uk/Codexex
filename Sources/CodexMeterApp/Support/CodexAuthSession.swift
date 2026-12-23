@@ -1,4 +1,5 @@
 import Foundation
+import CodexMeterCore
 
 struct CodexDeviceCodeContext: Equatable, Sendable {
     let flowID: String
@@ -35,6 +36,7 @@ enum CodexAuthSessionEvent: Equatable, Sendable {
     case signOutRequested
     case signedIn
     case signedOut(String)
+    case signInExpired(String)
     case previewEnabled
     case previewDisabled
 }
@@ -42,6 +44,8 @@ enum CodexAuthSessionEvent: Equatable, Sendable {
 struct CodexAuthSession: Equatable, Sendable {
     private(set) var phase: CodexAuthSessionPhase = .unresolved
     private(set) var retryNotBefore: Date?
+    /// Kept until the next sign-in or sign-out, because every later answer only says "not signed in".
+    private(set) var expiredSignInMessage: String?
 
     mutating func apply(_ event: CodexAuthSessionEvent, now: Date = Date()) {
         switch event {
@@ -53,7 +57,7 @@ struct CodexAuthSession: Equatable, Sendable {
 
         case .beginSucceeded(let context):
             retryNotBefore = nil
-            phase = .codeReady(context, message: "Open Safari and approve sign-in.")
+            phase = .codeReady(context, message: CodexSignInApprovalOutcome.waiting.message)
 
         case .beginFailed(let message, let retryNotBefore):
             self.retryNotBefore = retryNotBefore
@@ -94,14 +98,21 @@ struct CodexAuthSession: Equatable, Sendable {
 
         case .signOutRequested:
             retryNotBefore = nil
+            expiredSignInMessage = nil
             phase = .signingOut(message: "Signing out…")
 
         case .signedIn:
             retryNotBefore = nil
+            expiredSignInMessage = nil
             phase = .signedIn(message: "Signed in with ChatGPT.")
 
         case .signedOut(let message):
             retryNotBefore = nil
+            phase = .signedOut(message: expiredSignInMessage ?? message)
+
+        case .signInExpired(let message):
+            retryNotBefore = nil
+            expiredSignInMessage = message
             phase = .signedOut(message: message)
 
         case .previewEnabled:

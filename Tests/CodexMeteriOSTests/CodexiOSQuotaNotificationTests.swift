@@ -1,3 +1,5 @@
+import UIKit
+import UserNotifications
 import XCTest
 import CodexMeterCore
 @testable import Codexex
@@ -346,6 +348,31 @@ final class CodexiOSQuotaNotificationTests: XCTestCase {
         XCTAssertTrue(center.added.isEmpty)
     }
 
+    func testBlockedBackgroundRefreshIsExplainedWhileNotificationsAreOn() async {
+        let (model, _) = makeModel(
+            center: RecordingNotificationCenter(),
+            enabled: true,
+            snapshot: makeSnapshot(fiveHourUsed: 10, resetOffset: 3_600),
+            backgroundRefreshStatus: .denied
+        )
+
+        await model.refreshQuotaNotificationAuthorization()
+        XCTAssertTrue(model.isBackgroundRefreshBlocked)
+        XCTAssertTrue(model.quotaNotificationStatusMessage?.hasPrefix("iOS blocks background checks") == true)
+
+        await model.setQuotaNotificationsEnabled(false)
+        XCTAssertNil(model.quotaNotificationStatusMessage)
+    }
+
+    func testOpenAppShowsOnlyItsOwnQuotaNotices() {
+        for identifier in CodexiOSQuotaNotificationIdentifier.all {
+            XCTAssertEqual(
+                CodexiOSNotificationPresenter.presentationOptions(for: identifier), [.banner, .list, .sound]
+            )
+        }
+        XCTAssertEqual(CodexiOSNotificationPresenter.presentationOptions(for: "another-notice"), [])
+    }
+
     func testRevokedPermissionTurnsPreferenceOffAndClears() async {
         let center = RecordingNotificationCenter()
         let (model, _) = makeModel(
@@ -456,6 +483,7 @@ final class CodexiOSQuotaNotificationTests: XCTestCase {
         enabled: Bool,
         snapshot: CodexSnapshot,
         backgroundScheduler: StubBackgroundRefreshScheduler = StubBackgroundRefreshScheduler(),
+        backgroundRefreshStatus: UIBackgroundRefreshStatus = .available,
         openURLAction: @escaping CodexiOSOpenURLAction = { _ in true }
     ) -> (CodexiOSModel, NotificationStubService) {
         let result = makeModelWithDefaults(
@@ -463,6 +491,7 @@ final class CodexiOSQuotaNotificationTests: XCTestCase {
             enabled: enabled,
             snapshot: snapshot,
             backgroundScheduler: backgroundScheduler,
+            backgroundRefreshStatus: backgroundRefreshStatus,
             openURLAction: openURLAction
         )
         return (result.0, result.1)
@@ -473,6 +502,7 @@ final class CodexiOSQuotaNotificationTests: XCTestCase {
         enabled: Bool,
         snapshot: CodexSnapshot,
         backgroundScheduler: StubBackgroundRefreshScheduler = StubBackgroundRefreshScheduler(),
+        backgroundRefreshStatus: UIBackgroundRefreshStatus = .available,
         openURLAction: @escaping CodexiOSOpenURLAction = { _ in true }
     ) -> (CodexiOSModel, NotificationStubService, UserDefaults) {
         let suiteName = "CodexiOSQuotaNotificationTests.\(UUID().uuidString)"
@@ -494,6 +524,7 @@ final class CodexiOSQuotaNotificationTests: XCTestCase {
             pushRegistrationManager: NoopWakeRegistration(),
             widgetPublisher: NoopWidgetPublisher(),
             notificationCenter: center,
+            backgroundRefreshStatus: { backgroundRefreshStatus },
             apiMonitor: makeIsolatedMonitor(),
             openURLAction: openURLAction,
             copyTextAction: { _ in }

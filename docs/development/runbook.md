@@ -1,10 +1,9 @@
 # Codexex Runbook
 
 The version and build numbers for each target are in `project.yml`. Regenerate
-the Xcode project after changing them. On 1 December 2026, the Mac and iOS
-store versions were 6.3.0 (28), and the UK listing was free. Check the
+the Xcode project after changing them. Check the
 [App Store listing](https://apps.apple.com/gb/app/codexex/id6762058457) for
-current availability and pricing.
+the current store version, availability and pricing.
 
 ## Architecture map
 
@@ -16,9 +15,17 @@ current availability and pricing.
 
 ## Build loop
 
-Run the commands below in the routed workstation environment (`source ~/dev/machine/env.zsh`) and never unset or override the routed variables.
+Building the apps needs:
 
-Xcode commands take their derived-data and SwiftPM cache locations from the routed `XCODE_DERIVED_DATA_PATH` and `SWIFTPM_SHARED_CACHE` variables and fall back to `/tmp` only when those are unset.
+- Xcode with the iOS 27 SDK. The deployment target is iOS 26, but the widgets read
+  an environment value that iOS 27 introduced, so an older Xcode cannot compile
+  them. The current design was checked with Xcode 27.3.
+- XcodeGen. The repository does not record which version generated the project, so
+  read the project diff after regenerating it.
+- rustup with the `stable` toolchain and both Apple targets:
+  `rustup target add --toolchain stable aarch64-apple-darwin x86_64-apple-darwin`
+
+Run the commands below from the repository root.
 
 Swift package tests:
 
@@ -32,8 +39,11 @@ Rust helper tests:
 cargo test --manifest-path Helper/CodexexHelper/Cargo.toml
 ```
 
-The helper pins Codex `0.162.1` at commit
-`092d3acd6bec3e3a14bdc7e7a2810ab628ab759d`. Reqwest stays on `0.12`
+The helper takes four crates from one `openai/codex` commit, which
+`Helper/CodexexHelper/Cargo.toml` pins. To update it, move all four revisions
+together, compare the `[patch.crates-io]` list with the upstream workspace, and
+follow [Keeping this page current](../legal/third-party-notices.md#keeping-this-page-current),
+including the version and crate counts in `NOTICE`. Reqwest stays on `0.12`
 because the upstream custom-CA builder exposes that version's client types.
 Keep the committed lock file: upstream pins Rama `0.3.0-alpha.4`, and its
 `rama-error`, `rama-macros`, and `rama-utils` must stay on the matching alpha
@@ -49,10 +59,22 @@ xcodegen generate --spec project.yml
 `Package.swift` is a local development and package-test adapter. Keep Xcode target wiring in `project.yml`.
 
 Use builds and tests as the Swift typecheck gate. The existing
-[compliance workflow](../../.github/workflows/cargo-deny.yml) runs `cargo-deny`
-license, dependency-ban, and source checks for the Rust helper on pushes and
-pull requests to `main`. It does not run app tests or the vulnerability
-advisory check. No standalone formatter or linter configuration is supplied.
+[helper workflow](../../.github/workflows/cargo-deny.yml) runs the Rust helper
+tests and the `cargo-deny` licence, dependency-ban, and source checks on pushes
+and pull requests to `main`. It does not build or test the apps or the Swift
+package. No standalone formatter or linter configuration is supplied.
+
+The workflow also lists advisories in its log, including those for unmaintained and
+yanked crates, but they do not fail it. The security alerts open on GitHub in
+December 2026 are in crates that the pinned Codex revision brings in and that the
+helper does not use, and only a later Codex release can clear them:
+
+- `hickory-proto` comes only through the network proxy crate (`codex-network-proxy`).
+- `tar` comes only through the feedback crate (`codex-feedback`).
+- `opentelemetry_sdk` belongs to telemetry exporters that the helper never starts.
+- `jsonwebtoken` serves agent-identity sign-in and the network proxy.
+
+Look into an alert for any other crate, above all for the TLS and HTTP crates.
 
 ## Local Codex usage path
 
@@ -68,7 +90,7 @@ It can surface:
 - heavy shell/tool loops
 - expensive max-model turns with small output
 - local reset-window, plan, and context-window pressure hints when present in session logs
-- missing local sessions or missing hook setup
+- missing local sessions
 
 ## Companion commands
 
@@ -82,26 +104,19 @@ Scripts/install-codexex-companions.sh
 
 `codexex-status.sh` emits JSON derived from local session logs, including token totals, session summaries, usage signals, reset windows, plan type, and context-window pressure. The hook command records event metadata: event, working directory, tool, session ID, turn ID, and status. Working directory paths and identifiers can still be sensitive. It appends one JSONL file per day under `CODEXEX_HOOK_LOG_DIR`, or `$XDG_STATE_HOME/codexex/hooks` when that is unset, or the temporary directory when neither is set.
 
-The installer uses `CODEX_HOME`, or `~/.codex` by default. It backs up an existing `hooks.json`, then replaces the `SessionStart`, `PermissionRequest`, `PostToolUse`, and `Stop` entries with Codexex commands. It may also back up and append a feature setting to an existing `config.toml`. Review those changes and the resulting TOML before using the hooks; installation is optional and changes user configuration. Keep this checkout available because installed commands reference its script paths.
+The installer uses `CODEX_HOME`, or `~/.codex` by default. It backs up an existing `hooks.json`, then replaces the `SessionStart`, `PermissionRequest`, `PostToolUse`, and `Stop` entries with Codexex commands. It may also back up and append a feature setting to an existing `config.toml`. Review those changes and the resulting TOML before using the hooks; installation is optional and changes user configuration. The installer copies `codexex-hook-event.sh` into the same folder and the commands run that copy, so the checkout can move. Run the installer again after the script has changed.
 
 Build or test the app target:
 
 ```bash
-source ~/dev/machine/env.zsh
-clean-development run --session session-only -- \
-xcodebuild -project CodexMeter.xcodeproj \
-  -scheme CodexMeterApp \
-  -derivedDataPath "${XCODE_DERIVED_DATA_PATH:?load routed env}/codexex-derived-data" \
-  -clonedSourcePackagesDirPath "${SWIFTPM_SHARED_CACHE:?load routed env}/codexex-swiftpm-cache" \
-  test
+xcodebuild -project CodexMeter.xcodeproj -scheme CodexMeterApp test
 ```
 
-`script/build_and_run.sh` preserves explicit caller cache paths and loads
-`~/dev/machine/env.zsh` when either route is missing. It fails before stopping or
-building the app if routing is unavailable, relative, or unwritable, or if an
-external output volume is unmounted or its output parent is on another device. The machine preferences in
-`~/dev/machine/storage.conf` select mounted `/Volumes/4TB/machine/cache` or real `~/dev/machine/cache`
-for new sessions; persistent labs remain external.
+`script/build_and_run.sh` builds the Mac app and opens it. It writes to
+`.build/xcode` unless `XCODE_DERIVED_DATA_PATH` and `SWIFTPM_SHARED_CACHE` name
+other folders. It fails before stopping or building the app if an output path is
+relative or unwritable, or if an external output volume is unmounted or its
+output parent is on another device.
 
 The iOS target is wired through the `CodexMeteriOS` scheme in `project.yml`.
 Pick an installed simulator destination before running iOS tests.
@@ -199,14 +214,15 @@ folder. It uses isolated preferences and API preview mode. Review the captured
 layouts alongside signed-phone navigation; compilation alone does not verify
 touch targets, VoiceOver or device text scaling.
 
-The macOS status item uses the OpenAI mark followed by the weekly value when the
-5-hour window is unavailable. Any account shows the main Codex 5-hour window
-when OpenAI reports one, regardless of plan name.
+The macOS status item shows the main Codex 5-hour value when OpenAI reports that
+window, regardless of plan name, and the weekly value beside it unless Settings
+turns that off.
 With a quota snapshot, the popup presents the reset dashboard, reported credits,
 the last check and refresh controls. Settings → Data → Local activity contains
-the Sessions folder access status and chooser. Local-usage details can appear in
-the popup when no quota snapshot is displayed. The iPhone and iPad app has a
-separate Usage history view with quota history and forecasts.
+the Sessions folder access status and chooser. The popup shows a Local activity
+section once a scan has started, with or without a quota snapshot. Quota history
+and forecasts are in the popup's History section on the Mac and in a separate
+Usage history view on iPhone and iPad.
 
 ## Helper and XPC flow
 
@@ -254,48 +270,55 @@ the reset dashboard, refresh controls, notifications settings, and account setti
 
 ### Archive and export
 
-Run the release smoke and the applicable checks above first. Use the existing
-single Mac build lane and routed environment. Set `CODEXEX_SCHEME` to
-`CodexMeteriOS` or `CodexMeterApp`, and `CODEXEX_DESTINATION` to
-`generic/platform=iOS` or `generic/platform=macOS` respectively. Set
-`CODEXEX_PACKAGE_DIR` to a fresh directory under `$CLEAN_DEV_BUILDS` for this
-candidate. From the repository root, archive and export in the same gated job:
+Run the release smoke and the applicable checks above first. Set
+`CODEXEX_SCHEME` to `CodexMeteriOS` or `CodexMeterApp`, and
+`CODEXEX_DESTINATION` to `generic/platform=iOS` or `generic/platform=macOS`
+respectively. Set `CODEXEX_PACKAGE_DIR` to a fresh directory outside the checkout
+for this candidate. From the repository root, archive and export in one subshell:
 
 ```bash
-source ~/dev/machine/env.zsh
-hostload run --pool xcode --strict --label Codexex-archive-export -- bash -c '
+(
   set -eu
   umask 022
-  xcodebuild -jobs 4 -project CodexMeter.xcodeproj \
+  xcodebuild -project CodexMeter.xcodeproj \
     -scheme "${CODEXEX_SCHEME:?set scheme}" \
     -destination "${CODEXEX_DESTINATION:?set destination}" \
-    -derivedDataPath "${XCODE_DERIVED_DATA_PATH:?load routed env}/codexex-derived-data" \
-    -clonedSourcePackagesDirPath "${SWIFTPM_SHARED_CACHE:?load routed env}/codexex-swiftpm-cache" \
     -archivePath "${CODEXEX_PACKAGE_DIR:?set package directory}/Codexex.xcarchive" \
     archive
   xcodebuild -exportArchive \
     -archivePath "$CODEXEX_PACKAGE_DIR/Codexex.xcarchive" \
     -exportPath "$CODEXEX_PACKAGE_DIR/export" \
     -exportOptionsPlist AppStore/ExportOptions-AppStoreConnect.plist
-'
+)
 ```
 
-Export the three `CODEXEX_` variables before running the job. The subshell
-limits `umask 022` to packaging. Prepare any temporary signing key outside the
-archive and export directories in a private directory under `umask 077`. When
-automatic provisioning requires an API key, add `-allowProvisioningUpdates`,
+The subshell limits `umask 022` to packaging. Prepare any temporary signing key
+outside the archive and export directories in a private directory under
+`umask 077`. When automatic provisioning requires an API key, add `-allowProvisioningUpdates`,
 `-authenticationKeyPath`, `-authenticationKeyID` and
 `-authenticationKeyIssuerID` to the applicable `xcodebuild` invocation using
 that private key path. Remove temporary key material after use. Inspect the
 exported app and extension versions and signing before recording the candidate
 receipt.
 
+Then upload the debug symbols, once for the iOS archive and once for the Mac
+archive. Without them a crash report shows addresses instead of function names:
+
+```bash
+Scripts/upload-dsyms.sh codexex "$CODEXEX_PACKAGE_DIR/Codexex.xcarchive"
+```
+
+The script needs an upload token in `SENTRY_AUTH_TOKEN` and `sentry-cli` or
+`sentry` on the path.
+
+Crash reports arrive at `crash.magrathean.uk` and usage counts at
+`data.magrathean.uk`. The apps follow `https://data.magrathean.uk/config.json`,
+which can stop both for every installed copy without an app update.
+
 On 27 November 2026, the first macOS package was rejected with error 90255:
 the archive inherited umask 077, leaving CodeResources and the embedded profile
 unreadable to other users. The successful recovery made the archive readable,
-then re-exported it. A separate launch was refused immediately with exit 125
-and a command-file permissions note; its cause was not established. The
-packaging umask does not establish a fix for that launch refusal.
+then re-exported it.
 
 ## Review smoke path
 
@@ -312,7 +335,7 @@ Run the release guard before archiving:
 Scripts/release-smoke.sh
 ```
 
-This combines static checks, helper tests, and toolchain/build-settings checks. It is not full UI proof and can compile Rust test artifacts. It checks the project source of truth, App Store entitlements, helper build/embed wiring, `LSUIElement`, review metadata, privacy text, the versioned helper protocol markers, and the legacy-probe compile flag. It also preflights both macOS Rust targets, runs helper tests with that same rustup toolchain, and runs macOS plus iOS Xcode build-settings smokes when `xcodebuild` is available.
+This combines static checks, helper tests, and toolchain/build-settings checks. It is not full UI proof and can compile Rust test artifacts. It checks the project source of truth, App Store entitlements, helper build/embed wiring, `LSUIElement`, review metadata, privacy text, the versioned helper protocol markers, and the legacy-probe compile flag. It also preflights both macOS Rust targets, runs helper tests with that same rustup toolchain, and checks that the versions in the generated Xcode project match `project.yml` when `xcodebuild` is available.
 
 ## Legacy probe quarantine
 

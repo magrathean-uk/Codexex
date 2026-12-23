@@ -13,7 +13,7 @@ struct CodexiOSShellView: View {
 
     var body: some View {
         Group {
-            if model.isCheckingSavedAccount && !showsAPIWhileChecking {
+            if Self.showsLaunchLoading(for: model, hasCompletedOnboarding: hasCompletedOnboarding) {
                 CodexiOSLaunchLoadingView(message: model.statusMessage)
                     .transition(.opacity)
             } else if hasCompletedOnboarding {
@@ -56,6 +56,8 @@ struct CodexiOSShellView: View {
             Task { await model.refresh() }
         }
         .sheet(isPresented: connectionRecoveryBinding) { connectionRecoverySheet }
+        // The recovery sheet covers this view, so it presents the code itself.
+        .modifier(CodexiOSSignInCodePrompt(model: model, isActive: !connectionRecoveryBinding.wrappedValue))
         .preferredColorScheme(CodexiOSAppearanceMode(rawValue: appearanceMode)?.colorScheme)
     }
 
@@ -82,19 +84,25 @@ struct CodexiOSShellView: View {
                 }
             }
         }
+        .modifier(CodexiOSSignInCodePrompt(model: model, isActive: true))
     }
 
-    /// A saved API connection shows its own status while the subscription check is still running.
-    private var showsAPIWhileChecking: Bool {
-        hasCompletedOnboarding && model.apiMonitor.hasKey && !model.previewModeEnabled
+    /// The launch screen only stands in while there is nothing else to show: the last reading, or a
+    /// saved API connection with its own status, stays visible while the subscription check runs.
+    static func showsLaunchLoading(for model: CodexiOSModel, hasCompletedOnboarding: Bool) -> Bool {
+        guard model.isCheckingSavedAccount, !model.hasFinishedStart else { return false }
+        guard hasCompletedOnboarding else { return true }
+        let showsAPI = model.apiMonitor.hasKey && !model.previewModeEnabled
+        return model.snapshot == nil && !showsAPI
     }
 
     private var hasCompletedOnboarding: Bool {
         model.hasCompletedOnboarding || storedHasCompletedOnboarding
     }
 
+    /// Contains the scene phase, because the running loop would only see the phase it was started with.
     private var refreshTaskID: String {
-        "\(refreshWhenActive)-\(max(refreshIntervalSeconds, 300))"
+        "\(scenePhase == .active)-\(refreshWhenActive)-\(max(refreshIntervalSeconds, 300))"
     }
 
     #if DEBUG
@@ -143,14 +151,38 @@ struct CodexiOSShellView: View {
     #endif
 
     private func runAutoRefreshLoop() async {
-        guard refreshWhenActive else { return }
+        guard refreshWhenActive, scenePhase == .active else { return }
         while Task.isCancelled == false {
             try? await Task.sleep(for: .seconds(Double(max(refreshIntervalSeconds, 300))))
             guard Task.isCancelled == false else { return }
-            if scenePhase == .active, model.canAutoRefresh {
-                await model.refresh()
+            if model.canAutoRefresh {
+                // A phase change ends this timer, but not a check that has started.
+                await Task { await model.refresh() }.value
             }
         }
+    }
+}
+
+/// Shows a newly issued code before Safari asks for it. Putting it off leaves the code and its
+/// actions on the sign-in screen underneath.
+private struct CodexiOSSignInCodePrompt: ViewModifier {
+    let model: CodexiOSModel
+    let isActive: Bool
+
+    func body(content: Content) -> some View {
+        content.alert("Your code: \(model.deviceCode ?? "")", isPresented: isPresented) {
+            Button("Copy code and open browser") { Task { await model.copyCodeAndOpenSignInPage() } }
+            Button("Not now", role: .cancel) {}
+        } message: {
+            Text("Your browser asks for this code. Enter it there, then return here.")
+        }
+    }
+
+    private var isPresented: Binding<Bool> {
+        Binding(
+            get: { isActive && model.isSignInCodePresented },
+            set: { if !$0 && isActive { model.isSignInCodePresented = false } }
+        )
     }
 }
 

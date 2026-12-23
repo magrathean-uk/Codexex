@@ -1,3 +1,5 @@
+import Carbon
+import os
 import XCTest
 import CodexMeterCore
 @testable import CodexMeterApp
@@ -39,6 +41,123 @@ final class MacLifecycleAndSourceTests: XCTestCase {
         await provider.finish(0, with: .available(LocalUsageFixtures.summary(tokens: 1_000)))
         for _ in 0..<20 { await Task.yield() }
         XCTAssertEqual(model.localUsageSummary?.total.totalTokens, 2_000)
+    }
+
+    func testRunningScanCannotWriteUnderSampleData() async throws {
+        let provider = QueuedLocalUsageProvider()
+        let model = makeIsolatedModel(provider: provider)
+        model.setCodexSessionsPath(LocalUsageFixtures.folderA)
+        try await waitUntil { await provider.startedCount == 1 }
+
+        model.enablePreviewMode()
+        let sampleTokens = model.localUsageSummary?.total.totalTokens
+        await provider.finish(0, with: .available(LocalUsageFixtures.summary(tokens: 1_000)))
+        for _ in 0..<20 { await Task.yield() }
+        XCTAssertNotEqual(sampleTokens, 1_000)
+        XCTAssertEqual(model.localUsageSummary?.total.totalTokens, sampleTokens)
+    }
+
+    // MARK: menu bar state
+
+    func testSampleDataIsNamedInTheTitleTooltipAndVoiceOverValue() {
+        let model = makeIsolatedModel(provider: QueuedLocalUsageProvider())
+        model.enablePreviewMode()
+        let state = CodexStatusItemViewState(model: model)
+        XCTAssertTrue(state.title.hasPrefix("Sample "), state.title)
+        XCTAssertTrue(state.tooltip.hasPrefix("Sample data\n"), state.tooltip)
+        XCTAssertTrue(state.accessibilityValue.hasPrefix("Sample "), state.accessibilityValue)
+    }
+
+    func testVoiceOverSaysLiveOnlyForAReading() async {
+        let model = makeIsolatedModel(provider: QueuedLocalUsageProvider())
+        XCTAssertTrue(CodexStatusItemViewState(model: model).accessibilityValue.hasSuffix(", No reading"))
+        await model.refreshNow(manual: true)
+        XCTAssertTrue(CodexStatusItemViewState(model: model).accessibilityValue.hasSuffix(", Not signed in"))
+
+        let connected = makeIsolatedModel(
+            service: ScriptedService(snapshot: SyntheticSnapshots.snapshot()),
+            provider: QueuedLocalUsageProvider())
+        await connected.refreshNow(manual: true)
+        XCTAssertEqual(CodexStatusItemViewState(model: connected).sourceStatus, "Live")
+    }
+
+    func testVoiceOverNamesAnAPIConnectionWithoutABalance() async {
+        for (isAccepted, status) in [(false, "Not verified"), (true, "Verified")] {
+            let monitor = makeIsolatedAPIMonitor(savedKey: true, isAccepted: isAccepted)
+            let model = makeIsolatedModel(provider: QueuedLocalUsageProvider(), apiMonitor: monitor)
+            await model.refreshNow(manual: true)
+            await monitor.waitForPendingRequest()
+            XCTAssertEqual(CodexStatusItemViewState(model: model).sourceStatus, status)
+        }
+    }
+
+    // MARK: notices and permission
+
+    func testNoticesLeaveNotificationCentreWithTheirAccount() async throws {
+        let suite = "MacNoticeTests.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let store = CodexAppSettingsStore(defaults: defaults)
+        store.setQuotaNotificationReceipts(CodexQuotaNotificationReceipts(
+            deliveredFingerprints: [.fiveHourPressure: "synthetic"], accountScope: "another-synthetic-account"))
+        let delivery = PromptingNotificationDelivery()
+        let model = makeIsolatedModel(
+            service: ScriptedService(snapshot: SyntheticSnapshots.snapshot()),
+            provider: QueuedLocalUsageProvider(), settingsStore: store, notificationDelivery: delivery)
+
+        await model.refreshNow(manual: true)
+        XCTAssertEqual(delivery.removalCount, 1, "another account is signed in")
+
+        model.signOut()
+        try await waitUntil { model.isSigningOut == false }
+        XCTAssertEqual(delivery.removalCount, 2, "signed out")
+
+        _ = await model.clearHelperStateForAppReset(clearWebsiteData: {})
+        XCTAssertEqual(delivery.removalCount, 3, "reset")
+    }
+
+    func testLaunchAsksForNotificationPermissionOnlyWhenAlertsAreOn() async throws {
+        for alertsAreOn in [true, false] {
+            let suite = "MacNoticeTests.\(UUID().uuidString)"
+            let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+            defer { defaults.removePersistentDomain(forName: suite) }
+            let store = CodexAppSettingsStore(defaults: defaults)
+            store.setQuotaNotificationsEnabled(alertsAreOn)
+            let delivery = PromptingNotificationDelivery()
+            let model = makeIsolatedModel(
+                provider: QueuedLocalUsageProvider(), settingsStore: store, notificationDelivery: delivery)
+
+            await model.start()
+            try await waitUntil { delivery.requests == [alertsAreOn] }
+            delivery.answer(.authorized)
+        }
+    }
+
+    func testActivationReadsThePermissionExceptWhileThePromptIsOpen() async throws {
+        let delivery = PromptingNotificationDelivery()
+        let model = makeIsolatedModel(provider: QueuedLocalUsageProvider(), notificationDelivery: delivery)
+        model.setQuotaNotificationsEnabled(true)
+        try await waitUntil { delivery.requests == [true] }
+
+        model.refreshNotificationAuthorization()
+        delivery.answer(.authorized)
+        try await waitUntil { model.quotaNotificationsEnabled }
+
+        model.refreshNotificationAuthorization()
+        try await waitUntil { model.quotaNotificationAuthorizationState == .denied }
+        XCTAssertFalse(model.quotaNotificationsEnabled)
+        XCTAssertEqual(delivery.requests, [true, false])
+    }
+
+    // MARK: usage statistics
+
+    func testTestRunsAreRecognisedSoTheyReportNothing() {
+        XCTAssertTrue(CodexexTelemetry.isHostingTests)
+    }
+
+    func testSetupStatisticsNameTenMinutesAndAutomaticRefreshOff() {
+        XCTAssertEqual(CodexexTelemetry.refreshLabel(600), "10m")
+        XCTAssertEqual(CodexexTelemetry.refreshLabel(nil), "manual")
     }
 
     // MARK: #23 confirmed reset
@@ -102,6 +221,16 @@ final class MacLifecycleAndSourceTests: XCTestCase {
         XCTAssertTrue(CodexAppTermination.allowsKeepRunningPrompt)
     }
 
+    func testLogOutRestartAndShutdownSkipTheKeepRunningChoice() {
+        let quit = NSAppleEventDescriptor(
+            eventClass: AEEventClass(kCoreEventClass), eventID: AEEventID(kAEQuitApplication), targetDescriptor: nil,
+            returnID: AEReturnID(kAutoGenerateReturnID), transactionID: AETransactionID(kAnyTransactionID))
+        XCTAssertFalse(CodexAppTermination.endsSession(quit))
+
+        quit.setAttribute(NSAppleEventDescriptor(enumCode: OSType(kAEShutDown)), forKeyword: AEKeyword(kAEQuitReason))
+        XCTAssertTrue(CodexAppTermination.endsSession(quit))
+    }
+
     // MARK: #25 setup completes only on a confirmed connection or a deliberate sample
 
     func testFailedSignInStartLeavesSetupIncompleteAndResumable() async throws {
@@ -129,6 +258,13 @@ final class MacLifecycleAndSourceTests: XCTestCase {
         let sample = makeIsolatedModel(provider: QueuedLocalUsageProvider())
         sample.enablePreviewMode()
         XCTAssertTrue(sample.hasCompletedOnboarding)
+    }
+
+    func testSavedAPIKeyCountsAsFinishedSetup() {
+        XCTAssertTrue(makeIsolatedModel(provider: QueuedLocalUsageProvider()).needsSetup)
+        let connected = makeIsolatedModel(
+            provider: QueuedLocalUsageProvider(), apiMonitor: makeIsolatedAPIMonitor(savedKey: true))
+        XCTAssertFalse(connected.needsSetup)
     }
 
     func testUnresolvedStateNeverReadsLive() {
@@ -233,5 +369,31 @@ final class MacLifecycleAndSourceTests: XCTestCase {
             try await Task.sleep(for: .seconds(0.01))
         }
         XCTFail("Timed out waiting for condition")
+    }
+}
+
+/// Keeps a permission prompt open until the test answers it. A read without a prompt says that macOS blocks alerts.
+@MainActor
+private final class PromptingNotificationDelivery: CodexQuotaNotificationDelivering {
+    private(set) var requests: [Bool] = []
+    private var prompt: CheckedContinuation<CodexNotificationAuthorizationState, Never>?
+    private let removals = OSAllocatedUnfairLock(initialState: 0)
+    nonisolated var removalCount: Int { removals.withLock { $0 } }
+
+    func authorizationState(requestIfNeeded: Bool) async -> CodexNotificationAuthorizationState {
+        requests.append(requestIfNeeded)
+        guard requestIfNeeded else { return .denied }
+        return await withCheckedContinuation { prompt = $0 }
+    }
+
+    func answer(_ state: CodexNotificationAuthorizationState) {
+        prompt?.resume(returning: state)
+        prompt = nil
+    }
+
+    func deliver(_ notifications: [CodexQuotaNotification]) async -> [CodexQuotaNotificationDeliveryResult] { [] }
+
+    nonisolated func removeAllDelivered() {
+        removals.withLock { $0 += 1 }
     }
 }

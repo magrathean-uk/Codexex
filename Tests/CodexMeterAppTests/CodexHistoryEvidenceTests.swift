@@ -35,7 +35,12 @@ final class CodexHistoryEvidenceTests: XCTestCase {
         )
     }
 
-    private func snapshot(weeklyUsed: Double?, weeklyReset: Date?, email: String = "a@example.test") -> CodexSnapshot {
+    private func snapshot(
+        weeklyUsed: Double?,
+        weeklyReset: Date?,
+        email: String = "a@example.test",
+        fiveHourUsed: Double = 10
+    ) -> CodexSnapshot {
         CodexSnapshot(
             capturedAt: now,
             executablePath: "test",
@@ -43,7 +48,7 @@ final class CodexHistoryEvidenceTests: XCTestCase {
             limits: [
                 CodexLimit(
                     id: "codex", rawLimitName: nil, bucket: .codex,
-                    primary: CodexQuotaWindow(usedPercent: 10, windowDurationMinutes: 300, resetsAt: now.addingTimeInterval(3_600)),
+                    primary: CodexQuotaWindow(usedPercent: fiveHourUsed, windowDurationMinutes: 300, resetsAt: now.addingTimeInterval(3_600)),
                     secondary: weeklyUsed.map {
                         CodexQuotaWindow(usedPercent: $0, windowDurationMinutes: 10_080, resetsAt: weeklyReset)
                     }
@@ -85,6 +90,44 @@ final class CodexHistoryEvidenceTests: XCTestCase {
         }
     }
 
+    func testUnusedWeekFromRealReadingsShowsNoPressure() {
+        let samples = (0...3).map { sample(daysAgo: Double($0) / 24, weekly: 0, weeklyReset: now.addingTimeInterval(4 * 86_400)) }
+        let forecast = CodexUsageHistoryAnalytics.forecast(from: samples, series: .weekly)
+
+        XCTAssertTrue(forecast.isMeasuredZeroPressure)
+        XCTAssertEqual(
+            PopupPresentation.historyForecast(forecast, availability: .supportedEstimate, now: now).headline,
+            "No pressure"
+        )
+    }
+
+    func testPassedResetsEndThePressureAndTheForecastWithoutANewReading() {
+        let weeklyReset = now.addingTimeInterval(2 * 86_400)
+        var state = CodexDashboardState()
+        state.applySnapshot(
+            snapshot(weeklyUsed: 30, weeklyReset: weeklyReset, fiveHourUsed: 95),
+            history: (0...3).map { sample(daysAgo: Double($0) / 4, weekly: 30, weeklyReset: weeklyReset) }
+        )
+        func severity(afterFailedCheckAt moment: Date) -> CodexQuotaSeverity? {
+            state.setError("offline", now: moment)
+            return PopupPresentation.summary(
+                snapshot: state.snapshot,
+                insights: state.usageInsights,
+                previewModeEnabled: false,
+                hasRefreshIssue: true,
+                showFiveHour: true
+            )?.severity
+        }
+
+        XCTAssertEqual(severity(afterFailedCheckAt: now.addingTimeInterval(1_800)), .risk)
+        // The 5-hour window has reset; the week still runs.
+        XCTAssertEqual(severity(afterFailedCheckAt: now.addingTimeInterval(3_601)), .safe)
+        XCTAssertNotNil(state.usageInsights?.weeklyPace.projectedPercentAtReset)
+        // The week has reset as well.
+        XCTAssertEqual(severity(afterFailedCheckAt: weeklyReset.addingTimeInterval(1)), .tooEarly)
+        XCTAssertNil(state.usageInsights?.weeklyPace.projectedPercentAtReset)
+    }
+
     func testOldCycleDoesNotDriveCurrentWeeklyPace() throws {
         // Three readings in an earlier cycle that already ended; the snapshot has a new reset.
         let oldReset = now.addingTimeInterval(-86_400)
@@ -108,6 +151,31 @@ final class CodexHistoryEvidenceTests: XCTestCase {
             showFiveHour: false
         )
         XCTAssertEqual(summary?.severity, .tooEarly, "an old cycle must not set the status dot")
+    }
+
+    func testFullSnapshotMarksTheWeekUsedUpWithoutAMatchingHistoryReading() throws {
+        let reset = now.addingTimeInterval(4 * 86_400)
+        let oldCycle = (4...6).map { sample(daysAgo: Double($0), weekly: 80, weeklyReset: now.addingTimeInterval(-86_400)) }
+        let behind = [sample(daysAgo: 0.5, weekly: 95, weeklyReset: reset)]
+        let histories: [[CodexUsageHistorySample]] = [[], oldCycle, behind]
+        func pace(used: Double, reset: Date?, history: [CodexUsageHistorySample]) throws -> CodexUsageForecast {
+            try XCTUnwrap(CodexUsageHistoryAnalytics.insights(
+                snapshot: snapshot(weeklyUsed: used, weeklyReset: reset), samples: history, now: now
+            )).weeklyPace
+        }
+
+        for history in histories {
+            let full = try pace(used: 100, reset: reset, history: history)
+            XCTAssertTrue(full.isUsedUp)
+            XCTAssertEqual(full.message, "Used up until reset")
+            XCTAssertEqual(full.tone, .danger)
+            XCTAssertEqual(full.resetAt, reset)
+            XCTAssertFalse(try pace(used: 99, reset: reset, history: history).isUsedUp)
+        }
+        // A reset that has passed or is unknown says nothing about the present week.
+        for reset in [now.addingTimeInterval(-60), nil] {
+            XCTAssertFalse(try pace(used: 100, reset: reset, history: []).isUsedUp)
+        }
     }
 
     func testAbsentWeeklyWindowOrResetYieldsNoProjection() throws {
@@ -272,6 +340,36 @@ final class CodexHistoryEvidenceTests: XCTestCase {
         XCTAssertEqual(PopupPresentation.historySeriesLegend(latest: latest, peak: 83), "latest 47% used · daily peak 83%")
         XCTAssertEqual(PopupPresentation.historySeriesLegend(latest: latest, peak: 47), "latest 47% used")
         XCTAssertNil(PopupPresentation.historySeriesLegend(latest: nil, peak: nil))
+    }
+
+    func testLatestIsTheNewestReadingNotTheHighestOfItsDay() {
+        // Both windows reset during the same day.
+        let samples = [
+            sample(daysAgo: 0.2, weekly: 88, fiveHour: 92, weeklyReset: now.addingTimeInterval(-3_600)),
+            sample(daysAgo: 0, weekly: 3, fiveHour: 5, weeklyReset: now.addingTimeInterval(7 * 86_400 - 3_600))
+        ]
+        let cache = CodexHistoryViewCache()
+        let chart = cache.view(.init(samples: samples, mode: .dailyPeaks, showFiveHour: true, now: now, calendar: calendar)).chart
+
+        XCTAssertEqual(
+            PopupPresentation.historySeriesLegend(latest: chart.latestFiveHour, peak: chart.fiveHourPeak),
+            "latest 5% used · daily peak 92%"
+        )
+        XCTAssertEqual(
+            PopupPresentation.historySeriesLegend(latest: chart.latestWeekly, peak: chart.weeklyPeak),
+            "latest 3% used · daily peak 88%"
+        )
+        XCTAssertEqual(chart.latestWeekly?.date, now)
+
+        let month = cache.view(.init(samples: samples, mode: .monthly, showFiveHour: true, now: now, calendar: calendar)).chart
+        XCTAssertEqual(month.latestWeekly?.usedPercent, 3)
+
+        let old = cache.view(.init(
+            samples: [sample(daysAgo: 31, weekly: 50, fiveHour: 50)],
+            mode: .dailyPeaks, showFiveHour: true, now: now, calendar: calendar
+        )).chart
+        XCTAssertNil(old.latestWeekly, "a reading outside the 30 days is not the latest one of this chart")
+        XCTAssertNil(old.latestFiveHour)
     }
 
     func testCycleChartUsesActualCycleDatesAndIgnoresEndedCycles() {

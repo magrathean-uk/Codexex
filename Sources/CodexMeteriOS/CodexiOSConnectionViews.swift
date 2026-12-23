@@ -2,10 +2,8 @@ import SwiftUI
 import CodexMeterCore
 
 struct CodexiOSSubscriptionConnectionView: View {
-    @Environment(\.scenePhase) private var scenePhase
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Bindable var model: CodexiOSModel
-    @State private var returnedFromSafari = false
 
     static func status(for model: CodexiOSModel) -> String {
         if model.previewModeEnabled { return "Preview" }
@@ -43,15 +41,15 @@ struct CodexiOSSubscriptionConnectionView: View {
                 } footer: { Text("Enter this code in your browser, then return here.") }
                     .transition(.opacity)
                 Section {
-                    Button(returnedFromSafari ? CodexSignInApprovalAction.checkStatus.title : CodexSignInApprovalAction.openBrowser.title) {
-                        Task { if returnedFromSafari { await model.checkSignIn() } else { await model.openSignInPage() } }
+                    Button(model.hasOpenedSignInPage ? CodexSignInApprovalAction.checkStatus.title : CodexSignInApprovalAction.openBrowser.title) {
+                        Task { if model.hasOpenedSignInPage { await model.checkSignIn() } else { await model.openSignInPage() } }
                     }
                     .buttonStyle(.borderedProminent).controlSize(.large).buttonSizing(.flexible)
                     .tint(CodexiOSTheme.prominentTint)
                     .disabled(model.isSigningIn || model.isCheckingSavedAccount)
                     .accessibilityIdentifier("ios.signIn.primaryAction")
-                    Button(returnedFromSafari ? "Open browser again" : CodexSignInApprovalAction.checkStatus.title) {
-                        Task { if returnedFromSafari { await model.openSignInPage() } else { await model.checkSignIn() } }
+                    Button(model.hasOpenedSignInPage ? "Open browser again" : CodexSignInApprovalAction.checkStatus.title) {
+                        Task { if model.hasOpenedSignInPage { await model.openSignInPage() } else { await model.checkSignIn() } }
                     }
                     .disabled(model.isSigningIn || model.isCheckingSavedAccount)
                     Button(CodexSignInApprovalAction.startAgain.title) { Task { await model.restartSignIn() } }
@@ -77,7 +75,7 @@ struct CodexiOSSubscriptionConnectionView: View {
                     if model.liveAccountState == .unavailable {
                         Button("Sign out", role: .destructive) { Task { await model.signOut() } }
                     }
-                } footer: { Text(model.liveAccountState == .unavailable ? "Retry your saved connection." : "Safari opens to approve the connection.") }
+                } footer: { Text(model.liveAccountState == .unavailable ? "Retry your saved connection." : "You get a code first, then your browser opens to approve the connection.") }
                     .transition(.opacity)
             }
             if let error = model.errorMessage {
@@ -90,8 +88,6 @@ struct CodexiOSSubscriptionConnectionView: View {
         .tint(CodexiOSTheme.actionTint)
         .animation(reduceMotion ? nil : .easeOut(duration: 0.18), value: model.hasPendingSignIn)
         .animation(reduceMotion ? nil : .easeOut(duration: 0.18), value: model.isSigningIn)
-        .onChange(of: scenePhase) { _, value in if value == .active && model.hasPendingSignIn { returnedFromSafari = true } }
-        .onAppear { returnedFromSafari = model.hasPendingSignIn }
     }
 
     private var signInFeedback: String? {
@@ -139,8 +135,8 @@ struct CodexiOSAPIConnectionView: View {
                 }.accessibilityIdentifier("ios.api.balanceSetup")
                 NavigationLink("Usage and costs") { CodexiOSAPIReportView(monitor: monitor, preview: preview) }
                     .accessibilityIdentifier("ios.api.reports")
-            } footer: { Text("API billing is separate from your ChatGPT subscription and its credits. Continue stays unavailable until the latest check succeeds, so it never implies an unverified choice.") }
-            if let error = monitor.error { Section { Label(error, systemImage: "exclamationmark.circle").font(.callout).foregroundStyle(.primary).fixedSize(horizontal: false, vertical: true) } }
+            } footer: { Text("API billing is separate from your ChatGPT subscription and its credits.\(onContinue == nil ? "" : " Continue stays unavailable until the latest check succeeds, so it never implies an unverified choice.")") }
+            if let error = monitor.replacementError ?? monitor.error { Section { Label(error, systemImage: "exclamationmark.circle").font(.callout).foregroundStyle(.primary).fixedSize(horizontal: false, vertical: true) } }
         }
         .navigationTitle("OpenAI API").navigationBarTitleDisplayMode(.inline)
         .tint(CodexiOSTheme.actionTint)
@@ -152,7 +148,7 @@ struct CodexiOSAPIConnectionView: View {
                 }
             }
         }
-        .onAppear { if !preview { monitor.refresh() } }
+        .onAppear { if !preview { monitor.refresh(automatic: true) } }
     }
 }
 
@@ -197,8 +193,8 @@ private struct CodexiOSAPIKeySetupView: View {
                     ProgressView(monitor.pendingReplacementKind.map { "Verifying \(OpenAIReplacementImpact.name($0)); the saved connection stays in use…" } ?? "Verifying…")
                 }
                 else if monitor.isValidated, monitor.error == nil { Label(monitor.connectionStatus.headline, systemImage: "checkmark.circle").foregroundStyle(.secondary) }
-            } footer: { Text(kind == .admin ? "Use an Admin key for organization reports." : "Credentials stay in this device’s Keychain.") }
-            if let error = monitor.error { Section {
+            } footer: { Text(kind == .admin ? "Use an Admin key for organization reports. It can manage the whole organization, so create a separate key that can only read usage and costs. Credentials stay in this device’s Keychain." : "Credentials stay in this device’s Keychain.") }
+            if let error = monitor.replacementError ?? monitor.error { Section {
                 Label(error == OpenAIAPIError.invalidKey.localizedDescription ? "Enter a valid OpenAI key." : error,
                       systemImage: "exclamationmark.circle")
                     .foregroundStyle(.primary).font(.callout).fixedSize(horizontal: false, vertical: true)
@@ -223,9 +219,6 @@ private struct CodexiOSAPIKeySetupView: View {
             }
         }
         .onAppear { kind = monitor.keyKind == .billingSession && !monitor.unofficialBalanceEnabled ? .regular : monitor.keyKind }
-        .onChange(of: monitor.isRefreshing) { _, refreshing in
-            if !refreshing && monitor.isValidated && monitor.error == nil { key = "" }
-        }
     }
 
     private var canSaveKey: Bool {
@@ -238,7 +231,7 @@ private struct CodexiOSAPIKeySetupView: View {
     }
 
     private func commitSave() {
-        monitor.saveKey(key, kind: kind)
+        monitor.saveKey(key, kind: kind) { key = "" }
         if monitor.isRefreshing { keyFocused = false }
     }
 }
@@ -248,6 +241,7 @@ private struct CodexiOSPrepaidBalanceView: View {
     let preview: Bool
     @State private var showingWarning = false
     @State private var showingLogin = false
+    @State private var confirmingReplacement = false
     var body: some View {
         Form {
             Section {
@@ -255,14 +249,19 @@ private struct CodexiOSPrepaidBalanceView: View {
                     Text(monitor.balance.map { OpenAIAPIFormatting.currency($0.remainingUSD, code: "USD") } ?? (monitor.unofficialBalanceEnabled ? "Unavailable" : "Off")).monospacedDigit()
                 }
                 if let balance = monitor.balance { LabeledContent("Balance checked", value: balance.fetchedAt.formatted(date: .abbreviated, time: .shortened)) }
-                else if let date = monitor.validatedAt { LabeledContent("Connection verified", value: date.formatted(date: .abbreviated, time: .shortened)) }
+                else if let date = monitor.validatedAt { LabeledContent(monitor.isValidated ? "Connection verified" : "Last verified", value: date.formatted(date: .abbreviated, time: .shortened)) }
                 LabeledContent("Automatic balance", value: monitor.unofficialBalanceEnabled ? "On" : "Off")
-            } footer: { Text(monitor.unofficialBalanceEnabled ? "Uses a separate billing sign-in. A connection check time is not a balance check time." : "Balance monitoring is off by choice. This is not a failed check; API key access and reports work without it.") }
+            } footer: { Text(monitor.unofficialBalanceEnabled ? "The billing sign-in replaces a saved API key. A connection check time is not a balance check time." : "Balance monitoring is off by choice. This is not a failed check; API key access and reports work without it.") }
             Section {
                 Button("Connect billing account") {
-                    if monitor.unofficialBalanceEnabled { monitor.beginBillingSignIn(); showingLogin = true }
-                    else { showingWarning = true }
+                    if !monitor.unofficialBalanceEnabled { showingWarning = true }
+                    else if monitor.billingSignInImpact != nil { confirmingReplacement = true }
+                    else { openSignIn() }
                 }
+                .confirmationDialog("Replace the saved connection?", isPresented: $confirmingReplacement, titleVisibility: .visible) {
+                    Button("Continue to sign-in") { openSignIn() }
+                    Button("Cancel", role: .cancel) {}
+                } message: { Text(monitor.billingSignInImpact ?? "") }
                 .buttonStyle(.borderedProminent).controlSize(.large).buttonSizing(.flexible).disabled(preview)
                 .tint(CodexiOSTheme.prominentTint)
                 .accessibilityIdentifier("ios.api.billingSignIn")
@@ -272,24 +271,18 @@ private struct CodexiOSPrepaidBalanceView: View {
                     if let notice = monitor.refreshNotice { Text(notice).font(.footnote).foregroundStyle(.secondary) }
                     Button("Disable automatic balance", role: .destructive) { showingLogin = false; monitor.setUnofficialBalanceEnabled(false) }.disabled(preview)
                 }
-                if !monitor.hasKey && !monitor.deletionPending {
-                    Button("Remove saved browser sign-in", role: .destructive) {
-                        showingLogin = false
-                        monitor.setUnofficialBalanceEnabled(false)
-                        Task { await OpenAIBillingWebsiteData.clear() }
-                    }.disabled(preview)
-                }
+                Button("Remove saved browser sign-in", role: .destructive) { Task { await OpenAIBillingWebsiteData.clear() } }.disabled(preview)
             }
-            if let error = monitor.error ?? monitor.balanceError { Section { Label(error, systemImage: "exclamationmark.circle").font(.callout).foregroundStyle(.primary).fixedSize(horizontal: false, vertical: true) } }
+            if let error = monitor.replacementError ?? monitor.error ?? monitor.balanceError { Section { Label(error, systemImage: "exclamationmark.circle").font(.callout).foregroundStyle(.primary).fixedSize(horizontal: false, vertical: true) } }
             Section { Link("Open API billing", destination: URL(string: "https://platform.openai.com/settings/organization/billing/overview")!) }
         }
         .navigationTitle("Prepaid balance").navigationBarTitleDisplayMode(.inline)
         .tint(CodexiOSTheme.actionTint)
         .alert("Enable unofficial balance access?", isPresented: $showingWarning) {
             Button("Cancel", role: .cancel) {}
-            Button("Enable unofficial balance") { monitor.setUnofficialBalanceEnabled(true); if monitor.unofficialBalanceEnabled { monitor.beginBillingSignIn(); showingLogin = true } }
+            Button("Enable unofficial balance") { monitor.setUnofficialBalanceEnabled(true); if monitor.unofficialBalanceEnabled { openSignIn() } }
         } message: {
-            Text("This is not an official or provider-approved method. It uses an undocumented billing endpoint and may breach account terms, resulting in account restrictions, suspension or a ban. Sign-in cookies persist in the app’s own browser storage across retries and restarts. Verified monitoring credentials stay in this device’s Keychain. Disable stops monitoring; Disconnect, Remove saved browser sign-in or Reset App also clears the browser login. Private endpoints may change or stop working. Enable only if you accept these risks.")
+            Text("This is not an official or provider-approved method. It uses an undocumented billing endpoint and may breach account terms, resulting in account restrictions, suspension or a ban. Codexex copies the session token that the billing page uses. This token gives access to your OpenAI account and stays in this device’s Keychain until you replace it or disconnect. Sign-in cookies persist in the app’s own browser storage across retries and restarts. Disable stops monitoring; Disconnect, Remove saved browser sign-in or Reset App also clears the browser login. Private endpoints may change or stop working. Enable only if you accept these risks." + (monitor.billingSignInImpact.map { "\n\n" + $0 } ?? ""))
         }
         .sheet(isPresented: $showingLogin) {
             if monitor.unofficialBalanceEnabled && !preview {
@@ -301,6 +294,8 @@ private struct CodexiOSPrepaidBalanceView: View {
         }
         .onChange(of: monitor.unofficialBalanceEnabled) { _, enabled in if !enabled { showingLogin = false } }
     }
+
+    private func openSignIn() { monitor.beginBillingSignIn(); showingLogin = true }
 }
 
 private struct CodexiOSAPIReportView: View {
@@ -318,8 +313,8 @@ private struct CodexiOSAPIReportView: View {
                     LabeledContent("Input tokens", value: OpenAIAPIFormatting.count(report.usage.inputTokens))
                     LabeledContent("Cached input tokens", value: OpenAIAPIFormatting.cachedInputText(report.usage))
                     LabeledContent("Output tokens", value: OpenAIAPIFormatting.count(report.usage.outputTokens))
-                } header: { Text("Usage") } footer: {
-                    Text("\(intervals.usage). Input includes cached tokens.")
+                } header: { Text("Text-generation usage") } footer: {
+                    Text("\(intervals.usage). Input includes cached tokens. Embeddings, images, speech and transcription are not counted here, but they are part of the costs.")
                 }
                 if !report.usage.byModel.isEmpty {
                     Section("Requests by model") {

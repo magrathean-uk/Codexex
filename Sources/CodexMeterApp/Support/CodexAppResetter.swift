@@ -1,5 +1,6 @@
 #if os(macOS)
 import AppKit
+import Carbon
 import Foundation
 import CodexMeterCore
 
@@ -25,7 +26,15 @@ enum CodexAppTermination {
     }
 
     /// Whether the ordinary Quit handler may offer the keep-running choice.
-    static var allowsKeepRunningPrompt: Bool { isResetCompleting == false }
+    static var allowsKeepRunningPrompt: Bool {
+        isResetCompleting == false
+            && endsSession(NSAppleEventManager.shared().currentAppleEvent) == false
+    }
+
+    /// macOS gives a reason for quitting only when it logs out, restarts or shuts down.
+    static func endsSession(_ quitEvent: NSAppleEventDescriptor?) -> Bool {
+        quitEvent?.attributeDescriptor(forKeyword: AEKeyword(kAEQuitReason)) != nil
+    }
 }
 
 enum CodexAppResetter {
@@ -70,17 +79,23 @@ enum CodexAppResetter {
         fileManager: FileManager = .default,
         applicationSupportURL: URL? = nil,
         bundleIdentifier: String? = Bundle.main.bundleIdentifier,
+        deleteCredential: () throws -> Void = { try OpenAIAPICredentialStore().delete() },
         removeItem: ((URL) throws -> Void)? = nil
     ) -> CodexAppResetResult {
+        // A key removal that an earlier Disconnect could not finish stays noted until the key is gone.
+        let removalPendingKey = "codexex.openAIAPIKeyRemovalPending"
+        let removalPending = defaults.bool(forKey: removalPendingKey)
         var errors: [String] = []
         defaults.removeObject(forKey: "codexex.unofficialOpenAIBalanceConsent.v1")
         defaults.removeObject(forKey: "codexex.unofficialOpenAIBalanceConsent.v2")
-        do { try OpenAIAPICredentialStore().delete() } catch { errors.append("API key could not be removed from Keychain.") }
+        do { try deleteCredential() } catch { errors.append("API key could not be removed from Keychain.") }
         if let bundleIdentifier {
             defaults.removePersistentDomain(forName: bundleIdentifier)
         }
 
         CodexAppSettings.removeAll(defaults: defaults)
+        // Up to here only the key can have failed.
+        if removalPending, errors.isEmpty == false { defaults.set(true, forKey: removalPendingKey) }
         if defaults.synchronize() == false {
             errors.append("Settings could not be flushed.")
         }

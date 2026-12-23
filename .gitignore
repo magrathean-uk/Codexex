@@ -2,6 +2,8 @@
 .DS_Store
 *.swp
 *.xcuserstate
+xcuserdata/
+.swiftpm/
 
 # Generated local agent and brainstorming state
 .superpowers/
@@ -10,6 +12,10 @@
 .build/
 DerivedData/
 AppStore/Releases/
+*.xcarchive
+*.xcresult
+*.ipa
+.asc_out/
 
 # Rust helper build artefacts
 Helper/CodexexHelper/target/
@@ -17,6 +23,9 @@ Helper/CodexexHelper/target/
 .env
 .env.*
 !.env.example
+*.p8
+*.p12
+*.mobileprovision
 
 # Coverage output
 *.profraw

@@ -5,7 +5,7 @@ public enum OpenAIAPIKeyKind: String, Codable, CaseIterable, Sendable {
 }
 
 public enum OpenAIAPIError: Error, LocalizedError, Sendable {
-    case invalidKey, unauthorized, permissionDenied, rateLimited, unavailable, malformedResponse, paginationLimit, unofficialAccessDisabled
+    case invalidKey, unauthorized, permissionDenied, rateLimited, unavailable, endpointChanged, malformedResponse, paginationLimit, unofficialAccessDisabled
     public var errorDescription: String? {
         switch self {
         case .invalidKey: "Enter the selected OpenAI API key or billing session token without spaces or control characters."
@@ -13,6 +13,7 @@ public enum OpenAIAPIError: Error, LocalizedError, Sendable {
         case .permissionDenied: "This key does not have permission for the selected read-only API."
         case .rateLimited: "OpenAI limited requests. Try again later."
         case .unavailable: "OpenAI could not be reached. Try again later."
+        case .endpointChanged: "OpenAI did not accept this request. The endpoint may have changed or been removed, so look for a newer version of Codexex."
         case .malformedResponse: "OpenAI returned an unsupported report."
         case .paginationLimit: "The report is too large to load completely. Narrow the reporting period."
         case .unofficialAccessDisabled: "Unofficial balance access is disabled. Review and accept the account-risk warning before enabling it."
@@ -98,7 +99,8 @@ public struct OpenAIAPIClient: Sendable {
         var calendar = Calendar(identifier: .gregorian)
         calendar.timeZone = TimeZone(secondsFromGMT: 0)!
         let costStart = calendar.startOfDay(for: usageStart)
-        let usagePages = try await pages(path: "/v1/organization/usage/completions", key: key, start: usageStart, end: now, width: "1h", groupBy: "model", limit: "24")
+        // A rolling 24-hour window usually touches 25 clock hours, so one page asks for more than 24 buckets.
+        let usagePages = try await pages(path: "/v1/organization/usage/completions", key: key, start: usageStart, end: now, width: "1h", groupBy: "model", limit: "48")
         let costPages = try await pages(path: "/v1/organization/costs", key: key, start: costStart, end: now, width: "1d", groupBy: nil, limit: "7")
         var usage = OpenAIAPIUsage()
         for result in usagePages.flatMap(\.data).flatMap(\.results) {
@@ -176,6 +178,7 @@ public struct OpenAIAPIClient: Sendable {
         case 401: throw OpenAIAPIError.unauthorized
         case 403: throw OpenAIAPIError.permissionDenied
         case 429: throw OpenAIAPIError.rateLimited
+        case 400, 404, 405, 410: throw OpenAIAPIError.endpointChanged
         default: throw OpenAIAPIError.unavailable
         }
     }

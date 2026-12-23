@@ -9,6 +9,7 @@ final class CodexHelperProcess: @unchecked Sendable {
     private let helperURLProvider: (() throws -> URL)?
     private let helperCandidateURLsProvider: (() -> [URL])?
     private let beforePublishingLaunch: (() -> Void)?
+    private let terminationGrace: TimeInterval
     private var process: Process?
     private var stdinHandle: FileHandle?
     private var stdoutHandle: FileHandle?
@@ -18,11 +19,13 @@ final class CodexHelperProcess: @unchecked Sendable {
     init(
         helperURLProvider: (() throws -> URL)? = nil,
         helperCandidateURLsProvider: (() -> [URL])? = nil,
-        beforePublishingLaunch: (() -> Void)? = nil
+        beforePublishingLaunch: (() -> Void)? = nil,
+        terminationGrace: TimeInterval = 5
     ) {
         self.helperURLProvider = helperURLProvider
         self.helperCandidateURLsProvider = helperCandidateURLsProvider
         self.beforePublishingLaunch = beforePublishingLaunch
+        self.terminationGrace = terminationGrace
     }
 
     deinit {
@@ -57,18 +60,25 @@ final class CodexHelperProcess: @unchecked Sendable {
     }
 
     func reset() {
-        // Cancellation must interrupt a blocked stdout read. `sendLock` keeps
-        // later sends out until that read unwinds; `stateLock` makes shutdown
-        // safe while the current send still owns `sendLock`.
+        // Closing the input lets the helper finish its request and end, and its end
+        // interrupts a blocked stdout read. Closing stdout would not wake that read,
+        // so the send that reads it, or the next send, closes the other handles.
         stateLock.lock()
         resetGeneration &+= 1
+        let process = self.process
+        let stdinHandle = self.stdinHandle
+        self.stdinHandle = nil
         stateLock.unlock()
-        _ = shutdown(captureStderr: false)
+
+        stdinHandle?.closeFile()
+        if let process {
+            waitForExit(of: process)
+        }
     }
 
     private func ensureStarted() throws {
         stateLock.lock()
-        if process?.isRunning == true {
+        if process?.isRunning == true, stdinHandle != nil {
             stateLock.unlock()
             return
         }
@@ -81,6 +91,7 @@ final class CodexHelperProcess: @unchecked Sendable {
 
         let process = Process()
         process.executableURL = helperURL
+        process.environment = Self.helperEnvironment(from: ProcessInfo.processInfo.environment)
 
         let stdin = Pipe()
         let stdout = Pipe()
@@ -110,6 +121,25 @@ final class CodexHelperProcess: @unchecked Sendable {
         stateLock.unlock()
     }
 
+    /// The Codex crates in the helper read their own environment variables in every build, and
+    /// some of them change where the saved sign-in is sent or which one is used. The service
+    /// inherits the variables of the login session, so only the names the helper needs pass on.
+    /// The proxy names are among them, because the connection stays encrypted end to end. The
+    /// names that add a certificate authority are not, because they would end that.
+    static func helperEnvironment(from environment: [String: String]) -> [String: String] {
+        let allowed: Set<String> = [
+            "HOME", "CFFIXED_USER_HOME", "APP_SANDBOX_CONTAINER_ID", "TMPDIR", "PATH",
+            "USER", "LOGNAME", "LANG", "LC_ALL", "LC_CTYPE", "__CF_USER_TEXT_ENCODING",
+            "HTTPS_PROXY", "https_proxy", "ALL_PROXY", "all_proxy", "NO_PROXY", "no_proxy"
+        ]
+        return environment.filter { name, _ in
+            #if DEBUG
+            if name.hasPrefix("CODEXEX_HELPER_") { return true }
+            #endif
+            return allowed.contains(name)
+        }
+    }
+
     private func currentHandles() throws -> (stdin: FileHandle, stdout: FileHandle) {
         stateLock.lock()
         defer { stateLock.unlock() }
@@ -133,10 +163,11 @@ final class CodexHelperProcess: @unchecked Sendable {
         stateLock.unlock()
 
         stdinHandle?.closeFile()
-        stdoutHandle?.closeFile()
-        if let process, process.isRunning {
-            process.terminate()
+        if let process {
+            // Stdout stays open until then, so that the helper can still write its answer.
+            waitForExit(of: process)
         }
+        stdoutHandle?.closeFile()
         guard captureStderr, let stderrHandle else {
             stderrHandle?.closeFile()
             return nil
@@ -144,6 +175,26 @@ final class CodexHelperProcess: @unchecked Sendable {
         let data = stderrHandle.readDataToEndOfFile()
         stderrHandle.closeFile()
         return String(data: data, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines).nilIfEmpty
+    }
+
+    /// Waits for a helper whose input is closed. It may be replacing the saved sign-in
+    /// tokens, and stopping it before the new ones are written signs the person out, so
+    /// it gets time to finish. The next helper would use the same tokens and starts later.
+    private func waitForExit(of process: Process) {
+        if hasExited(process, within: terminationGrace) { return }
+        process.terminate()
+        if hasExited(process, within: 1) { return }
+        kill(process.processIdentifier, SIGKILL)
+    }
+
+    /// `waitUntilExit` can miss the end of a process that another thread started.
+    private func hasExited(_ process: Process, within seconds: TimeInterval) -> Bool {
+        let deadline = DispatchTime.now() + seconds
+        while process.isRunning {
+            if DispatchTime.now() >= deadline { return false }
+            Thread.sleep(forTimeInterval: 0.01)
+        }
+        return true
     }
 
     private func helperError(_ message: String, code: Int) -> NSError {

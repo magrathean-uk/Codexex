@@ -167,8 +167,9 @@ private struct ExpandedResetView: View {
                     .foregroundStyle(row.treatment == .passed ? CodexMeterDesign.Tone.attention.color : CodexMeterDesign.Tone.unconfirmed.color)
                     .lineLimit(2).multilineTextAlignment(.trailing).minimumScaleFactor(0.8)
             }
-            if let cue = display.staleCue {
-                Text(cue).font(.caption2.weight(.semibold)).foregroundStyle(CodexMeterDesign.Tone.attention.color)
+            if let stale = display.staleText {
+                Text(stale).font(.caption2.weight(.semibold)).foregroundStyle(CodexMeterDesign.Tone.attention.color)
+                    .lineLimit(2).multilineTextAlignment(.trailing).minimumScaleFactor(0.8)
             } else if let checked = display.checkedText {
                 Text(checked).font(.caption2).foregroundStyle(.secondary).lineLimit(1)
             }
@@ -239,9 +240,9 @@ private struct QuotaUsageView: View {
                 .tracking(1)
                 .lineLimit(1)
             Spacer(minLength: 8)
-            // One age cue: orange when stale or past a reset, otherwise the check time.
-            if let cue = display.staleCue {
-                Text(cue).font(.caption2.weight(.semibold)).foregroundStyle(CodexMeterDesign.Tone.attention.color).lineLimit(1)
+            // The check time, in orange behind an age cue when stale or past a reset.
+            if let stale = display.staleText {
+                Text(stale).font(.caption2.weight(.semibold)).foregroundStyle(CodexMeterDesign.Tone.attention.color).lineLimit(1).minimumScaleFactor(0.8)
             } else if let checked = display.checkedText {
                 Text(checked).font(.caption2).foregroundStyle(.secondary).monospacedDigit().lineLimit(1)
             }

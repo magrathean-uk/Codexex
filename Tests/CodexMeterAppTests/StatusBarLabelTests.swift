@@ -232,14 +232,50 @@ final class StatusBarLabelTests: XCTestCase {
         XCTAssertTrue(tooltip.contains("out of date"))
     }
 
-    private func paceInsights(evidence: CodexForecastEvidence) -> CodexUsageInsights {
+    func testTooltipSaysResetsOnlyForAResetStillToCome() {
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        let snapshot = CodexSnapshot(
+            capturedAt: now, executablePath: "/Applications/Codexex.app",
+            account: CodexAccount(authType: "chatGPT", email: nil, planType: "PRO"),
+            limits: [
+                CodexLimit(
+                    id: "codex", rawLimitName: "Codex", bucket: .codex,
+                    primary: CodexQuotaWindow(
+                        usedPercent: 13, windowDurationMinutes: 300, resetsAt: now.addingTimeInterval(-60)),
+                    secondary: CodexQuotaWindow(usedPercent: 70, windowDurationMinutes: 10_080, resetsAt: nil))
+            ])
+        let tooltip = StatusBarLabel.tooltip(
+            snapshot: snapshot, direction: .used, displayMode: .used, insights: nil,
+            lastUpdatedAt: now, isRefreshing: false, errorText: nil, isStale: true, isSignedOut: false, now: now
+        )
+        XCTAssertTrue(tooltip.contains("5-hour: 13% used · \(CodexTimeText.resetPassed)"), tooltip)
+        XCTAssertTrue(tooltip.contains("Weekly: 70% used · \(CodexTimeText.resetUnavailable)"), tooltip)
+    }
+
+    func testPaceKeepsAProjectionAboveTheAllowance() {
+        let insights = paceInsights(evidence: .currentCycle, projected: 115)
+        let title = StatusBarLabel.makeTitle(
+            snapshot: makeSnapshot(), isRefreshing: false, hasError: false, displayMode: .pace,
+            showFiveHour: true, showWeekly: true, insights: insights
+        )
+        XCTAssertEqual(title, "W 70%->115% proj.")
+
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        let tooltip = StatusBarLabel.tooltip(
+            snapshot: makeSnapshot(), direction: .used, displayMode: .pace, insights: insights,
+            lastUpdatedAt: now, isRefreshing: false, errorText: nil, isStale: false, isSignedOut: false, now: now
+        )
+        XCTAssertTrue(tooltip.contains("115% projected at reset"), tooltip)
+    }
+
+    private func paceInsights(evidence: CodexForecastEvidence, projected: Double = 89) -> CodexUsageInsights {
         CodexUsageInsights(
             weeklyPace: CodexUsageForecast(
                 message: "Projected 89% by reset",
                 tone: .caution,
                 confidence: .volatile,
                 currentPercent: 70,
-                projectedPercentAtReset: 89,
+                projectedPercentAtReset: projected,
                 paceVariancePercent: -4,
                 evidence: evidence
             ),

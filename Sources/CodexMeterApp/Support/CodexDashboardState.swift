@@ -122,11 +122,16 @@ struct CodexDashboardState {
         refreshInsights(now: now)
     }
 
+    /// A reading is judged at its own moment until one of its windows resets. After that it
+    /// describes a finished window, so it is judged against the present.
     mutating func refreshInsights(now: Date = Date()) {
+        let periods = snapshot?.codexLimit?.resolvedPeriods
+        let resetPassed = CodexQuotaFreshness(observedAt: snapshot?.capturedAt)
+            .anyResetPassed([periods?.fiveHour?.resetsAt, periods?.weekly?.resetsAt], at: now)
         usageInsights = CodexUsageHistoryAnalytics.insights(
             snapshot: snapshot,
             samples: usageHistory,
-            now: snapshot?.capturedAt ?? lastUpdatedAt ?? now
+            now: resetPassed ? now : snapshot?.capturedAt ?? lastUpdatedAt ?? now
         )
     }
 }

@@ -18,8 +18,10 @@ enum CodexiOSError: LocalizedError, Equatable {
             return message
         case .requestFailed(let status):
             switch status {
-            case 401, 403:
+            case 401:
                 return "Sign-in expired. Sign in again."
+            case 403:
+                return "OpenAI denied the request. Try again later."
             case 408:
                 return "OpenAI took too long to respond. Try again."
             case 425, 429:
@@ -74,12 +76,21 @@ enum CodexiOSPollResult: Equatable, Sendable {
 private struct CodexiOSHTTPFailure: LocalizedError {
     let status: Int
     let retryAfter: Date?
+    let errorCode: String?
 
     var errorDescription: String? {
         CodexiOSError.requestFailed(status).localizedDescription
     }
 
-    var isAuthenticationFailure: Bool { status == 401 || status == 403 }
+    /// The rule of the Codex client. A 403 without a known code may come from a firewall or a bot check.
+    var isAuthenticationFailure: Bool {
+        status == 401
+            || (status == 400 && errorCode == "invalid_grant")
+            || errorCode.map(Self.rejectedRefreshTokenCodes.contains) ?? false
+    }
+    private static let rejectedRefreshTokenCodes: Set = [
+        "refresh_token_expired", "refresh_token_reused", "refresh_token_invalidated"
+    ]
     var isPendingDeviceAuthorization: Bool { status == 403 || status == 404 }
     var isTransient: Bool {
         status == 408 || status == 425 || status == 429 || (500 ..< 600).contains(status)
@@ -513,7 +524,7 @@ actor CodexiOSService: CodexiOSServiceProtocol {
             CodexTokenExchangeResponse.self,
             from: try await data(for: request)
         )
-        return try CodexiOSTokens(response: response, fallbackRefreshToken: tokens.refreshToken)
+        return try CodexiOSTokens(response: response, previous: tokens)
     }
 
     private func data(for request: URLRequest) async throws -> Data {
@@ -525,7 +536,8 @@ actor CodexiOSService: CodexiOSServiceProtocol {
         guard (200 ..< 300).contains(http.statusCode) else {
             throw CodexiOSHTTPFailure(
                 status: http.statusCode,
-                retryAfter: Self.retryAfter(from: http)
+                retryAfter: Self.retryAfter(from: http),
+                errorCode: Self.errorCode(from: data)
             )
         }
         return data
@@ -565,10 +577,22 @@ actor CodexiOSService: CodexiOSServiceProtocol {
         )
     }
 
-    private nonisolated static func retryAfter(from response: HTTPURLResponse) -> Date? {
+    /// Only the code leaves the reply; its text never reaches a message or a log.
+    private nonisolated static func errorCode(from data: Data) -> String? {
+        guard let reply = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return nil }
+        return reply["error"] as? String
+            ?? (reply["error"] as? [String: Any])?["code"] as? String
+            ?? reply["code"] as? String
+    }
+
+    nonisolated static func retryAfter(from response: HTTPURLResponse) -> Date? {
         guard let raw = response.value(forHTTPHeaderField: "Retry-After")?.trimmingCharacters(in: .whitespacesAndNewlines),
               raw.isEmpty == false else { return nil }
-        if let seconds = TimeInterval(raw) { return Date().addingTimeInterval(max(0, seconds)) }
+        if let seconds = TimeInterval(raw) {
+            // "inf" and "nan" also parse as numbers, and a sleep of that length would stop the app.
+            guard seconds.isFinite else { return nil }
+            return Date().addingTimeInterval(min(max(0, seconds), 24 * 60 * 60))
+        }
         return HTTPDateFormatter.date(from: raw)
     }
 
@@ -633,12 +657,13 @@ struct CodexiOSTokens: Codable, Equatable, Sendable {
 
     fileprivate init(
         response: CodexTokenExchangeResponse,
-        fallbackRefreshToken: String? = nil,
+        previous: CodexiOSTokens? = nil,
         now: Date = Date()
     ) throws {
-        let resolvedRefreshToken = response.refreshToken ?? fallbackRefreshToken
-        guard response.idToken.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false,
-              response.idToken.utf8.count <= 64 * 1_024 else {
+        let resolvedRefreshToken = response.refreshToken ?? previous?.refreshToken
+        let hasUsableIDToken = response.idToken.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false
+            && response.idToken.utf8.count <= 64 * 1_024
+        guard let resolvedIDToken = hasUsableIDToken ? response.idToken : previous?.idToken else {
             throw CodexiOSError.badResponse("OpenAI returned an invalid identity token. Try again.")
         }
         guard response.accessToken.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false,
@@ -654,15 +679,15 @@ struct CodexiOSTokens: Codable, Equatable, Sendable {
         guard (1 ... 365 * 24 * 60 * 60).contains(expiresIn) else {
             throw CodexiOSError.badResponse("OpenAI returned an invalid session lifetime. Try again.")
         }
-        idToken = response.idToken
+        idToken = resolvedIDToken
         accessToken = response.accessToken
         refreshToken = resolvedRefreshToken
         createdAt = now
         expiresAt = now.addingTimeInterval(TimeInterval(expiresIn))
-        let claims = CodexChatGPTAuthParsing.claims(fromJWT: response.idToken)
-        email = claims.email
-        accountID = claims.accountID
-        planType = claims.planType
+        let claims = CodexChatGPTAuthParsing.claims(fromJWT: resolvedIDToken)
+        email = claims.email ?? previous?.email
+        accountID = claims.accountID ?? previous?.accountID
+        planType = claims.planType ?? previous?.planType
     }
 }
 

@@ -14,6 +14,8 @@ struct PopupRootView: View {
     @Bindable var model: CodexMenuBarModel
     @State private var showsLocalUsageDetails = false
     @State private var showsHistoryDetails = false
+    /// The API monitor also sets its notice when the popup opens; only a press of Refresh shows it.
+    @State private var showsRefreshNotice = false
     @State private var mainContentHeight: CGFloat = 0
     @State private var footerHeight: CGFloat = 0
     @State private var bannerHeight: CGFloat = 0
@@ -59,6 +61,7 @@ struct PopupRootView: View {
         .frame(maxHeight: displayMode == .live ? availableHeight : nil, alignment: .topLeading)
         .preferredColorScheme(model.appearanceMode.colorScheme)
         .onAppear {
+            showsRefreshNotice = false
             model.setReduceMotionEnabled(reduceMotionEnabled)
         }
         .onChange(of: accessibilityReduceMotion) { _, newValue in
@@ -134,10 +137,18 @@ struct PopupRootView: View {
     }
 
     private var paddedFooter: some View {
-        footer
-            .padding(.horizontal, GlassTokens.pagePadding)
-            .padding(.bottom, GlassTokens.pagePadding)
-            .onGeometryChange(for: CGFloat.self) { ceil($0.size.height) } action: { footerHeight = $0 }
+        VStack(alignment: .leading, spacing: 8) {
+            if showsRefreshNotice, refreshesAPIOnly, let notice = model.apiMonitor.refreshNotice {
+                Text(notice)
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            footer
+        }
+        .padding(.horizontal, GlassTokens.pagePadding)
+        .padding(.bottom, GlassTokens.pagePadding)
+        .onGeometryChange(for: CGFloat.self) { ceil($0.size.height) } action: { footerHeight = $0 }
     }
 
     /// Every source is its own conditional section: connection state, allowance, forecast,
@@ -185,13 +196,14 @@ struct PopupRootView: View {
     }
 
     /// An API-only user with nothing to recover stays out of the ChatGPT status card; a pending
-    /// approval, a sign-in in progress or an error always reaches it.
+    /// approval, a sign-in in progress, a sign-in that ended by itself or an error always reaches it.
     private var shouldShowStatusCardForConnections: Bool {
         model.isSignedIn
             || model.previewModeEnabled
             || model.apiMonitor.hasKey == false
             || model.authDeviceCode != nil
             || model.isSigningIn
+            || model.expiredSignInMessage != nil
             || model.lastError != nil
     }
 
@@ -331,11 +343,7 @@ struct PopupRootView: View {
 
     /// With no ChatGPT reading and a saved API connection, the footer refreshes that connection.
     private var refreshesAPIOnly: Bool {
-        displayMode == .live
-            && !model.previewModeEnabled
-            && model.snapshot == nil
-            && model.isSignedIn == false
-            && model.apiMonitor.hasKey
+        displayMode == .live && model.refreshesAPIOnly
     }
 
     private var isRefreshingNow: Bool {
@@ -345,6 +353,7 @@ struct PopupRootView: View {
     private func refreshNow() {
         guard isRefreshingNow == false else { return }
         if refreshesAPIOnly {
+            showsRefreshNotice = true
             model.apiMonitor.refresh()
         } else {
             Task { await model.refreshNow(manual: true) }

@@ -3,7 +3,8 @@ use chrono::Utc;
 use codex_client::build_reqwest_client_with_custom_ca;
 use codex_login::token_data::parse_chatgpt_jwt_claims;
 use codex_login::{
-    AuthCredentialsStoreMode, AuthDotJson, AuthKeyringBackendKind, TokenData, logout, save_auth,
+    AuthCredentialsStoreMode, AuthDotJson, AuthKeyringBackendKind, TokenData, load_auth_dot_json,
+    logout, save_auth,
 };
 use codex_protocol::auth::AuthMode;
 use reqwest::Response;
@@ -11,6 +12,7 @@ use reqwest::StatusCode;
 use reqwest::header::RETRY_AFTER;
 use serde::de::{self, Deserializer};
 use serde::{Deserialize, Serialize};
+use std::path::Path;
 use std::time::{Duration, SystemTime};
 use tokio::runtime::Builder;
 
@@ -156,10 +158,10 @@ pub fn poll_device_auth(flow_id: &str) -> Result<HelperResponse> {
                     Ok(pending_response())
                 }
                 PollOutcome::Approved(code) => {
-                    if !flow_registry::mark_approved(trimmed, claim, code.clone())? {
-                        return Ok(pending_response());
-                    }
-                    exchange_and_finish(trimmed, claim, &opts, code)
+                    // The next check exchanges the code. Both calls in one request can outlast
+                    // the caller's time limit, and the code works only once.
+                    flow_registry::mark_approved(trimmed, claim, code)?;
+                    Ok(pending_response())
                 }
                 PollOutcome::RetryableFailure {
                     message,
@@ -177,6 +179,7 @@ pub fn poll_device_auth(flow_id: &str) -> Result<HelperResponse> {
         flow_registry::FlowAction::Persist(tokens, claim) => {
             persist_and_finish(trimmed, claim, &opts, tokens)
         }
+        flow_registry::FlowAction::Finished => Ok(HelperResponse::SignedIn),
     }
 }
 
@@ -185,8 +188,38 @@ pub fn cancel_device_auth(flow_id: &str) -> Result<HelperResponse> {
     if trimmed.is_empty() || trimmed.len() > 96 {
         bail!("Sign-in code expired. Start again.");
     }
-    flow_registry::remove(trimmed)?;
+    let codex_home = state::codex_home()?;
+    flow_registry::remove(trimmed, |tokens| {
+        discard_stored_sign_in(&codex_home, tokens)
+    })?;
     Ok(HelperResponse::DeviceAuthCancelled)
+}
+
+/// A helper that ends after it stored a sign-in, but before it removed the flow, leaves both.
+/// Only a sign-in with the tokens of this flow is removed, so that an earlier one stays.
+/// Without tokens the flow has finished, and the saved sign-in is its own.
+fn discard_stored_sign_in(codex_home: &Path, tokens: Option<&TokenExchangeResp>) -> Result<()> {
+    let saved_auth = load_auth_dot_json(
+        codex_home,
+        AuthCredentialsStoreMode::File,
+        AuthKeyringBackendKind::default(),
+    )
+    .context("failed to read the saved sign-in")?;
+    let is_from_flow = tokens.is_none_or(|tokens| {
+        saved_auth
+            .as_ref()
+            .and_then(|auth| auth.tokens.as_ref())
+            .is_some_and(|saved| saved.refresh_token == tokens.refresh_token)
+    });
+    if is_from_flow {
+        let _ = logout(
+            codex_home,
+            AuthCredentialsStoreMode::File,
+            AuthKeyringBackendKind::default(),
+        )
+        .context("failed to remove the cancelled sign-in")?;
+    }
+    Ok(())
 }
 
 pub fn sign_out() -> Result<HelperResponse> {

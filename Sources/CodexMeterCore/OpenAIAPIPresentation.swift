@@ -20,8 +20,18 @@ public enum OpenAIAPIFormatting {
     }
 
     /// Grouped, localised amount with the ISO currency code, e.g. "USD 1,234.50", so the unit is never ambiguous.
+    /// An amount below one cent is named as such, because it would otherwise round to zero.
     public static func currency(_ value: Decimal, code: String, locale: Locale = .current) -> String {
-        value.formatted(.currency(code: code.uppercased()).locale(locale).presentation(.isoCode).grouping(.automatic))
+        let style = Decimal.FormatStyle.Currency(code: code.uppercased(), locale: locale).presentation(.isoCode).grouping(.automatic)
+        let cent = Decimal(sign: .plus, exponent: -2, significand: 1)
+        return value > 0 && value < cent ? "Less than " + cent.formatted(style) : value.formatted(style)
+    }
+
+    /// A US dollar balance for the menu bar and the widgets, e.g. "$1,234.50" or "<$0.01".
+    public static func compactBalance(_ value: Decimal) -> String {
+        let style = Decimal.FormatStyle.Currency(code: "USD", locale: Locale(identifier: "en_US"))
+        let cent = Decimal(sign: .plus, exponent: -2, significand: 1)
+        return value > 0 && value < cent ? "<" + cent.formatted(style) : value.formatted(style)
     }
 
     public static func cachedInputText(_ usage: OpenAIAPIUsage, locale: Locale = .current) -> String {

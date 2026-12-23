@@ -13,8 +13,8 @@
   "lanes": {
     "helper-tests": {
       "host": "linux",
-      "cmd": "cargo test --locked -j \"$HOSTMAN_JOBS\" --manifest-path Helper/CodexexHelper/Cargo.toml",
-      "reason": "Rust device-auth helper; 53 tests verified on Hostman 2 Dec 2026 (hostman-run needs lowercase name codexex; lanes prints Codexex, substitute)"
+      "cmd": "cargo test --locked --manifest-path Helper/CodexexHelper/Cargo.toml",
+      "reason": "Rust device-auth helper; CI runs this on ubuntu-latest"
     },
     "cargo-deny": {
       "host": "linux",
@@ -34,7 +34,7 @@
     "companions-check": {
       "host": "mac",
       "cmd": "bash Scripts/check-codexex-companions.sh",
-      "reason": "checks Apple companion targets (iOS, widgets)"
+      "reason": "checks the optional companion shell scripts; builds no app or widget target"
     },
     "release-smoke": {
       "host": "mac",

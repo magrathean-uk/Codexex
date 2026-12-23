@@ -40,6 +40,11 @@ final class CodexUsageInsightsTests: XCTestCase {
             (70, 31 * 60, .caution),
             (50, 121 * 60, .caution),
             (69, 31 * 60, .safe),
+            (99, 25 * 60, .safe),
+            (100, 25 * 60, .danger),
+            (95, 30 * 60, .safe),
+            (100, 30 * 60, .danger),
+            (100, 60, .danger),
         ]
 
         for (usedPercent, secondsToReset, expectedTone) in cases {
@@ -154,7 +159,7 @@ final class CodexUsageInsightsTests: XCTestCase {
 
     func testWeeklyPaceUsesPriorCyclesForEarlyEstimate() {
         let now = Date(timeIntervalSince1970: 1_800_000_000)
-        let currentReset = now.addingTimeInterval(6 * 24 * 60 * 60)
+        let currentReset = now.addingTimeInterval((6 * 24 + 12) * 60 * 60)
         let priorResetA = now.addingTimeInterval(-(24 * 60 * 60))
         let priorResetB = now.addingTimeInterval(-(8 * 24 * 60 * 60))
 
@@ -304,9 +309,189 @@ final class CodexUsageInsightsTests: XCTestCase {
         XCTAssertEqual(forecast.confidence, .machineLearned)
         XCTAssertTrue((forecast.projectedPercentAtReset ?? 0) < 90)
         XCTAssertTrue((forecast.projectedPercentAtReset ?? 0) > 60)
-        XCTAssertNotNil(forecast.likelyLowerPercent)
-        XCTAssertNotNil(forecast.likelyUpperPercent)
+        let lower = forecast.likelyLowerPercent ?? 0
+        let upper = forecast.likelyUpperPercent ?? 0
+        XCTAssertEqual((lower + upper) / 2, forecast.projectedPercentAtReset ?? -1, accuracy: 0.001)
         XCTAssertTrue(forecast.modelReadiness?.isReady ?? false)
+    }
+
+    // MARK: Projections the samples support
+
+    func testQuietWeekIsNotLiftedTowardsEarlierWeeksNearTheReset() {
+        // Three weeks reach the pattern only, five alike weeks bring the regression in as well.
+        for finals in [[88.0, 95, 100], [88, 89, 90, 91, 92]] {
+            let earlier = makeEarlierWeeks(finals: finals) { end, hour in end * hour / 168 }
+            for (lastHour, limit) in [(159.5, 10.0), (165.5, 6.5)] {
+                let current = makeWeek(through: lastHour) { min(5, 5 * $0 / 24) }
+
+                let forecast = CodexUsageHistoryAnalytics.forecast(from: earlier + current, series: .weekly)
+
+                XCTAssertEqual(forecast.currentPercent, 5)
+                XCTAssertLessThan(forecast.projectedPercentAtReset ?? 100, limit)
+                XCTAssertLessThan(forecast.likelyUpperPercent ?? 100, 18)
+            }
+        }
+    }
+
+    func testHighWeekAfterVeryDifferentWeeksIsNotCalledSafe() {
+        let earlier = makeEarlierWeeks(finals: [30, 40, 50, 80, 95]) { end, hour in end * hour / 168 }
+        let current = makeWeek(through: 48) { 110 * $0 / 168 }
+
+        let forecast = CodexUsageHistoryAnalytics.forecast(from: earlier + current, series: .weekly)
+
+        XCTAssertGreaterThan(forecast.projectedPercentAtReset ?? 0, 95)
+        XCTAssertNotEqual(forecast.tone, .safe)
+    }
+
+    func testOrdinaryWeekBelowEarlierWeeksStaysSafeNearTheReset() {
+        let earlier = makeEarlierWeeks(finals: [90, 95, 100]) { end, hour in end * hour / 168 }
+        let current = makeWeek(through: 165.5) { 60 * $0 / 168 }
+
+        let forecast = CodexUsageHistoryAnalytics.forecast(from: earlier + current, series: .weekly)
+
+        XCTAssertEqual(forecast.projectedPercentAtReset ?? -1, 60.2, accuracy: 0.1)
+        XCTAssertEqual(forecast.tone, .safe)
+    }
+
+    func testEvenUseIsNotVolatile() {
+        let samples = makeWeek(through: 84) { 105 * $0 / 168 }
+
+        let forecast = CodexUsageHistoryAnalytics.forecast(from: samples, series: .weekly)
+
+        XCTAssertEqual(forecast.confidence, .stable)
+        XCTAssertEqual(forecast.projectedPercentAtReset ?? -1, 105, accuracy: 0.001)
+        XCTAssertEqual(forecast.tone, .danger)
+    }
+
+    func testWorkingDaysWithQuietNightsAreNotVolatile() {
+        let samples = makeWeek(through: 96) { workingDayUse(total: 60, hour: $0) }
+
+        let forecast = CodexUsageHistoryAnalytics.forecast(from: samples, series: .weekly)
+
+        XCTAssertEqual(forecast.confidence, .stable)
+        XCTAssertEqual(forecast.projectedPercentAtReset ?? -1, 84, accuracy: 0.001)
+    }
+
+    func testHeavyWeekAfterLightWeeksIsNotCalledSafe() {
+        let earlier = makeEarlierWeeks(finals: [25, 28, 30, 32, 35]) { end, hour in
+            workingDayUse(total: end, hour: hour)
+        }
+        let current = makeWeek(through: 72) { 140 * $0 / 168 }
+
+        let forecast = CodexUsageHistoryAnalytics.forecast(from: earlier + current, series: .weekly)
+
+        XCTAssertTrue(forecast.modelReadiness?.isReady ?? false)
+        XCTAssertEqual(forecast.currentPercent ?? -1, 60, accuracy: 0.001)
+        XCTAssertEqual(forecast.projectedPercentAtReset ?? -1, 108, accuracy: 0.001)
+        XCTAssertEqual(forecast.tone, .danger)
+    }
+
+    func testEarlierWeekCountsOnlyWhenItsEndIsKnown() {
+        let current = [(46.0, 30.0), (47, 35), (48, 40)].map { hour, used in
+            makeSample(at: cycleReset.addingTimeInterval((hour - 168) * 3_600), fiveHour: 10, weekly: used, weeklyReset: cycleReset)
+        }
+        func projection(earlier: [CodexUsageHistorySample]) -> Double? {
+            CodexUsageHistoryAnalytics.forecast(from: earlier + current, series: .weekly).projectedPercentAtReset
+        }
+
+        // Seen on their first day only: 10% is not how those weeks ended.
+        let dayOneOnly = makeEarlierWeeks(finals: [70, 70], through: 24) { end, hour in end * hour / 168 }
+        XCTAssertEqual(projection(earlier: dayOneOnly) ?? -1, 140, accuracy: 0.001)
+
+        // Already full on day two: the end is known, although no later reading exists.
+        let fullEarly = makeEarlierWeeks(finals: [100, 100], through: 48) { end, hour in end * hour / 48 }
+        XCTAssertEqual(projection(earlier: fullEarly) ?? -1, 116, accuracy: 0.001)
+    }
+
+    func testEarlierWeekWithASlightlySkewedResetStaysOneWeek() {
+        func earlierWeek(_ weeksAgo: Int, end: Double, skew: (Double) -> TimeInterval) -> [CodexUsageHistorySample] {
+            let resetAt = cycleReset.addingTimeInterval(-Double(weeksAgo) * 168 * 3_600)
+            return stride(from: 0.0, through: 167.5, by: 0.5).map { hour in
+                makeSample(
+                    at: resetAt.addingTimeInterval((hour - 168) * 3_600),
+                    fiveHour: 10,
+                    weekly: end * hour / 168,
+                    weeklyReset: resetAt.addingTimeInterval(skew(hour))
+                )
+            }
+        }
+
+        // The reset alternates by 20 seconds: still a single earlier week, too few to slow the pace.
+        let single = earlierWeek(1, end: 70) { $0.truncatingRemainder(dividingBy: 1) == 0 ? 0 : 20 }
+        let hot = makeWeek(from: 46, through: 48) { 40 * $0 / 48 }
+        let hotForecast = CodexUsageHistoryAnalytics.forecast(from: single + hot, series: .weekly)
+        XCTAssertEqual(hotForecast.projectedPercentAtReset ?? -1, 140, accuracy: 0.001)
+
+        // The reset moves by 20 seconds halfway: the first half still belongs to a finished week.
+        let quiet = makeWeek(from: 46, through: 48) { 20 * $0 / 48 }
+        func quietForecast(skew: @escaping (Double) -> TimeInterval) -> CodexUsageForecast {
+            let earlier = earlierWeek(1, end: 88, skew: skew) + earlierWeek(2, end: 95, skew: skew)
+            return CodexUsageHistoryAnalytics.forecast(from: earlier + quiet, series: .weekly)
+        }
+        let exact = quietForecast { _ in 0 }
+        let moved = quietForecast { $0 < 84 ? 0 : 20 }
+        XCTAssertEqual(exact.confidence, .patternMatched)
+        XCTAssertEqual(moved.confidence, .patternMatched)
+        XCTAssertEqual(moved.projectedPercentAtReset ?? -1, exact.projectedPercentAtReset ?? -2, accuracy: 0.001)
+    }
+
+    func testEarlierWeeksDoNotReplaceTheOwnPaceLateInTheWeek() {
+        let earlier = makeEarlierWeeks(finals: [70, 70]) { end, hour in end * hour / 168 }
+        let current = makeWeek(from: 71.5, through: 72) { 140 * $0 / 168 }
+
+        let forecast = CodexUsageHistoryAnalytics.forecast(from: earlier + current, series: .weekly)
+
+        XCTAssertEqual(forecast.message, "Learning this cycle")
+        XCTAssertNil(forecast.projectedPercentAtReset)
+    }
+
+    func testUsedUpAllowanceShowsNoPace() {
+        for firstHour in [72.0, 70] {
+            let forecast = CodexUsageHistoryAnalytics.forecast(
+                from: makeWeek(from: firstHour, through: 72) { _ in 100 },
+                series: .weekly
+            )
+
+            XCTAssertTrue(forecast.isUsedUp)
+            XCTAssertEqual(forecast.message, "Used up until reset")
+            XCTAssertEqual(forecast.projectedPercentAtReset, 100)
+            XCTAssertEqual(forecast.tone, .danger)
+            XCTAssertNil(forecast.likelyUpperPercent)
+
+            let shown = PopupPresentation.historyForecast(forecast, availability: .supportedEstimate, now: cycleReset)
+            XCTAssertEqual(shown.headline, "Used up until reset")
+            XCTAssertNil(shown.detail)
+            XCTAssertFalse(shown.showsProjection)
+        }
+    }
+
+    func testLikelyRangeFollowsAProjectionFarAboveTheAllowance() {
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        let resetAt = now.addingTimeInterval(0.83 * 7 * 24 * 60 * 60)
+        let samples = [
+            makeSample(hoursAgo: 2, fiveHour: 20, weekly: 28, weeklyReset: resetAt, now: now),
+            makeSample(hoursAgo: 1, fiveHour: 21, weekly: 29, weeklyReset: resetAt, now: now),
+            makeSample(hoursAgo: 0, fiveHour: 22, weekly: 30, weeklyReset: resetAt, now: now),
+        ]
+
+        let forecast = CodexUsageHistoryAnalytics.forecast(from: samples, series: .weekly)
+
+        XCTAssertEqual(forecast.projectedPercentAtReset ?? -1, 176.47, accuracy: 0.01)
+        XCTAssertEqual(forecast.likelyLowerPercent ?? -1, 168.47, accuracy: 0.01)
+        XCTAssertEqual(forecast.likelyUpperPercent ?? -1, 184.47, accuracy: 0.01)
+    }
+
+    func testLearningDetailNamesEverythingThatIsMissing() {
+        func detail(from firstHour: Double, through lastHour: Double) -> String? {
+            CodexUsageHistoryAnalytics.forecast(
+                from: makeWeek(from: firstHour, through: lastHour) { _ in 4 },
+                series: .weekly
+            ).detail
+        }
+
+        XCTAssertEqual(detail(from: 10, through: 10), "Need 2 more samples and 11h more cycle data")
+        XCTAssertEqual(detail(from: 71.5, through: 72), "Need 1 more sample")
+        XCTAssertEqual(detail(from: 0, through: 1), "Need 20h more cycle data")
     }
 
     func testWeeklyPaceIgnoresSingleMatchingPatternCycle() {
@@ -834,6 +1019,45 @@ final class CodexUsageInsightsTests: XCTestCase {
             ),
             codexCreditsBalance: nil
         )
+    }
+
+    /// Reset of the synthetic current week; hours are counted from its start, 168 hours earlier.
+    private let cycleReset = Date(timeIntervalSince1970: 1_800_000_000)
+
+    /// One synthetic week with a reading every half hour.
+    private func makeWeek(
+        weeksAgo: Int = 0,
+        from firstHour: Double = 0,
+        through lastHour: Double,
+        used: (Double) -> Double
+    ) -> [CodexUsageHistorySample] {
+        let resetAt = cycleReset.addingTimeInterval(-Double(weeksAgo) * 168 * 3_600)
+        return stride(from: firstHour, through: lastHour, by: 0.5).map { hour in
+            makeSample(
+                at: resetAt.addingTimeInterval((hour - 168) * 3_600),
+                fiveHour: 10,
+                weekly: used(hour),
+                weeklyReset: resetAt
+            )
+        }
+    }
+
+    private func makeEarlierWeeks(
+        finals: [Double],
+        through lastHour: Double = 167.5,
+        used: (_ end: Double, _ hour: Double) -> Double
+    ) -> [CodexUsageHistorySample] {
+        finals.enumerated().flatMap { offset, end in
+            makeWeek(weeksAgo: offset + 1, through: lastHour) { used(end, $0) }
+        }
+    }
+
+    /// Even use from 9:00 to 18:00 on the first five days of the week and nothing in between.
+    private func workingDayUse(total: Double, hour: Double) -> Double {
+        let day = (hour / 24).rounded(.down)
+        guard day < 5 else { return total }
+        let shareOfDay = min(max((hour - day * 24 - 9) / 9, 0), 1)
+        return total / 5 * (day + shareOfDay)
     }
 
     private func makeWeeklyCycleSamples(

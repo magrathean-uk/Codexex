@@ -96,7 +96,7 @@ struct PopupStatusCardView: View {
         } else if model.isSignedIn == false {
             HStack(spacing: 8) {
                 PopupActionButton(title: "Sign In", tone: .secondary) {
-                    model.startChatGPTSignIn()
+                    model.startChatGPTSignIn(opensBrowser: false)
                 }
                 .keyboardShortcut(.defaultAction)
                 .disabled(model.canStartChatGPTSignIn == false)

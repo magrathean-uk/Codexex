@@ -1,4 +1,5 @@
 import Foundation
+import os
 import Testing
 @testable import CodexMeterApp
 import CodexMeterCore
@@ -172,7 +173,7 @@ struct OpenAIMonitorLifecycleTests {
         }, load: { saved }, persist: { saved = $0 }, delete: {
             if failDeletion { throw OpenAIAPICredentialStore.CredentialError.unavailable }
             saved = nil
-        }, loadConsent: { false }, persistConsent: { _ in })
+        }, loadConsent: { false }, persistConsent: { _ in }, loadDeletionPending: { false }, persistDeletionPending: { _ in })
         monitor.disconnect()
         monitor.refresh()
         await monitor.waitForPendingRequest()
@@ -287,6 +288,162 @@ struct OpenAIMonitorLifecycleTests {
         #expect(!monitor.unofficialBalanceEnabled)
         #expect(monitor.balance == nil && !monitor.isValidated)
     }
+
+    @Test func savedAPIKeyNeverReachesThePrivateBillingEndpoint() async {
+        let monitor = OpenAIMonitorModel(client: OpenAIAPIClient { request in
+            #expect(request.url?.path == "/v1/models")
+            return modelsResponse(request)
+        }, load: { .init(key: "sk-test-fixture", kind: .regular) }, persist: { _ in }, delete: {}, loadConsent: { true }, persistConsent: { _ in })
+        monitor.refresh()
+        await monitor.waitForPendingRequest()
+        #expect(monitor.isValidated && monitor.error == nil)
+        #expect(monitor.balance == nil && monitor.balanceError?.contains("billing sign-in") == true)
+    }
+
+    @Test func billingSignInAsksOnlyBeforeReplacingAnotherKindOfKey() {
+        func impact(saved: OpenAIAPIKeyKind?) -> String? {
+            OpenAIMonitorModel(load: { saved.map { .init(key: "test-fixture", kind: $0) } }, persist: { _ in }, delete: {},
+                               loadConsent: { true }, persistConsent: { _ in }).billingSignInImpact
+        }
+        #expect(impact(saved: .admin)?.contains("Organization Admin key") == true)
+        #expect(impact(saved: .regular)?.contains("Standard API key") == true)
+        #expect(impact(saved: .billingSession) == nil)
+        #expect(impact(saved: nil) == nil)
+    }
+
+    @Test func failedCheckKeepsTheLastBalanceUntilTheSessionIsRejected() async {
+        var now = Date(timeIntervalSince1970: 1_800_000_000)
+        let offline = RefreshFailFlag(), rejected = RefreshFailFlag()
+        let monitor = OpenAIMonitorModel(client: OpenAIAPIClient { request in
+            if offline.value { throw OpenAIAPIError.unavailable }
+            return (Data(#"{"total_available":2.37}"#.utf8), HTTPURLResponse(url: request.url!, statusCode: rejected.value ? 401 : 200, httpVersion: nil, headerFields: nil)!)
+        }, load: { .init(key: "sess-test-fixture", kind: .billingSession) }, persist: { _ in }, delete: {}, loadConsent: { true }, persistConsent: { _ in }, clock: { now })
+        // The menu bar asks to reconnect only after a refusal, not before the first check or without a network.
+        #expect(!monitor.needsReconnect)
+        monitor.refresh()
+        await monitor.waitForPendingRequest()
+        offline.value = true
+        now.addTimeInterval(300)
+        monitor.refresh()
+        await monitor.waitForPendingRequest()
+        #expect(monitor.balance?.remainingUSD == Decimal(string: "2.37"))
+        #expect(monitor.connectionStatus.phase == .retained)
+        #expect(!monitor.needsReconnect)
+        offline.value = false
+        rejected.value = true
+        now.addTimeInterval(300)
+        monitor.refresh()
+        await monitor.waitForPendingRequest()
+        #expect(monitor.balance == nil)
+        #expect(monitor.error == OpenAIAPIError.unauthorized.localizedDescription)
+        #expect(monitor.needsReconnect)
+        rejected.value = false
+        now.addTimeInterval(300)
+        monitor.refresh()
+        await monitor.waitForPendingRequest()
+        #expect(!monitor.needsReconnect)
+        monitor.setUnofficialBalanceEnabled(false)
+        #expect(monitor.needsReconnect)
+    }
+
+    @Test(.timeLimit(.minutes(1))) func cancellingTheWaitStopsTheRequest() async {
+        let monitor = OpenAIMonitorModel(client: OpenAIAPIClient { _ in
+            try await Task.sleep(for: .seconds(3_600))
+            throw OpenAIAPIError.unavailable
+        }, load: { .init(key: "sk-test-fixture", kind: .regular) }, persist: { _ in }, delete: {}, loadConsent: { false }, persistConsent: { _ in })
+        monitor.refresh()
+        let wait = Task { await monitor.waitForPendingRequest() }
+        wait.cancel()
+        await wait.value
+        #expect(!monitor.isRefreshing)
+    }
+
+    @Test(.timeLimit(.minutes(1))) func cancellingTheWaitEndsABillingSignInThatIsBeingVerified() async {
+        let monitor = OpenAIMonitorModel(client: OpenAIAPIClient { _ in
+            try await Task.sleep(for: .seconds(3_600))
+            throw OpenAIAPIError.unavailable
+        }, load: { nil }, persist: { _ in Issue.record("A cancelled billing session was saved") }, delete: {}, loadConsent: { true }, persistConsent: { _ in })
+        monitor.saveKey("sess-test-fixture", kind: .billingSession)
+        #expect(monitor.billingSignIn == .validating)
+        // A background refresh joins the running check instead of starting its own.
+        monitor.refresh()
+        let wait = Task { await monitor.waitForPendingRequest() }
+        wait.cancel()
+        await wait.value
+        #expect(!monitor.isRefreshing && !monitor.hasKey)
+        #expect(monitor.billingSignIn == .cancelled)
+    }
+
+    @Test func disconnectDuringAReplacementEndsItsVerifyingState() async {
+        let gate = OpenAIMonitorTestGate()
+        let monitor = OpenAIMonitorModel(client: OpenAIAPIClient { request in
+            _ = await gate.responseData()
+            return modelsResponse(request)
+        }, load: { .init(key: "sk-test-fixture", kind: .regular) }, persist: { _ in Issue.record("A cancelled replacement was saved") }, delete: {}, loadConsent: { false }, persistConsent: { _ in })
+        monitor.saveKey("sk-test-replacement", kind: .regular)
+        await gate.waitForRequest()
+        #expect(monitor.pendingReplacementKind == .regular)
+        monitor.disconnect()
+        #expect(monitor.pendingReplacementKind == nil)
+        await gate.complete()
+        await monitor.waitForPendingRequest()
+    }
+
+    @Test func leavingSampleDataChecksAgainAtOnce() async {
+        let counter = OpenAIMonitorRequestCounter()
+        let monitor = OpenAIMonitorModel(client: OpenAIAPIClient { request in
+            await counter.increment()
+            return modelsResponse(request)
+        }, load: { .init(key: "sk-test-fixture", kind: .regular) }, persist: { _ in }, delete: {}, loadConsent: { false }, persistConsent: { _ in })
+        monitor.refresh()
+        await monitor.waitForPendingRequest()
+        monitor.setPreview(true)
+        monitor.setPreview(false)
+        monitor.refresh()
+        await monitor.waitForPendingRequest()
+        #expect(await counter.count == 2)
+        #expect(monitor.isValidated)
+    }
+
+    @Test func failedKeyRemovalIsFinishedAtTheNextLaunch() async {
+        var pending = false
+        var failDeletion = true
+        var saved: OpenAIAPICredential? = OpenAIAPICredential(key: "sk-test-fixture", kind: .regular)
+        func launch() -> OpenAIMonitorModel {
+            OpenAIMonitorModel(client: OpenAIAPIClient { _ in
+                Issue.record("A disconnected key reached the network")
+                throw OpenAIAPIError.unavailable
+            }, load: { saved }, persist: { _ in }, delete: {
+                if failDeletion { throw OpenAIAPICredentialStore.CredentialError.unavailable }
+                saved = nil
+            }, loadConsent: { false }, persistConsent: { _ in }, loadDeletionPending: { pending }, persistDeletionPending: { pending = $0 })
+        }
+        launch().disconnect()
+        let locked = launch()
+        locked.refresh()
+        await locked.waitForPendingRequest()
+        #expect(!locked.hasKey && locked.deletionPending)
+        failDeletion = false
+        let unlocked = launch()
+        #expect(!unlocked.hasKey && !unlocked.deletionPending)
+        #expect(saved == nil && !pending)
+    }
+
+    @Test func newKeySurvivesTheNextLaunchAfterAFailedRemoval() async {
+        var pending = true
+        var saved: OpenAIAPICredential?
+        let monitor = OpenAIMonitorModel(client: OpenAIAPIClient { request in modelsResponse(request) },
+            load: { saved }, persist: { saved = $0 }, delete: { throw OpenAIAPICredentialStore.CredentialError.unavailable },
+            loadConsent: { false }, persistConsent: { _ in }, loadDeletionPending: { pending }, persistDeletionPending: { pending = $0 })
+        #expect(monitor.deletionPending)
+        monitor.saveKey("sk-test-fixture", kind: .regular)
+        await monitor.waitForPendingRequest()
+        #expect(saved != nil && !pending && !monitor.deletionPending)
+    }
+}
+
+private func modelsResponse(_ request: URLRequest) -> (Data, HTTPURLResponse) {
+    (Data(#"{"data":[]}"#.utf8), HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!)
 }
 
 private actor OpenAIMonitorRequestCounter {
@@ -326,15 +483,307 @@ struct OpenAIMonitorRefreshGuardTests {
         monitor.refresh()
         #expect(monitor.nextCheckAt == Date(timeIntervalSince1970: 1_800_000_060))
         #expect(monitor.refreshNotice?.contains("Next check") == true)
-        // A failed replacement keeps the saved connection and says so; Continue is not offered.
+        // A failed replacement keeps the saved connection and says so without marking it as failed; Continue is not offered.
         fail.value = true
         monitor.saveKey("sk-test-replacement", kind: .admin)
         #expect(monitor.pendingReplacementKind == .admin)
         await monitor.waitForPendingRequest()
         #expect(monitor.keyKind == .regular && saved?.kind == .regular)
-        #expect(monitor.error?.contains("Standard API key saved earlier is still connected") == true)
+        #expect(monitor.replacementError?.contains("Standard API key saved earlier is still connected") == true)
+        #expect(monitor.error == nil && monitor.connectionStatus.phase == .connected)
         #expect(!monitor.canContinue && monitor.pendingReplacementKind == nil)
+    }
+
+    @Test func automaticCheckInsideGuardGivesNoNoticeAndAClockSetBackDoesNotBlock() async {
+        var now = Date(timeIntervalSince1970: 1_800_000_000)
+        let monitor = OpenAIMonitorModel(client: OpenAIAPIClient { request in modelsResponse(request) },
+            load: { .init(key: "sk-test-fixture", kind: .regular) }, persist: { _ in }, delete: {}, loadConsent: { false }, persistConsent: { _ in }, clock: { now })
+        monitor.refresh()
+        await monitor.waitForPendingRequest()
+        monitor.refresh(automatic: true)
+        #expect(!monitor.isRefreshing && monitor.refreshNotice == nil)
+        now.addTimeInterval(-7_200)
+        monitor.refresh()
+        #expect(monitor.isRefreshing)
+        await monitor.waitForPendingRequest()
+        #expect(monitor.validatedAt == now)
+    }
+
+    @Test func callerIsToldOnlyAboutAKeyThatWasStored() async {
+        let fail = RefreshFailFlag(), stored = RefreshFailFlag()
+        fail.value = true
+        let monitor = OpenAIMonitorModel(client: OpenAIAPIClient { request in
+            if fail.value { throw OpenAIAPIError.unavailable }
+            return modelsResponse(request)
+        }, load: { nil }, persist: { _ in }, delete: {}, loadConsent: { false }, persistConsent: { _ in })
+        monitor.saveKey("sk-test-fixture", kind: .regular) { stored.value = true }
+        await monitor.waitForPendingRequest()
+        #expect(!stored.value)
+        fail.value = false
+        monitor.saveKey("sk-test-fixture", kind: .regular) { stored.value = true }
+        await monitor.waitForPendingRequest()
+        #expect(stored.value)
     }
 }
 
 final class RefreshFailFlag: @unchecked Sendable { nonisolated(unsafe) var value = false }
+
+/// The HTTP status the synthetic transport answers with; nil means the network is down.
+private final class SyntheticStatus: @unchecked Sendable { nonisolated(unsafe) var code: Int? = 200 }
+
+@MainActor
+struct OpenAIMonitorBalanceRetentionTests {
+    @Test func networkFailureKeepsLastBalanceAndRefusedSignInClearsIt() async {
+        let checkedAt = Date(timeIntervalSince1970: 1_800_000_000)
+        var now = checkedAt
+        let status = SyntheticStatus()
+        let monitor = OpenAIMonitorModel(client: OpenAIAPIClient { request in
+            guard let code = status.code else { throw URLError(.notConnectedToInternet) }
+            return (Data(#"{"total_available":2.37}"#.utf8), HTTPURLResponse(url: request.url!, statusCode: code, httpVersion: nil, headerFields: nil)!)
+        }, load: { OpenAIAPICredential(key: "sess-test-fixture", kind: .billingSession) }, persist: { _ in }, delete: {},
+           loadConsent: { true }, persistConsent: { _ in }, clock: { now })
+        monitor.refresh()
+        await monitor.waitForPendingRequest()
+        #expect(monitor.balance?.remainingUSD == Decimal(string: "2.37"))
+
+        for code in [nil, 429, 503] as [Int?] {
+            status.code = code
+            now.addTimeInterval(120)
+            monitor.refresh()
+            await monitor.waitForPendingRequest()
+            // The old figure stays, dated by its own check, and the failure is still reported.
+            #expect(monitor.balance?.remainingUSD == Decimal(string: "2.37"))
+            #expect(monitor.balance?.fetchedAt == checkedAt)
+            #expect(monitor.error != nil && !monitor.isValidated)
+            #expect(monitor.connectionStatus.phase == .retained)
+        }
+
+        status.code = 401
+        now.addTimeInterval(120)
+        monitor.refresh()
+        await monitor.waitForPendingRequest()
+        #expect(monitor.balance == nil)
+        #expect(monitor.error == OpenAIAPIError.unauthorized.localizedDescription)
+    }
+}
+
+@MainActor
+struct ResetReminderSchedulingTests {
+    private let reset = SyntheticSnapshots.now.addingTimeInterval(3 * 3600)
+
+    @Test func reminderIsScheduledAheadAndNotRepeatedInsideTheLastMinutes() async throws {
+        let (model, service, delivery, settings) = try makeModel()
+        await model.refreshNow(manual: true)
+
+        // A single check hours before the reset is enough.
+        let pending = try #require(delivery.pending)
+        #expect(pending.fireDate == reset.addingTimeInterval(-15 * 60))
+        #expect(!pending.notification.body.contains("%"))
+        #expect(delivery.delivered.isEmpty)
+        #expect(settings.quotaNotificationReceipts.deliveredFingerprints[.fiveHourResetSoon] == pending.notification.fingerprint)
+
+        // A check inside the last 15 minutes neither repeats the reminder nor removes it.
+        await service.set(snapshot(at: reset.addingTimeInterval(-10 * 60)))
+        await model.refreshNow(manual: true)
+        #expect(delivery.delivered.isEmpty)
+        #expect(delivery.pending == pending)
+    }
+
+    @Test func signingOutRemovesThePendingReminder() async throws {
+        let (model, _, delivery, settings) = try makeModel()
+        await model.refreshNow(manual: true)
+        #expect(delivery.pending != nil)
+
+        model.signOut()
+        await waitUntil { !model.isSigningOut }
+        #expect(delivery.pending == nil)
+        #expect(settings.quotaNotificationReceipts.deliveredFingerprints[.fiveHourResetSoon] == nil)
+    }
+
+    @Test func turningNotificationsOffRemovesTheReminderAndOnSchedulesItWithoutACheck() async throws {
+        let (model, _, delivery, _) = try makeModel()
+        await model.refreshNow(manual: true)
+        model.setQuotaNotificationsEnabled(false)
+        #expect(delivery.pending == nil)
+
+        model.setQuotaNotificationsEnabled(true)
+        await waitUntil { delivery.pending != nil }
+        #expect(delivery.pending?.fireDate == reset.addingTimeInterval(-15 * 60))
+    }
+
+    @Test func usageBelowTheThresholdRemovesAnObsoleteReminder() async throws {
+        let (model, service, delivery, _) = try makeModel()
+        await model.refreshNow(manual: true)
+        #expect(delivery.pending != nil)
+
+        await service.set(SyntheticSnapshots.snapshot(fiveHourUsed: 5, fiveHourReset: reset.addingTimeInterval(5 * 3600)))
+        await model.refreshNow(manual: true)
+        #expect(delivery.pending == nil)
+        #expect(delivery.delivered.isEmpty)
+    }
+
+    @Test func anotherAccountTakesThePendingReminderAndItsReceiptAway() async throws {
+        let (model, service, delivery, settings) = try makeModel()
+        await model.refreshNow(manual: true)
+        #expect(delivery.pending != nil)
+
+        // The other account has used little, so nothing replaces the reminder of the first one.
+        let base = SyntheticSnapshots.snapshot(fiveHourUsed: 5, fiveHourReset: reset)
+        let other = CodexSnapshot(
+            capturedAt: base.capturedAt, executablePath: base.executablePath,
+            account: CodexAccount(authType: "chatGPT", email: "other@synthetic.invalid", planType: "PLUS"), limits: base.limits)
+        await service.set(other)
+        await model.refreshNow(manual: true)
+        #expect(delivery.pending == nil)
+        #expect(delivery.removals == 1)
+        #expect(settings.quotaNotificationReceipts.deliveredFingerprints.isEmpty)
+        #expect(settings.quotaNotificationReceipts.accountScope == other.accountScope?.rawValue)
+    }
+
+    @Test func rejectedReplacementRemovesOnlyAReminderForAMovedReset() async throws {
+        let (model, service, delivery, settings) = try makeModel()
+        await model.refreshNow(manual: true)
+        let first = try #require(delivery.pending)
+
+        // The same reset: the earlier request is still right, so a rejected repeat leaves it.
+        delivery.acceptsRequests = false
+        await model.refreshNow(manual: true)
+        #expect(delivery.pending == first)
+        #expect(settings.quotaNotificationReceipts.deliveredFingerprints[.fiveHourResetSoon] == first.notification.fingerprint)
+
+        // The reset moved: the earlier request would fire at the wrong time.
+        let movedReset = reset.addingTimeInterval(3600)
+        await service.set(SyntheticSnapshots.snapshot(fiveHourUsed: 80, fiveHourReset: movedReset))
+        await model.refreshNow(manual: true)
+        #expect(delivery.pending == nil)
+        #expect(settings.quotaNotificationReceipts.deliveredFingerprints[.fiveHourResetSoon] == nil)
+
+        delivery.acceptsRequests = true
+        await model.refreshNow(manual: true)
+        #expect(delivery.pending?.fireDate == movedReset.addingTimeInterval(-15 * 60))
+    }
+
+    @Test func optingOutAfterAQuitDuringTheRequestRemovesTheReminder() async throws {
+        let (model, _, delivery, settings) = try makeModel()
+        delivery.holdsNextAnswer = true
+        let interrupted = Task { await model.refreshNow(manual: true) }
+        await waitUntil { delivery.isHoldingAnswer }
+        #expect(delivery.pending != nil)
+
+        // The system has the request but the app never heard back; a relaunch has only the settings.
+        let (relaunched, _, _, _) = try makeModel(settings: settings, delivery: delivery)
+        relaunched.setQuotaNotificationsEnabled(false)
+        #expect(delivery.pending == nil)
+        #expect(settings.quotaNotificationReceipts.deliveredFingerprints[.fiveHourResetSoon] == nil)
+
+        delivery.releaseHeldAnswer()
+        await interrupted.value
+    }
+
+    @Test func callLeftFromBeforeSignOutKeepsTheNewSessionsReminder() async throws {
+        let (model, service, delivery, settings) = try makeModel()
+        await model.refreshNow(manual: true)
+        delivery.holdsNextAnswer = true
+        model.setQuotaNotificationsEnabled(true)
+        await waitUntil { delivery.isHoldingAnswer }
+        #expect(delivery.isHoldingAnswer)
+
+        model.signOut()
+        await waitUntil { !model.isSigningOut }
+        #expect(delivery.pending == nil)
+
+        let newReset = reset.addingTimeInterval(3600)
+        await service.set(SyntheticSnapshots.snapshot(fiveHourUsed: 80, fiveHourReset: newReset))
+        let newSession = Task { await model.refreshNow(manual: true) }
+        await waitUntil { model.snapshot != nil }
+        #expect(model.snapshot != nil)
+
+        // The old call hears back only now, and gets time to finish before the result is read.
+        delivery.releaseHeldAnswer()
+        await newSession.value
+        try await Task.sleep(for: .milliseconds(50))
+        let pending = try #require(delivery.pending)
+        #expect(pending.fireDate == newReset.addingTimeInterval(-15 * 60))
+        #expect(settings.quotaNotificationReceipts.deliveredFingerprints[.fiveHourResetSoon] == pending.notification.fingerprint)
+    }
+
+    /// Passing the settings and delivery of an earlier model stands in for a relaunch.
+    private func makeModel(
+        settings existingSettings: CodexAppSettingsStore? = nil,
+        delivery existingDelivery: ReminderSchedulingDelivery? = nil
+    ) throws -> (CodexMenuBarModel, ReminderSnapshotService, ReminderSchedulingDelivery, CodexAppSettingsStore) {
+        let suite = "ResetReminderTests.\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        let settings = existingSettings ?? CodexAppSettingsStore(defaults: defaults)
+        settings.setQuotaNotificationsEnabled(true)
+        let service = ReminderSnapshotService(snapshot: snapshot(at: SyntheticSnapshots.now))
+        let delivery = existingDelivery ?? ReminderSchedulingDelivery()
+        let model = makeIsolatedModel(
+            service: service,
+            provider: ReminderLocalUsageProvider(),
+            settingsStore: settings,
+            notificationDelivery: delivery,
+            clock: CodexMenuBarClock(now: { SyntheticSnapshots.now }, sleep: { _ in try await Task.sleep(for: .seconds(3600)) }))
+        return (model, service, delivery, settings)
+    }
+
+    private func snapshot(at date: Date) -> CodexSnapshot {
+        let base = SyntheticSnapshots.snapshot(fiveHourUsed: 80, fiveHourReset: reset)
+        return CodexSnapshot(capturedAt: date, executablePath: base.executablePath, account: base.account, limits: base.limits)
+    }
+
+    private func waitUntil(_ condition: () -> Bool) async {
+        for _ in 0..<200 where !condition() { try? await Task.sleep(for: .milliseconds(10)) }
+    }
+}
+
+@MainActor
+private final class ReminderSchedulingDelivery: CodexQuotaNotificationDelivering, CodexQuotaResetReminderScheduling {
+    private(set) var delivered: [CodexQuotaNotification] = []
+    private(set) var pending: CodexQuotaScheduledNotification?
+    /// False rejects a request and, like the system, leaves any earlier one in place.
+    var acceptsRequests = true
+    /// Accepts the next request but withholds the answer until `releaseHeldAnswer()`.
+    var holdsNextAnswer = false
+    private var heldAnswer: CheckedContinuation<Void, Never>?
+    private let removalCounter = OSAllocatedUnfairLock(initialState: 0)
+    var removals: Int { removalCounter.withLock { $0 } }
+    nonisolated func removeAllDelivered() { removalCounter.withLock { $0 += 1 } }
+    var isHoldingAnswer: Bool { heldAnswer != nil }
+
+    func releaseHeldAnswer() {
+        heldAnswer?.resume()
+        heldAnswer = nil
+    }
+
+    func deliver(_ notifications: [CodexQuotaNotification]) async -> [CodexQuotaNotificationDeliveryResult] {
+        delivered += notifications
+        return notifications.map { CodexQuotaNotificationDeliveryResult(notification: $0, delivered: true) }
+    }
+    func scheduleResetReminder(_ reminder: CodexQuotaScheduledNotification) async -> Bool {
+        guard acceptsRequests else { return false }
+        pending = reminder
+        if holdsNextAnswer {
+            holdsNextAnswer = false
+            await withCheckedContinuation { heldAnswer = $0 }
+        }
+        return true
+    }
+    func cancelResetReminder() { pending = nil }
+}
+
+private struct ReminderLocalUsageProvider: CodexLocalUsageProviding {
+    func fetchLocalUsageSummary() async -> CodexLocalUsageFetchResult { .unavailable("Synthetic.") }
+}
+
+private actor ReminderSnapshotService: CodexServiceClient {
+    private var snapshot: CodexSnapshot
+    init(snapshot: CodexSnapshot) { self.snapshot = snapshot }
+    func set(_ snapshot: CodexSnapshot) { self.snapshot = snapshot }
+    func fetchSnapshotResponse() async throws -> CodexServiceSnapshotResponse {
+        CodexServiceSnapshotResponse(authMode: .chatGPT, snapshot: snapshot, errorMessage: nil)
+    }
+    func beginChatGPTSignIn() async throws -> CodexDeviceAuthStart { throw SyntheticFailure() }
+    func completeChatGPTSignIn(flowID: String) async throws -> CodexDeviceAuthPollResult { throw SyntheticFailure() }
+    func signOut() async throws {}
+}

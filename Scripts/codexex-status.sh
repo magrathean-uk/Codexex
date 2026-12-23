@@ -4,7 +4,7 @@ set -euo pipefail
 sessions_dir="${CODEXEX_SESSIONS_DIR:-${CODEX_HOME:-$HOME/.codex}/sessions}"
 max_files="${CODEXEX_STATUS_MAX_FILES:-120}"
 
-python3 - "$sessions_dir" "$max_files" <<'PY'
+python3 -I - "$sessions_dir" "$max_files" <<'PY'
 import json
 import os
 import sys
@@ -15,7 +15,7 @@ try:
     max_files = max(1, int(sys.argv[2]))
 except Exception:
     max_files = 120
-today = datetime.now(timezone.utc).date()
+today = datetime.now().date()
 totals = {
     "entries": 0,
     "totalTokens": 0,
@@ -29,7 +29,9 @@ totals = {
     "sessions": {},
 }
 latest_rate_limits = None
+latest_rate_limits_at = None
 latest_context_window_percent = None
+latest_context_window_at = None
 
 def iso_from_epoch(value):
     try:
@@ -60,20 +62,27 @@ for base, _, files in os.walk(root):
 paths.sort(key=lambda item: (item[0], item[1], item[2]), reverse=True)
 
 for _, _, path in paths[:max_files]:
+    has_session_header = False
     cwd = None
     model = None
     turn_id = None
     command_counts_by_turn = {}
     session_id = os.path.splitext(os.path.basename(path))[0]
     try:
-        with open(path, "r", encoding="utf-8") as handle:
+        with open(path, "r", encoding="utf-8", errors="replace") as handle:
             for line in handle:
                 try:
                     event = json.loads(line)
                 except Exception:
                     continue
+                if not isinstance(event, dict):
+                    continue
                 payload = event.get("payload") or {}
-                if event.get("type") == "session_meta":
+                if not isinstance(payload, dict):
+                    continue
+                # A forked session starts with its own header; the history it copies repeats the parent's.
+                if event.get("type") == "session_meta" and not has_session_header:
+                    has_session_header = True
                     session_id = payload.get("id") or session_id
                     cwd = payload.get("cwd") or cwd
                     model = payload.get("model") or model
@@ -85,7 +94,6 @@ for _, _, path in paths[:max_files]:
                     current_turn = payload.get("turn_id") or turn_id
                     if current_turn:
                         command_counts_by_turn[current_turn] = command_counts_by_turn.get(current_turn, 0) + 1
-                    cwd = payload.get("cwd") or cwd
                     continue
                 if payload.get("type") != "token_count":
                     continue
@@ -93,6 +101,10 @@ for _, _, path in paths[:max_files]:
                 total = int(usage.get("total_tokens") or 0)
                 if total <= 0:
                     continue
+                context_tokens = total
+                # After a compaction the total only estimates the remaining context, with no input and no output.
+                if usage.get("input_tokens") == 0 and usage.get("output_tokens") == 0:
+                    total = 0
                 totals["entries"] += 1
                 totals["totalTokens"] += total
                 input_tokens = int(usage.get("input_tokens") or 0)
@@ -101,18 +113,24 @@ for _, _, path in paths[:max_files]:
                 totals["inputTokens"] += input_tokens
                 totals["cachedInputTokens"] += cached_input_tokens
                 totals["outputTokens"] += output_tokens
+                # A resumed session is the newest file while its readings are still old, so the time
+                # of the reading decides. Codex writes it in one form that sorts as text.
+                stamp = str(event.get("timestamp") or "")
                 info = payload.get("info") or {}
                 context_window = info.get("model_context_window")
-                if context_window:
+                if context_window and stamp >= (latest_context_window_at or ""):
                     try:
-                        latest_context_window_percent = min(100, (total / float(context_window)) * 100)
+                        latest_context_window_percent = min(100, (context_tokens / float(context_window)) * 100)
+                        latest_context_window_at = stamp
                     except Exception:
                         pass
                 rate_limits = payload.get("rate_limits") or event.get("rate_limits")
-                if isinstance(rate_limits, dict):
+                if isinstance(rate_limits, dict) and stamp >= (latest_rate_limits_at or ""):
                     latest_rate_limits = rate_limits
+                    latest_rate_limits_at = stamp
                 entry_turn = payload.get("turn_id") or turn_id
-                command_count = command_counts_by_turn.get(entry_turn, 0)
+                # The session adds up all rows, so a command belongs to one row only.
+                command_count = command_counts_by_turn.pop(entry_turn, 0)
                 session = totals["sessions"].setdefault(session_id, {
                     "id": session_id,
                     "project": os.path.basename(cwd) if cwd else None,
@@ -135,7 +153,7 @@ for _, _, path in paths[:max_files]:
                 stamp = event.get("timestamp")
                 if stamp:
                     try:
-                        day = datetime.fromisoformat(stamp.replace("Z", "+00:00")).date()
+                        day = datetime.fromisoformat(stamp.replace("Z", "+00:00")).astimezone().date()
                     except Exception:
                         day = None
                     if day == today:
@@ -245,7 +263,9 @@ print(json.dumps({
     "wasteSignals": waste_signals,
     "resetWindows": reset_windows,
     "planType": (latest_rate_limits or {}).get("plan_type"),
+    "limitsObservedAt": latest_rate_limits_at,
     "contextWindowPercent": round(latest_context_window_percent, 1) if latest_context_window_percent is not None else None,
+    "contextWindowObservedAt": latest_context_window_at,
     "allSessions": len(sessions),
     "sessionAutopsies": session_autopsies,
     "attributionConfidence": confidence,

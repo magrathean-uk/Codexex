@@ -109,6 +109,48 @@ final class CodexLocalUsageCoreTests: XCTestCase {
         XCTAssertEqual(parsed.first?.rateLimits?.contextWindowPercent ?? -1, 50, accuracy: 0.001)
     }
 
+    func testForkedSessionKeepsItsOwnHeader() throws {
+        let entries = try CodexLocalUsageTranscriptParser.entries(
+            from: Data("""
+            {"timestamp":"2026-05-06T09:00:00.000Z","type":"session_meta","payload":{"id":"fork","cwd":"/Users/me/Fork"}}
+            {"timestamp":"2026-05-06T08:00:00.000Z","type":"session_meta","payload":{"id":"parent","cwd":"/Users/me/Parent"}}
+            {"timestamp":"2026-05-06T09:01:10.000Z","type":"event_msg","payload":{"type":"token_count","info":{"last_token_usage":{"total_tokens":42}}}}
+            """.utf8),
+            sourcePath: "/tmp/fork.jsonl"
+        )
+
+        XCTAssertEqual(entries.map(\.sessionID), ["fork"])
+        XCTAssertEqual(entries.map(\.projectPath), ["/Users/me/Fork"])
+    }
+
+    func testCommandsCountOnceAndDoNotMoveTheTurnToAnotherProject() throws {
+        let command = #"{"type":"event_msg","payload":{"type":"exec_command_end","turn_id":"turn-1","cwd":"/Users/me/App/Helper"}}"#
+        let tokens = #"{"timestamp":"2026-05-06T09:01:10.000Z","type":"event_msg","payload":{"type":"token_count","info":{"last_token_usage":{"total_tokens":42}}}}"#
+        let entries = try CodexLocalUsageTranscriptParser.entries(
+            from: Data([
+                #"{"type":"turn_context","payload":{"turn_id":"turn-1","cwd":"/Users/me/App"}}"#,
+                command, tokens, command, command, tokens, tokens
+            ].joined(separator: "\n").utf8),
+            sourcePath: "/tmp/commands.jsonl"
+        )
+
+        XCTAssertEqual(entries.map(\.commandCount), [1, 2, 0])
+        XCTAssertEqual(Set(entries.map(\.projectPath)), ["/Users/me/App"])
+    }
+
+    func testContextEstimateAfterCompactionIsNotCountedAsUsage() throws {
+        let entries = try CodexLocalUsageTranscriptParser.entries(
+            from: Data("""
+            {"timestamp":"2026-05-06T09:01:10.000Z","type":"event_msg","payload":{"type":"token_count","info":{"last_token_usage":{"input_tokens":900,"cached_input_tokens":0,"output_tokens":100,"reasoning_output_tokens":0,"total_tokens":1000},"model_context_window":10000}}}
+            {"timestamp":"2026-05-06T09:02:10.000Z","type":"event_msg","payload":{"type":"token_count","info":{"last_token_usage":{"input_tokens":0,"cached_input_tokens":0,"output_tokens":0,"reasoning_output_tokens":0,"total_tokens":2500},"model_context_window":10000}}}
+            """.utf8),
+            sourcePath: "/tmp/compaction.jsonl"
+        )
+
+        XCTAssertEqual(entries.map(\.tokens.totalTokens), [1_000, 0])
+        XCTAssertEqual(entries.last?.rateLimits?.contextWindowPercent ?? -1, 25, accuracy: 0.001)
+    }
+
     func testAggregatorBuildsProjectsModelsBlocksAndWasteSignals() throws {
         let now = Date(timeIntervalSince1970: 1_778_095_200)
         let entries = [
@@ -135,6 +177,20 @@ final class CodexLocalUsageCoreTests: XCTestCase {
         XCTAssertTrue(summary.wasteSignals.contains { $0.kind == .modelOverkill })
         XCTAssertTrue(summary.wasteSignals.contains { $0.kind == .heavySession })
         XCTAssertTrue(summary.wasteSignals.contains { $0.kind == .suddenSpike })
+    }
+
+    func testSignalTextsUseTheSameCompactTokensAsTheRows() {
+        let now = Date(timeIntervalSince1970: 1_778_095_200)
+        let summary = CodexLocalUsageAggregator.snapshot(
+            entries: [
+                entry(id: "a", timestamp: now, sessionID: "s1", project: "/Users/me/App", model: "gpt-5.4-mini", total: 1_500_000, cached: 0, output: 50_000, commandCount: 0)
+            ],
+            dataPath: "/Users/me/.codex/sessions",
+            capturedAt: now,
+            calendar: fixedCalendar
+        )
+
+        XCTAssertEqual(summary.wasteSignals.map(\.detail), ["App used 1.5M tokens.", "1.5M tokens in one turn."])
     }
 
     func testAggregatorBuildsAllSessionsAutopsyAndHighAttributionConfidence() throws {
@@ -248,7 +304,11 @@ final class CodexLocalUsageCoreTests: XCTestCase {
             ofItemAtPath: newFile.path
         )
 
-        let entries = try CodexLocalUsageDirectoryReader.entries(in: root, maximumFiles: 1)
+        let entries = try CodexLocalUsageDirectoryReader.incrementalSummary(
+            in: root,
+            previous: nil,
+            maximumFiles: 1
+        ).index.entries
 
         XCTAssertEqual(entries.map(\.sessionID), ["new-session"])
         XCTAssertEqual(entries.first?.tokens.totalTokens, 200)
@@ -321,6 +381,117 @@ final class CodexLocalUsageCoreTests: XCTestCase {
         )
         XCTAssertEqual(noChange.summary.total.entryCount, 1)
         XCTAssertEqual(noChange.summary.coverage.bytesRead, 0)
+    }
+
+    func testChangedFileKeepsItsRowsUntilTheBudgetAllowsAnotherRead() throws {
+        let root = try makeTemporaryDirectory(prefix: "CodexLocalUsagePending")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let older = root.appending(path: "older.jsonl")
+        let newer = root.appending(path: "newer.jsonl")
+        try makePayload(session: "older", total: 100).write(to: older)
+        try makePayload(session: "newer", total: 200).write(to: newer)
+        let first = try CodexLocalUsageDirectoryReader.incrementalSummary(in: root, previous: nil)
+
+        let newerPayload = makePayload(session: "newer", total: 400)
+        try makePayload(session: "older", total: 300).write(to: older, options: .atomic)
+        try newerPayload.write(to: newer, options: .atomic)
+        for (file, seconds) in [(older, 10.0), (newer, 20.0)] {
+            try FileManager.default.setAttributes(
+                [.modificationDate: Date(timeIntervalSince1970: seconds)],
+                ofItemAtPath: file.path
+            )
+        }
+
+        let limited = try CodexLocalUsageDirectoryReader.incrementalSummary(
+            in: root,
+            previous: first.index,
+            maximumBytes: UInt64(newerPayload.count)
+        )
+        XCTAssertEqual(limited.summary.total.totalTokens, 500)
+        XCTAssertEqual(limited.summary.coverage.label, "Indexing 1 of latest 2 files")
+
+        let completed = try CodexLocalUsageDirectoryReader.incrementalSummary(in: root, previous: limited.index)
+        XCTAssertEqual(completed.summary.total.totalTokens, 700)
+        XCTAssertTrue(completed.summary.coverage.isComplete)
+    }
+
+    func testUnreadableSessionFileDoesNotHideTheOthers() throws {
+        let root = try makeTemporaryDirectory(prefix: "CodexLocalUsageUnreadableFile")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let readable = root.appending(path: "readable.jsonl")
+        let blocked = root.appending(path: "blocked.jsonl")
+        try makePayload(session: "readable", total: 10).write(to: readable)
+        try makePayload(session: "blocked", total: 20).write(to: blocked)
+        try setPermissions(0o000, at: blocked)
+
+        let partial = try CodexLocalUsageDirectoryReader.incrementalSummary(in: root, previous: nil)
+        XCTAssertEqual(partial.summary.total.totalTokens, 10)
+        XCTAssertEqual(partial.summary.coverage.label, "Indexing 1 of latest 2 files")
+
+        // Nothing readable is unavailable, not zero.
+        try setPermissions(0o000, at: readable)
+        XCTAssertThrowsError(try CodexLocalUsageDirectoryReader.incrementalSummary(in: root, previous: nil))
+
+        // The same holds beside a new session that has no usage yet.
+        let started = root.appending(path: "started.jsonl")
+        try Data("{\"type\":\"session_meta\",\"payload\":{\"id\":\"started\"}}\n".utf8).write(to: started)
+        XCTAssertThrowsError(try CodexLocalUsageDirectoryReader.incrementalSummary(in: root, previous: nil))
+        try FileManager.default.removeItem(at: started)
+
+        try setPermissions(0o600, at: blocked)
+        let completed = try CodexLocalUsageDirectoryReader.incrementalSummary(in: root, previous: partial.index)
+        XCTAssertEqual(completed.summary.total.totalTokens, 30)
+        XCTAssertTrue(completed.summary.coverage.isComplete)
+    }
+
+    func testIndexedFileThatBecomesUnreadableKeepsItsRowsAndContinuesLater() throws {
+        let root = try makeTemporaryDirectory(prefix: "CodexLocalUsageLaterUnreadable")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let blocked = root.appending(path: "blocked.jsonl")
+        try makePayload(session: "readable", total: 10).write(to: root.appending(path: "readable.jsonl"))
+        try makePayload(session: "blocked", total: 20).write(to: blocked)
+        let first = try CodexLocalUsageDirectoryReader.incrementalSummary(in: root, previous: nil)
+        XCTAssertEqual(first.summary.total.totalTokens, 30)
+
+        let handle = try FileHandle(forWritingTo: blocked)
+        try handle.seekToEnd()
+        try handle.write(contentsOf: Data("\n{\"timestamp\":\"2026-05-06T09:02:10.000Z\",\"type\":\"event_msg\",\"payload\":{\"type\":\"token_count\",\"info\":{\"last_token_usage\":{\"total_tokens\":5}}}}\n".utf8))
+        try handle.close()
+        try setPermissions(0o000, at: blocked)
+
+        let partial = try CodexLocalUsageDirectoryReader.incrementalSummary(in: root, previous: first.index)
+        XCTAssertEqual(partial.summary.total.totalTokens, 30)
+        XCTAssertFalse(partial.summary.coverage.isComplete)
+        XCTAssertEqual(partial.summary.coverage.label, "Indexing 1 of latest 2 files")
+
+        try setPermissions(0o600, at: blocked)
+        let completed = try CodexLocalUsageDirectoryReader.incrementalSummary(in: root, previous: partial.index)
+        XCTAssertEqual(completed.summary.total.totalTokens, 35)
+        XCTAssertEqual(completed.summary.total.entryCount, 3)
+        XCTAssertTrue(completed.summary.coverage.isComplete)
+    }
+
+    func testCutOffLastLineCountsAsIndexedAndIsReadWhenItIsCompleted() throws {
+        let root = try makeTemporaryDirectory(prefix: "CodexLocalUsageCutOff")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let file = root.appending(path: "session.jsonl")
+        // The first line is longer than several read chunks.
+        var payload = Data("{\"type\":\"ignored\",\"payload\":{\"padding\":\"\(String(repeating: "x", count: 200_000))\"}}\n".utf8)
+        payload.append(makePayload(session: "session-1", total: 100))
+        payload.append(Data("\n{\"timestamp\":\"2026-05-06T09:02:10.000Z\",\"type\":\"event_msg\",\"payl".utf8))
+        try payload.write(to: file)
+
+        let cutOff = try CodexLocalUsageDirectoryReader.incrementalSummary(in: root, previous: nil)
+        XCTAssertEqual(cutOff.summary.total.totalTokens, 100)
+        XCTAssertEqual(cutOff.summary.coverage.label, "1 file")
+
+        let handle = try FileHandle(forWritingTo: file)
+        try handle.seekToEnd()
+        try handle.write(contentsOf: Data("oad\":{\"type\":\"token_count\",\"info\":{\"last_token_usage\":{\"total_tokens\":50}}}}\n".utf8))
+        try handle.close()
+        let completed = try CodexLocalUsageDirectoryReader.incrementalSummary(in: root, previous: cutOff.index)
+        XCTAssertEqual(completed.summary.total.totalTokens, 150)
+        XCTAssertTrue(completed.summary.coverage.isComplete)
     }
 
     func testIncrementalReaderBoundsRetainedRowsAndReportsPartialTotals() throws {
@@ -435,7 +606,8 @@ final class CodexLocalUsageCoreTests: XCTestCase {
 
     func testParserRejectsOversizedPersistedContextFields() throws {
         let oversizedID = String(repeating: "i", count: 513)
-        let oversizedPath = "/" + String(repeating: "p", count: 1_024)
+        // Two visible characters that take about 10,000 bytes.
+        let oversizedPath = "/e" + String(repeating: "\u{301}", count: 5_000)
         let oversizedModel = String(repeating: "m", count: 257)
         let oversizedPlan = String(repeating: "x", count: 129)
         let payload = Data("""
@@ -741,6 +913,86 @@ final class CodexLocalUsageCoreTests: XCTestCase {
         XCTAssertEqual(attributes[.modificationDate] as? Date, sentinelModificationDate)
     }
 
+    func testNewIndexStoreDoesNotReadUnchangedFilesAgain() async throws {
+        let root = try makeTemporaryDirectory(prefix: "CodexLocalUsageRelaunch")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let sessions = root.appending(path: "Sessions", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: sessions, withIntermediateDirectories: true)
+        for index in 0..<16 {
+            let file = sessions.appending(path: "session-\(index).jsonl")
+            try makePayload(session: "session-\(index)", total: 10).write(to: file)
+            // About half of these dates change slightly when they are stored as seconds since 1970.
+            try FileManager.default.setAttributes(
+                [.modificationDate: Date(timeIntervalSinceReferenceDate: 800_000_000.1 + Double(index) * 0.000_001)],
+                ofItemAtPath: file.path
+            )
+        }
+        let indexURL = root.appending(path: "index.json")
+        _ = try await CodexLocalUsageIndexStore(fileURL: indexURL).summary(in: sessions)
+
+        let relaunched = try await CodexLocalUsageIndexStore(fileURL: indexURL).summary(in: sessions)
+
+        XCTAssertEqual(relaunched.coverage.bytesRead, 0)
+        XCTAssertEqual(relaunched.total.totalTokens, 160)
+    }
+
+    func testForkIdentityAndCommandsSurviveTheSavedIndex() async throws {
+        let root = try makeTemporaryDirectory(prefix: "CodexLocalUsageForkRelaunch")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let sessions = root.appending(path: "Sessions", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: sessions, withIntermediateDirectories: true)
+        let file = sessions.appending(path: "fork.jsonl")
+        let started = [
+            #"{"timestamp":"2026-05-06T09:00:00.000Z","type":"session_meta","payload":{"id":"fork","cwd":"/Users/me/Fork"}}"#,
+            #"{"type":"event_msg","payload":{"type":"exec_command_end","turn_id":"turn-1","cwd":"/Users/me/Helper"}}"#
+        ].joined(separator: "\n") + "\n"
+        try Data(started.utf8).write(to: file)
+        let indexURL = root.appending(path: "index.json")
+        _ = try await CodexLocalUsageIndexStore(fileURL: indexURL).summary(in: sessions)
+
+        // The parent's header arrives only after the index was saved.
+        let tokens = #"{"timestamp":"2026-05-06T09:01:10.000Z","type":"event_msg","payload":{"type":"token_count","info":{"last_token_usage":{"total_tokens":42}}}}"#
+        let appended = Data(([
+            #"{"timestamp":"2026-05-06T08:00:00.000Z","type":"session_meta","payload":{"id":"parent","cwd":"/Users/me/Parent"}}"#,
+            tokens, tokens
+        ].joined(separator: "\n") + "\n").utf8)
+        let handle = try FileHandle(forWritingTo: file)
+        try handle.seekToEnd()
+        try handle.write(contentsOf: appended)
+        try handle.close()
+
+        let relaunched = try await CodexLocalUsageIndexStore(fileURL: indexURL).summary(in: sessions)
+
+        XCTAssertEqual(relaunched.coverage.bytesRead, UInt64(appended.count))
+        XCTAssertEqual(relaunched.sessions.map(\.id), ["fork"])
+        XCTAssertEqual(relaunched.projects.map(\.displayName), ["Fork"])
+        XCTAssertEqual(relaunched.sessions.first?.commandCount, 1)
+        XCTAssertEqual(relaunched.total.totalTokens, 84)
+    }
+
+    func testUnreadableSessionsFolderFailsAndKeepsTheSavedIndex() async throws {
+        let root = try makeTemporaryDirectory(prefix: "CodexLocalUsageUnreadableFolder")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let sessions = root.appending(path: "Sessions", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: sessions, withIntermediateDirectories: true)
+        try makePayload(session: "session-1", total: 42).write(
+            to: sessions.appending(path: "session.jsonl")
+        )
+        let indexURL = root.appending(path: "index.json")
+        let store = CodexLocalUsageIndexStore(fileURL: indexURL)
+        _ = try await store.summary(in: sessions)
+        try setPermissions(0o000, at: sessions)
+        defer { try? setPermissions(0o700, at: sessions) }
+
+        do {
+            _ = try await store.summary(in: sessions)
+            XCTFail("Expected an error instead of an empty summary")
+        } catch {
+            let saved = await CodexLocalUsageIndexStore(fileURL: indexURL).load()
+            XCTAssertEqual(saved?.entries.count, 1)
+        }
+    }
+
     func testIndexStoreUsesOwnerOnlyFileAndDirectoryPermissions() async throws {
         let root = try makeTemporaryDirectory(prefix: "CodexLocalUsagePermissions")
         defer { try? FileManager.default.removeItem(at: root) }
@@ -762,7 +1014,7 @@ final class CodexLocalUsageCoreTests: XCTestCase {
         XCTAssertEqual(try permissions(at: indexURL), 0o600)
     }
 
-    func testIndexStoreSurfacesPersistenceFailure() async throws {
+    func testIndexStoreReturnsSummaryWhenIndexCannotBeSaved() async throws {
         let root = try makeTemporaryDirectory(prefix: "CodexLocalUsageSaveFailure")
         defer { try? FileManager.default.removeItem(at: root) }
         let sessions = root.appending(path: "Sessions", directoryHint: .isDirectory)
@@ -777,12 +1029,10 @@ final class CodexLocalUsageCoreTests: XCTestCase {
             secureParentDirectory: true
         )
 
-        do {
-            _ = try await store.summary(in: sessions, maximumFiles: 1, maximumBytes: .max)
-            XCTFail("Expected persistence failure")
-        } catch {
-            XCTAssertFalse(error.localizedDescription.isEmpty)
-        }
+        let summary = try await store.summary(in: sessions, maximumFiles: 1, maximumBytes: .max)
+        XCTAssertEqual(summary.total.totalTokens, 42)
+        let unchanged = try await store.summary(in: sessions, maximumFiles: 1, maximumBytes: .max)
+        XCTAssertEqual(unchanged.coverage.bytesRead, 0)
     }
 
     func testSecureAtomicFileReplacesContentAndKeepsOwnerOnlyPermissions() throws {
@@ -918,6 +1168,10 @@ final class CodexLocalUsageCoreTests: XCTestCase {
             .appending(path: "\(prefix)-\(UUID().uuidString)", directoryHint: .isDirectory)
         try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
         return url
+    }
+
+    private func setPermissions(_ permissions: Int, at url: URL) throws {
+        try FileManager.default.setAttributes([.posixPermissions: permissions], ofItemAtPath: url.path)
     }
 
     private func permissions(at url: URL) throws -> Int {
