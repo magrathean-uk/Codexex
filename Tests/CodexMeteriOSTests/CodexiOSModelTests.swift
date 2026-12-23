@@ -216,13 +216,17 @@ final class CodexiOSModelTests: XCTestCase {
         let copiedValues = copyRecorder.values
         XCTAssertTrue(model.hasPendingSignIn)
         XCTAssertEqual(model.deviceCode, "ABCD-1234")
+        XCTAssertTrue(model.isSignInCodePresented)
+        XCTAssertEqual(model.signInApproval, .waiting)
         XCTAssertEqual(copiedValues, [])
-        XCTAssertEqual(model.statusMessage, "Safari opened. Enter the device code to continue.")
-        XCTAssertEqual(openedURLs, [url])
+        XCTAssertEqual(openedURLs, [], "Safari must not open before the person has seen the code.")
 
-        await model.openSignInPage()
+        await model.copyCodeAndOpenSignInPage()
         let openedSignInURLs = await recorder.urls()
-        XCTAssertEqual(openedSignInURLs, [url, url])
+        XCTAssertEqual(copyRecorder.values, ["ABCD-1234"])
+        XCTAssertEqual(openedSignInURLs, [url])
+        XCTAssertFalse(model.isSignInCodePresented)
+        XCTAssertEqual(model.statusMessage, "Safari opened. Enter the device code to continue.")
 
         await model.handleSceneDidBecomeActive(
             autoCheckSignInOnReturn: true,
@@ -265,8 +269,153 @@ final class CodexiOSModelTests: XCTestCase {
         XCTAssertFalse(model.previewModeEnabled)
         XCTAssertTrue(model.hasPendingSignIn)
         XCTAssertEqual(model.deviceCode, "WXYZ-9876")
+        XCTAssertTrue(model.isSignInCodePresented)
         XCTAssertEqual(copyRecorder.values, [])
-        XCTAssertEqual(model.statusMessage, "Safari opened. Enter the device code to continue.")
+        XCTAssertEqual(model.statusMessage, "Copy the code, then open your browser to enter it.")
+    }
+
+    func testColdStartShowsLastReadingOfSavedAccountUntilTheCheckEnds() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let history = CodexUsageHistoryStore(fileURL: root.appendingPathComponent("usage-history.json"))
+        // Stored check times keep whole seconds.
+        let now = Date(timeIntervalSince1970: floor(Date().timeIntervalSince1970))
+        let earlier = makeHistorySnapshot(capturedAt: now.addingTimeInterval(-7_200), usedPercent: 12)
+        let last = makeHistorySnapshot(capturedAt: now.addingTimeInterval(-3_600), usedPercent: 34)
+        let otherAccount = makeHistorySnapshot(
+            capturedAt: now.addingTimeInterval(-60), usedPercent: 90, email: "history-b@example.test"
+        )
+        for snapshot in [earlier, last, otherAccount] { _ = await history.append(snapshot: snapshot) }
+        let gate = SnapshotFetchGate()
+        let service = StubCodexiOSService(fetchHandler: { await gate.wait() }, storedAccount: last.account)
+        let model = CodexiOSModel(
+            service: service,
+            defaults: makeDefaults(),
+            historyStore: history,
+            liveActivityManager: StubCodexiOSLiveActivityManager(state: .init(isAvailable: true, activityID: nil)),
+            apiMonitor: makeIsolatedMonitor(),
+            openURLAction: { _ in true },
+            copyTextAction: { _ in }
+        )
+        XCTAssertTrue(CodexiOSShellView.showsLaunchLoading(for: model, hasCompletedOnboarding: true))
+
+        let start = Task { @MainActor in await model.start() }
+        while await service.fetchCallCount() == 0 { await Task.yield() }
+
+        XCTAssertTrue(model.isCheckingSavedAccount)
+        XCTAssertFalse(CodexiOSShellView.showsLaunchLoading(for: model, hasCompletedOnboarding: true))
+        XCTAssertTrue(CodexiOSShellView.showsLaunchLoading(for: model, hasCompletedOnboarding: false))
+        XCTAssertEqual(model.snapshot?.capturedAt, last.capturedAt)
+        XCTAssertEqual(model.lastUpdatedAt, last.capturedAt)
+        XCTAssertEqual(model.snapshot?.codexLimit?.weeklyWindow?.usedPercent, 34)
+        XCTAssertEqual(model.snapshot?.codexLimit?.fiveHourWindow?.usedPercent, 34)
+        XCTAssertEqual(model.usageHistory.compactMap { $0.weekly?.usedPercent }, [12, 34])
+
+        let fresh = makeHistorySnapshot(capturedAt: now, usedPercent: 41)
+        await gate.release(snapshot: fresh)
+        await start.value
+
+        XCTAssertTrue(model.isSignedIn)
+        XCTAssertEqual(model.snapshot, fresh)
+        XCTAssertEqual(model.lastUpdatedAt, fresh.capturedAt)
+    }
+
+    func testOfflineColdStartKeepsLastReadingWithoutRepublishingIt() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let history = CodexUsageHistoryStore(fileURL: root.appendingPathComponent("usage-history.json"))
+        let now = Date(timeIntervalSince1970: floor(Date().timeIntervalSince1970))
+        // The reset has passed since the last check.
+        let last = makeHistorySnapshot(
+            capturedAt: now.addingTimeInterval(-3_600), usedPercent: 34, resetsAt: now.addingTimeInterval(-600)
+        )
+        _ = await history.append(snapshot: last)
+        let liveActivity = StubCodexiOSLiveActivityManager(state: .init(isAvailable: true, activityID: "running"))
+        let widgets = ColdStartWidgetRecorder()
+        let model = CodexiOSModel(
+            service: StubCodexiOSService(
+                outcomeHandler: {
+                    .unavailable(message: "No internet connection.", hasStoredCredentials: true, retry: .immediate)
+                },
+                storedAccount: last.account
+            ),
+            defaults: makeDefaults(),
+            historyStore: history,
+            liveActivityManager: liveActivity,
+            backgroundRefreshScheduler: StubBackgroundRefreshScheduler(),
+            pushRegistrationManager: RecordingWakeRegistration(),
+            widgetPublisher: widgets,
+            apiMonitor: makeIsolatedMonitor(),
+            openURLAction: { _ in true },
+            copyTextAction: { _ in }
+        )
+
+        await model.start()
+
+        XCTAssertEqual(model.liveAccountState, .unavailable)
+        XCTAssertEqual(model.errorMessage, "No internet connection.")
+        XCTAssertEqual(model.lastUpdatedAt, last.capturedAt)
+        let weekly = try XCTUnwrap(model.snapshot?.codexLimit?.weeklyWindow)
+        XCTAssertEqual(weekly.usedPercent, 34)
+        XCTAssertEqual(CodexiOSResetDashboardView.resetText(for: weekly.resetsAt, now: now), CodexTimeText.resetPassed)
+        let calls = await liveActivity.recordedCalls()
+        XCTAssertEqual(calls, [.recover], "A reading rebuilt from history must not reach a Live Activity.")
+        XCTAssertFalse(widgets.updates.isEmpty)
+        XCTAssertTrue(widgets.updates.allSatisfy { if case .updated = $0.quota { false } else { true } })
+    }
+
+    func testColdStartNeverShowsAnotherAccountsReading() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let history = CodexUsageHistoryStore(fileURL: root.appendingPathComponent("usage-history.json"))
+        _ = await history.append(snapshot: makeHistorySnapshot(capturedAt: Date(), usedPercent: 34))
+        let model = CodexiOSModel(
+            service: StubCodexiOSService(
+                outcomeHandler: {
+                    .unavailable(message: "No internet connection.", hasStoredCredentials: true, retry: .immediate)
+                },
+                storedAccount: CodexAccount(authType: "chatgpt", email: "history-b@example.test", planType: "pro")
+            ),
+            defaults: makeDefaults(),
+            historyStore: history,
+            liveActivityManager: StubCodexiOSLiveActivityManager(state: .init(isAvailable: true, activityID: nil)),
+            apiMonitor: makeIsolatedMonitor(),
+            openURLAction: { _ in true },
+            copyTextAction: { _ in }
+        )
+
+        await model.start()
+
+        XCTAssertNil(model.snapshot)
+        XCTAssertNil(model.lastUpdatedAt)
+        XCTAssertTrue(model.usageHistory.isEmpty)
+    }
+
+    func testColdStartRemovesLastReadingWhenTheCheckFindsNoSignIn() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let history = CodexUsageHistoryStore(fileURL: root.appendingPathComponent("usage-history.json"))
+        let last = makeHistorySnapshot(capturedAt: Date(), usedPercent: 34)
+        _ = await history.append(snapshot: last)
+        let model = CodexiOSModel(
+            service: StubCodexiOSService(
+                outcomeHandler: { .authExpired("Sign-in expired. Sign in again.") },
+                storedAccount: last.account
+            ),
+            defaults: makeDefaults(),
+            historyStore: history,
+            liveActivityManager: StubCodexiOSLiveActivityManager(state: .init(isAvailable: true, activityID: nil)),
+            apiMonitor: makeIsolatedMonitor(),
+            openURLAction: { _ in true },
+            copyTextAction: { _ in }
+        )
+
+        await model.start()
+
+        XCTAssertEqual(model.liveAccountState, .authExpired)
+        XCTAssertNil(model.snapshot)
+        XCTAssertNil(model.lastUpdatedAt)
+        XCTAssertTrue(model.usageHistory.isEmpty)
     }
 
     func testRefreshUsesAuthModeInsteadOfStatusText() async {
@@ -941,6 +1090,7 @@ final class CodexiOSModelTests: XCTestCase {
         await model.cancelSignIn()
         let cancelCount = await service.cancelCallCount()
 
+        XCTAssertFalse(model.isSignInCodePresented)
         XCTAssertEqual(model.liveAccountState, .signedOut)
         XCTAssertNil(model.flowID)
         XCTAssertNil(model.deviceCode)
@@ -975,16 +1125,17 @@ final class CodexiOSModelTests: XCTestCase {
         )
 
         await model.beginSignIn()
+        XCTAssertTrue(copyRecorder.values.isEmpty)
+
+        await model.copyCodeAndOpenSignInPage()
 
         XCTAssertTrue(model.hasPendingSignIn)
         XCTAssertNil(model.errorMessage)
+        XCTAssertEqual(model.signInApproval, .browserUnavailable)
         XCTAssertEqual(
             model.statusMessage,
             "Could not open Safari. Copy the code, then open auth.openai.com/codex/device manually."
         )
-        XCTAssertTrue(copyRecorder.values.isEmpty)
-
-        model.copyCode()
         XCTAssertEqual(copyRecorder.values, ["CODE-0000"])
     }
 
@@ -1479,11 +1630,16 @@ final class CodexiOSModelTests: XCTestCase {
         return defaults
     }
 
-    private func makeHistorySnapshot(capturedAt: Date, usedPercent: Double) -> CodexSnapshot {
+    private func makeHistorySnapshot(
+        capturedAt: Date,
+        usedPercent: Double,
+        email: String = "history-a@example.test",
+        resetsAt: Date? = nil
+    ) -> CodexSnapshot {
         CodexSnapshot(
             capturedAt: capturedAt,
             executablePath: "Codexex iOS Tests",
-            account: CodexAccount(authType: "chatgpt", email: "history-a@example.test", planType: "pro"),
+            account: CodexAccount(authType: "chatgpt", email: email, planType: "pro"),
             limits: [
                 CodexLimit(
                     id: "codex",
@@ -1492,12 +1648,12 @@ final class CodexiOSModelTests: XCTestCase {
                     primary: CodexQuotaWindow(
                         usedPercent: usedPercent,
                         windowDurationMinutes: 300,
-                        resetsAt: nil
+                        resetsAt: resetsAt
                     ),
                     secondary: CodexQuotaWindow(
                         usedPercent: usedPercent,
                         windowDurationMinutes: 10_080,
-                        resetsAt: nil
+                        resetsAt: resetsAt
                     )
                 )
             ]
@@ -1509,6 +1665,14 @@ final class CodexiOSModelTests: XCTestCase {
     func publish(_ value: MonitoringWidgetSnapshot) {}
     func clear() {}
     func hasInstalledWidgets() async -> Bool { false }
+}
+
+@MainActor private final class ColdStartWidgetRecorder: CodexiOSWidgetPublishing {
+    private(set) var updates: [MonitoringWidgetUpdate] = []
+    func publish(_ value: MonitoringWidgetSnapshot) {}
+    func publish(_ update: MonitoringWidgetUpdate) { updates.append(update) }
+    func clear() {}
+    func hasInstalledWidgets() async -> Bool { true }
 }
 
 actor SnapshotFetchGate {
@@ -1697,6 +1861,7 @@ actor StubCodexiOSService: CodexiOSServiceProtocol {
     private let signOutHandler: SignOutHandler
     private let recoverHandler: RecoverHandler
     private let cancelHandler: CancelHandler
+    private let storedAccount: CodexAccount?
 
     private var fetchCount = 0
     private var pollCount = 0
@@ -1720,7 +1885,8 @@ actor StubCodexiOSService: CodexiOSServiceProtocol {
         },
         signOutHandler: @escaping SignOutHandler = {},
         recoverHandler: @escaping RecoverHandler = { nil },
-        cancelHandler: @escaping CancelHandler = {}
+        cancelHandler: @escaping CancelHandler = {},
+        storedAccount: CodexAccount? = nil
     ) {
         self.fetchHandler = fetchHandler
         self.outcomeHandler = outcomeHandler
@@ -1729,7 +1895,10 @@ actor StubCodexiOSService: CodexiOSServiceProtocol {
         self.signOutHandler = signOutHandler
         self.recoverHandler = recoverHandler
         self.cancelHandler = cancelHandler
+        self.storedAccount = storedAccount
     }
+
+    func savedAccount() async -> CodexAccount? { storedAccount }
 
     func fetchSnapshot() async throws -> CodexiOSSnapshotOutcome {
         fetchCount += 1
