@@ -85,12 +85,12 @@ final class CodexUserNotificationDelivery: CodexQuotaNotificationDelivering, @un
         let center = centerProvider()
         let outdated = await deliveredIdentifiers(center: center).filter { identifier in
             // A notice is named by its fingerprint. The reminder that was handed over ahead of time has one fixed
-            // name, so its receipt says which window it describes.
+            // name, so its receipt says which window it describes. Without one the reminder was switched off.
             let fingerprint = identifier.hasSuffix(".\(CodexQuotaNotificationKind.fiveHourResetSoon.rawValue)")
                 ? receipts.deliveredFingerprints[.fiveHourResetSoon] : identifier
             return fingerprint.map {
                 CodexQuotaNotificationPlanner.isOutdated(fingerprint: $0, snapshot: snapshot, now: now)
-            } ?? false
+            } ?? true
         }
         guard outdated.isEmpty == false else { return }
         center.removeDeliveredNotifications(withIdentifiers: outdated)
