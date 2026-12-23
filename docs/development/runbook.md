@@ -68,10 +68,12 @@ package. No standalone formatter or linter configuration is supplied.
 The workflow also lists advisories in its log, including those for unmaintained and
 yanked crates, but they do not fail it. The security alerts open on GitHub in
 December 2026 are in crates that the pinned Codex revision brings in and that the
-helper does not use, and only a later Codex release can clear them:
+helper does not use. Codex 0.179.0 and 0.180.0 still require the affected versions,
+so only a later Codex release can clear them:
 
-- `hickory-proto` comes only through the network proxy crate (`codex-network-proxy`).
-- `tar` comes only through the feedback crate (`codex-feedback`).
+- `hickory-proto` and `hickory-resolver` come only through the network proxy crate
+  (`codex-network-proxy`), whose Rama `0.3.0-alpha.4` needs hickory `0.25`.
+- `tar` comes only through the feedback crate (`codex-feedback`), which pins `=0.4.45`.
 - `opentelemetry_sdk` belongs to telemetry exporters that the helper never starts.
 - `jsonwebtoken` serves agent-identity sign-in and the network proxy.
 
