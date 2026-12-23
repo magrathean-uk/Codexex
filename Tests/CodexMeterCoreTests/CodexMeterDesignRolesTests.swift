@@ -20,6 +20,18 @@ final class CodexMeterDesignRolesTests: XCTestCase {
         XCTAssertNotEqual(CodexMeterDesign.Tone.allowance.color, CodexMeterDesign.Tone.unconfirmed.color)
     }
 
+    func testAllowanceToneIsExhaustedOnlyWhenNothingIsLeftOfTheCurrentWindow() {
+        typealias Tone = CodexMeterDesign.Tone
+        for used in [0, 50, 99.9] {
+            XCTAssertEqual(Tone.allowance(usedPercent: used), .allowance)
+        }
+        XCTAssertEqual(Tone.allowance(usedPercent: 100), .exhausted)
+        XCTAssertEqual(Tone.allowance(usedPercent: 130), .exhausted)
+        XCTAssertEqual(Tone.allowance(usedPercent: 100, resetPassed: true), .allowance)
+        XCTAssertEqual(Tone.allowance(usedPercent: nil), .allowance)
+        XCTAssertEqual(Tone.allowance(usedPercent: .nan), .allowance)
+    }
+
     func testHistorySeriesKeepStableDistinctIdentity() {
         XCTAssertEqual(CodexMeterDesign.Series.allCases.map(\.rawValue), ["weekly", "fiveHour"])
         XCTAssertNotEqual(CodexMeterDesign.Series.weekly.color, CodexMeterDesign.Series.fiveHour.color)

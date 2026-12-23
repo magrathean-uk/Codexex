@@ -6,11 +6,6 @@ import CodexMeterCore
 /// sources answer, how old the latest reading is, and allowance used and remaining. It carries no
 /// email, project name, model name, folder path or other local label.
 enum CodexDiagnosticsReport {
-    /// The category headings in the report, in order. Settings describes exactly these.
-    static let categories = [
-        "Version", "Refresh", "Sources", "Allowance", "Forecast", "Local activity",
-    ]
-
     static let scopeDescription =
         "Copies a plain-text report with the app version, refresh state, which sources are available, "
         + "the age of the latest reading, allowance used and remaining for each window, and counts of "
@@ -49,7 +44,11 @@ extension CodexMenuBarModel {
         lines.append("  ChatGPT subscription: \(subscriptionSourceText)")
         lines.append("  OpenAI API: \(apiMonitor.hasKey ? (apiMonitor.isValidated ? "connected" : "saved, not verified") : "not connected")")
         lines.append("  Local activity: \(localSourceText)")
-        lines.append("  History readings: \(usageHistory.count)")
+        if previewModeEnabled == false, let usageHistoryFailure {
+            lines.append("  History: \(CodexDiagnosticsReport.unavailable). \(CodexSensitiveRedactor.redacted(usageHistoryFailure))")
+        } else {
+            lines.append("  History readings: \(usageHistory.count)")
+        }
 
         lines.append("Allowance")
         lines.append(contentsOf: allowanceLines(now: now, formatter: iso))
@@ -89,13 +88,15 @@ extension CodexMenuBarModel {
             return ["  No allowance reading \(CodexDiagnosticsReport.unavailable)"]
         }
         let periods = limit.resolvedPeriods
+        let otherName = periods.unknown.flatMap { $0.windowDurationMinutes == nil ? nil : $0.windowText }
+            ?? "Unknown period"
         let sample = previewModeEnabled ? " (sample)" : ""
         return [
             ("5-hour", periods.fiveHour),
             ("Weekly", periods.weekly),
-            ("Unknown period", periods.unknown),
+            (otherName, periods.unknown),
         ].compactMap { name, window -> String? in
-            if window == nil, name == "Unknown period" { return nil }
+            if window == nil, name == otherName { return nil }
             guard let window else { return "  \(name): \(CodexDiagnosticsReport.unavailable)" }
             return "  \(name): \(window.percentText(.used)) used, \(window.percentText(.left)) left, "
                 + "reset \(resetText(window.resetsAt, now: now, formatter: formatter))\(sample)"
@@ -119,6 +120,7 @@ extension CodexMenuBarModel {
 
     private var localSourceText: String {
         if previewModeEnabled { return "sample data" }
+        if isLocalUsageStopped { return "off" }
         let presentation = CodexLocalUsagePresentation.resolve(
             summary: localUsageSummary, loadState: localUsageLoadState)
         switch presentation.state {
@@ -138,7 +140,7 @@ extension CodexMenuBarModel {
         }
         return [
             "  Sessions: \(summary.sessions.count)",
-            "  Projects: \(summary.projects.count)",
+            "  Folders: \(summary.projects.count)",
             "  Indexed tokens: \(summary.total.totalTokens)",
             "  Coverage: \(summary.coverage.label)",
             "  Attribution: \(summary.attributionConfidence.level.rawValue)",

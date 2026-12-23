@@ -27,8 +27,7 @@ pub fn codex_home() -> Result<PathBuf> {
             .join("Helper")
     };
 
-    fs::create_dir_all(&path)
-        .with_context(|| format!("failed to create helper state dir at {}", path.display()))?;
+    fs::create_dir_all(&path).context("failed to create helper state dir")?;
     harden_helper_state_permissions(&path)?;
     Ok(path)
 }

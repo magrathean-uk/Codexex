@@ -3,28 +3,6 @@ import CoreGraphics
 import SwiftUI
 import CodexMeterCore
 
-enum PopupLimitCardStyle: Equatable {
-    case hero
-    case standard
-
-    init(_ style: CodexQuotaPresentationStyle) {
-        switch style {
-        case .hero:
-            self = .hero
-        case .standard:
-            self = .standard
-        }
-    }
-}
-
-struct PopupLimitPresentation: Equatable, Identifiable {
-    let limit: CodexLimit
-    let style: PopupLimitCardStyle
-    let visibleCredits: CodexCredits?
-
-    var id: String { limit.id }
-}
-
 enum CodexQuotaSeverity: Int, Equatable {
     case tooEarly = 0
     case safe = 1
@@ -41,19 +19,6 @@ enum CodexQuotaSeverity: Int, Equatable {
             return "Watch"
         case .risk:
             return "Risk"
-        }
-    }
-
-    var color: Color {
-        switch self {
-        case .tooEarly:
-            return .secondary
-        case .safe:
-            return .green
-        case .watch:
-            return .orange
-        case .risk:
-            return .red
         }
     }
 
@@ -85,7 +50,6 @@ enum PopupSummaryKind: String {
     case weekly
     case weeklyUsedUp
     case fiveHour
-    case localActivity
 }
 
 struct PopupSummaryPresentation: Equatable {
@@ -101,18 +65,6 @@ struct PopupSummaryPresentation: Equatable {
 }
 
 enum PopupPresentation {
-    static func shouldShowFiveHour(for limit: CodexLimit, userEnabled: Bool) -> Bool {
-        userEnabled
-    }
-
-    /// The latest measured value with its direction ("91% used"). A forecast is never the legend.
-    static func historyLegendValue(for forecast: CodexUsageForecast) -> String {
-        guard let currentPercent = forecast.currentPercent else {
-            return forecast.confidence.label
-        }
-        return CodexQuotaPercentFormatter.labeledText(usedPercent: currentPercent, direction: .used)
-    }
-
     /// "latest 47% used · daily peak 83%" for one plotted series; nil without a plotted point.
     static func historySeriesLegend(latest: CodexUsageHistoryPoint?, peak: Double?) -> String? {
         guard let latest else { return nil }
@@ -127,8 +79,7 @@ enum PopupPresentation {
         _ forecast: CodexUsageForecast,
         availability: CodexHistoryAvailability,
         now: Date,
-        timeZone: TimeZone = .autoupdatingCurrent,
-        showPaceDetail: Bool = true
+        timeZone: TimeZone = .autoupdatingCurrent
     ) -> PopupHistoryForecastPresentation {
         switch availability {
         case .unavailable:
@@ -168,7 +119,7 @@ enum PopupPresentation {
             if let sentence = forecast.likelyUseSentence(now: now, timeZone: timeZone) {
                 parts.append(capitalized(sentence))
             }
-            if showPaceDetail, let pace = paceDetail(forecast) { parts.append(pace) }
+            if let pace = paceDetail(forecast) { parts.append(pace) }
             return PopupHistoryForecastPresentation(
                 headline: forecast.message,
                 detail: parts.isEmpty ? nil : parts.joined(separator: " · "),
@@ -199,8 +150,6 @@ enum PopupPresentation {
     static func summary(
         snapshot: CodexSnapshot?,
         insights: CodexUsageInsights?,
-        previewModeEnabled: Bool,
-        hasRefreshIssue: Bool,
         showFiveHour: Bool
     ) -> PopupSummaryPresentation? {
         guard let snapshot, let insights else { return nil }
@@ -283,97 +232,8 @@ enum PopupPresentation {
         }
     }
 
-    static func historyBarRect(
-        usedPercent: Double,
-        index: Int,
-        count: Int,
-        size: CGSize
-    ) -> CGRect {
-        guard count > 0, size.width > 0, size.height > 0 else {
-            return .zero
-        }
-
-        let preferredSpacing: CGFloat = count > 18 ? 4 : 5
-        let minimumReadableBarWidth: CGFloat = 3
-        let availableSpacing = size.width - (minimumReadableBarWidth * CGFloat(count))
-        let spacing = count > 1
-            ? min(preferredSpacing, max(0, availableSpacing / CGFloat(count - 1)))
-            : 0
-        let totalSpacing = spacing * CGFloat(max(count - 1, 0))
-        let barWidth = max(0, (size.width - totalSpacing) / CGFloat(count))
-        let clamped = min(max(usedPercent, 0), 100)
-        // A measured zero sits on the baseline with no height; any positive value stays visible.
-        let barHeight = clamped > 0 ? max(2, size.height * CGFloat(clamped / 100)) : 0
-        let x = CGFloat(index) * (barWidth + spacing)
-        let width = max(0, min(barWidth, size.width - x))
-
-        return CGRect(
-            x: x,
-            y: size.height - barHeight,
-            width: width,
-            height: barHeight
-        )
-    }
-
-    static func orderedLimits(_ limits: [CodexLimit]) -> [CodexLimit] {
-        CodexQuotaPresentationRules.orderedLimits(limits)
-    }
-
-    static func presentation(for limit: CodexLimit) -> PopupLimitPresentation {
-        let decision = CodexQuotaPresentationRules.presentation(for: limit)
-        return PopupLimitPresentation(
-            limit: limit,
-            style: PopupLimitCardStyle(decision.style),
-            visibleCredits: decision.visibleCredits
-        )
-    }
-
-    static func visibleWindowRows(
-        for limit: CodexLimit,
-        includeInactive: Bool = false,
-        showFiveHour: Bool
-    ) -> [(title: String, window: CodexQuotaWindow)] {
-        let periods = limit.resolvedPeriods
-        let rows: [(title: String, window: CodexQuotaWindow)] = [
-            showFiveHour ? periods.fiveHour.map { ("5H", $0) } : nil,
-            periods.weekly.map { ("Weekly", $0) },
-            periods.unknown.map { ("Allowance", $0) }
-        ].compactMap { $0 }
-
-        guard includeInactive == false else { return rows }
-        let activeRows = rows.filter { $0.1.clampedUsedPercent >= 0.5 }
-        return activeRows.isEmpty ? rows.prefix(1).map { $0 } : activeRows
-    }
-
-    static func headlineWindow(
-        for limit: CodexLimit,
-        showFiveHour: Bool
-    ) -> CodexQuotaWindow? {
-        visibleWindowRows(
-            for: limit,
-            includeInactive: true,
-            showFiveHour: showFiveHour
-        )
-        .map(\.window)
-        .min { lhs, rhs in
-            lhs.remainingPercent < rhs.remainingPercent
-        }
-    }
-
     static func visibleHistorySeries(showFiveHour: Bool) -> [CodexUsageHistorySeries] {
         showFiveHour ? [.fiveHour, .weekly] : [.weekly]
-    }
-
-    static func quotaRemainingText(for window: CodexQuotaWindow) -> String {
-        window.remainingPercentText
-    }
-
-    static func quotaRemainingProgress(for window: CodexQuotaWindow) -> Double {
-        window.remainingPercent / 100
-    }
-
-    static func isIdle(_ limit: CodexLimit) -> Bool {
-        CodexQuotaPresentationRules.isIdle(limit)
     }
 
     private static func weeklySupporting(

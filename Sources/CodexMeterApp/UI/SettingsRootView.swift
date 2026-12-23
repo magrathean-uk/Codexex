@@ -23,7 +23,6 @@ enum SettingsAccountDestination: String, Hashable { case subscription, api }
 
 /// Settings use the system split view, sidebar, grouped form, toolbar title and back navigation.
 struct SettingsRootView: View {
-    @Environment(\.accessibilityReduceMotion) private var accessibilityReduceMotion
     @Bindable var model: CodexMenuBarModel
     @State private var selection: SettingsSection
     @State private var accountPath: [SettingsAccountDestination]
@@ -31,6 +30,7 @@ struct SettingsRootView: View {
     @State private var isShowingResetConfirmation = false
     @State private var resetErrorMessage: String?
     @State private var isResetting = false
+    @State private var isShowingNotices = false
 
     init(
         model: CodexMenuBarModel, initialSection: SettingsSection = .accounts,
@@ -69,8 +69,6 @@ struct SettingsRootView: View {
         .tint(CodexTheme.actionTint)
         .preferredColorScheme(model.appearanceMode.colorScheme)
         .onChange(of: selection) { _, _ in accountPath = [] }
-        .onAppear { model.setReduceMotionEnabled(accessibilityReduceMotion) }
-        .onChange(of: accessibilityReduceMotion) { _, value in model.setReduceMotionEnabled(value) }
         .alert("Reset Codexex?", isPresented: $isShowingResetConfirmation) {
             Button("Cancel", role: .cancel) {}
             Button("Reset App", role: .destructive) {
@@ -110,7 +108,7 @@ struct SettingsRootView: View {
         } message: {
             Text(
                 (resetErrorMessage ?? "Codexex could not finish the reset.")
-                    + " Codexex is still running and was not reset. Fix this, then choose Reset again."
+                    + " The reset is incomplete and some data has already been removed. Choose Reset again to finish it."
             )
         }
     }
@@ -136,13 +134,13 @@ struct SettingsRootView: View {
                         "ChatGPT subscription",
                         detail: model.previewModeEnabled
                             ? "Preview"
-                            : model.isSignedIn ? model.accountHeadline : "Not connected",
+                            : model.isSignedIn ? model.accountHeadline : signedOutStatus,
                         systemImage: "person.crop.circle")
                 }
                 NavigationLink(value: SettingsAccountDestination.api) {
                     SettingsRowLabel(
                         "OpenAI API",
-                        detail: model.apiMonitor.isValidated ? "Connected" : "Not connected",
+                        detail: apiStatus,
                         systemImage: "chart.bar.xaxis")
                 }
             }
@@ -165,6 +163,19 @@ struct SettingsRootView: View {
                 .disabled(model.isAuthBusy)
             }
         }
+    }
+
+    /// "Not connected" only once a check has said so; a failed first check says nothing about the sign-in.
+    private var signedOutStatus: String {
+        if model.hasResolvedAuthState { return "Not connected" }
+        return model.isRefreshing ? "Checking…" : "Could not check"
+    }
+
+    /// A saved key stays saved while it is unchecked or its last check failed.
+    private var apiStatus: String {
+        if model.previewModeEnabled { return "Preview" }
+        if model.apiMonitor.isValidated { return "Connected" }
+        return model.apiMonitor.hasKey ? "Saved" : "Not connected"
     }
 
     @ViewBuilder
@@ -193,7 +204,7 @@ struct SettingsRootView: View {
                     SettingsRowLabel(
                         model.isSignedIn
                             ? model.accountHeadline
-                            : model.isSigningIn ? "Connecting…" : "Not connected",
+                            : model.isSigningIn ? "Connecting…" : signedOutStatus,
                         detail: model.isSignedIn
                             ? model.connectedPlanText
                             : "Subscription limits and resets",
@@ -330,15 +341,32 @@ struct SettingsRootView: View {
             Section("Quota notifications") {
                 Toggle(
                     isOn: Binding(
-                        get: { model.quotaNotificationsEnabled },
+                        get: { model.quotaNotificationsEnabled || model.isRequestingNotificationPermission },
                         set: { model.setQuotaNotificationsEnabled($0) }
                     )
                 ) {
                     SettingsRowLabel(
                         "Quota notifications",
-                        detail: model.quotaNotificationStatusMessage
-                            ?? "Opt-in alerts for 5-hour pressure, reset, and weekly risk.",
+                        detail: model.isRequestingNotificationPermission
+                            ? "Waiting for macOS notification permission."
+                            : model.quotaNotificationStatusMessage
+                                ?? "Alerts about your 5-hour and weekly allowance. You choose which ones.",
                         systemImage: "bell")
+                }
+                if model.quotaNotificationsEnabled {
+                    ForEach(CodexQuotaNotificationKind.allCases, id: \.self) { kind in
+                        Toggle(
+                            isOn: Binding(
+                                get: { model.isQuotaNotificationEnabled(kind) },
+                                set: { model.setQuotaNotification(kind, enabled: $0) }
+                            )
+                        ) {
+                            SettingsRowLabel(
+                                kind.settingTitle,
+                                detail: CodexQuotaNotificationPlanner.explanation(of: kind),
+                                systemImage: kind.settingImage)
+                        }
+                    }
                 }
                 Toggle(isOn: $discreetExternalSummary) {
                     SettingsRowLabel(
@@ -403,13 +431,27 @@ struct SettingsRootView: View {
 
     private var dataSection: some View {
         Form {
-            Section("Local activity") {
+            Section {
                 LabeledContent {
-                    Button("Choose…") { model.chooseCodexSessionsFolder() }
+                    HStack {
+                        Button("Choose…") { model.chooseCodexSessionsFolder() }
+                        if model.isLocalUsageStopped == false {
+                            Button("Stop Reading") { model.stopReadingLocalSessions() }
+                        }
+                    }
                 } label: {
                     SettingsRowLabel(
-                        "Sessions folder", detail: model.localUsageSettingsDetail,
+                        "Sessions folder",
+                        detail: model.isLocalUsageStopped
+                            ? "Not reading. Choose a folder to start again."
+                            : model.localUsageSettingsDetail,
                         systemImage: "folder")
+                }
+            } header: {
+                Text("Local activity")
+            } footer: {
+                if model.isLocalUsageStopped == false {
+                    Text("Stop Reading also deletes what Codexex saved about the sessions folder. Your session files stay as they are.")
                 }
             }
 
@@ -426,7 +468,10 @@ struct SettingsRootView: View {
             } header: {
                 Text("Diagnostics")
             } footer: {
-                Text(CodexDiagnosticsReport.scopeDescription)
+                Text(
+                    CodexDiagnosticsReport.scopeDescription
+                        + " For help, send the report to \(CodexAppLinks.supportAddress).")
+                    .textSelection(.enabled)
             }
 
             Section {
@@ -452,7 +497,7 @@ struct SettingsRootView: View {
 
     private var aboutSection: some View {
         Form {
-            Section("Application") {
+            Section {
                 LabeledContent {
                     Text(Bundle.main.codexexVersionString)
                 } label: {
@@ -464,13 +509,53 @@ struct SettingsRootView: View {
                     }
                 }
 
+                Link(destination: CodexAppLinks.supportURL) {
+                    SettingsRowLabel(
+                        "Get support", detail: CodexAppLinks.supportAddress,
+                        systemImage: "questionmark.circle")
+                }
                 Link(destination: CodexAppLinks.termsURL) {
                     SettingsRowLabel("Terms of Use", systemImage: "doc.text")
                 }
                 Link(destination: CodexAppLinks.privacyURL) {
                     SettingsRowLabel("Privacy Policy", systemImage: "hand.raised")
                 }
+                if ThirdPartyNoticesView.fileURL == nil {
+                    SettingsRowLabel(
+                        "Open-source notices", detail: ThirdPartyNoticesView.missingMessage,
+                        systemImage: "doc.plaintext")
+                } else {
+                    Button {
+                        isShowingNotices = true
+                    } label: {
+                        SettingsRowLabel("Open-source notices", systemImage: "doc.plaintext")
+                    }
+                    .buttonStyle(.link)
+                }
+            } header: {
+                Text("Application")
+            } footer: {
+                Text("Codexex sends anonymous crash reports and daily usage counts to Magrathean. The Privacy Policy describes them.")
             }
+        }
+        .sheet(isPresented: $isShowingNotices) { ThirdPartyNoticesView() }
+    }
+}
+
+private extension CodexQuotaNotificationKind {
+    var settingTitle: String {
+        switch self {
+        case .fiveHourPressure: "5-hour allowance running low"
+        case .fiveHourResetSoon: "5-hour reset reminder"
+        case .weeklyForecastRisk: "Weekly allowance at risk"
+        }
+    }
+
+    var settingImage: String {
+        switch self {
+        case .fiveHourPressure: "gauge.with.dots.needle.67percent"
+        case .fiveHourResetSoon: "clock.arrow.circlepath"
+        case .weeklyForecastRisk: "calendar.badge.exclamationmark"
         }
     }
 }

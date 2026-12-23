@@ -85,10 +85,10 @@ This is separate from ChatGPT sign-in: authenticated quota responses provide acc
 The local reader stays sandbox-safe and does not read browser state, cookies, private APIs, or token stores.
 It can surface:
 
-- today/week/session/project/model token burn
+- session, folder and model token burn (today and week in the status script only)
 - cache-read pressure
 - heavy shell/tool loops
-- expensive max-model turns with small output
+- expensive max-model requests with small output (whole sessions in the status script)
 - local reset-window, plan, and context-window pressure hints when present in session logs
 - missing local sessions
 
@@ -123,8 +123,9 @@ Pick an installed simulator destination before running iOS tests.
 
 ## iOS Live Activity
 
-Home Screen widgets now have separate `Subscription quota` and `API balance`
-configurations, each supporting small and medium sizes. The phone publishes a
+Widgets have separate `Subscription quota` and `API balance` configurations,
+each supporting small and medium sizes; the subscription widget also supports
+the circular, rectangular and inline Lock Screen sizes. The phone publishes a
 display-only atomic App Group cache; the extension never reads credentials or
 calls a provider. Successful source refreshes reload the timelines, while future
 entries age the cached observation. Installed widgets also qualify for
@@ -136,7 +137,7 @@ five-minute polling guarantee. The existing relay still uses silent app wakes
 while a live activity is registered; it does not send direct ActivityKit or
 WidgetKit content pushes. API-only Live Activity content is not implemented.
 
-Live Activity starts explicitly from iOS Settings after a valid quota refresh.
+Live Activity starts explicitly from the iOS dashboard or Settings after a valid quota refresh.
 While it runs, the app schedules on-device background refresh and registers
 for background notification wakes at the configured relay endpoint. The
 registration request carries an APNs token, its environment, and an opaque
@@ -151,10 +152,12 @@ notifications, not direct ActivityKit content pushes. Timing is controlled by
 iOS. Tapping a stale activity opens Codexex and requests a manual refresh.
 The activity shows account quota, not Mac-only session-log token usage.
 Silent wakes fetch subscription quota without waiting for API billing requests.
-BGAppRefresh also fetches quota first, then refreshes any installed API widgets.
+BGAppRefresh also fetches quota first. It then checks the API balance only when the API
+balance widget is installed and the billing sign-in with balance access can answer.
 Settings shows `Background updates` as Disabled, Pending or Registered; only an
 accepted relay registration is Registered. Reopening the app retries both SDK
-token registration and a pending relay request without discarding its retry.
+token registration and a pending relay request without discarding its retry. An
+unchanged token that the relay accepted less than a day ago is not sent again.
 `Test background update` requests a content-free wake for this installation only,
 then instructs the owner to background the app. The relay delays delivery by
 15 seconds and limits tests to once a minute. A successful request is not a
@@ -219,7 +222,8 @@ window, regardless of plan name, and the weekly value beside it unless Settings
 turns that off.
 With a quota snapshot, the popup presents the reset dashboard, reported credits,
 the last check and refresh controls. Settings → Data → Local activity contains
-the Sessions folder access status and chooser. The popup shows a Local activity
+the Sessions folder access status, the chooser and Stop Reading, which also deletes
+the saved index. The popup shows a Local activity
 section once a scan has started, with or without a quota snapshot. Quota history
 and forecasts are in the popup's History section on the Mac and in a separate
 Usage history view on iPhone and iPad.
@@ -235,9 +239,16 @@ The normal path is:
 
 1. Xcode prebuild compiles the helper in release mode.
 2. The helper binary is staged in derived data.
-3. The app target embeds that helper into `Contents/Helpers/` and into the bundled XPC service's `Contents/Helpers/`.
-4. The embed script signs it when code signing is enabled.
+3. The service target embeds that helper into its own `Contents/Helpers/`, and the app target refreshes that copy in the bundled XPC service. The app's own `Contents/Helpers/` holds none.
+4. The embed script signs it when code signing is enabled, with the hardened runtime unless the build has only the local identity `-`.
 5. The app talks to the helper through the bundled XPC service.
+
+After a change of `Helper/CodexexHelper/Cargo.lock` or of the Sentry pin, run
+`Scripts/generate-third-party-notices.py` with a checkout of the pinned sentry-cocoa
+revision. It writes the licence texts that both apps show under About.
+
+The hardened runtime applies only to a build with a real signing identity. On the
+signed archive, confirm before a release that the helper starts and sign-in works.
 
 Release builds follow Xcode's `ARCHS`: the helper is compiled for both
 `arm64` and `x86_64`, then combined before signing. Keep both Rust standard
@@ -254,7 +265,8 @@ is stripped with Apple's `strip` after its slices are combined; set
 ## Release inputs
 
 - Privacy text: `PRIVACY.md`
-- App Store text bundle: `fastlane/metadata/up-6762058457/`
+- App Store text bundle: `fastlane/metadata/up-6762058457/`. Rewrite both `whats_new.txt`
+  files for each release; they name the version in `project.yml`.
 - App entitlements: `AppStore/`
 
 Keep review-facing copy in those files. Do not recreate `FEATURES.md`, `APP_REVIEW.md`, or ad hoc release notes.
@@ -339,13 +351,17 @@ This combines static checks, helper tests, and toolchain/build-settings checks. 
 
 ## Legacy probe quarantine
 
-Direct `codex app-server` capture is excluded from normal shipping builds unless `CODEXEX_ENABLE_LEGACY_PROBE` is explicitly defined. The reducer and payload support types remain available so existing core regression tests can still validate snapshot mapping without enabling the probe path.
+Direct `codex app-server` capture is excluded from normal shipping builds unless `CODEXEX_ENABLE_LEGACY_PROBE` is explicitly defined. The reducer and payload support types stay in the tree only for that probe, and `CodexSnapshotParityTests` and `CodexSnapshotParsingTests` cover them. They do not test the shipped path. The Mac path is covered by the helper's protocol tests and `CodexServiceContractsTests`, the iPhone path by `CodexRateLimitPayloadMapperTests`.
 
 ## Guardrails
 
 - Keep the app menu-bar-only and sandbox-safe.
 - Use official Codex interfaces only.
-- Do not add alternate sign-in flows, browser scraping, or token extraction.
+- Do not add alternate sign-in flows, browser scraping, or token extraction. The one
+  exception is the optional billing sign-in for the prepaid balance, which is unofficial,
+  off by default and starts only after the person accepts its warning. Its limits are in
+  [API setup and monitoring verification](api-monitoring.md#optional-unofficial-dollars-remaining);
+  do not widen it.
 - Update `project.yml` when target wiring changes; update helper scripts when helper packaging changes.
 - Do not hand-edit `CodexMeter.xcodeproj`; regenerate it from `project.yml`.
 - Do not add project-local Codex hooks; keep generated Xcode protection in the documented `project.yml` workflow.

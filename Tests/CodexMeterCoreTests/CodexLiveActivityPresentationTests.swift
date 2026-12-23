@@ -13,7 +13,7 @@ final class CodexLiveActivityPresentationTests: XCTestCase {
             fiveHourPercentLeft: nil, fiveHourResetAt: nil, isStale: false,
             lastUpdatedAt: Date(timeIntervalSince1970: 1_700_001_800)
         )
-        XCTAssertEqual(state.displayedWeeklyPercent, refreshed.displayedWeeklyPercent)
+        XCTAssertEqual(state.weeklyUsedPercent, refreshed.weeklyUsedPercent)
         XCTAssertNotEqual(state, refreshed)
 
         let encoded = try JSONEncoder().encode(state)
@@ -24,7 +24,8 @@ final class CodexLiveActivityPresentationTests: XCTestCase {
             from: JSONSerialization.data(withJSONObject: legacy)
         )
         XCTAssertNil(decoded.lastUpdatedAt)
-        XCTAssertEqual(decoded.displayedWeeklyPercent, 77)
+        XCTAssertEqual(decoded.weeklyPercentLeft, 77)
+        XCTAssertEqual(decoded.weeklyUsedPercent, 23, accuracy: 0.0001)
     }
 
     func testMapsWeeklyAndOptionalFiveHourAndStaysSmall() throws {
@@ -114,15 +115,15 @@ final class CodexLiveActivityPresentationTests: XCTestCase {
         XCTAssertTrue(used.displaysUsedQuota)
         XCTAssertEqual(remaining.weeklyPercentLeft, 68)
         XCTAssertEqual(used.weeklyPercentLeft, 68)
-        XCTAssertEqual(remaining.displayedWeeklyPercent, 68)
-        XCTAssertEqual(remaining.displayedWeeklyFraction, 0.68, accuracy: 0.0001)
-        XCTAssertEqual(remaining.weeklyDisplayDescription, "68% left of weekly quota")
-        XCTAssertEqual(used.displayedWeeklyPercent, 32)
-        XCTAssertEqual(used.displayedWeeklyFraction, 0.32, accuracy: 0.0001)
-        XCTAssertEqual(used.weeklyDisplayDescription, "32% used of weekly quota")
+        let remainingRow = try XCTUnwrap(CodexLiveActivityDisplay(state: remaining, isStale: false, now: now).limiting)
+        XCTAssertEqual(remainingRow.amountWithDirection, "68% left")
+        XCTAssertEqual(remainingRow.fraction, 0.68, accuracy: 0.0001)
+        let usedRow = try XCTUnwrap(CodexLiveActivityDisplay(state: used, isStale: false, now: now).limiting)
+        XCTAssertEqual(usedRow.amountWithDirection, "32% used")
+        XCTAssertEqual(usedRow.fraction, 0.32, accuracy: 0.0001)
     }
 
-    func testContentStateDescribesOptionalFiveHourAndStaleness() {
+    func testDisplayDescribesOptionalFiveHourAndStaleness() {
         let state = CodexLiveActivityAttributes.ContentState(
             weeklyPercentLeft: 68,
             weeklyUsedFraction: 0.32,
@@ -133,12 +134,9 @@ final class CodexLiveActivityPresentationTests: XCTestCase {
             showsUsedQuota: true
         )
 
-        XCTAssertEqual(state.displayedFiveHourPercent, 9)
-        XCTAssertEqual(state.fiveHourDisplayDescription, "9% used of 5-hour quota")
-        XCTAssertEqual(state.freshnessDescription, "Update needed")
         XCTAssertEqual(
-            state.accessibilityDescription,
-            "32% used of weekly quota. 9% used of 5-hour quota. Update needed"
+            CodexLiveActivityDisplay(state: state, isStale: state.isStale, now: Date()).accessibilitySummary,
+            "9% used of 5-hour quota. Reset unknown. 32% used of weekly quota. Reset unknown. Update needed"
         )
     }
 
@@ -159,8 +157,8 @@ final class CodexLiveActivityPresentationTests: XCTestCase {
 
         XCTAssertTrue(resolved)
         XCTAssertEqual(
-            state.accessibilityDescription(isStale: resolved),
-            "68% left of weekly quota. Update needed"
+            CodexLiveActivityDisplay(state: state, isStale: resolved, now: Date()).accessibilitySummary,
+            "68% left of weekly quota. Reset unknown. Update needed"
         )
         XCTAssertFalse(
             CodexLiveActivityPresentation.resolvedStaleness(

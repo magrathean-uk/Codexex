@@ -85,6 +85,12 @@ struct CodexDeviceCodeCallout: View {
                     .accessibilityLabel("Device code")
                     .accessibilityValue(code)
 
+                // Stays on screen when a message that names the address is replaced.
+                Text(verbatim: "auth.openai.com/codex/device")
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+                    .textSelection(.enabled)
+
                 HStack(spacing: 8) {
                     Button(CodexSignInApprovalAction.openBrowser.title, action: openBrowser)
                         .buttonStyle(.borderedProminent)

@@ -9,8 +9,9 @@ struct CodexStatusItemViewState: Equatable {
     let hasError: Bool
     let isStale: Bool
     let severity: CodexQuotaSeverity?
-    let showsOpenAILogo: Bool
     let shouldDim: Bool
+    /// When the item changes although nothing new was read; nil when only a model change can alter it.
+    let nextTimedUpdate: Date?
     /// API connection details are part of the state so an error, a validation or a key-kind
     /// change updates the item even when the balance itself is unchanged.
     let apiError: String?
@@ -38,27 +39,33 @@ struct CodexStatusItemViewState: Equatable {
         if !model.previewModeEnabled, canShowAPI, !model.isSignedIn, model.apiMonitor.hasKey {
             let monitor = model.apiMonitor
             let balance = monitor.unofficialBalanceEnabled ? monitor.balance : nil
-            let rawTitle = balance.map { OpenAIAPIFormatting.compactBalance($0.remainingUSD) }
-                ?? (monitor.needsReconnect ? "Reconnect API" : "API")
+            let rawTitle = balance.map {
+                $0.hasNoPrepaidCredits ? "No prepaid credits" : OpenAIAPIFormatting.compactBalance($0.remainingUSD)
+            } ?? (monitor.needsReconnect ? "Reconnect API" : "API")
             // With an API key this text only explains why there is no balance; no check has failed.
             let balanceError = monitor.unofficialBalanceEnabled && monitor.keyKind == .billingSession ? monitor.balanceError : nil
             title = StatusBarLabel.boundedTitle(rawTitle)
             isRefreshing = monitor.isRefreshing
             hasError = monitor.error != nil || balanceError != nil
-            isStale = balance.map { now.timeIntervalSince($0.fetchedAt) > 600 } ?? false
+            // The balance ages by the same limit as the quota.
+            let freshness = CodexQuotaFreshness(
+                observedAt: balance?.fetchedAt, ageLimit: model.quotaFreshness.ageLimit)
+            isStale = freshness.isStale(at: now)
+            nextTimedUpdate = freshness.nextDeadline(after: now)
             severity = nil
-            showsOpenAILogo = true
-            shouldDim = !monitor.isValidated
+            shouldDim = !monitor.isValidated || isStale
             apiError = monitor.error ?? balanceError
             apiIsValidated = monitor.isValidated
             apiKeyKind = monitor.keyKind
             sourceStatus = monitor.isValidated ? (balance == nil ? "Verified" : "Live") : "Not verified"
             var lines = ["Codexex API", monitor.keyKind == .billingSession ? "Unofficial billing session" : "API key connection"]
             if let balance {
-                lines.append("\(rawTitle) remaining · checked \(CodexTimeText.dayAndClock(balance.fetchedAt, now: now))")
+                let balanceText = balance.hasNoPrepaidCredits ? rawTitle : "\(rawTitle) remaining"
+                lines.append("\(balanceText) · checked \(StatusBarLabel.absoluteTime(balance.fetchedAt))")
             }
             lines.append(monitor.isValidated ? "Connection verified" : "Connection not verified")
             if let apiError { lines.append("Last check failed: \(apiError)") }
+            else if isStale { lines.append("This balance is out of date.") }
             if let expired = model.expiredSignInMessage { lines.append(expired) }
             if let unresolvedFailure { lines.append("ChatGPT check failed: \(unresolvedFailure)") }
             tooltip = lines.joined(separator: "\n")
@@ -71,7 +78,12 @@ struct CodexStatusItemViewState: Equatable {
             : signedOut ? "Not signed in"
             : model.snapshot == nil ? "No reading" : "Live"
         hasError = model.lastError != nil
-        showsOpenAILogo = true
+        nextTimedUpdate = StatusBarLabel.nextTitleChange(
+            snapshot: model.snapshot,
+            showFiveHour: model.showFiveHourInMenubar,
+            showWeekly: model.showWeeklyInMenubar,
+            now: now
+        )
         let baseTitle = StatusBarLabel.makeTitle(
             snapshot: model.snapshot,
             isRefreshing: model.isRefreshing,
@@ -80,14 +92,16 @@ struct CodexStatusItemViewState: Equatable {
             showFiveHour: model.showFiveHourInMenubar,
             showWeekly: model.showWeeklyInMenubar,
             insights: model.usageInsights,
-            isSignedOut: signedOut
+            isSignedOut: signedOut,
+            now: now
         )
         let sourcedTitle = model.previewModeEnabled ? "Sample " + baseTitle : baseTitle
-        // A failed check with a reading on screen is marked in the title, not by swapping the logo.
+        // A failed check with a reading on screen is marked in the title, not only by the image.
         title = StatusBarLabel.boundedTitle(hasError && model.snapshot != nil ? sourcedTitle + " !" : sourcedTitle)
         isRefreshing = model.isRefreshing
         isStale = model.isDataStale
-        severity = hasError || model.isRefreshing ? nil : model.popupSummary?.severity
+        // Kept during a check, so the dot stays; `isStale` still withholds it from an old reading.
+        severity = hasError ? nil : model.popupSummary?.severity
         shouldDim = model.shouldDimStatusItem
         let details = StatusBarLabel.tooltip(
             snapshot: model.snapshot,
@@ -113,8 +127,6 @@ struct CodexPopupSizingState: Equatable {
     let hasLocalUsageCard: Bool
     let limitCount: Int
     let hasHistory: Bool
-    let showHistory: Bool
-    let showHistoryChart: Bool
     let hasVisibleSummary: Bool
     let hasAPICard: Bool
     let hasAPIBalance: Bool
@@ -122,6 +134,8 @@ struct CodexPopupSizingState: Equatable {
     let hasError: Bool
     let hasHistoryFailure: Bool
     let appearance: CodexAppearanceMode
+    /// The room on the screen that holds the menu bar item, which differs between displays.
+    let maxHeight: CGFloat
 
     /// Used only if the controller is already gone; never compared against a real state.
     static let placeholder = CodexPopupSizingState()
@@ -131,8 +145,6 @@ struct CodexPopupSizingState: Equatable {
         hasLocalUsageCard = false
         limitCount = 0
         hasHistory = false
-        showHistory = false
-        showHistoryChart = false
         hasVisibleSummary = false
         hasAPICard = false
         hasAPIBalance = false
@@ -140,10 +152,12 @@ struct CodexPopupSizingState: Equatable {
         hasError = false
         hasHistoryFailure = false
         appearance = .system
+        maxHeight = 0
     }
 
     @MainActor
-    init(model: CodexMenuBarModel) {
+    init(model: CodexMenuBarModel, maxHeight: CGFloat) {
+        self.maxHeight = maxHeight
         hasAPICard = !model.previewModeEnabled && model.apiMonitor.hasKey
         hasAPIBalance = model.apiMonitor.balance != nil
         isAPIOnly = !model.previewModeEnabled && model.snapshot == nil && model.apiMonitor.hasKey
@@ -151,8 +165,6 @@ struct CodexPopupSizingState: Equatable {
         hasLocalUsageCard = model.localUsageSummary != nil
         limitCount = model.snapshot?.limits.count ?? 0
         hasHistory = model.usageHistory.isEmpty == false
-        showHistory = model.showHistoryEnabled
-        showHistoryChart = model.showHistoryChartEnabled
         hasVisibleSummary = model.popupSummary != nil && model.isCurrentSummarySnoozed == false
         hasError = model.lastError != nil || model.apiMonitor.error != nil
         hasHistoryFailure = model.usageHistoryFailure != nil

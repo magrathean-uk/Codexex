@@ -13,6 +13,11 @@ let matrixWaveTaperBand: CGFloat = 48
 /// Samples along the surface; the line, the clip and the row culling all use these.
 let matrixWaveSampleCount = 36
 
+/// Whether the rain has anything to draw. An empty level leaves a flat line on black that never changes.
+func matrixHasMovingPicture(fillPercent: Double?) -> Bool {
+    (fillPercent ?? 0) > 0
+}
+
 /// Surface height for a fill level. Exactly `height` at 0% and exactly 0 at 100%.
 func matrixBaseSurface(height: CGFloat, fillPercent: Double) -> CGFloat {
     height * CGFloat(1 - matrixClamp(fillPercent, 0, 100) / 100)

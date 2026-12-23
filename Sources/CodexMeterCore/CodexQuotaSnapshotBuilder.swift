@@ -19,6 +19,7 @@ public struct CodexRawQuotaLimit: Sendable, Equatable {
     public let secondary: CodexRawQuotaWindow?
     public let credits: CodexCredits?
     public let untaggedWindowFallback: CodexUntaggedQuotaWindowFallback?
+    public let usageBlock: CodexUsageBlock?
 
     public init(
         id: String,
@@ -26,7 +27,8 @@ public struct CodexRawQuotaLimit: Sendable, Equatable {
         primary: CodexRawQuotaWindow?,
         secondary: CodexRawQuotaWindow?,
         credits: CodexCredits?,
-        untaggedWindowFallback: CodexUntaggedQuotaWindowFallback? = nil
+        untaggedWindowFallback: CodexUntaggedQuotaWindowFallback? = nil,
+        usageBlock: CodexUsageBlock? = nil
     ) {
         self.id = id
         self.rawLimitName = rawLimitName
@@ -34,6 +36,7 @@ public struct CodexRawQuotaLimit: Sendable, Equatable {
         self.secondary = secondary
         self.credits = credits
         self.untaggedWindowFallback = untaggedWindowFallback
+        self.usageBlock = usageBlock
     }
 }
 
@@ -53,7 +56,8 @@ public enum CodexQuotaSnapshotBuilder {
     }
 
     public static func limit(from rawLimit: CodexRawQuotaLimit) -> CodexLimit? {
-        guard rawLimit.primary != nil || rawLimit.secondary != nil || rawLimit.credits != nil else {
+        guard rawLimit.primary != nil || rawLimit.secondary != nil || rawLimit.credits != nil
+                || rawLimit.usageBlock != nil else {
             return nil
         }
 
@@ -64,7 +68,8 @@ public enum CodexQuotaSnapshotBuilder {
             primary: rawLimit.primary.map(window(from:)),
             secondary: rawLimit.secondary.map(window(from:)),
             credits: rawLimit.credits,
-            untaggedWindowFallback: rawLimit.untaggedWindowFallback
+            untaggedWindowFallback: rawLimit.untaggedWindowFallback,
+            usageBlock: rawLimit.usageBlock
         )
     }
 

@@ -134,6 +134,14 @@ struct OpenAIAPIPresentationTests {
             == "Less than " + OpenAIAPIFormatting.currency(Decimal(string: "0.01")!, code: "usd", locale: locale))
         #expect(!OpenAIAPIFormatting.currency(0, code: "usd", locale: locale).contains("Less than"))
     }
+    @Test func neverGrantedCreditsAreNamedAndUsedUpCreditsStayZero() {
+        let never = OpenAICreditBalance(remainingUSD: 0, fetchedAt: .now, grantedUSD: 0)
+        #expect(OpenAIAPIFormatting.balance(never, locale: locale) == "No prepaid credits")
+        for granted in [nil, 10] as [Decimal?] {
+            let usedUp = OpenAICreditBalance(remainingUSD: 0, fetchedAt: .now, grantedUSD: granted)
+            #expect(OpenAIAPIFormatting.balance(usedUp, locale: locale) == OpenAIAPIFormatting.currency(0, code: "USD", locale: locale))
+        }
+    }
     @Test func creditsAreGroupedSignedAndUnitLabelled() {
         let large = CodexCredits(hasCredits: true, unlimited: false, balance: "1234567.891")
         #expect(large.displayText(locale: locale) == "1,234,567.89")

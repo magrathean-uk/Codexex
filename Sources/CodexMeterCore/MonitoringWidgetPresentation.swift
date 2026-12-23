@@ -152,6 +152,12 @@ public enum MonitoringWidgetTimeline {
     public static let rerenderStep: TimeInterval = 15 * 60
     public static let rerenderCount = 12
 
+    /// When to ask for the next timeline: at the last regular entry, because only the app brings new data.
+    /// Not at the end of the entries, since the last one can be a weekly reset days away.
+    public static func reloadDate(now: Date) -> Date {
+        now.addingTimeInterval(rerenderStep * Double(rerenderCount))
+    }
+
     public static func entryDates(for value: MonitoringWidgetSnapshot, now: Date) -> [Date] {
         var dates: Set<Date> = [now]
         var cursor = now
@@ -160,7 +166,7 @@ public enum MonitoringWidgetTimeline {
             cursor = next
         }
         if let api = value.apiUpdatedAt {
-            let deadline = api.addingTimeInterval(MonitoringWidgetSnapshot.freshnessInterval)
+            let deadline = api.addingTimeInterval(value.effectiveAgeLimit)
             if deadline > now { dates.insert(deadline) }
         }
         for step in 1...rerenderCount { dates.insert(now.addingTimeInterval(rerenderStep * Double(step))) }

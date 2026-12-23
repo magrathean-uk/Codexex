@@ -9,11 +9,16 @@ protocol CodexiOSWidgetPublishing {
     func publish(_ update: MonitoringWidgetUpdate)
     func clear()
     func hasInstalledWidgets() async -> Bool
+    /// The kinds of the installed widgets (`MonitoringWidgetStore.quotaKind` and `apiKind`).
+    func installedWidgetKinds() async -> Set<String>
     func currentSnapshot() -> MonitoringWidgetSnapshot?
 }
 
 extension CodexiOSWidgetPublishing {
     func currentSnapshot() -> MonitoringWidgetSnapshot? { nil }
+    func installedWidgetKinds() async -> Set<String> {
+        await hasInstalledWidgets() ? [MonitoringWidgetStore.quotaKind, MonitoringWidgetStore.apiKind] : []
+    }
     func publish(_ update: MonitoringWidgetUpdate) {
         publish(MonitoringWidgetSnapshot.merged(current: currentSnapshot(), update: update))
     }
@@ -41,13 +46,15 @@ struct CodexiOSWidgetPublisher: CodexiOSWidgetPublishing {
     func clear() { publish(.empty) }
     func currentSnapshot() -> MonitoringWidgetSnapshot? { store.load() }
 
-    func hasInstalledWidgets() async -> Bool {
+    func hasInstalledWidgets() async -> Bool { await installedWidgetKinds().isEmpty == false }
+
+    func installedWidgetKinds() async -> Set<String> {
         await withCheckedContinuation { continuation in
             WidgetCenter.shared.getCurrentConfigurations { result in
-                let kinds = [MonitoringWidgetStore.quotaKind, MonitoringWidgetStore.apiKind]
-                // Without an answer, assume a widget: a needless check is better than ending the background updates.
-                let installed = (try? result.get().contains { kinds.contains($0.kind) }) ?? true
-                continuation.resume(returning: installed)
+                let kinds: Set<String> = [MonitoringWidgetStore.quotaKind, MonitoringWidgetStore.apiKind]
+                // Without an answer, assume both widgets: a needless check is better than ending the background updates.
+                let installed = (try? result.get()).map { widgets in kinds.intersection(widgets.map(\.kind)) }
+                continuation.resume(returning: installed ?? kinds)
             }
         }
     }

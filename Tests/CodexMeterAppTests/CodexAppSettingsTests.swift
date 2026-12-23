@@ -1,4 +1,5 @@
 import XCTest
+import CodexMeterCore
 @testable import CodexMeterApp
 
 final class CodexAppSettingsTests: XCTestCase {
@@ -7,12 +8,8 @@ final class CodexAppSettingsTests: XCTestCase {
         let snapshot = store.snapshot()
 
         XCTAssertTrue(snapshot.autoRefreshEnabled)
-        XCTAssertTrue(snapshot.showHistoryChartEnabled)
         XCTAssertEqual(snapshot.defaultHistoryMode, .dailyPeaks)
-        XCTAssertTrue(snapshot.showPaceConfidence)
-        XCTAssertFalse(snapshot.hideIdleSecondaryLimits)
         XCTAssertEqual(snapshot.menuBarDisplayMode, .remaining)
-        XCTAssertEqual(snapshot.resetDisplayStyle, .relative)
         XCTAssertNil(snapshot.codexSessionsPath)
         XCTAssertNil(snapshot.codexSessionsBookmark)
         XCTAssertFalse(snapshot.quotaNotificationsEnabled)
@@ -22,20 +19,62 @@ final class CodexAppSettingsTests: XCTestCase {
         let defaults = makeDefaults()
         let store = CodexAppSettingsStore(defaults: defaults)
 
-        store.setShowHistoryChartEnabled(false)
         store.setDefaultHistoryMode(.monthly)
-        store.setShowPaceConfidence(false)
-        store.setHideIdleSecondaryLimits(true)
         store.setMenuBarDisplayMode(.pace)
-        store.setResetDisplayStyle(.absolute)
 
         let snapshot = store.snapshot()
-        XCTAssertFalse(snapshot.showHistoryChartEnabled)
         XCTAssertEqual(snapshot.defaultHistoryMode, .monthly)
-        XCTAssertFalse(snapshot.showPaceConfidence)
-        XCTAssertTrue(snapshot.hideIdleSecondaryLimits)
         XCTAssertEqual(snapshot.menuBarDisplayMode, .pace)
-        XCTAssertEqual(snapshot.resetDisplayStyle, .absolute)
+    }
+
+    func testInstallationSetUpBeforeTheLeftDefaultKeepsTheUsedDirection() {
+        let store = CodexAppSettingsStore(defaults: makeDefaults())
+        store.setHasCompletedOnboarding(true)
+
+        store.settleMenuBarDisplayMode()
+
+        XCTAssertEqual(store.menuBarDisplayMode, .used)
+    }
+
+    func testNewInstallationStaysOnLeftAfterSetup() {
+        let store = CodexAppSettingsStore(defaults: makeDefaults())
+
+        store.settleMenuBarDisplayMode()
+        store.setHasCompletedOnboarding(true)
+        store.settleMenuBarDisplayMode()
+
+        XCTAssertEqual(store.menuBarDisplayMode, .remaining)
+    }
+
+    func testChosenMenuBarModeSurvivesTheUpdate() {
+        let store = CodexAppSettingsStore(defaults: makeDefaults())
+        store.setHasCompletedOnboarding(true)
+        store.setMenuBarDisplayMode(.pace)
+
+        store.settleMenuBarDisplayMode()
+
+        XCTAssertEqual(store.menuBarDisplayMode, .pace)
+    }
+
+    @MainActor
+    func testModelReadsTheKeptMenuBarMode() {
+        let store = CodexAppSettingsStore(defaults: makeDefaults())
+        store.setHasCompletedOnboarding(true)
+
+        let model = makeIsolatedModel(provider: QueuedLocalUsageProvider(), settingsStore: store)
+
+        XCTAssertEqual(model.menuBarDisplayMode, .used)
+    }
+
+    func testRefreshIntervalIsNeverShorterThanFiveMinutes() {
+        let store = CodexAppSettingsStore(defaults: makeDefaults())
+        XCTAssertEqual(store.refreshIntervalSeconds, 300)
+
+        store.setRefreshIntervalSeconds(30)
+        XCTAssertEqual(store.refreshIntervalSeconds, 300)
+
+        store.setRefreshIntervalSeconds(600)
+        XCTAssertEqual(store.refreshIntervalSeconds, 600)
     }
 
     func testQuotaNotificationSettingsPersistAndClear() {
@@ -113,7 +152,10 @@ final class CodexAppSettingsTests: XCTestCase {
     }
 
     func testStaleCodexSessionsBookmarkRequiresFolderSelectionAgain() {
-        let resolved = CodexAppSettings.codexSessionsSecurityScopedURL(bookmark: Data([1, 2, 3])) { _, isStale in
+        let store = CodexAppSettingsStore(defaults: makeDefaults())
+        store.setCodexSessionsBookmark(Data([1, 2, 3]))
+
+        let resolved = store.codexSessionsSecurityScopedURL { _, isStale in
             isStale = true
             return URL(fileURLWithPath: "/tmp/stale-sessions", isDirectory: true)
         }
@@ -131,7 +173,8 @@ final class CodexAppSettingsTests: XCTestCase {
         XCTAssertEqual(store.summarySnoozeFingerprint, "watch|weekly|91")
         XCTAssertEqual(store.summarySnoozeExpiresAt, expiresAt)
 
-        store.clearSummarySnooze()
+        store.setSummarySnoozeFingerprint(nil)
+        store.setSummarySnoozeExpiresAt(nil)
 
         XCTAssertNil(store.summarySnoozeFingerprint)
         XCTAssertNil(store.summarySnoozeExpiresAt)
@@ -144,6 +187,10 @@ final class CodexAppSettingsTests: XCTestCase {
 
         defaults.set(true, forKey: "codexex.previewModeEnabled")
         defaults.set("pace", forKey: "codexex.menuBarDisplayMode")
+        let store = CodexAppSettingsStore(defaults: defaults)
+        store.setQuotaNotification(.fiveHourPressure, enabled: false)
+        store.setLocalUsageStopped(true)
+        store.setLastAccountScope(CodexAccountScope(rawValue: "synthetic-account-a"))
 
         let directory = FileManager.default.temporaryDirectory
             .appendingPathComponent("CodexexResetTests-\(UUID().uuidString)", isDirectory: true)
@@ -161,6 +208,9 @@ final class CodexAppSettingsTests: XCTestCase {
         XCTAssertEqual(credentialDeletions, 1)
         XCTAssertNil(defaults.object(forKey: "codexex.previewModeEnabled"))
         XCTAssertNil(defaults.object(forKey: "codexex.menuBarDisplayMode"))
+        XCTAssertTrue(store.isQuotaNotificationEnabled(.fiveHourPressure))
+        XCTAssertFalse(store.isLocalUsageStopped)
+        XCTAssertNil(store.lastAccountScope)
         XCTAssertFalse(FileManager.default.fileExists(atPath: directory.path))
     }
 

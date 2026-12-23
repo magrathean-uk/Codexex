@@ -338,10 +338,10 @@ impl FlowRegistry {
 
     fn clear_with(&self, operation: impl FnOnce() -> Result<()>) -> Result<()> {
         self.with_lock(|| {
-            let operation_result = operation();
+            // The operation can wait for the network, so the local files go first.
             let clear_result = self.remove_state_file();
             let leftover_result = self.remove_leftover_files();
-            operation_result?;
+            operation()?;
             clear_result?;
             leftover_result
         })
@@ -351,12 +351,7 @@ impl FlowRegistry {
         let _process_guard = PROCESS_LOCK
             .lock()
             .map_err(|_| anyhow::anyhow!("flow registry is unavailable"))?;
-        fs::create_dir_all(&self.root).with_context(|| {
-            format!(
-                "failed to create helper state dir at {}",
-                self.root.display()
-            )
-        })?;
+        fs::create_dir_all(&self.root).context("failed to create helper state dir")?;
         harden_helper_state_permissions(&self.root)?;
 
         let lock_path = self.root.join(REGISTRY_LOCK_NAME);
@@ -364,13 +359,10 @@ impl FlowRegistry {
         options.read(true).write(true).create(true);
         #[cfg(unix)]
         options.mode(0o600).custom_flags(libc::O_NOFOLLOW);
-        let lock_file = options.open(&lock_path).with_context(|| {
-            format!(
-                "failed to open sign-in state lock at {}",
-                lock_path.display()
-            )
-        })?;
-        set_owner_only_file_permissions(&lock_file, &lock_path)?;
+        let lock_file = options
+            .open(&lock_path)
+            .context("failed to open sign-in state lock")?;
+        set_owner_only_file_permissions(&lock_file)?;
         lock_file
             .lock()
             .context("failed to lock pending sign-in state")?;
@@ -406,7 +398,7 @@ impl FlowRegistry {
         let file = options
             .open(&path)
             .context("failed to open pending sign-in state")?;
-        set_owner_only_file_permissions(&file, &path)?;
+        set_owner_only_file_permissions(&file)?;
         let opened_metadata = file
             .metadata()
             .context("failed to inspect opened pending sign-in state")?;
@@ -494,12 +486,9 @@ impl FlowRegistry {
             options.write(true).create_new(true);
             #[cfg(unix)]
             options.mode(0o600).custom_flags(libc::O_NOFOLLOW);
-            let mut file = options.open(&temp_path).with_context(|| {
-                format!(
-                    "failed to create pending sign-in state at {}",
-                    temp_path.display()
-                )
-            })?;
+            let mut file = options
+                .open(&temp_path)
+                .context("failed to create pending sign-in state")?;
             file.write_all(&payload)
                 .context("failed to write pending sign-in state")?;
             file.sync_all()
@@ -515,7 +504,7 @@ impl FlowRegistry {
             let state_file = options
                 .open(&state_path)
                 .context("failed to reopen pending sign-in state")?;
-            set_owner_only_file_permissions(&state_file, &state_path)?;
+            set_owner_only_file_permissions(&state_file)?;
             sync_directory(&self.root)
         })();
         if write_result.is_err() {
@@ -745,13 +734,13 @@ fn random_flow_id() -> Result<String> {
 }
 
 #[cfg(unix)]
-fn set_owner_only_file_permissions(file: &File, path: &Path) -> Result<()> {
+fn set_owner_only_file_permissions(file: &File) -> Result<()> {
     file.set_permissions(fs::Permissions::from_mode(0o600))
-        .with_context(|| format!("failed to harden helper state file at {}", path.display()))
+        .context("failed to harden helper state file")
 }
 
 #[cfg(not(unix))]
-fn set_owner_only_file_permissions(_file: &File, _path: &Path) -> Result<()> {
+fn set_owner_only_file_permissions(_file: &File) -> Result<()> {
     Ok(())
 }
 
@@ -759,7 +748,7 @@ fn set_owner_only_file_permissions(_file: &File, _path: &Path) -> Result<()> {
 fn sync_directory(path: &Path) -> Result<()> {
     File::open(path)
         .and_then(|directory| directory.sync_all())
-        .with_context(|| format!("failed to sync helper state dir at {}", path.display()))
+        .context("failed to sync helper state dir")
 }
 
 #[cfg(not(unix))]

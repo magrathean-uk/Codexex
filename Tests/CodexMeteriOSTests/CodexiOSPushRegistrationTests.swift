@@ -39,6 +39,7 @@ final class CodexiOSPushRegistrationTests: XCTestCase {
         XCTAssertEqual(request.url?.host, "push.magrathean.uk")
         XCTAssertTrue(request.url?.path.hasPrefix("/v1/codexex/installations/") == true)
         XCTAssertTrue(request.value(forHTTPHeaderField: "Authorization")?.hasPrefix("Bearer ") == true)
+        XCTAssertEqual(request.value(forHTTPHeaderField: "Accept-Language"), "*", "No preferred languages leave the device.")
         let body = try XCTUnwrap(capturedBody)
         let object = try XCTUnwrap(JSONSerialization.jsonObject(with: body) as? [String: String])
         XCTAssertEqual(Set(object.keys), ["deviceToken", "environment"])
@@ -46,6 +47,10 @@ final class CodexiOSPushRegistrationTests: XCTestCase {
         XCTAssertEqual(object["environment"], "sandbox")
 
         let persisted = try XCTUnwrap(store.load())
+        // The relay refuses every other format with 401.
+        XCTAssertNotNil(persisted.installationID.range(
+            of: "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$", options: .regularExpression))
+        XCTAssertNotNil(persisted.installationSecret.range(of: "^[A-Za-z0-9_-]{43}$", options: .regularExpression))
         let persistedData = try JSONEncoder().encode(persisted)
         let persistedObject = try XCTUnwrap(JSONSerialization.jsonObject(with: persistedData) as? [String: String])
         XCTAssertEqual(Set(persistedObject.keys), ["installationID", "installationSecret"])
@@ -53,6 +58,42 @@ final class CodexiOSPushRegistrationTests: XCTestCase {
         XCTAssertFalse(persistedText.contains("devicetoken"))
         XCTAssertFalse(persistedText.contains("openai"))
         XCTAssertFalse(persistedText.contains("quota"))
+    }
+
+    func testUnchangedTokenIsSentAgainOnlyAfterADayOrAfterDisabling() async {
+        let store = CodexiOSPushRegistrationStore(backend: InMemorySecureDataStore())
+        let defaults = makeDefaults()
+        var requestMethods: [String] = []
+        CodexiOSPushURLProtocolStub.handler = { request in
+            requestMethods.append(request.httpMethod ?? "")
+            return Self.response(for: request, status: 201)
+        }
+        func makeManager() -> CodexiOSPushRegistrationManager {
+            CodexiOSPushRegistrationManager(store: store, defaults: defaults, session: makeSession(),
+                diagnosticsFileURL: nil, registerForRemoteNotifications: {})
+        }
+        let token = Data([1, 2, 3])
+        let manager = makeManager()
+        await manager.enable()
+        await manager.didRegister(deviceToken: token)
+        await manager.didRegister(deviceToken: token)
+        let relaunched = makeManager()
+        await relaunched.enable()
+        await relaunched.didRegister(deviceToken: token)
+        XCTAssertEqual(requestMethods, ["PUT"])
+
+        await relaunched.didRegister(deviceToken: Data([4, 5, 6]))
+        XCTAssertEqual(requestMethods, ["PUT", "PUT"], "A new token")
+
+        defaults.set(Date().addingTimeInterval(-25 * 60 * 60), forKey: "ios.liveActivity.pushRegisteredAt")
+        let nextDay = makeManager()
+        await nextDay.didRegister(deviceToken: Data([4, 5, 6]))
+        XCTAssertEqual(requestMethods, ["PUT", "PUT", "PUT"], "The last registration is more than a day old")
+
+        await nextDay.disable()
+        await nextDay.enable()
+        await nextDay.didRegister(deviceToken: Data([4, 5, 6]))
+        XCTAssertEqual(requestMethods, ["PUT", "PUT", "PUT", "DELETE", "PUT"], "The relay deleted the registration")
     }
 
     func testDisabledRegistrationIgnoresLateAPNsCallback() async {
@@ -241,8 +282,9 @@ final class CodexiOSPushRegistrationTests: XCTestCase {
             try await Task.sleep(for: .milliseconds(50))
             XCTAssertEqual(requestCount, 1, "Status \(status)")
 
-            // Opening the app honours the time that the relay asked for.
-            await manager.retryPendingRegistration()
+            // Opening the app asks iOS for the token again, and honours the time that the relay asked for.
+            await manager.enable()
+            await manager.didRegister(deviceToken: Data([1, 2, 3]))
             XCTAssertEqual(requestCount, headers == nil ? 2 : 1, "Status \(status)")
             XCTAssertEqual(manager.registrationState, .pending)
         }
@@ -251,9 +293,11 @@ final class CodexiOSPushRegistrationTests: XCTestCase {
     func testTransientRegistrationFailureRetriesWithInMemoryTokenOnly() async throws {
         let backend = InMemorySecureDataStore()
         let store = CodexiOSPushRegistrationStore(backend: backend)
+        let retried = expectation(description: "transient failure retried")
         var requests: [URLRequest] = []
         CodexiOSPushURLProtocolStub.handler = { request in
             requests.append(request)
+            if requests.count == 2 { retried.fulfill() }
             return Self.response(for: request, status: requests.count == 1 ? 500 : 201)
         }
         let manager = CodexiOSPushRegistrationManager(
@@ -266,7 +310,7 @@ final class CodexiOSPushRegistrationTests: XCTestCase {
 
         await manager.enable()
         await manager.didRegister(deviceToken: Data([0x01, 0x02, 0x03]))
-        try await Task.sleep(for: .milliseconds(50))
+        await fulfillment(of: [retried], timeout: 10)
 
         XCTAssertEqual(requests.map(\.httpMethod), ["PUT", "PUT"])
         let persisted = try XCTUnwrap(store.load())
@@ -286,14 +330,14 @@ final class CodexiOSPushRegistrationTests: XCTestCase {
             store: store,
             defaults: makeDefaults(),
             session: makeSession(), diagnosticsFileURL: nil,
-            registrationRetryDelay: .milliseconds(50),
+            registrationRetryDelay: .milliseconds(500),
             registerForRemoteNotifications: {}
         )
 
         await manager.enable()
         await manager.didRegister(deviceToken: Data([0x01, 0x02, 0x03]))
         await manager.disable()
-        try await Task.sleep(for: .milliseconds(100))
+        try await Task.sleep(for: .milliseconds(700))
 
         XCTAssertEqual(requestCount, 2, "Only the failed PUT and deletion may run after disable.")
     }
@@ -353,12 +397,9 @@ final class CodexiOSPushRegistrationTests: XCTestCase {
             registerForRemoteNotifications: { sdkRegistrationCalls += 1 })
         await manager.enable()
         manager.didFailRemoteRegistration()
-        await manager.retryPendingRegistration()
+        await manager.enable()
         XCTAssertEqual(sdkRegistrationCalls, 2)
         XCTAssertEqual(manager.registrationState, .pending)
-        await manager.disable()
-        await manager.retryPendingRegistration()
-        XCTAssertEqual(sdkRegistrationCalls, 2)
     }
 
     func testLocalWakeReceiptContainsOnlyOutcomeAndTimestamps() throws {
@@ -486,6 +527,55 @@ final class CodexiOSPushRegistrationTests: XCTestCase {
         XCTAssertEqual(object["isLiveActivityRunning"] as? Bool, true)
         XCTAssertEqual(object["lastRequestMethod"] as? String, "PUT")
         XCTAssertEqual(object["lastHTTPStatus"] as? Int, 201)
+    }
+
+    func testDiagnosticsAreWrittenOnlyWhileWakesAreOnAndOnceWhenTheyAreTurnedOff() async throws {
+        let url = URL.temporaryDirectory.appendingPathComponent("wake-diagnostics-\(UUID().uuidString).json")
+        defer { try? FileManager.default.removeItem(at: url) }
+        let manager = CodexiOSPushRegistrationManager(
+            store: CodexiOSPushRegistrationStore(backend: InMemorySecureDataStore()),
+            defaults: makeDefaults(), session: makeSession(), diagnosticsFileURL: url,
+            registerForRemoteNotifications: {})
+        manager.recordLiveActivityState(isRunning: false)
+        await manager.disable()
+        XCTAssertFalse(FileManager.default.fileExists(atPath: url.path))
+
+        await manager.enable()
+        XCTAssertTrue(FileManager.default.fileExists(atPath: url.path))
+        await manager.disable()
+        let last = try Data(contentsOf: url)
+        let object = try XCTUnwrap(JSONSerialization.jsonObject(with: last) as? [String: Any])
+        XCTAssertEqual(object["registrationState"] as? String, "disabled")
+        manager.recordLiveActivityState(isRunning: false)
+        XCTAssertEqual(try Data(contentsOf: url), last)
+    }
+
+    func testClearingLocalRecordsRemovesTheLastWakeAndBothFiles() async throws {
+        let diagnostics = URL.temporaryDirectory.appendingPathComponent("wake-diagnostics-\(UUID().uuidString).json")
+        let wake = URL.temporaryDirectory.appendingPathComponent("wake-receipt-\(UUID().uuidString).json")
+        defer { for url in [diagnostics, wake] { try? FileManager.default.removeItem(at: url) } }
+        let store = CodexiOSPushRegistrationStore(backend: InMemorySecureDataStore())
+        let defaults = makeDefaults()
+        let manager = CodexiOSPushRegistrationManager(
+            store: store, defaults: defaults, session: makeSession(), diagnosticsFileURL: diagnostics,
+            wakeReceiptFileURL: wake, registerForRemoteNotifications: {})
+        CodexiOSPushURLProtocolStub.handler = { Self.response(for: $0, status: 201) }
+        await manager.enable()
+        await manager.didRegister(deviceToken: Data([1, 2, 3]))
+        try XCTUnwrap(manager.recordWake(receivedAt: .now, outcome: "refreshed")).write(to: wake)
+        await manager.disable()
+
+        manager.clearLocalRecords()
+
+        XCTAssertNil(manager.lastWake)
+        XCTAssertNil(manager.registeredAt)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: diagnostics.path))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: wake.path))
+        let relaunched = CodexiOSPushRegistrationManager(
+            store: store, defaults: defaults, session: makeSession(), diagnosticsFileURL: diagnostics,
+            wakeReceiptFileURL: wake, registerForRemoteNotifications: {})
+        XCTAssertNil(relaunched.lastWake)
+        XCTAssertNil(relaunched.registeredAt)
     }
 
     func testSilentPushDeadlineCompletesExactlyOnce() async throws {

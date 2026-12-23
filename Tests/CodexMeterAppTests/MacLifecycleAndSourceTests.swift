@@ -57,6 +57,38 @@ final class MacLifecycleAndSourceTests: XCTestCase {
         XCTAssertEqual(model.localUsageSummary?.total.totalTokens, sampleTokens)
     }
 
+    func testStoppedLocalActivityDeletesItsIndexAndStartsOnlyWithAFolder() async throws {
+        let suite = "MacLocalUsageTests.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let store = CodexAppSettingsStore(defaults: defaults)
+        let provider = QueuedLocalUsageProvider()
+        let model = makeIsolatedModel(provider: provider, settingsStore: store)
+        model.setCodexSessionsPath(LocalUsageFixtures.folderA)
+        try await waitUntil { await provider.startedCount == 1 }
+        await provider.finish(0, with: .available(LocalUsageFixtures.summary()))
+        try await waitUntil { model.localUsageSummary != nil }
+
+        model.stopReadingLocalSessions()
+        XCTAssertTrue(model.isLocalUsageStopped)
+        XCTAssertNil(model.localUsageSummary)
+        XCTAssertEqual(model.localUsageLoadState, .idle)
+        XCTAssertNil(store.codexSessionsPath)
+        XCTAssertFalse(model.localUsageSettingsDetail.contains("sessions"), model.localUsageSettingsDetail)
+        try await waitUntil { await provider.deletionCount == 1 }
+
+        await model.refreshNow(manual: true)
+        let relaunched = makeIsolatedModel(provider: provider, settingsStore: store)
+        await relaunched.refreshNow(manual: true)
+        for _ in 0..<20 { await Task.yield() }
+        let scansWhileStopped = await provider.startedCount
+        XCTAssertEqual(scansWhileStopped, 1)
+
+        relaunched.setCodexSessionsPath(LocalUsageFixtures.folderB)
+        XCTAssertFalse(relaunched.isLocalUsageStopped)
+        try await waitUntil { await provider.startedCount == 2 }
+    }
+
     // MARK: menu bar state
 
     func testSampleDataIsNamedInTheTitleTooltipAndVoiceOverValue() {
@@ -138,10 +170,14 @@ final class MacLifecycleAndSourceTests: XCTestCase {
         let model = makeIsolatedModel(provider: QueuedLocalUsageProvider(), notificationDelivery: delivery)
         model.setQuotaNotificationsEnabled(true)
         try await waitUntil { delivery.requests == [true] }
+        XCTAssertTrue(model.isRequestingNotificationPermission)
+        XCTAssertEqual(model.quotaNotificationStatusMessage, "Waiting for macOS notification permission.")
 
         model.refreshNotificationAuthorization()
         delivery.answer(.authorized)
         try await waitUntil { model.quotaNotificationsEnabled }
+        XCTAssertFalse(model.isRequestingNotificationPermission)
+        XCTAssertNil(model.quotaNotificationStatusMessage)
 
         model.refreshNotificationAuthorization()
         try await waitUntil { model.quotaNotificationAuthorizationState == .denied }
@@ -187,17 +223,60 @@ final class MacLifecycleAndSourceTests: XCTestCase {
         XCTAssertTrue(result.message.contains("could not be deleted"))
     }
 
-    func testResetStopsRefreshesAndCancelResumesThem() async {
+    func testResetStopsRefreshesAndCancelResumesThem() async throws {
+        let sleeps = OSAllocatedUnfairLock(initialState: [TimeInterval]())
+        let provider = QueuedLocalUsageProvider()
         let model = makeIsolatedModel(
             service: ScriptedService(snapshot: SyntheticSnapshots.snapshot()),
-            provider: QueuedLocalUsageProvider())
+            provider: provider,
+            clock: CodexMenuBarClock(now: { SyntheticSnapshots.now }, sleep: { seconds in
+                sleeps.withLock { $0.append(seconds) }
+                try await Task.sleep(for: .seconds(3600))
+            }))
+        func refreshTurns() -> Int { sleeps.withLock { $0.filter { $0 == 300 }.count } }
+        await model.start()
+        try await waitUntil { await provider.startedCount == 1 }
+        try await waitUntil { refreshTurns() == 1 }
+
         model.beginAppReset()
         await model.refreshNow(manual: true)
-        XCTAssertNil(model.snapshot, "no display update while a reset is pending")
+        for _ in 0..<20 { await Task.yield() }
+        let scansDuringReset = await provider.startedCount
+        XCTAssertEqual(scansDuringReset, 1, "nothing is updated while a reset is pending")
 
         model.cancelAppReset()
-        await model.refreshNow(manual: true)
+        try await waitUntil { await provider.startedCount == 2 }
+        try await waitUntil { refreshTurns() == 2 }
         XCTAssertNotNil(model.snapshot)
+    }
+
+    func testUnfinishedResetNoLongerShowsWhatItDeleted() async throws {
+        let suite = "MacResetTests.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let store = CodexAppSettingsStore(defaults: defaults)
+        store.setRefreshIntervalSeconds(600)
+        let isKeySaved = OSAllocatedUnfairLock(initialState: true)
+        let monitor = OpenAIMonitorModel(
+            client: OpenAIAPIClient { _ in throw OpenAIAPIError.unavailable },
+            load: { isKeySaved.withLock { $0 } ? OpenAIAPICredential(key: "sk-test-fixture", kind: .regular) : nil },
+            persist: { _ in }, delete: {}, loadConsent: { false }, persistConsent: { _ in })
+        let model = makeIsolatedModel(
+            service: ScriptedService(snapshot: SyntheticSnapshots.snapshot()),
+            provider: QueuedLocalUsageProvider(), settingsStore: store, apiMonitor: monitor)
+        await model.refreshNow(manual: true)
+        XCTAssertTrue(model.isSignedIn)
+
+        model.beginAppReset()
+        _ = await model.clearHelperStateForAppReset(clearWebsiteData: {})
+        store.removeAll()
+        isKeySaved.withLock { $0 = false }
+        model.cancelAppReset()
+
+        XCTAssertNil(model.snapshot)
+        XCTAssertFalse(model.isSignedIn)
+        XCTAssertFalse(model.apiMonitor.hasKey)
+        XCTAssertEqual(model.refreshIntervalSeconds, 300)
     }
 
     func testFinishedResetClearsPresentationAndKeepsUpdatesStopped() async {
@@ -212,7 +291,6 @@ final class MacLifecycleAndSourceTests: XCTestCase {
         XCTAssertNil(model.snapshot)
         XCTAssertFalse(model.isSignedIn)
         XCTAssertFalse(model.hasCompletedOnboarding)
-        XCTAssertTrue(model.isAppResetInProgress)
         await model.refreshNow(manual: true)
         XCTAssertNil(model.snapshot)
     }
@@ -297,7 +375,7 @@ final class MacLifecycleAndSourceTests: XCTestCase {
         XCTAssertFalse(report.contains("1970"), "no sentinel date")
         XCTAssertFalse(report.contains("0001"), "no sentinel date")
         XCTAssertTrue(report.contains("10 min ago"), report)
-        for category in CodexDiagnosticsReport.categories {
+        for category in ["Version", "Refresh", "Sources", "Allowance", "Forecast", "Local activity"] {
             XCTAssertTrue(report.contains("\n\(category)\n"), "missing \(category)")
         }
     }

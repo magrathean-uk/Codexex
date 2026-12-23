@@ -5,41 +5,40 @@ enum CodexiOSSettingsKeys {
     static let autoCheckSignInOnReturn = "ios.autoCheckSignInOnReturn"
     static let refreshWhenActive = "ios.refreshWhenActive"
     static let showHistory = "ios.showHistory"
-    static let resetDisplayStyle = "ios.resetDisplayStyle"
     static let refreshIntervalSeconds = "ios.refreshIntervalSeconds"
     static let hasCompletedOnboarding = "ios.hasCompletedOnboarding"
     static let previewModeEnabled = "ios.previewModeEnabled"
     static let appearanceMode = "ios.appearanceMode"
     static let defaultHistoryMode = "ios.defaultHistoryMode"
-    static let showPaceConfidence = "ios.showPaceConfidence"
     static let showUsedQuota = "ios.showUsedQuota"
     static let matrixThemeEnabled = "ios.matrixThemeEnabled"
-    static let summarySnoozeFingerprint = "ios.summarySnoozeFingerprint"
-    static let summarySnoozeExpiresAt = "ios.summarySnoozeExpiresAt"
     static let quotaNotificationsEnabled = "ios.quotaNotificationsEnabled"
     static let quotaNotificationFingerprints = "ios.quotaNotificationFingerprints"
     /// Shared with the Mac so one definition names the preference; OFF by default.
     static let discreetExternalSummary = CodexDiscreetPreference.defaultsKey
 
-    static let all = [
+    static let all: [String] = [
         autoCheckSignInOnReturn,
         refreshWhenActive,
         showHistory,
-        resetDisplayStyle,
         refreshIntervalSeconds,
         hasCompletedOnboarding,
         previewModeEnabled,
         appearanceMode,
         defaultHistoryMode,
-        showPaceConfidence,
         showUsedQuota,
         matrixThemeEnabled,
-        summarySnoozeFingerprint,
-        summarySnoozeExpiresAt,
         quotaNotificationsEnabled,
         quotaNotificationFingerprints,
-        discreetExternalSummary
-    ]
+        discreetExternalSummary,
+        CodexiOSSignInExpiryMarker.key,
+        CodexiOSModel.retryDeadlineKey,
+        // Written by earlier versions; a reset still deletes them.
+        "ios.resetDisplayStyle",
+        "ios.showPaceConfidence",
+        "ios.summarySnoozeFingerprint",
+        "ios.summarySnoozeExpiresAt"
+    ] + CodexQuotaNotificationKind.allCases.map(\.enabledKey)
 }
 
 /// One explanation of the Live Activity's temporary, system-controlled nature, shown beside Start.
@@ -50,8 +49,11 @@ enum CodexiOSLiveActivityCopy {
     static let runningFooter =
         "Shows quota on the Lock Screen and Dynamic Island until iOS ends it or you stop it. "
         + "iOS controls update timing, so an old reading is marked rather than refreshed silently."
+    static let pushRegistration =
+        "To wake Codexex for updates, this device's push token is registered with Magrathean's server, push.magrathean.uk. It receives no account or quota data."
     static let startWarning =
-        "This is temporary and iOS controls when it updates, so it can lag and ends after about 8 hours. Please do not manually close Codexex from the app switcher."
+        "This is temporary and iOS controls when it updates, so it can lag and ends after about 8 hours. Please do not manually close Codexex from the app switcher. "
+        + pushRegistration
     static let backgroundRefreshBlocked =
         "iOS blocks background checks for Codexex, so figures change only while the app is open. Check Background App Refresh in iOS Settings."
 }
@@ -59,23 +61,8 @@ enum CodexiOSLiveActivityCopy {
 enum CodexiOSLegalLinks {
     static let privacyPolicy = URL(string: "https://magrathean.uk/solutions/codexex/privacy/")!
     static let termsOfService = URL(string: "https://magrathean.uk/solutions/codexex/terms/")!
-}
-
-enum CodexiOSResetDisplayStyle: String, CaseIterable, Identifiable {
-    case relative
-    case absolute
-
-    var id: String { rawValue }
-
-    var title: String {
-        switch self {
-        case .relative:
-            return "Countdown"
-        case .absolute:
-            return "Clock"
-        }
-    }
-
+    static let supportAddress = "contact+codexex@magrathean.uk"
+    static let support = URL(string: "mailto:\(supportAddress)")!
 }
 
 enum CodexiOSAppearanceMode: String, CaseIterable, Identifiable {
@@ -171,12 +158,26 @@ struct CodexiOSSettingsView: View {
                 Toggle("Quota notifications", isOn: quotaNotificationsBinding)
                     .disabled(model.isUpdatingQuotaNotifications)
                     .accessibilityIdentifier("ios.settings.quotaNotifications")
+                if model.quotaNotificationsEnabled {
+                    ForEach(CodexQuotaNotificationKind.allCases, id: \.self) { kind in
+                        Toggle(isOn: quotaNotificationBinding(kind)) {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(kind.settingTitle)
+                                Text(CodexQuotaNotificationPlanner.explanation(of: kind))
+                                    .font(.footnote)
+                                    .foregroundStyle(.secondary)
+                            }
+                        }
+                        .disabled(model.isUpdatingQuotaNotifications)
+                        .accessibilityIdentifier("ios.settings.quotaNotifications.\(kind.rawValue)")
+                    }
+                }
                 if model.quotaNotificationStatusMessage != nil {
                     Button("Open Settings") { Task { await model.openNotificationSettings() } }
                         .accessibilityIdentifier("ios.settings.notificationSettings")
                 }
             } header: { Text("Notifications") } footer: {
-                Text(model.quotaNotificationStatusMessage ?? "Alerts for 5-hour pressure, reset, and weekly risk. Calculated on this device.")
+                Text(model.quotaNotificationStatusMessage ?? quotaNotificationsFooter)
             }
             Section {
                 Toggle(CodexDiscreetPreference.settingTitle, isOn: $discreetExternalSummary)
@@ -205,17 +206,28 @@ struct CodexiOSSettingsView: View {
             Section {
                 Toggle("Preview mode", isOn: previewModeBinding)
                 Toggle("Show history", isOn: $showHistory)
-                NavigationLink("Refresh") { CodexiOSRefreshSettingsView() }
+                NavigationLink("Refresh") { CodexiOSRefreshSettingsView(model: model) }
                 Button("Reset App", role: .destructive) { isShowingResetConfirmation = true }
                     .disabled(model.isResetting)
                     .accessibilityIdentifier("ios.settings.reset")
-            } header: { Text("Data") } footer: { Text("History and settings stay on this device.") }
-            Section("About") {
+            } header: { Text("Data") } footer: { Text("History stays on this device. Its backups include history and settings, but the sign-in and saved keys cannot move to another device.") }
+            Section {
                 LabeledContent("Version", value: Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "—")
                 Link("Privacy Policy", destination: CodexiOSLegalLinks.privacyPolicy)
                     .accessibilityIdentifier("ios.settings.privacyPolicy")
                 Link("Terms of Service", destination: CodexiOSLegalLinks.termsOfService)
                     .accessibilityIdentifier("ios.settings.termsOfService")
+                NavigationLink("Open-source notices") { CodexiOSOpenSourceNoticesView() }
+                    .accessibilityIdentifier("ios.settings.openSourceNotices")
+                Link(destination: CodexiOSLegalLinks.support) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Get support")
+                        Text(verbatim: CodexiOSLegalLinks.supportAddress).font(.footnote).foregroundStyle(.secondary)
+                    }
+                }
+                .accessibilityIdentifier("ios.settings.support")
+            } header: { Text("About") } footer: {
+                Text("Codexex sends anonymous crash reports and daily usage counts to Magrathean. There is no setting for this; the Privacy Policy describes what is sent.")
             }
         }
         .listStyle(.insetGrouped)
@@ -284,19 +296,66 @@ struct CodexiOSSettingsView: View {
         )
     }
 
+    private func quotaNotificationBinding(_ kind: CodexQuotaNotificationKind) -> Binding<Bool> {
+        Binding(
+            get: { model.isQuotaNotificationEnabled(kind) },
+            set: { model.setQuotaNotification(kind, enabled: $0) }
+        )
+    }
+
+    /// Before the alerts are on, the footer says when each one is sent; afterwards its own switch does.
+    private var quotaNotificationsFooter: String {
+        let levels = model.quotaNotificationsEnabled
+            ? [] : CodexQuotaNotificationKind.allCases.map {
+                "\($0.settingTitle): \(CodexQuotaNotificationPlanner.explanation(of: $0))"
+            }
+        return (levels + ["Calculated on this device."]).joined(separator: "\n")
+    }
+
     private var previewModeBinding: Binding<Bool> {
         Binding(get: { model.previewModeEnabled }, set: { $0 ? model.enablePreviewMode() : model.disablePreviewMode() })
     }
 
     private var apiConnectionStatus: String {
-        if model.previewModeEnabled { return "Preview" }
-        if model.apiMonitor.isRefreshing { return "Checking" }
-        if model.apiMonitor.isValidated { return "Connected" }
-        return model.apiMonitor.hasKey ? "Saved" : "Not connected"
+        model.previewModeEnabled ? "Preview" : model.apiMonitor.connectionStatus.shortStatus
+    }
+}
+
+private extension CodexQuotaNotificationKind {
+    var settingTitle: String {
+        switch self {
+        case .fiveHourPressure: "5-hour allowance running low"
+        case .fiveHourResetSoon: "5-hour reset reminder"
+        case .weeklyForecastRisk: "Weekly allowance at risk"
+        }
+    }
+}
+
+private struct CodexiOSOpenSourceNoticesView: View {
+    /// Separate paragraphs, because one very long text can exceed what a single layer can draw.
+    private static let paragraphs = Bundle.main.url(forResource: "ThirdPartyNotices", withExtension: "txt")
+        .flatMap { try? String(contentsOf: $0, encoding: .utf8) }?
+        .replacingOccurrences(of: "\r\n", with: "\n")
+        .components(separatedBy: "\n\n") ?? ["The open-source notices are missing from this copy of Codexex."]
+
+    var body: some View {
+        ScrollView {
+            LazyVStack(alignment: .leading, spacing: 12) {
+                ForEach(Self.paragraphs.indices, id: \.self) { index in
+                    Text(verbatim: Self.paragraphs[index])
+                        .font(.footnote)
+                        .textSelection(.enabled)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
+            }
+            .padding()
+        }
+        .navigationTitle("Open-source notices").navigationBarTitleDisplayMode(.inline)
     }
 }
 
 private struct CodexiOSRefreshSettingsView: View {
+    let model: CodexiOSModel
     @AppStorage(CodexiOSSettingsKeys.autoCheckSignInOnReturn) private var autoCheck = true
     @AppStorage(CodexiOSSettingsKeys.refreshWhenActive) private var refreshWhenActive = true
     @AppStorage(CodexiOSSettingsKeys.refreshIntervalSeconds) private var interval = 300
@@ -310,9 +369,10 @@ private struct CodexiOSRefreshSettingsView: View {
                     Text("10 minutes").tag(600)
                     Text("1 hour").tag(3600)
                 }.disabled(!refreshWhenActive)
-            } footer: { Text("Opening the app checks every connected source if its last check is older than the interval. While the app stays open, the same interval repeats. Background updates are separate.") }
+            } footer: { Text("Opening the app checks every connected source if its last check is older than the interval. While the app stays open, the same interval repeats. After a check that failed for a passing reason, Codexex tries again sooner. Background updates are separate.") }
         }
         .navigationTitle("Refresh").navigationBarTitleDisplayMode(.inline)
+        .onChange(of: interval) { model.refreshIntervalDidChange() }
     }
 }
 
@@ -326,6 +386,7 @@ private struct CodexiOSBackgroundUpdateSettingsView: View {
             } footer: {
                 VStack(alignment: .leading, spacing: 8) {
                     if model.isBackgroundRefreshBlocked { Text(CodexiOSLiveActivityCopy.backgroundRefreshBlocked) }
+                    Text(CodexiOSLiveActivityCopy.pushRegistration)
                     Text("Registration, wake and test results describe delivery only. They do not show how fresh your allowance is.")
                 }
             }

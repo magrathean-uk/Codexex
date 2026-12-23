@@ -16,13 +16,13 @@ require_file() {
 require_text() {
   local needle="$1"
   local file="$2"
-  grep -Fq "$needle" "$file" || fail "expected '$needle' in $file"
+  grep -Fq -- "$needle" "$file" || fail "expected '$needle' in $file"
 }
 
 reject_text() {
   local needle="$1"
   local file="$2"
-  if grep -Fq "$needle" "$file"; then
+  if grep -Fq -- "$needle" "$file"; then
     fail "unexpected '$needle' in $file"
   fi
 }
@@ -45,6 +45,7 @@ require_file Scripts/embed-codexex-helper.sh
 require_file Scripts/check-codexex-companions.sh
 require_file Helper/CodexexHelper/Cargo.toml
 require_file Helper/CodexexHelper/src/auth.rs
+require_file Helper/CodexexHelper/src/connection.rs
 require_file Helper/CodexexHelper/src/flow_registry.rs
 require_file Helper/CodexexHelper/src/lib.rs
 require_file Helper/CodexexHelper/src/main.rs
@@ -57,7 +58,6 @@ require_file Sources/CodexexXPCService/Info.plist
 require_file Sources/CodexMeteriOS/Info.plist
 require_file Sources/CodexMeterApp/PrivacyInfo.xcprivacy
 require_file Sources/CodexMeteriOS/PrivacyInfo.xcprivacy
-require_file Sources/CodexMeterApp/Assets.xcassets/OpenAILogo.imageset/openai-logo.svg
 require_file PRIVACY.md
 
 [[ -d fastlane/metadata ]] || fail "missing fastlane/metadata"
@@ -69,6 +69,8 @@ require_text "35F9.1" Sources/CodexMeteriOS/PrivacyInfo.xcprivacy
 reject_text "35F4.1" Sources/CodexMeterApp/PrivacyInfo.xcprivacy
 reject_text "35F4.1" Sources/CodexMeteriOS/PrivacyInfo.xcprivacy
 require_text "CodexexXPCService" project.yml
+require_count "ENABLE_HARDENED_RUNTIME: YES" 2 project.yml
+require_text "--options runtime" Scripts/embed-codexex-helper.sh
 require_count "Build Codexex Helper" 2 project.yml
 require_count "Embed Codexex Helper" 2 project.yml
 # These are literal Xcode build-setting expressions, not shell expansions.
@@ -76,12 +78,13 @@ require_count "Embed Codexex Helper" 2 project.yml
 require_count '- $(PROJECT_DIR)/Scripts/build-codexex-helper.sh' 2 project.yml
 # shellcheck disable=SC2016
 require_count '- $(PROJECT_DIR)/Scripts/embed-codexex-helper.sh' 2 project.yml
+require_count 'Helper/CodexexHelper/src/connection.rs' 2 project.yml
 require_count 'Helper/CodexexHelper/src/flow_registry.rs' 2 project.yml
 require_count 'Helper/CodexexHelper/src/release_environment_gating.rs' 2 project.yml
 require_count 'Helper/CodexexHelper/src/secure_file_permissions.rs' 2 project.yml
 # These are literal Xcode build-setting expressions, not shell expansions.
 # shellcheck disable=SC2016
-require_text '$(TARGET_BUILD_DIR)/$(CONTENTS_FOLDER_PATH)/Helpers/codexex-helper' project.yml
+require_count '$(TARGET_BUILD_DIR)/$(CONTENTS_FOLDER_PATH)/Helpers/codexex-helper' 1 project.yml
 # shellcheck disable=SC2016
 require_text '$(TARGET_BUILD_DIR)/$(CONTENTS_FOLDER_PATH)/XPCServices/CodexexXPCService.xpc/Contents/Helpers/codexex-helper' project.yml
 require_text 'x86_64-apple-darwin' Scripts/build-codexex-helper.sh
@@ -97,17 +100,21 @@ require_text "com.apple.security.app-sandbox" AppStore/Codexex.entitlements
 require_text "com.apple.security.app-sandbox" AppStore/CodexexXPCService.entitlements
 require_text "com.apple.security.inherit" AppStore/CodexexHelper.entitlements
 require_text "ChatGPT/OpenAI sign-in" PRIVACY.md
+require_file Sources/CodexMeterApp/ThirdPartyNotices.txt
+require_file Sources/CodexMeteriOS/ThirdPartyNotices.txt
+require_text "sentry-cocoa $(sed -nE 's/.*"version" : "([0-9.]+)".*/\1/p' Package.resolved | head -n 1)" Sources/CodexMeteriOS/ThirdPartyNotices.txt
 require_text "### Archive and export" docs/development/runbook.md
 require_text "umask 022" docs/development/runbook.md
 grep -Eq 'MARKETING_VERSION: [0-9]+\.[0-9]+\.[0-9]+' project.yml || fail "missing marketing version"
 grep -Eq 'CURRENT_PROJECT_VERSION: [1-9][0-9]*' project.yml || fail "missing positive build number"
-require_text "OpenAILogo" Sources/CodexMeterApp/UI/StatusBarLabel.swift
+release_version="$(sed -nE 's/^ *MARKETING_VERSION: ([0-9.]+).*/\1/p' project.yml | head -n 1)"
 for release_platform in IOS MACOS; do
   release_metadata="fastlane/metadata/up-6762058457/$release_platform/en-US"
   for release_field in description whats_new promotional_text keywords; do
     require_file "$release_metadata/$release_field.txt"
     [[ -s "$release_metadata/$release_field.txt" ]] || fail "empty $release_platform $release_field"
   done
+  require_text "Codexex $release_version " "$release_metadata/whats_new.txt"
 done
 python3 - <<'PY'
 from pathlib import Path

@@ -78,11 +78,10 @@ final class PopupReferenceRenderTests: XCTestCase {
             let model = makeIsolatedModel(
                 provider: RenderLocalUsageProvider(), settingsStore: CodexAppSettingsStore(defaults: defaults))
             model.setAppearanceMode(appearanceMode)
+            model.enablePreviewMode()
 
             let view = PopupRootView(
                 model: model,
-                displayMode: .settingsPreview,
-                reduceMotionOverride: true,
                 previewReferenceDate: Date(timeIntervalSince1970: 1_800_000_000)
             )
             let bitmap = try renderedBitmap(
@@ -164,7 +163,7 @@ final class PopupReferenceRenderTests: XCTestCase {
                 provider: RenderLocalUsageProvider(), settingsStore: CodexAppSettingsStore(defaults: defaults))
             model.setAppearanceMode(.dark)
 
-            let view = PopupResetDashboardView(model: model, snapshot: snapshot, onOpenSettings: {})
+            let view = PopupResetDashboardView(model: model, snapshot: snapshot)
                 .preferredColorScheme(.dark)
             let bitmap = try windowRenderedBitmap(
                 for: view,
@@ -206,7 +205,7 @@ final class PopupReferenceRenderTests: XCTestCase {
             model.setMenuBarDisplayMode(.remaining)
             model.enablePreviewMode()
 
-            let popup = PopupResetDashboardView(model: model, snapshot: snapshot, onOpenSettings: {})
+            let popup = PopupResetDashboardView(model: model, snapshot: snapshot)
                 .frame(width: GlassTokens.popupWidth, height: GlassTokens.popupMaxHeight)
                 .clipShape(RoundedRectangle(cornerRadius: 18))
                 .overlay {
@@ -226,8 +225,10 @@ final class PopupReferenceRenderTests: XCTestCase {
             .preferredColorScheme(.dark)
 
             let bitmap = try windowRenderedBitmap(for: desktop, width: 1_440, height: 900)
-            XCTAssertEqual(bitmap.pixelsWide, 2_880)
-            XCTAssertEqual(bitmap.pixelsHigh, 1_800)
+            let scale = CGFloat(bitmap.pixelsWide) / 1_440
+            XCTAssertGreaterThanOrEqual(scale, 1)
+            XCTAssertEqual(bitmap.size, NSSize(width: 1_440, height: 900))
+            XCTAssertEqual(CGFloat(bitmap.pixelsHigh), 900 * scale)
             XCTAssertGreaterThan(PixelSample(bitmap: bitmap).accentGreenPixels, 300)
             let data = try XCTUnwrap(bitmap.representation(using: .png, properties: [:]))
             let attachment = XCTAttachment(data: data, uniformTypeIdentifier: "public.png")
@@ -242,7 +243,7 @@ final class PopupReferenceRenderTests: XCTestCase {
             for historyMode in PopupHistoryMode.allCases {
                 let view = PopupHistoryModeSelector(historyMode: historyMode, onHistoryModeChange: { _ in })
                     .padding(10)
-                    .background(CodexTheme.window)
+                    .background(Color(nsColor: .windowBackgroundColor))
                     .preferredColorScheme(colorScheme)
                 let hostingController = NSHostingController(rootView: view)
                 let fittingSize = hostingController.sizeThatFits(in: NSSize(width: 220, height: 44))
@@ -293,8 +294,6 @@ final class PopupReferenceRenderTests: XCTestCase {
 
         let view = PopupRootView(
             model: model,
-            displayMode: .live,
-            reduceMotionOverride: true,
             previewReferenceDate: Date(timeIntervalSince1970: 1_800_000_000)
         )
         let bitmap = try windowRenderedBitmap(for: view, width: GlassTokens.popupWidth, height: 260)
@@ -340,8 +339,6 @@ final class PopupReferenceRenderTests: XCTestCase {
 
         let view = PopupRootView(
             model: model,
-            displayMode: .live,
-            reduceMotionOverride: true,
             previewReferenceDate: Date(timeIntervalSince1970: 1_800_000_000)
         )
         let hostingController = NSHostingController(rootView: view)
@@ -393,8 +390,6 @@ final class PopupReferenceRenderTests: XCTestCase {
         XCTAssertNotNil(model.lastError)
         let view = PopupRootView(
             model: model,
-            displayMode: .live,
-            reduceMotionOverride: true,
             previewReferenceDate: Date(timeIntervalSince1970: 1_800_000_000)
         )
         let bitmap = try windowRenderedBitmap(
@@ -418,8 +413,6 @@ final class PopupReferenceRenderTests: XCTestCase {
 
             let view = PopupRootView(
                 model: model,
-                displayMode: .live,
-                reduceMotionOverride: true,
                 previewReferenceDate: Date(timeIntervalSince1970: 1_800_000_000)
             )
             let hostingController = NSHostingController(rootView: view)
@@ -444,14 +437,11 @@ final class PopupReferenceRenderTests: XCTestCase {
             settingsStore: CodexAppSettingsStore(defaults: defaults)
         )
         model.setAppearanceMode(.dark)
-        model.setShowHistoryEnabled(false)
 
         await model.refreshNow(manual: true)
 
         let view = PopupRootView(
             model: model,
-            displayMode: .live,
-            reduceMotionOverride: true,
             previewReferenceDate: now
         )
         let hostingController = NSHostingController(rootView: view)
@@ -494,8 +484,6 @@ final class PopupReferenceRenderTests: XCTestCase {
 
         let view = PopupRootView(
             model: model,
-            displayMode: .live,
-            reduceMotionOverride: true,
             previewReferenceDate: now
         )
         let hostingController = NSHostingController(rootView: view)

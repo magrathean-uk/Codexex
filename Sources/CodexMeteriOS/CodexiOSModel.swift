@@ -21,22 +21,19 @@ protocol CodexiOSServiceProtocol: Sendable {
     func pollSignIn(flowID: String) async throws -> CodexiOSPollResult
     func cancelSignIn() async throws
     func signOut() async throws
+    /// Tells at any later moment whether the last loaded reading still belongs to the saved sign-in.
+    func savedReadingCheck() async -> @Sendable () -> Bool
 }
 
 extension CodexiOSServiceProtocol {
+    func savedReadingCheck() async -> @Sendable () -> Bool { { true } }
+
     /// A service that names no saved account never has stored readings attributed to it.
     func savedAccount() async -> CodexAccount? { nil }
 }
 
 extension CodexiOSService {
-    /// Reads the app's own saved sign-in and names the account exactly as `fetchSnapshot` does,
-    /// so both resolve to the same history scope.
-    func savedAccount() async -> CodexAccount? {
-        guard let tokens = try? CodexiOSCredentialCoordinator.shared.loadTokens(from: CodexiOSTokenStore()).tokens else {
-            return nil
-        }
-        return CodexAccount(authType: "chatGPT", email: tokens.email, planType: tokens.planType)
-    }
+    func savedReadingCheck() async -> @Sendable () -> Bool { lastReadingCheck() }
 }
 
 typealias CodexiOSOpenURLAction = @MainActor @Sendable (URL) async -> Bool
@@ -61,7 +58,9 @@ final class CodexiOSModel {
     private let widgetPublisher: any CodexiOSWidgetPublishing
     private let notificationScheduler: CodexiOSQuotaNotificationScheduler
     private let backgroundRefreshStatus: @MainActor () -> UIBackgroundRefreshStatus
-    private var hasInstalledWidgets = false
+    private let now: @MainActor () -> Date
+    private var installedWidgetKinds: Set<String> = []
+    private var hasInstalledWidgets: Bool { installedWidgetKinds.isEmpty == false }
 
     let apiMonitor: OpenAIMonitorModel
 
@@ -71,6 +70,8 @@ final class CodexiOSModel {
     var usageHistory: [CodexUsageHistorySample] = []
     /// Why history could not be read or saved, if it could not. The quota display is unaffected.
     var usageHistoryFailure: String?
+    /// Stored readings that belong to no account, because a version without accounts wrote them.
+    private(set) var unassignedHistoryCount = 0
     /// Opaque identity of the account that owns `usageHistory`; nil when no account is active.
     private(set) var activeAccountScope: CodexAccountScope?
     var isRefreshing = false
@@ -110,6 +111,8 @@ final class CodexiOSModel {
     private(set) var quotaNotificationsEnabled: Bool
     private(set) var quotaNotificationAuthorizationState: CodexNotificationAuthorizationState = .unknown
     private(set) var isUpdatingQuotaNotifications = false
+    private var disabledQuotaNotificationKinds: Set<CodexQuotaNotificationKind>
+    private var quotaNotificationChoiceTask: Task<Void, Never>?
     /// Background App Refresh is off or restricted, so no check runs while the app is closed.
     private(set) var isBackgroundRefreshBlocked = false
     /// The first launch check has ended. Later checks show their progress in place.
@@ -125,6 +128,21 @@ final class CodexiOSModel {
     private var restoredReading: CodexSnapshot?
     private var retriesTransientAccountFailure = false
     private var isHandlingBackgroundRefresh = false
+    /// False once the sign-in that `snapshot` belongs to was removed or replaced, also by another model of this process.
+    private var readingIsCurrent: @Sendable () -> Bool = { true }
+    /// The account state that the running check was started for.
+    private var refreshGeneration: UInt64 = 0
+    /// A check was asked for while one of an earlier account state was still running.
+    private var repeatsRefresh = false
+    /// When the last subscription check ended, also when it failed.
+    private var quotaTriedAt: Date?
+    /// Temporary failures in a row. A refusal does not count, because an early repeat would not help.
+    private var failedQuotaChecks = 0
+    /// API checks that had failed in a row before the latest one started.
+    private var earlierFailedAPIChecks = 0
+    /// The waiting time that OpenAI asked for, so that a background wake and the open app both keep to it.
+    nonisolated static let retryDeadlineKey = "ios.quotaRetryNotBefore"
+    private static let longestRetryWait: TimeInterval = 24 * 60 * 60
 
     init(
         service: any CodexiOSServiceProtocol = CodexiOSService(),
@@ -151,12 +169,14 @@ final class CodexiOSModel {
                     .expirationDate: Date().addingTimeInterval(CodexiOSPendingAuthStore.ttl)
                 ]
             )
-        }
+        },
+        now: @escaping @MainActor () -> Date = { Date() }
     ) {
         self.service = service
         self.defaults = defaults
         self.openURLAction = openURLAction
         self.copyTextAction = copyTextAction
+        self.now = now
         self.historyStore = historyStore
         self.liveActivityManager = if let liveActivityManager {
             CodexiOSLiveActivitySerialManager(manager: liveActivityManager)
@@ -170,6 +190,7 @@ final class CodexiOSModel {
         let notificationScheduler = CodexiOSQuotaNotificationScheduler(center: notificationCenter, defaults: defaults)
         self.notificationScheduler = notificationScheduler
         quotaNotificationsEnabled = notificationScheduler.isEnabled
+        disabledQuotaNotificationKinds = Self.disabledQuotaNotificationKinds(in: defaults)
         self.apiMonitor = apiMonitor ?? OpenAIMonitorModel()
         let storedPreviewModeEnabled = defaults.bool(forKey: CodexiOSSettingsKeys.previewModeEnabled)
         hasCompletedOnboarding = defaults.bool(forKey: CodexiOSSettingsKeys.hasCompletedOnboarding)
@@ -178,6 +199,8 @@ final class CodexiOSModel {
         self.apiMonitor.setPreview(storedPreviewModeEnabled)
         if storedPreviewModeEnabled {
             applyPreviewSnapshot()
+        } else {
+            adoptStoredRetryDeadline()
         }
         observeWidgetData()
     }
@@ -192,10 +215,19 @@ final class CodexiOSModel {
 
     var canAutoRefresh: Bool {
         guard previewModeEnabled == false else { return false }
-        return isSignedIn
-            || (liveAccountState == .unavailable && retriesTransientAccountFailure)
-            || apiMonitor.hasKey
+        return canCheckQuotaAutomatically || hasAPIKey
     }
+
+    /// A key that was locked when the app started is there, but was not read yet.
+    private var hasAPIKey: Bool { apiMonitor.hasKey || apiMonitor.keyIsLocked }
+
+    private var canCheckQuotaAutomatically: Bool {
+        isSignedIn || isAccountCheckMissing
+            || (liveAccountState == .unavailable && retriesTransientAccountFailure)
+    }
+
+    /// The launch check has ended, but no check has said yet whether the saved account can be used.
+    private var isAccountCheckMissing: Bool { isCheckingSavedAccount && hasFinishedStart }
 
     /// Sign-in, sign-out and reset own the account state until they finish. A check that starts meanwhile
     /// could bring the previous account's quota back or replace the sign-in instructions.
@@ -208,21 +240,66 @@ final class CodexiOSModel {
     var isRetryCoolingDown: Bool {
         _ = retryCooldownEpoch
         guard let retryAvailableAt else { return false }
-        return retryAvailableAt > Date()
+        return retryAvailableAt > now()
     }
 
-    /// True when any source that can be refreshed was last checked at least `interval` ago (or never).
-    func isRefreshDue(interval: TimeInterval, now: Date = Date()) -> Bool {
-        var checkDates: [Date?] = []
-        if isSignedIn || liveAccountState == .unavailable { checkDates.append(lastUpdatedAt) }
-        if apiMonitor.hasKey { checkDates.append(apiMonitor.balance?.fetchedAt ?? apiMonitor.validatedAt) }
-        guard checkDates.isEmpty == false else { return false }
-        return checkDates.contains { date in
-            guard let date else { return true }
-            let age = now.timeIntervalSince(date)
-            // A check from the future means that the clock was set back since.
-            return age >= interval || age < -CodexQuotaFreshness.futureTolerance
+    /// True when any source that can be refreshed was last tried at least `interval` ago (or never).
+    /// After a temporary failure a source is due sooner.
+    func isRefreshDue(interval: TimeInterval, now: Date? = nil) -> Bool {
+        let date = now ?? self.now()
+        return isQuotaCheckDue(interval: interval, now: date) || isAPICheckDue(interval: interval, now: date)
+    }
+
+    private func isQuotaCheckDue(interval: TimeInterval, now: Date) -> Bool {
+        guard canCheckQuotaAutomatically else { return false }
+        if let retryAvailableAt, retryAvailableAt > now { return false }
+        if isAccountCheckMissing { return true }
+        return Self.isDue(
+            after: failedQuotaChecks == 0 ? interval : min(interval, Self.retryDelay(failures: failedQuotaChecks)),
+            lastTry: quotaTriedAt ?? lastUpdatedAt, now: now
+        )
+    }
+
+    private func isAPICheckDue(interval: TimeInterval, now: Date) -> Bool {
+        guard hasAPIKey else { return false }
+        // A rate limit names no waiting time here, so it keeps the chosen interval.
+        let canPass = apiMonitor.error == OpenAIAPIError.unavailable.localizedDescription
+        return Self.isDue(
+            after: canPass ? min(interval, Self.retryDelay(failures: earlierFailedAPIChecks + 1)) : interval,
+            lastTry: apiMonitor.lastTriedAt, now: now
+        )
+    }
+
+    private static func isDue(after delay: TimeInterval, lastTry: Date?, now: Date) -> Bool {
+        guard let lastTry else { return true }
+        let age = now.timeIntervalSince(lastTry)
+        // A check from the future means that the clock was set back since.
+        return age >= delay || age < -CodexQuotaFreshness.futureTolerance
+    }
+
+    /// One, two and four minutes, then five.
+    private static func retryDelay(failures: Int) -> TimeInterval {
+        min(60 * pow(2, Double(min(failures, 4) - 1)), 300)
+    }
+
+    /// The checks that nobody asked for: on returning to the app and while it stays open. Each source
+    /// follows its own last try, so a failing one does not make the other ask again.
+    func refreshDueSources() async {
+        adoptStoredRetryDeadline()
+        let date = now()
+        guard isResetting == false, canAutoRefresh,
+              isRefreshDue(interval: liveActivityCadence, now: date) else { return }
+        let includeAPIMonitor = isAPICheckDue(interval: liveActivityCadence, now: date)
+        if isQuotaCheckDue(interval: liveActivityCadence, now: date) {
+            await refresh(includeAPIMonitor: includeAPIMonitor, prioritizeQuota: false, automatic: true)
+        } else {
+            checkAPI(automatic: true)
         }
+    }
+
+    private func checkAPI(automatic: Bool) {
+        earlierFailedAPIChecks = apiMonitor.error == nil ? 0 : earlierFailedAPIChecks + 1
+        apiMonitor.refresh(automatic: automatic)
     }
 
     /// Whether a Live Activity can be started now, and why not otherwise.
@@ -319,18 +396,21 @@ final class CodexiOSModel {
     /// Shows the newest stored reading of the saved account, with its own check time, while that
     /// account is being checked. Another account's history is never used.
     private func restoreLastReading(accountGeneration: UInt64) async {
-        guard let account = await service.savedAccount(),
-              let scope = CodexAccountScope(account: account) else { return }
+        let account = await service.savedAccount()
+        let scope = account.flatMap { CodexAccountScope(account: $0) }
+        // Without an account the store returns no reading, but it still removes the expired ones.
         let history = await historyStore.loadResult(scope: scope)
         // A check, sign-out or preview that finished meanwhile has already decided what to show.
         guard startupIsCurrent(accountGeneration: accountGeneration, previewModeAtStart: false),
               snapshot == nil,
               activeAccountScope == nil,
-              liveAccountState == .checking || liveAccountState == .unavailable,
-              let reading = Self.lastReading(in: history.samples, account: account) else { return }
+              liveAccountState == .checking || liveAccountState == .unavailable else { return }
+        unassignedHistoryCount = history.unassignedCount
+        guard let account, let scope else { return }
         activeAccountScope = scope
         usageHistory = history.samples
         usageHistoryFailure = history.failure
+        guard let reading = Self.lastReading(in: history.samples, account: account) else { return }
         restoredReading = reading
         snapshot = reading
         lastUpdatedAt = reading.capturedAt
@@ -378,63 +458,144 @@ final class CodexiOSModel {
     }
 
     private func refresh(includeAPIMonitor: Bool, prioritizeQuota: Bool, automatic: Bool) async {
-        guard isRefreshing == false else { return }
+        guard isRefreshing == false else {
+            // The account state has changed since the running check began, so its result will be dropped.
+            if refreshGeneration != accountOperationGeneration, previewModeEnabled == false { repeatsRefresh = true }
+            return
+        }
         guard previewModeEnabled == false else {
             applyPreviewSnapshot()
             return
         }
         let generation = accountOperationGeneration
+        refreshGeneration = generation
         isRefreshing = true
         defer {
             isRefreshing = false
             publishWidgetData()
             scheduleBackgroundLiveActivityRefreshIfNeeded()
+            if repeatsRefresh {
+                repeatsRefresh = false
+                // Its own task, because the one that ends here may have been cancelled.
+                Task {
+                    guard !isAccountChanging, !previewModeEnabled else { return }
+                    await refresh(automatic: true)
+                }
+            }
         }
         // Each source loads on its own: the API check runs in its own task, so a slow or failed
         // API never delays the subscription reading (and the inverse). In the foreground both start
         // together; a short background budget reads the subscription first, then the API.
-        if includeAPIMonitor && !prioritizeQuota { apiMonitor.refresh(automatic: automatic) }
-        await refreshSubscription(generation: generation)
+        if includeAPIMonitor && !prioritizeQuota { checkAPI(automatic: automatic) }
+        await checkSubscription(generation: generation)
         guard !Task.isCancelled, generation == accountOperationGeneration, !previewModeEnabled else { return }
         if includeAPIMonitor && prioritizeQuota {
-            apiMonitor.refresh(automatic: automatic)
+            checkAPI(automatic: automatic)
             await apiMonitor.waitForPendingRequest()
         }
     }
 
-    private func refreshSubscription(generation: UInt64) async {
-        if let retryAvailableAt, retryAvailableAt > Date() {
-            statusMessage = "Try again \(Self.relativeDescription(for: retryAvailableAt))."
-            scheduleRetryCooldownRecovery()
+    /// Asks once more when another check renewed or removed the sign-in meanwhile, but never a third time.
+    private func checkSubscription(generation: UInt64) async {
+        for _ in 0 ..< 2 {
+            guard await refreshSubscription(generation: generation) else { continue }
+            // The app started while this check ran and left the answer to it, but the check was ended by its deadline.
+            if Task.isCancelled, isAccountCheckMissing, generation == accountOperationGeneration {
+                failAccountCheck("Could not check the saved account. Try again.")
+            }
             return
+        }
+        guard liveAccountState == .checking else { return }
+        failAccountCheck("Could not check the saved account. Try again.")
+    }
+
+    /// Returns false when the answer says nothing about the sign-in that is saved now.
+    private func refreshSubscription(generation: UInt64) async -> Bool {
+        adoptStoredRetryDeadline()
+        if let retryAvailableAt, retryAvailableAt > now() {
+            if liveAccountState == .checking {
+                failAccountCheck("OpenAI asked Codexex to wait before the next check.")
+            }
+            statusMessage = "Try again \(relativeDescription(for: retryAvailableAt))."
+            scheduleRetryCooldownRecovery()
+            return true
         }
         defer { scheduleRetryCooldownRecovery() }
         let checkStartedAt = Date()
         do {
             let outcome = try await service.fetchSnapshot()
+            let isCurrent = await service.savedReadingCheck()
             guard Task.isCancelled == false,
                   generation == accountOperationGeneration,
-                  previewModeEnabled == false else { return }
+                  previewModeEnabled == false else { return true }
+            switch outcome {
+            case .superseded:
+                return false
+            case .loaded:
+                guard isCurrent() else { return false }
+                readingIsCurrent = isCurrent
+                recordQuotaTry(failedTemporarily: false)
+            case .unavailable(_, _, let retry):
+                recordQuotaTry(failedTemporarily: retry.isTransient)
+            case .signedOut, .authExpired:
+                recordQuotaTry(failedTemporarily: false)
+            }
             await applySnapshotOutcome(outcome, checkStartedAt: checkStartedAt)
         } catch {
             guard Task.isCancelled == false,
                   generation == accountOperationGeneration,
-                  previewModeEnabled == false else { return }
+                  previewModeEnabled == false else { return true }
+            recordQuotaTry(failedTemporarily: true)
             if liveAccountState == .checking {
-                liveAccountState = .unavailable
-                retriesTransientAccountFailure = true
+                failAccountCheck(message(for: error))
+            } else {
+                applyError(message(for: error))
             }
-            applyError(message(for: error))
             await markLiveActivityStale(checkStartedAt: checkStartedAt)
         }
+        return true
+    }
+
+    private func recordQuotaTry(failedTemporarily: Bool) {
+        quotaTriedAt = now()
+        failedQuotaChecks = failedTemporarily ? failedQuotaChecks + 1 : 0
+    }
+
+    /// No check could tell whether the saved account can be used. The screen then offers another try.
+    private func failAccountCheck(_ message: String) {
+        liveAccountState = .unavailable
+        retriesTransientAccountFailure = true
+        // The age of a stored reading must not put the next try off.
+        failedQuotaChecks = max(failedQuotaChecks, 1)
+        applyError(message)
+    }
+
+    private func setRetryDeadline(_ date: Date?) {
+        retryAvailableAt = date.map { min($0, now().addingTimeInterval(Self.longestRetryWait)) }
+        if let retryAvailableAt {
+            defaults.set([now(), retryAvailableAt], forKey: Self.retryDeadlineKey)
+        } else {
+            defaults.removeObject(forKey: Self.retryDeadlineKey)
+        }
+    }
+
+    /// Another model of this app, or an earlier launch, may have been told to wait.
+    private func adoptStoredRetryDeadline() {
+        // The moment it was stored, then its end. A moment in the future means that the clock was set back since.
+        let stored = defaults.array(forKey: Self.retryDeadlineKey) as? [Date] ?? []
+        let isPlausible = stored.count == 2
+            && stored[0].timeIntervalSince(now()) <= CodexQuotaFreshness.futureTolerance
+        let deadline = isPlausible ? stored[1] : nil
+        if retryAvailableAt != deadline { retryAvailableAt = deadline }
     }
 
     private func scheduleRetryCooldownRecovery() {
         retryCooldownTask?.cancel()
         retryCooldownTask = nil
-        guard let deadline = retryAvailableAt, deadline > Date() else { return }
+        guard let deadline = retryAvailableAt, deadline > now() else { return }
+        let wait = deadline.timeIntervalSince(now())
         retryCooldownTask = Task { @MainActor [weak self] in
-            try? await Task.sleep(for: .seconds(deadline.timeIntervalSinceNow + 0.05))
+            try? await Task.sleep(for: .seconds(wait + 0.05))
             guard Task.isCancelled == false, let self else { return }
             self.retryCooldownEpoch &+= 1
         }
@@ -447,7 +608,10 @@ final class CodexiOSModel {
         retriesTransientAccountFailure = false
         let operation = beginSignInOperation()
         errorMessage = nil
-        retryAvailableAt = nil
+        setRetryDeadline(nil)
+        // The tries of the previous account say nothing about the next one.
+        quotaTriedAt = nil
+        failedQuotaChecks = 0
         statusMessage = "Starting ChatGPT sign-in."
         signInApproval = nil
         defer { endSignInOperation(operation) }
@@ -536,7 +700,7 @@ final class CodexiOSModel {
         liveAccountState = .signedOut
         retriesTransientAccountFailure = false
         errorMessage = nil
-        retryAvailableAt = nil
+        setRetryDeadline(nil)
         statusMessage = "Sign-in cancelled."
         signInApproval = .cancelled
         do {
@@ -563,11 +727,12 @@ final class CodexiOSModel {
         await recoverLiveActivity()
         await refreshQuotaNotificationAuthorization()
         guard previewModeEnabled == false else { return }
+        adoptStoredRetryDeadline()
+        scheduleRetryCooldownRecovery()
         if autoCheckSignInOnReturn, hasPendingSignIn {
             await checkSignInAfterReturn()
-        } else if refreshWhenActive, canAutoRefresh {
-            guard isRefreshDue(interval: liveActivityCadence) else { return }
-            await refresh(automatic: true)
+        } else if refreshWhenActive {
+            await refreshDueSources()
         }
     }
 
@@ -613,6 +778,11 @@ final class CodexiOSModel {
         // The tokens go first. Everything after this may wait or fail without leaving them on the device.
         var failure: String?
         do { try await service.signOut() } catch { failure = message(for: error) }
+        if generation == accountOperationGeneration {
+            // Until the sign-in was gone, a background check could still publish its reading.
+            notificationScheduler.clear()
+            publishWidgetData()
+        }
         await stopLiveActivity(announce: false)
         guard generation == accountOperationGeneration else { return }
         if let failure {
@@ -621,7 +791,7 @@ final class CodexiOSModel {
             applyError(failure)
         } else {
             errorMessage = nil
-            retryAvailableAt = nil
+            setRetryDeadline(nil)
             statusMessage = "Signed out."
         }
     }
@@ -648,30 +818,28 @@ final class CodexiOSModel {
         }
         apiMonitor.setUnofficialBalanceEnabled(false)
         await OpenAIBillingWebsiteData.clear()
-        do { try await historyStore.clear() } catch { failures.append(message(for: error)) }
-
         do {
-            try CodexiOSAppResetter.resetLocalData(
-                defaults: defaults,
-                clearTokens: {},
-                clearPendingAuth: {},
-                clearHistory: {},
-                clearAPIKey: {}, // The injected monitor owns credential removal above.
-                clearNotifications: {} // The injected scheduler cleared them above.
-            )
+            try await historyStore.clear()
+            unassignedHistoryCount = 0
         } catch {
             failures.append(message(for: error))
         }
+
+        CodexiOSAppResetter.resetLocalData(defaults: defaults)
         apiMonitor.keepPendingRemoval()
+        pushRegistrationManager.clearLocalRecords()
 
         previewModeEnabled = false
         quotaNotificationsEnabled = false
+        disabledQuotaNotificationKinds = Self.disabledQuotaNotificationKinds(in: defaults)
+        // Until the sign-in was gone, a background check could still publish its reading.
         notificationScheduler.clear()
+        publishWidgetData()
         apiMonitor.setPreview(false)
         snapshot = nil
         clearActiveAccountHistory()
         lastUpdatedAt = nil
-        retryAvailableAt = nil
+        setRetryDeadline(nil)
         clearPendingSignIn()
 
         if failures.isEmpty {
@@ -753,11 +921,9 @@ final class CodexiOSModel {
             await self.stopLiveActivity(announce: false)
             guard self.accountOperationGeneration == generation,
                   self.previewModeEnabled == false else { return }
-            let restoredHistory = await self.historyStore.loadResult(scope: self.activeAccountScope)
+            await self.restoreLastReading(accountGeneration: generation)
             guard self.accountOperationGeneration == generation,
                   self.previewModeEnabled == false else { return }
-            self.usageHistory = restoredHistory.samples
-            self.usageHistoryFailure = restoredHistory.failure
             await self.refresh(automatic: true)
         }
     }
@@ -773,6 +939,7 @@ final class CodexiOSModel {
         lastUpdatedAt = preview.capturedAt
         usageHistory = CodexiOSPreviewData.history(now: preview.capturedAt, planType: previewPlanType)
         usageHistoryFailure = nil
+        unassignedHistoryCount = 0
         errorMessage = nil
         statusMessage = "Preview mode is active."
         liveAccountState = .signedOut
@@ -793,7 +960,7 @@ final class CodexiOSModel {
             self.snapshot = snapshot
             lastUpdatedAt = snapshot.capturedAt
             errorMessage = nil
-            retryAvailableAt = nil
+            setRetryDeadline(nil)
             statusMessage = "Signed in."
             clearPendingSignIn()
             liveAccountState = .signedIn
@@ -813,11 +980,13 @@ final class CodexiOSModel {
                   self.snapshot == snapshot else { return }
             usageHistory = appended.samples
             usageHistoryFailure = appended.failure
-            await updateQuotaNotifications(with: snapshot, generation: notificationGeneration)
+            unassignedHistoryCount = appended.unassignedCount
+            await updateQuotaNotifications(with: snapshot, generation: notificationGeneration, now: snapshot.capturedAt)
+            guard readingIsCurrent() else { return }
             await updateLiveActivity(with: snapshot)
         case .signedOut:
             errorMessage = nil
-            retryAvailableAt = nil
+            setRetryDeadline(nil)
             statusMessage = "Sign in with ChatGPT to read your Codex quota."
             snapshot = nil
             lastUpdatedAt = nil
@@ -831,7 +1000,7 @@ final class CodexiOSModel {
             }
         case .authExpired(let message):
             errorMessage = nil
-            retryAvailableAt = nil
+            setRetryDeadline(nil)
             statusMessage = message
             snapshot = nil
             lastUpdatedAt = nil
@@ -845,7 +1014,7 @@ final class CodexiOSModel {
         case .unavailable(let message, let hasStoredCredentials, let retry):
             errorMessage = message
             statusMessage = message
-            retryAvailableAt = retry.retryAfter
+            setRetryDeadline(retry.retryAfter)
             liveAccountState = hasStoredCredentials ? .unavailable : .signedOut
             // A refusal can also pass, so a saved sign-in keeps its regular checks.
             retriesTransientAccountFailure = hasStoredCredentials
@@ -914,13 +1083,6 @@ final class CodexiOSModel {
         Task.immediate { [pushRegistrationManager] in await pushRegistrationManager.disable() }
     }
 
-    func updateLiveActivityPresentation(showFiveHour: Bool) async {
-        await updateLiveActivityPresentation(
-            showFiveHour: showFiveHour,
-            showUsedQuota: showUsedQuotaInPresentation
-        )
-    }
-
     func updateLiveActivityPresentation(showFiveHour: Bool, showUsedQuota: Bool) async {
         let reading = isSignedIn ? snapshot : nil
         guard previewModeEnabled == false, reading != nil || isLiveActivityRunning else { return }
@@ -963,14 +1125,23 @@ final class CodexiOSModel {
                 showUsedQuota: showUsedQuotaInPresentation
             )
         }
-        if let snapshot = checkedSnapshot, previewModeEnabled == false, isResetting == false, notificationScheduler.isEnabled {
+        // Also without a checked reading: an earlier run can have left notices that name figures.
+        if enabled, previewModeEnabled == false, isResetting == false { notificationScheduler.removeNoticesWithFigures() }
+        if let snapshot = checkedSnapshot, readingIsCurrent(), previewModeEnabled == false, isResetting == false,
+           notificationScheduler.isEnabled {
             await notificationScheduler.discreetPreferenceChanged(
                 discreet: enabled,
                 snapshot: snapshot,
                 insights: CodexUsageHistoryAnalytics.insights(snapshot: snapshot, samples: usageHistory, now: snapshot.capturedAt),
-                now: snapshot.capturedAt
+                now: now(),
+                isCurrent: readingIsCurrent
             )
         }
+    }
+
+    /// The person chose another refresh interval, which also changes when a widget calls its reading old.
+    func refreshIntervalDidChange() {
+        publishWidgetData()
     }
 
     /// A widget or Live Activity tap: select the matching source, then refresh unless the source needs connecting.
@@ -981,11 +1152,6 @@ final class CodexiOSModel {
     }
 
     func clearWidgetLink() { requestedWidgetLink = nil }
-
-    func snoozeSummary(_ summary: PopupSummaryPresentation) {
-        defaults.set(CodexSummarySnooze.fingerprint(for: summary), forKey: CodexiOSSettingsKeys.summarySnoozeFingerprint)
-        defaults.set(CodexSummarySnooze.expiryDate(snapshot: snapshot), forKey: CodexiOSSettingsKeys.summarySnoozeExpiresAt)
-    }
 
     /// Quota notifications need background refreshes while the account may still
     /// be signed in; a signed-out or expired account has nothing to announce.
@@ -1029,9 +1195,33 @@ final class CodexiOSModel {
         notificationScheduler.isEnabled = true
         quotaNotificationsEnabled = true
         if let snapshot = checkedSnapshot {
-            await updateQuotaNotifications(with: snapshot, generation: accountOperationGeneration)
+            await updateQuotaNotifications(with: snapshot, generation: accountOperationGeneration, now: now())
         }
         scheduleBackgroundLiveActivityRefreshIfNeeded()
+    }
+
+    func isQuotaNotificationEnabled(_ kind: CodexQuotaNotificationKind) -> Bool {
+        disabledQuotaNotificationKinds.contains(kind) == false
+    }
+
+    func setQuotaNotification(_ kind: CodexQuotaNotificationKind, enabled: Bool) {
+        defaults.set(enabled, forKey: kind.enabledKey)
+        disabledQuotaNotificationKinds = Self.disabledQuotaNotificationKinds(in: defaults)
+        // An earlier run may have planned it, and this one may have no checked reading yet.
+        if kind == .fiveHourResetSoon, enabled == false { notificationScheduler.cancelResetReminder(now: now()) }
+        // One after the other, so that the plan of the last choice is the one that stays.
+        let previous = quotaNotificationChoiceTask
+        quotaNotificationChoiceTask = Task { [weak self] in
+            await previous?.value
+            guard let self, let snapshot = self.checkedSnapshot else { return }
+            await self.updateQuotaNotifications(
+                with: snapshot, generation: self.accountOperationGeneration, now: self.now()
+            )
+        }
+    }
+
+    private static func disabledQuotaNotificationKinds(in defaults: UserDefaults) -> Set<CodexQuotaNotificationKind> {
+        Set(CodexQuotaNotificationKind.allCases.filter { defaults.object(forKey: $0.enabledKey) as? Bool == false })
     }
 
     /// Reads the current permission without prompting. A revoked permission
@@ -1053,9 +1243,11 @@ final class CodexiOSModel {
         _ = await openURLAction(url)
     }
 
-    private func updateQuotaNotifications(with snapshot: CodexSnapshot, generation: UInt64) async {
+    /// `now` is the time of the reading directly after a check, and the real time when a setting changed.
+    private func updateQuotaNotifications(with snapshot: CodexSnapshot, generation: UInt64, now: Date) async {
         guard previewModeEnabled == false,
               isResetting == false,
+              readingIsCurrent(),
               generation == accountOperationGeneration,
               // Forecast analysis exists only for notifications, so skip it when they are off.
               notificationScheduler.isEnabled else { return }
@@ -1064,7 +1256,9 @@ final class CodexiOSModel {
             samples: usageHistory,
             now: snapshot.capturedAt
         )
-        await notificationScheduler.update(snapshot: snapshot, insights: insights, now: snapshot.capturedAt)
+        await notificationScheduler.update(
+            snapshot: snapshot, insights: insights, now: now, isCurrent: readingIsCurrent
+        )
     }
 
     func refreshLiveActivityInBackground(refreshAPIWidgets: Bool = true) async -> Bool {
@@ -1085,7 +1279,10 @@ final class CodexiOSModel {
         // The open app's own model may have begun a sign-in, sign-out or reset while the wake prepared.
         guard isAccountChanging == false else { return true }
 
-        await refresh(includeAPIMonitor: refreshAPIWidgets && hasInstalledWidgets, prioritizeQuota: true, automatic: true)
+        // The API widget shows only the dollars remaining, so nothing else is worth a request here.
+        let checksAPI = refreshAPIWidgets && installedWidgetKinds.contains(MonitoringWidgetStore.apiKind)
+            && apiMonitor.canCheckBalance
+        await refresh(includeAPIMonitor: checksAPI, prioritizeQuota: true, automatic: true)
         // A reading without a weekly period leaves the activity stale, but the quota check itself succeeded.
         let lacksWeeklyPeriod = checkedSnapshot.map {
             CodexLiveActivityPresentation.state(snapshot: $0, showFiveHour: false) == nil
@@ -1093,7 +1290,7 @@ final class CodexiOSModel {
         let quotaFresh = errorMessage == nil && checkedSnapshot != nil
             && (!isLiveActivityRunning || !isLiveActivityStale || lacksWeeklyPeriod)
         let balanceFresh = apiMonitor.balance != nil && apiMonitor.error == nil && apiMonitor.balanceError == nil
-        let succeeded = !Task.isCancelled && (quotaFresh || (hasInstalledWidgets && balanceFresh))
+        let succeeded = !Task.isCancelled && (quotaFresh || (checksAPI && balanceFresh))
         await removeEndedPushRegistration()
         return succeeded
     }
@@ -1105,14 +1302,6 @@ final class CodexiOSModel {
         let state = await liveActivityManager.recover()
         guard !Task.isCancelled, !state.isRunning || previewModeEnabled else { return }
         await pushRegistrationManager.disable()
-    }
-
-    func isSummarySnoozed(_ summary: PopupSummaryPresentation) -> Bool {
-        CodexSummarySnooze.isSnoozed(
-            summary: summary,
-            storedFingerprint: defaults.string(forKey: CodexiOSSettingsKeys.summarySnoozeFingerprint),
-            expiresAt: defaults.object(forKey: CodexiOSSettingsKeys.summarySnoozeExpiresAt) as? Date
-        )
     }
 
     private func applyError(_ message: String) {
@@ -1237,7 +1426,7 @@ final class CodexiOSModel {
     }
 
     private func synchronizeWidgetAvailability() async {
-        hasInstalledWidgets = await widgetPublisher.hasInstalledWidgets()
+        installedWidgetKinds = await widgetPublisher.installedWidgetKinds()
         guard !Task.isCancelled else { return }
         if previewModeEnabled
             || (!isLiveActivityRunning && !wantsNotificationRefresh && (!hasInstalledWidgets || !hasWidgetRefreshSource)) {
@@ -1254,11 +1443,13 @@ final class CodexiOSModel {
     /// so a subscription-only wake keeps the API balance and an API-only check keeps the quota.
     private func widgetUpdate() -> MonitoringWidgetUpdate {
         if isResetting { return .clearAll }
+        let ageLimit = MonitoringWidgetSnapshot.ageLimit(refreshInterval: liveActivityCadence)
         if previewModeEnabled {
             return .init(
                 quota: snapshot.map { .updated(.init(snapshot: $0, isStale: false)) } ?? .cleared,
                 api: .cleared,
-                isPreview: true
+                isPreview: true,
+                ageLimit: ageLimit
             )
         }
 
@@ -1267,7 +1458,10 @@ final class CodexiOSModel {
         let retained: MonitoringWidgetSourceChange<MonitoringWidgetQuotaReading> =
             errorMessage != nil ? .markedStale : .unchanged
         let quota: MonitoringWidgetSourceChange<MonitoringWidgetQuotaReading>
-        if let snapshot = checkedSnapshot {
+        if checkedSnapshot != nil, readingIsCurrent() == false {
+            // Another model signed out or changed the account and has published that already.
+            quota = .unchanged
+        } else if let snapshot = checkedSnapshot {
             let reading = MonitoringWidgetQuotaReading(snapshot: snapshot, isStale: errorMessage != nil)
             let hasAllowance = reading.weeklyPercentLeft != nil || reading.fiveHourPercentLeft != nil
             quota = hasAllowance ? .updated(reading) : retained
@@ -1281,9 +1475,14 @@ final class CodexiOSModel {
         }
 
         let api: MonitoringWidgetSourceChange<MonitoringWidgetAPIReading>
-        if apiMonitor.deletionPending || (!apiMonitor.hasKey && apiMonitor.error == nil) {
+        if apiMonitor.keyIsLocked {
+            api = .unchanged
+        } else if apiMonitor.deletionPending || (!apiMonitor.hasKey && apiMonitor.error == nil) {
             api = .cleared
         } else if apiMonitor.hasKey, apiMonitor.keyKind == .billingSession, !apiMonitor.unofficialBalanceEnabled {
+            api = .cleared
+        } else if apiMonitor.balance?.hasNoPrepaidCredits == true {
+            // The widget holds only an amount, and $0.00 would say that credit was used up.
             api = .cleared
         } else if let balance = apiMonitor.balance {
             api = .updated(.init(
@@ -1294,11 +1493,11 @@ final class CodexiOSModel {
         } else if apiMonitor.error != nil {
             api = .markedStale
         } else if apiMonitor.balanceError != nil {
-            api = .cleared
+            api = apiMonitor.canCheckBalance ? .markedStale : .cleared
         } else {
             api = .unchanged
         }
-        return .init(quota: quota, api: api, isPreview: false)
+        return .init(quota: quota, api: api, isPreview: false, ageLimit: ageLimit)
     }
 
     private var hasWidgetRefreshSource: Bool {
@@ -1336,7 +1535,7 @@ final class CodexiOSModel {
         deviceCode = auth.userCode
         liveAccountState = .pendingSignIn
         retriesTransientAccountFailure = false
-        retryAvailableAt = nil
+        setRetryDeadline(nil)
         errorMessage = nil
         statusMessage = message
     }
@@ -1356,10 +1555,10 @@ final class CodexiOSModel {
         return error.localizedDescription
     }
 
-    private static func relativeDescription(for date: Date) -> String {
+    private func relativeDescription(for date: Date) -> String {
         let formatter = RelativeDateTimeFormatter()
         formatter.unitsStyle = .full
-        return formatter.localizedString(for: date, relativeTo: Date())
+        return formatter.localizedString(for: date, relativeTo: now())
     }
 
     private static let manualSignInMessage =

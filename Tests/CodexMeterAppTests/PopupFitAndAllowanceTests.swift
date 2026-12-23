@@ -56,6 +56,16 @@ final class CodexPopupFitCoordinatorTests: XCTestCase {
         XCTAssertEqual(coordinator.fitCount, 1)
     }
 
+    func testOtherSizingStateWithoutAModelChangeIsFittedOnNextOpen() {
+        let host = Host()
+        let coordinator = makeCoordinator(host)
+        coordinator.willPresent()
+        // A smaller display changes the available height; no model value changes with it.
+        host.state = 1
+        coordinator.willPresent()
+        XCTAssertEqual(coordinator.fitCount, 2)
+    }
+
     func testChangeWhileClosedIsFittedOnNextOpen() {
         let host = Host()
         let coordinator = makeCoordinator(host)
@@ -98,7 +108,7 @@ final class CodexPopoverSizingRulesTests: XCTestCase {
         let anchor = CGRect(x: 100, y: 430, width: 40, height: 20)
         let height = CodexPopoverSizing.maxHeight(anchorFrame: anchor, visibleFrame: visible)
         XCTAssertEqual(height, max(430 - 72, 600 - 450 - 72, 0) > 0 ? 358 : 0)
-        XCTAssertLessThan(height, GlassTokens.popupMinimumUsableHeight)
+        XCTAssertLessThan(height, 360)
     }
 
     func testPreferredHeightIsTheSameFunctionOfRoomBelowAndAboveTheMinimum() {
@@ -164,6 +174,16 @@ final class PopupAppKitButtonUpdateTests: XCTestCase {
         control.apply(inputs(title: "Checking…", enabled: false, tone: .primary))
         XCTAssertEqual(control.title, "Checking…")
         XCTAssertEqual(control.intrinsicSizeInvalidationCount, size + 1)
+    }
+
+    func testOnlyTheDefaultActionAnswersToReturn() {
+        let control = PopupAppKitButtonControl()
+        var signIn = inputs(title: "Sign In")
+        control.apply(signIn)
+        XCTAssertEqual(control.keyEquivalent, "")
+        signIn.isDefaultAction = true
+        control.apply(signIn)
+        XCTAssertEqual(control.keyEquivalent, "\r")
     }
 }
 
@@ -241,6 +261,21 @@ final class PopupAllowancePresentationTests: XCTestCase {
     func testUnknownPeriodIsShownOnceAsAllowance() {
         let summary = make(snapshot(fiveHour: nil, weekly: (30, 3600), weeklyMinutes: nil))
         XCTAssertEqual(summary.rows.map(\.title), ["Allowance"])
+    }
+
+    func testWindowOfAnotherLengthIsShownBesideASupportedOneUnderItsLength() {
+        let limit = CodexLimit(
+            id: "codex", rawLimitName: "Codex", bucket: .codex,
+            primary: CodexQuotaWindow(usedPercent: 40, windowDurationMinutes: 10_080, resetsAt: now.addingTimeInterval(86_400)),
+            secondary: CodexQuotaWindow(usedPercent: 90, windowDurationMinutes: 43_200, resetsAt: now.addingTimeInterval(7 * 86_400))
+        )
+        let summary = make(CodexSnapshot(
+            capturedAt: now, executablePath: "/Applications/Codexex.app",
+            account: CodexAccount(authType: "chatGPT", email: nil, planType: "PRO"), limits: [limit]))
+
+        XCTAssertEqual(summary.rows.map(\.period), [.weekly, .unknown])
+        XCTAssertEqual(summary.rows.map(\.title), ["Weekly", "30 day window"])
+        XCTAssertEqual(summary.rows.map(\.amountText), ["40% used", "90% used"])
     }
 
     func testNoWindowsAndNoCreditsIsEmpty() {

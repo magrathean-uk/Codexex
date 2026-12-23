@@ -3,7 +3,6 @@ import AppKit
 import Foundation
 import Observation
 import ServiceManagement
-import SwiftUI
 import UserNotifications
 import CodexMeterCore
 
@@ -79,24 +78,20 @@ final class CodexMenuBarModel {
     private(set) var launchAtLoginEnabled: Bool
     private(set) var launchAtLoginStatusMessage: String?
     private(set) var launchAtLoginNeedsApproval = false
-    private(set) var showHistoryEnabled: Bool
-    private(set) var showHistoryChartEnabled: Bool
-    private(set) var showInsightsEnabled: Bool
     private(set) var defaultHistoryMode: PopupHistoryMode
-    private(set) var showPaceConfidence: Bool
-    private(set) var hideIdleSecondaryLimits: Bool
     private(set) var quotaNotificationsEnabled: Bool
     private(set) var quotaNotificationAuthorizationState: CodexNotificationAuthorizationState = .unknown
+    private var disabledQuotaNotifications: Set<CodexQuotaNotificationKind>
     private(set) var codexSessionsPath: String?
+    /// The person ended local activity; it starts again when a folder is chosen.
+    private(set) var isLocalUsageStopped: Bool
     private(set) var showWeeklyInMenubar: Bool
     private(set) var menuBarDisplayMode: CodexMenuBarDisplayMode
-    private(set) var resetDisplayStyle: CodexResetDisplayStyle
     private(set) var appearanceMode: CodexAppearanceMode
     private(set) var diagnosticsStatusMessage: String?
     private(set) var diagnosticsCopyFailed = false
     private(set) var hasCompletedOnboarding: Bool
     private(set) var previewModeEnabled: Bool
-    private(set) var reduceMotionEnabled = false
     private(set) var staleDeadlineReached = false
     private var summarySnoozeFingerprint: String?
     private var summarySnoozeExpiresAt: Date?
@@ -115,6 +110,8 @@ final class CodexMenuBarModel {
     private let lifecycle = Lifecycle()
     private var didStart = false
     private var isResetInProgress = false
+    /// A reset has removed the sign-in, and perhaps the API key and the settings as well.
+    private var didResetRemoveSignIn = false
     private var refreshBackoff = CodexRefreshBackoff()
     private var localUsageGeneration = 0
     private var notificationPermissionGeneration = 0
@@ -143,24 +140,21 @@ final class CodexMenuBarModel {
         self.clock = clock
         self.apiMonitor = apiMonitor ?? OpenAIMonitorModel()
         self.openURL = openURL
+        settingsStore.settleMenuBarDisplayMode()
         let settings = settingsStore.snapshot()
         autoRefreshEnabled = settings.autoRefreshEnabled
         refreshIntervalSeconds = settings.refreshIntervalSeconds
         launchAtLoginEnabled = settings.launchAtLoginEnabled
-        showHistoryEnabled = settings.showHistoryEnabled
-        showHistoryChartEnabled = settings.showHistoryChartEnabled
-        showInsightsEnabled = settings.showInsightsEnabled
         defaultHistoryMode = settings.defaultHistoryMode
-        showPaceConfidence = settings.showPaceConfidence
-        hideIdleSecondaryLimits = settings.hideIdleSecondaryLimits
         quotaNotificationsEnabled = settings.quotaNotificationsEnabled
+        disabledQuotaNotifications = Self.disabledQuotaNotifications(in: settingsStore)
         showWeeklyInMenubar = settings.showWeeklyInMenubar
         menuBarDisplayMode = settings.menuBarDisplayMode
-        resetDisplayStyle = settings.resetDisplayStyle
         appearanceMode = settings.appearanceMode
         hasCompletedOnboarding = settings.hasCompletedOnboarding
         previewModeEnabled = settings.previewModeEnabled
         codexSessionsPath = settings.codexSessionsPath
+        isLocalUsageStopped = settings.isLocalUsageStopped
         summarySnoozeFingerprint = settings.summarySnoozeFingerprint
         summarySnoozeExpiresAt = settings.summarySnoozeExpiresAt
         self.apiMonitor.setPreview(previewModeEnabled)
@@ -185,6 +179,8 @@ final class CodexMenuBarModel {
     var expiredSignInMessage: String? { authSession.expiredSignInMessage }
     var usageHistory: [CodexUsageHistorySample] { dashboard.usageHistory }
     var usageHistoryFailure: String? { dashboard.usageHistoryFailure }
+    /// Stored readings that belong to no account and are therefore not shown.
+    var unassignedHistoryCount: Int { dashboard.unassignedHistoryCount }
     var usageInsights: CodexUsageInsights? { dashboard.usageInsights }
     /// The folder selection a local scan belongs to; nil selection is the default folder.
     var localUsageSourceKey: String { codexSessionsPath ?? "default" }
@@ -196,7 +192,12 @@ final class CodexMenuBarModel {
         return dashboard.localUsageSummary
     }
     var localUsageLoadState: CodexLocalUsageLoadState { dashboard.localUsageLoadState }
+    /// macOS shows its question, or is about to, and has no answer yet.
+    var isRequestingNotificationPermission: Bool {
+        openPermissionRequest == notificationPermissionGeneration
+    }
     var quotaNotificationStatusMessage: String? {
+        if isRequestingNotificationPermission { return "Waiting for macOS notification permission." }
         switch quotaNotificationAuthorizationState {
         case .denied:
             return "Blocked by macOS. Allow notifications in System Settings."
@@ -234,8 +235,6 @@ final class CodexMenuBarModel {
         let fallback = PopupPresentation.summary(
             snapshot: snapshot,
             insights: usageInsights,
-            previewModeEnabled: previewModeEnabled,
-            hasRefreshIssue: dashboard.lastError != nil,
             showFiveHour: showFiveHourInMenubar
         )
         return CodexLocalIntelligence.popupSummary(
@@ -257,24 +256,35 @@ final class CodexMenuBarModel {
         )
         // Alerts that are on without an answer from macOS ask once here, never inside a refresh.
         refreshNotificationAuthorization(requestIfNeeded: quotaNotificationsEnabled)
+        if isLocalUsageStopped { deleteLocalUsageIndex() }
 
         if previewModeEnabled {
             authSession.apply(.previewEnabled)
             dashboard.applyPreview(now: Date())
         } else {
-            let history = await historyRepository.load(snapshot: nil)
-            dashboard.setHistory(history)
+            await loadHistoryOfLastAccount()
             await refreshNow(manual: true)
         }
 
         restartRefreshLoop()
     }
 
+    /// The readings on this Mac can be shown before a check succeeds, such as after a launch without a connection.
+    private func loadHistoryOfLastAccount() async {
+        let generation = refreshCoordinator.token()
+        let history = await historyRepository.load(scope: settingsStore.lastAccountScope)
+        // Signed out or switched to sample data meanwhile.
+        guard refreshCoordinator.isCurrent(generation) else { return }
+        dashboard.setHistory(history)
+    }
+
     func refreshNow(manual: Bool = false) async {
         guard isResetInProgress == false else { return }
         guard isSigningOut == false, isCancellingPendingSignIn == false else { return }
-        if manual == false && refreshBackoff.allowsAutomaticRefresh(now: clock.now()) == false {
-            return
+        if manual == false {
+            // A reading of the account that is still saved would end the sign-in that has just started.
+            guard hasUsableDeviceCode == false, isSigningIn == false,
+                  refreshBackoff.allowsAutomaticRefresh(now: clock.now()) else { return }
         }
         guard dashboard.isRefreshing == false else { return }
         if previewModeEnabled {
@@ -287,10 +297,9 @@ final class CodexMenuBarModel {
         refreshAPIConnection(manual: manual)
         let generation = refreshCoordinator.token()
         CodexLog.refresh.log("refresh start generation=\(generation, privacy: .public)")
-        animateStateChange(.easeInOut(duration: 0.16)) {
-            dashboard.isRefreshing = true
-        }
-        defer { dashboard.isRefreshing = false }
+        dashboard.isRefreshing = true
+        // An invalidated check has given up this mark, and a newer check may hold it.
+        defer { if refreshCoordinator.isCurrent(generation) { dashboard.isRefreshing = false } }
 
         startLocalUsageRefresh()
 
@@ -302,14 +311,15 @@ final class CodexMenuBarModel {
                 CodexLog.refresh.log("refresh success snapshot")
                 let updatedHistory = await historyRepository.append(snapshot: result)
                 guard refreshCoordinator.isCurrent(generation) else { return }
-                animateStateChange(.easeInOut(duration: 0.18)) {
-                    dashboard.applySnapshot(result, historyState: updatedHistory)
-                    authSession.apply(.signedIn)
-                }
+                dashboard.applySnapshot(result, historyState: updatedHistory)
+                if let scope = result.accountScope { settingsStore.setLastAccountScope(scope) }
+                authSession.apply(.signedIn)
                 completeOnboarding()
                 scheduleStaleDeadline()
                 refreshBackoff.recordSuccess()
                 removeNoticesOfPreviousAccount(for: result)
+                await removeOutdatedNotices(for: result)
+                guard refreshCoordinator.isCurrent(generation) else { return }
                 await updateResetReminder(snapshot: result, now: result.capturedAt, generation: generation)
                 guard refreshCoordinator.isCurrent(generation) else { return }
                 await deliverQuotaNotificationsIfNeeded(snapshot: result)
@@ -317,12 +327,11 @@ final class CodexMenuBarModel {
                 CodexLog.refresh.log(
                     "refresh no snapshot authMode=\(String(describing: response.authMode), privacy: .public)"
                 )
-                animateStateChange(.easeInOut(duration: 0.18)) {
-                    applySnapshotResponse(response)
-                }
+                applySnapshotResponse(response)
                 if let message = response.errorMessage {
-                    let failureClass = CodexRefreshBackoff.classify(errorMessage: message)
-                    refreshBackoff.recordFailure(failureClass, now: clock.now())
+                    let failureClass = CodexRefreshBackoff.classify(
+                        errorCode: response.errorCode, errorMessage: message)
+                    recordFailure(failureClass, manual: manual)
                 } else {
                     refreshBackoff.recordSuccess()
                 }
@@ -331,11 +340,21 @@ final class CodexMenuBarModel {
             CodexLog.refresh.error("refresh failed message=\(error.localizedDescription, privacy: .public)")
             guard refreshCoordinator.isCurrent(generation) else { return }
             let failureClass = CodexRefreshBackoff.classify(errorMessage: error.localizedDescription)
-            refreshBackoff.recordFailure(failureClass, now: clock.now())
-            animateStateChange(.easeInOut(duration: 0.18)) {
-                dashboard.setError(error.localizedDescription)
-            }
+            recordFailure(failureClass, manual: manual)
+            dashboard.setError(error.localizedDescription)
         }
+    }
+
+    /// The helper keeps a code no longer than the polling runs. One that nobody polls would block every automatic check.
+    private var hasUsableDeviceCode: Bool {
+        guard let createdAt = authSession.currentDeviceCode?.createdAt else { return false }
+        return Date().timeIntervalSince(createdAt) < deviceAuthPollingConfiguration.timeoutSeconds
+    }
+
+    private func recordFailure(_ failureClass: CodexRefreshBackoff.FailureClass, manual: Bool) {
+        refreshBackoff.recordFailure(failureClass, now: clock.now())
+        // The timer still waits for the interval that was right before this check.
+        if manual, failureClass == .unreachable { restartRefreshLoop() }
     }
 
     /// The popup passes false: opening the page closes the popup, and with it the code that the page asks for.
@@ -393,15 +412,12 @@ final class CodexMenuBarModel {
         }
     }
 
-    func clearAuthCode() {
-        cancelPendingChatGPTSignIn()
-    }
-
     func cancelPendingChatGPTSignIn() {
         guard let flowID = authFlowID else {
             invalidateRefreshResults(cancelHelper: true)
             authSession.apply(.clearDeviceCode)
             dashboard.setError(nil)
+            requestRefresh()
             return
         }
         guard isCancellingPendingSignIn == false, isSigningOut == false else { return }
@@ -423,6 +439,8 @@ final class CodexMenuBarModel {
                 self.authSession.apply(.clearDeviceCode)
                 self.dashboard.setError(nil)
                 CodexLog.auth.log("pending device auth cancelled flow=\(flowID, privacy: .private(mask: .hash))")
+                // An earlier sign-in can still be saved; only a check can tell.
+                await self.refreshNow(manual: true)
             } catch {
                 guard self.refreshCoordinator.isCurrent(generation), self.authFlowID == flowID else { return }
                 let message = CodexSensitiveRedactor.redacted(error.localizedDescription)
@@ -430,10 +448,6 @@ final class CodexMenuBarModel {
                 CodexLog.auth.error("cancel sign-in failed message=\(message, privacy: .private)")
             }
         }
-    }
-
-    func completePendingChatGPTSignIn() {
-        checkPendingChatGPTSignIn()
     }
 
     func checkPendingChatGPTSignIn() {
@@ -504,41 +518,15 @@ final class CodexMenuBarModel {
     }
 
     func setRefreshIntervalSeconds(_ seconds: Int) {
-        let clampedSeconds = max(seconds, 300)
-        refreshIntervalSeconds = clampedSeconds
-        settingsStore.setRefreshIntervalSeconds(clampedSeconds)
+        settingsStore.setRefreshIntervalSeconds(seconds)
+        refreshIntervalSeconds = settingsStore.refreshIntervalSeconds
         restartRefreshLoop()
         scheduleStaleDeadline()
-    }
-
-    func setShowHistoryEnabled(_ enabled: Bool) {
-        showHistoryEnabled = enabled
-        settingsStore.setShowHistoryEnabled(enabled)
-    }
-
-    func setShowInsightsEnabled(_ enabled: Bool) {
-        showInsightsEnabled = enabled
-        settingsStore.setShowInsightsEnabled(enabled)
-    }
-
-    func setShowHistoryChartEnabled(_ enabled: Bool) {
-        showHistoryChartEnabled = enabled
-        settingsStore.setShowHistoryChartEnabled(enabled)
     }
 
     func setDefaultHistoryMode(_ mode: PopupHistoryMode) {
         defaultHistoryMode = mode
         settingsStore.setDefaultHistoryMode(mode)
-    }
-
-    func setShowPaceConfidence(_ enabled: Bool) {
-        showPaceConfidence = enabled
-        settingsStore.setShowPaceConfidence(enabled)
-    }
-
-    func setHideIdleSecondaryLimits(_ enabled: Bool) {
-        hideIdleSecondaryLimits = enabled
-        settingsStore.setHideIdleSecondaryLimits(enabled)
     }
 
     func setQuotaNotificationsEnabled(_ enabled: Bool) {
@@ -575,13 +563,71 @@ final class CodexMenuBarModel {
         }
     }
 
+    func isQuotaNotificationEnabled(_ kind: CodexQuotaNotificationKind) -> Bool {
+        disabledQuotaNotifications.contains(kind) == false
+    }
+
+    func setQuotaNotification(_ kind: CodexQuotaNotificationKind, enabled: Bool) {
+        settingsStore.setQuotaNotification(kind, enabled: enabled)
+        disabledQuotaNotifications = Self.disabledQuotaNotifications(in: settingsStore)
+        // Only the reset reminder waits at macOS; the others are planned at each check.
+        guard kind == .fiveHourResetSoon else { return }
+        if enabled == false { cancelResetReminder() }
+        guard let snapshot else { return }
+        let generation = refreshCoordinator.token()
+        Task { @MainActor [weak self, clock] in
+            await self?.updateResetReminder(snapshot: snapshot, now: clock.now(), generation: generation)
+        }
+    }
+
+    private static func disabledQuotaNotifications(
+        in settingsStore: CodexAppSettingsStore
+    ) -> Set<CodexQuotaNotificationKind> {
+        Set(CodexQuotaNotificationKind.allCases.filter { settingsStore.isQuotaNotificationEnabled($0) == false })
+    }
+
     func setCodexSessionsPath(_ path: String?) {
         codexSessionsPath = path
         settingsStore.setCodexSessionsPath(path)
         if path == nil {
             settingsStore.setCodexSessionsBookmark(nil)
+        } else {
+            setLocalUsageStopped(false)
         }
         selectLocalUsageSource()
+    }
+
+    /// Ends local activity until a folder is chosen again, and deletes what earlier scans saved about the folder.
+    func stopReadingLocalSessions() {
+        setLocalUsageStopped(true)
+        codexSessionsPath = nil
+        settingsStore.setCodexSessionsFolder(url: nil)
+        // The cancel comes before the delete: a cancelled scan that has not started yet then saves nothing.
+        localUsageGeneration += 1
+        lifecycle.localUsageTask?.cancel()
+        lifecycle.localUsageTask = nil
+        if previewModeEnabled == false { dashboard.clearLocalUsage() }
+        deleteLocalUsageIndex()
+    }
+
+    private func setLocalUsageStopped(_ stopped: Bool) {
+        isLocalUsageStopped = stopped
+        settingsStore.setLocalUsageStopped(stopped)
+    }
+
+    /// Repeated at each launch while local activity is stopped, in case the app ended before the file was gone.
+    private func deleteLocalUsageIndex() {
+        Task { @MainActor [weak self, localUsageProvider] in
+            do {
+                try await localUsageProvider.deleteLocalUsageIndex()
+            } catch {
+                CodexLog.refresh.error(
+                    "local usage index deletion failed message=\(error.localizedDescription, privacy: .private)")
+                guard let self, self.isLocalUsageStopped, self.previewModeEnabled == false else { return }
+                self.dashboard.localUsageLoadState = .unavailable(
+                    "Local activity is off, but its saved index could not be deleted. Codexex tries again at the next launch.")
+            }
+        }
     }
 
     /// A changed folder drops the previous results and starts a scan for the new one; a scan still
@@ -606,9 +652,10 @@ final class CodexMenuBarModel {
               let url = panel.url else {
             return
         }
-        let sessionsURL = CodexAppSettings.normalizedCodexSessionsURL(url)
+        let sessionsURL = CodexAppSettingsStore.normalizedCodexSessionsURL(url)
         codexSessionsPath = sessionsURL.path
         settingsStore.setCodexSessionsFolder(url: url)
+        setLocalUsageStopped(false)
         selectLocalUsageSource()
     }
 
@@ -620,11 +667,6 @@ final class CodexMenuBarModel {
     func setMenuBarDisplayMode(_ mode: CodexMenuBarDisplayMode) {
         menuBarDisplayMode = mode
         settingsStore.setMenuBarDisplayMode(mode)
-    }
-
-    func setResetDisplayStyle(_ style: CodexResetDisplayStyle) {
-        resetDisplayStyle = style
-        settingsStore.setResetDisplayStyle(style)
     }
 
     func setAppearanceMode(_ mode: CodexAppearanceMode) {
@@ -647,21 +689,12 @@ final class CodexMenuBarModel {
             : "Could not copy to the clipboard. Try again."
     }
 
-    func setReduceMotionEnabled(_ enabled: Bool) {
-        reduceMotionEnabled = enabled
-    }
-
     func isSummarySnoozed(_ summary: PopupSummaryPresentation) -> Bool {
         CodexSummarySnooze.isSnoozed(
             summary: summary,
             storedFingerprint: summarySnoozeFingerprint,
             expiresAt: summarySnoozeExpiresAt
         )
-    }
-
-    func snoozeCurrentSummary() {
-        guard let popupSummary else { return }
-        snoozeSummary(popupSummary)
     }
 
     func snoozeSummary(_ summary: PopupSummaryPresentation) {
@@ -714,8 +747,20 @@ final class CodexMenuBarModel {
         scheduleStaleDeadline()
 
         guard refreshAfterDisable else { return }
+        let generation = refreshCoordinator.token()
         Task { @MainActor [weak self] in
-            await self?.refreshNow(manual: true)
+            await self?.loadHistoryOfLastAccount()
+            guard let self, self.refreshCoordinator.isCurrent(generation) else { return }
+            await self.refreshNow(manual: true)
+        }
+    }
+
+    /// A sign-in, a sign-out or a reset that starts before the check runs takes its place.
+    private func requestRefresh() {
+        let generation = refreshCoordinator.token()
+        Task { @MainActor [weak self] in
+            guard let self, self.refreshCoordinator.isCurrent(generation) else { return }
+            await self.refreshNow(manual: true)
         }
     }
 
@@ -740,6 +785,7 @@ final class CodexMenuBarModel {
                 CodexLog.auth.log("signOut complete")
                 // The active subscription series leaves the display; it stays on disk under its own scope.
                 dashboard.clearSnapshot(keepHistory: false)
+                settingsStore.setLastAccountScope(nil)
                 cancelResetReminder()
                 authSession.apply(.signedOut("Signed out."))
                 notificationDelivery.removeAllDelivered()
@@ -755,6 +801,7 @@ final class CodexMenuBarModel {
 
     /// Stops every outstanding display update before a confirmed reset deletes data.
     func beginAppReset() {
+        didResetRemoveSignIn = false
         isResetInProgress = true
         lifecycle.refreshLoopTask?.cancel()
         lifecycle.refreshLoopTask = nil
@@ -767,12 +814,14 @@ final class CodexMenuBarModel {
         invalidateRefreshResults(cancelHelper: true)
     }
 
-    /// A reset that did not finish leaves the app as it was, running and updating.
+    /// A reset that did not finish leaves the app running and updating, without anything that is already deleted.
     func cancelAppReset() {
         guard isResetInProgress else { return }
         isResetInProgress = false
         // The reset stopped these, and their answers no longer count. Each can be started again.
-        if isSigningOut {
+        if didResetRemoveSignIn {
+            forgetDeletedData()
+        } else if isSigningOut {
             authSession.apply(.signedIn)
         } else if isAuthBusy, authDeviceCode != nil {
             authSession.apply(.pollingPending(CodexSignInApprovalOutcome.waiting.message))
@@ -781,6 +830,34 @@ final class CodexMenuBarModel {
         }
         restartRefreshLoop()
         scheduleStaleDeadline()
+        // The reset ended the running check and the local scan.
+        requestRefresh()
+    }
+
+    private func forgetDeletedData() {
+        didResetRemoveSignIn = false
+        // The person ended local activity; a reset that did not finish must not start it again.
+        if isLocalUsageStopped { settingsStore.setLocalUsageStopped(true) }
+        refreshLaunchAtLoginStatus()
+        let settings = settingsStore.snapshot()
+        autoRefreshEnabled = settings.autoRefreshEnabled
+        refreshIntervalSeconds = settings.refreshIntervalSeconds
+        defaultHistoryMode = settings.defaultHistoryMode
+        quotaNotificationsEnabled = settings.quotaNotificationsEnabled
+        disabledQuotaNotifications = Self.disabledQuotaNotifications(in: settingsStore)
+        showWeeklyInMenubar = settings.showWeeklyInMenubar
+        menuBarDisplayMode = settings.menuBarDisplayMode
+        appearanceMode = settings.appearanceMode
+        codexSessionsPath = settings.codexSessionsPath
+        isLocalUsageStopped = settings.isLocalUsageStopped
+        summarySnoozeFingerprint = settings.summarySnoozeFingerprint
+        summarySnoozeExpiresAt = settings.summarySnoozeExpiresAt
+        guard previewModeEnabled == false else { return }
+        dashboard.clearSnapshot(keepHistory: false, keepLocalUsage: false)
+        authSession.apply(.signedOut("Signed out."))
+        // Leaving sample data makes the monitor read again what is saved, which can be nothing.
+        apiMonitor.setPreview(true)
+        apiMonitor.setPreview(false)
     }
 
     /// A successful reset clears the presentation in memory only (the stored data is already
@@ -796,8 +873,6 @@ final class CodexMenuBarModel {
         staleDeadlineReached = false
     }
 
-    var isAppResetInProgress: Bool { isResetInProgress }
-
     func clearHelperStateForAppReset(
         clearWebsiteData: @MainActor () async -> Void = { await OpenAIBillingWebsiteData.clear() }
     ) async -> String? {
@@ -805,12 +880,13 @@ final class CodexMenuBarModel {
         await clearWebsiteData()
         CodexLog.auth.log("reset helper sign-out start")
         invalidateRefreshResults(cancelHelper: true)
+        // Before the settings are erased: they record whether a reminder is pending.
+        cancelResetReminder()
+        notificationDelivery.removeAll()
         do {
             try await service.signOut()
-            // Before the settings are erased: they record whether a reminder is pending.
-            cancelResetReminder()
+            didResetRemoveSignIn = true
             CodexLog.auth.log("reset helper sign-out complete")
-            notificationDelivery.removeAllDelivered()
             return nil
         } catch {
             CodexLog.auth.error(
@@ -828,6 +904,7 @@ final class CodexMenuBarModel {
         )
 
         if response.authMode == nil {
+            settingsStore.setLastAccountScope(nil)
             if preservesPendingDeviceCode {
                 dashboard.setError(nil)
                 return
@@ -851,12 +928,13 @@ final class CodexMenuBarModel {
     }
 
     private func startLocalUsageRefresh() {
+        guard isLocalUsageStopped == false else { return }
         localUsageGeneration += 1
         let generation = localUsageGeneration
         let source = localUsageSourceKey
         lifecycle.localUsageTask?.cancel()
         dashboard.beginLocalUsageLoad(source: source)
-        lifecycle.localUsageTask = Task { @MainActor [weak self, localUsageProvider, clock] in
+        lifecycle.localUsageTask = Task(priority: .utility) { @MainActor [weak self, localUsageProvider, clock] in
             var scanCount = 0
             while Task.isCancelled == false, scanCount < Self.maxLocalUsageScansPerRefresh {
                 scanCount += 1
@@ -978,13 +1056,27 @@ final class CodexMenuBarModel {
     /// Notices and the pending reminder describe one account, so they leave with it. This comes before
     /// anything is planned, because planning records its receipts for the account of the new reading.
     private func removeNoticesOfPreviousAccount(for snapshot: CodexSnapshot) {
-        guard let scope = snapshot.accountScope,
-              settingsStore.quotaNotificationReceipts.belongsToOtherAccount(than: scope) else { return }
+        guard let scope = snapshot.accountScope else { return }
+        let stored = settingsStore.quotaNotificationReceipts
+        if let earlierMark = scope.legacyRawValue, stored.accountScope == earlierMark {
+            // Marked with this account at once, so that a second workspace of the same email does not take them too.
+            settingsStore.setQuotaNotificationReceipts(stored.scoped(to: scope))
+            return
+        }
+        guard stored.belongsToOtherAccount(than: scope) else { return }
         cancelResetReminder()
         notificationDelivery.removeAllDelivered()
         // The receipts leave with their notices, also when nothing is delivered later. Otherwise each later
         // reading repeats the removal, and a reading without a scope is recorded for the previous account.
         settingsStore.setQuotaNotificationReceipts(quotaNotificationReceipts(for: snapshot))
+    }
+
+    /// The receipts still name the window of the last reminder, so this comes before the next one is planned.
+    private func removeOutdatedNotices(for snapshot: CodexSnapshot) async {
+        let receipts = settingsStore.quotaNotificationReceipts
+        // A reading that names no account says nothing about the notices of a known one.
+        guard snapshot.accountScope != nil || receipts.accountScope == nil else { return }
+        await notificationDelivery.removeOutdated(snapshot: snapshot, receipts: receipts, now: clock.now())
     }
 
     /// Keeps the one pending reset reminder in step with the latest reading. The system holds it, so
@@ -1017,7 +1109,7 @@ final class CodexMenuBarModel {
 
         // Worded without figures: usage can move, or the discreet preference can be turned on,
         // between scheduling and delivery.
-        let preferences = CodexQuotaNotificationPreferences(isEnabled: true, discreet: true)
+        let preferences = settingsStore.quotaNotificationPreferences(discreet: true)
         guard let reminder = CodexQuotaNotificationPlanner.scheduledResetSoon(
             snapshot: snapshot,
             preferences: preferences,
@@ -1034,6 +1126,11 @@ final class CodexMenuBarModel {
             return
         }
 
+        // A reset time that shifts a little just after the reminder arrived must not send it again.
+        let receipts = quotaNotificationReceipts(for: snapshot)
+        if receipts.hasDelivered(reminder.notification),
+           CodexQuotaNotificationPlanner.resetReminderWasDue(receipts: receipts, now: now) { return }
+
         let pendingIsCurrent = CodexQuotaNotificationPlanner.pendingResetReminderIsCurrent(
             snapshot: snapshot,
             preferences: preferences,
@@ -1047,7 +1144,7 @@ final class CodexMenuBarModel {
 
         // Signed out, switched to sample data or turned off while the system handled the request. That
         // may already have removed the receipt, so the request is removed without consulting it.
-        guard allowsResetReminder(generation: generation) else {
+        guard allowsResetReminder(generation: generation), isQuotaNotificationEnabled(.fiveHourResetSoon) else {
             removeResetReminder(from: scheduler)
             return
         }
@@ -1092,8 +1189,8 @@ final class CodexMenuBarModel {
         let plan = CodexQuotaNotificationPlanner.plan(
             snapshot: snapshot,
             insights: dashboard.usageInsights,
-            preferences: CodexQuotaNotificationPreferences(
-                isEnabled: true, discreet: settingsStore.discreetSummariesEnabled),
+            preferences: settingsStore.quotaNotificationPreferences(
+                discreet: settingsStore.discreetSummariesEnabled),
             receipts: quotaNotificationReceipts(for: snapshot),
             now: snapshot.capturedAt
         )
@@ -1132,6 +1229,7 @@ final class CodexMenuBarModel {
     private func invalidateRefreshResults(cancelHelper: Bool) {
         lifecycle.deviceAuthPollTask?.cancel()
         lifecycle.deviceAuthPollTask = nil
+        dashboard.isRefreshing = false
         refreshCoordinator.invalidate {
             if cancelHelper {
                 service.cancelPendingOperations()
@@ -1161,7 +1259,8 @@ final class CodexMenuBarModel {
                 guard Task.isCancelled == false else { break }
                 guard Date() < expiresAt else {
                     guard self.authFlowID == flowID, self.refreshCoordinator.isCurrent(generation) else { return }
-                    self.authSession.apply(.pollingPending(CodexSignInApprovalOutcome.timedOut.message))
+                    // The helper keeps a code no longer than this, so only a new one helps.
+                    self.authSession.apply(.pollingInterrupted(CodexSignInApprovalOutcome.expired.message))
                     CodexLog.auth.log("device auth polling timed out")
                     return
                 }
@@ -1206,8 +1305,10 @@ final class CodexMenuBarModel {
             guard authFlowID == flowID, refreshCoordinator.isCurrent(generation) else { return .stale }
 
             lifecycle.deviceAuthPollTask = nil
+            // Only the next reading names this account; what is shown or remembered can belong to another one.
+            settingsStore.setLastAccountScope(nil)
+            dashboard.clearSnapshot(keepHistory: false)
             authSession.apply(.signedIn)
-            dashboard.setError(nil)
             completeOnboarding()
             CodexLog.auth.log("sign-in complete; refreshing snapshot")
             await refreshNow(manual: true)
@@ -1235,13 +1336,6 @@ final class CodexMenuBarModel {
             )
             return CodexAuthFlow.isTerminalPollingFailure(message) ? .stale : .pending
         }
-    }
-
-    private func animateStateChange(
-        _: Animation,
-        updates: () -> Void
-    ) {
-        updates()
     }
 }
 

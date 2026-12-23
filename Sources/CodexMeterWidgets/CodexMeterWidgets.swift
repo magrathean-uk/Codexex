@@ -35,7 +35,7 @@ struct CodexQuotaLiveActivity: Widget {
                 MeterGlyph(display: display)
                     .accessibilityLabel("Codexex. \(display.accessibilitySummary)")
             }
-            .keylineTint(display.treatment == .live ? QuotaUsageView.accentColor : CodexMeterDesign.Tone.attention.color)
+            .keylineTint(display.tint)
             .widgetURL(MonitoringWidgetLink.subscription.url)
         }
     }
@@ -56,6 +56,24 @@ private extension CodexLiveActivityDisplay.Treatment {
         case .live: QuotaUsageView.accentColor
         case .stale, .passed: CodexMeterDesign.Tone.attention.color
         }
+    }
+}
+
+private extension CodexLiveActivityDisplay.Row {
+    /// The colour of the figure and its meter. Discreet mode shows no figure, so it never reads as used up.
+    var allowanceTint: Color {
+        let usedFraction = direction == "used" ? fraction : 1 - fraction
+        return CodexMeterDesign.Tone.allowance(
+            usedPercent: amountText == nil ? nil : usedFraction * 100,
+            resetPassed: resetStatus.isPassed
+        ).color
+    }
+}
+
+private extension CodexLiveActivityDisplay {
+    /// The colour for the limiting period, or the attention colour while the reading is not current.
+    var tint: Color {
+        treatment == .live ? (limiting?.allowanceTint ?? treatment.tint) : treatment.tint
     }
 }
 
@@ -88,7 +106,7 @@ private struct MeterGlyph: View {
     var body: some View {
         Image(systemName: display.glyphName)
             .symbolRenderingMode(.monochrome)
-            .foregroundStyle(display.treatment.tint)
+            .foregroundStyle(display.tint)
     }
 }
 
@@ -126,7 +144,7 @@ private struct CompactTrailingView: View {
                         .font(.system(size: 8, weight: .bold))
                         .accessibilityHidden(true)
                 }
-                .foregroundStyle(display.treatment == .live ? QuotaUsageView.accentColor : Color.secondary)
+                .foregroundStyle(display.treatment == .live ? row.allowanceTint : Color.secondary)
                 .accessibilityLabel("\(row.name) \(row.amountWithDirection ?? ""). \(display.staleCue ?? "Up to date")")
             }
         }
@@ -146,7 +164,7 @@ private struct ExpandedAmountView: View {
                     Text(row.name).font(.caption2.weight(.semibold)).foregroundStyle(.secondary)
                     HStack(alignment: .firstTextBaseline, spacing: 3) {
                         Text(amount).font(CodexMeterDesign.heroMetric(.title2))
-                            .foregroundStyle(display.treatment == .live ? QuotaUsageView.accentColor : Color.secondary)
+                            .foregroundStyle(display.treatment == .live ? row.allowanceTint : Color.secondary)
                         Text(row.direction).font(.caption.weight(.semibold))
                     }
                     .lineLimit(1).minimumScaleFactor(0.7)
@@ -183,7 +201,7 @@ private struct ExpandedFooterView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
             if !display.isDiscreet, let limiting = display.limiting {
-                CodexMeterBar(fraction: limiting.fraction, tint: display.treatment.tint)
+                CodexMeterBar(fraction: limiting.fraction, tint: display.tint)
                 // The other period, when reported, shares one line.
                 if let other = display.rows.first(where: { $0.period != limiting.period }), let amount = other.amountWithDirection {
                     Text("\(other.name) · \(amount) · \(other.resetText)")
@@ -250,7 +268,7 @@ private struct QuotaUsageView: View {
     }
 
     private func rowView(_ row: CodexLiveActivityDisplay.Row, display: CodexLiveActivityDisplay) -> some View {
-        let tint = row.treatment == .live ? Self.accentColor : Color.secondary
+        let tint = row.treatment == .live ? row.allowanceTint : Color.secondary
         return VStack(alignment: .leading, spacing: 3) {
             ViewThatFits(in: .horizontal) {
                 HStack(alignment: .firstTextBaseline, spacing: 6) {

@@ -1,23 +1,24 @@
 import Foundation
 
 public enum CodexLocalUsageAggregator {
+    /// Signals and the context percentage describe current work, so older rows do not count for them.
+    private static let recentInterval: TimeInterval = 24 * 60 * 60
+
+    /// `summaryOfSameEntries` is an earlier summary of exactly these rows. Only what depends on the
+    /// age of a row is then computed again.
     public static func snapshot(
         entries: [CodexLocalUsageEntry],
         dataPath: String,
         capturedAt: Date = Date(),
-        calendar: Calendar = .autoupdatingCurrent,
         configReport: CodexLocalConfigReport = CodexLocalConfigReport(severity: .ok, issues: []),
-        coverage: CodexLocalUsageCoverage = .unknown
+        coverage: CodexLocalUsageCoverage = .unknown,
+        summaryOfSameEntries earlier: CodexLocalUsageSummary? = nil
     ) -> CodexLocalUsageSummary {
-        let deduped = deduplicate(entries)
-        let todayStart = calendar.startOfDay(for: capturedAt)
-        let weekStart = calendar.dateInterval(of: .weekOfYear, for: capturedAt)?.start
-            ?? todayStart.addingTimeInterval(-(7 * 24 * 60 * 60))
-        let latest = deduped.max { $0.timestamp < $1.timestamp }
-        let models = modelSummaries(from: deduped)
-        let sessions = sessionSummaries(from: deduped)
-        let total = periodSummary(for: deduped)
-        let latestContextWindowPercent = deduped
+        let latest = entries.max { $0.timestamp < $1.timestamp }
+        let sessions = earlier?.sessions ?? sessionSummaries(from: entries)
+        let total = earlier?.total ?? periodSummary(for: entries)
+        let recentEntries = entries.filter { capturedAt.timeIntervalSince($0.timestamp) <= recentInterval }
+        let latestContextWindowPercent = recentEntries
             .compactMap { entry -> (Date, Double)? in
                 guard let percent = entry.rateLimits?.contextWindowPercent else { return nil }
                 return (entry.timestamp, percent)
@@ -29,29 +30,19 @@ public enum CodexLocalUsageAggregator {
             capturedAt: capturedAt,
             dataPath: dataPath,
             total: total,
-            today: periodSummary(for: deduped.filter { $0.timestamp >= todayStart && $0.timestamp <= capturedAt }),
-            week: periodSummary(for: deduped.filter { $0.timestamp >= weekStart && $0.timestamp <= capturedAt }),
             sessions: sessions,
-            projects: projectSummaries(from: deduped),
-            modelSummaries: models,
-            fiveHourBlocks: fiveHourBlocks(from: deduped, calendar: calendar),
-            wasteSignals: wasteSignals(entries: deduped),
+            projects: earlier?.projects ?? projectSummaries(from: entries),
+            modelSummaries: earlier?.modelSummaries ?? modelSummaries(from: entries),
+            wasteSignals: wasteSignals(recentEntries: recentEntries),
             configReport: configReport,
             latestProjectName: latest?.projectPath.map(projectDisplayName),
             latestModel: latest?.model,
             contextWindowPercent: latestContextWindowPercent,
-            sessionAutopsies: sessionAutopsies(from: sessions, totalTokens: total.totalTokens),
-            attributionConfidence: attributionConfidence(entries: deduped),
+            sessionAutopsies: earlier?.sessionAutopsies
+                ?? sessionAutopsies(from: sessions, totalTokens: total.totalTokens),
+            attributionConfidence: earlier?.attributionConfidence ?? attributionConfidence(entries: entries),
             coverage: coverage
         )
-    }
-
-    private static func deduplicate(_ entries: [CodexLocalUsageEntry]) -> [CodexLocalUsageEntry] {
-        var seen = Set<String>()
-        return entries.filter { entry in
-            let key = "\(entry.sourcePath)#\(entry.id)"
-            return seen.insert(key).inserted
-        }
     }
 
     private static func periodSummary(for entries: [CodexLocalUsageEntry]) -> CodexLocalUsagePeriodSummary {
@@ -131,48 +122,24 @@ public enum CodexLocalUsageAggregator {
             }
     }
 
-    private static func fiveHourBlocks(
-        from entries: [CodexLocalUsageEntry],
-        calendar: Calendar
-    ) -> [CodexLocalUsageBlock] {
-        Dictionary(grouping: entries) { entry in
-            blockStart(for: entry.timestamp, calendar: calendar)
-        }
-        .map { start, values in
-            CodexLocalUsageBlock(
-                id: "\(Int(start.timeIntervalSince1970))",
-                startsAt: start,
-                endsAt: start.addingTimeInterval(5 * 60 * 60),
-                tokens: values.reduce(.zero) { $0.adding($1.tokens) },
-                entryCount: values.count
-            )
-        }
-        .sorted { $0.startsAt < $1.startsAt }
-    }
-
-    private static func blockStart(for date: Date, calendar: Calendar) -> Date {
-        let dayStart = calendar.startOfDay(for: date)
-        let elapsed = max(0, date.timeIntervalSince(dayStart))
-        let blockIndex = floor(elapsed / (5 * 60 * 60))
-        return dayStart.addingTimeInterval(blockIndex * 5 * 60 * 60)
-    }
-
-    private static func wasteSignals(entries: [CodexLocalUsageEntry]) -> [CodexLocalWasteSignal] {
+    /// Every request sends the whole session again, so the limits count tokens without the cached input.
+    private static func wasteSignals(recentEntries: [CodexLocalUsageEntry]) -> [CodexLocalWasteSignal] {
         var signals: [CodexLocalWasteSignal] = []
-        let tokens = entries.reduce(CodexLocalTokenUsage.zero) { $0.adding($1.tokens) }
+        let tokens = recentEntries.reduce(CodexLocalTokenUsage.zero) { $0.adding($1.tokens) }
+        let sessions = sessionSummaries(from: recentEntries)
 
-        if tokens.totalTokens >= 50_000 && tokens.cacheHitRate >= 0.65 {
+        if tokens.uncachedTokens >= 50_000 && tokens.cacheHitRate >= 0.95 {
             signals.append(
                 CodexLocalWasteSignal(
                     id: "high-cache-read",
                     kind: .highCacheRead,
                     title: "High cache read",
-                    detail: "\(Int((tokens.cacheHitRate * 100).rounded()))% cached input. Watch repeated reads."
+                    detail: "\(Int((tokens.cacheHitRate * 100).rounded()))% of the input came from the cache. Long sessions send their history again with each request."
                 )
             )
         }
 
-        if let heavyToolSession = sessionSummaries(from: entries).first(where: { $0.commandCount >= 10 }) {
+        if let heavyToolSession = sessions.first(where: { $0.commandCount >= 10 }) {
             signals.append(
                 CodexLocalWasteSignal(
                     id: "tool-loop-\(heavyToolSession.id)",
@@ -183,39 +150,39 @@ public enum CodexLocalUsageAggregator {
             )
         }
 
-        if let overkill = entries.first(where: {
+        if let overkill = recentEntries.first(where: {
             $0.model.localizedCaseInsensitiveContains("max")
-            && $0.tokens.totalTokens >= 50_000
-            && Double($0.tokens.outputTokens) / Double(max(1, $0.tokens.totalTokens)) < 0.02
+            && $0.tokens.uncachedTokens >= 50_000
+            && Double($0.tokens.outputTokens) / Double($0.tokens.uncachedTokens) < 0.02
         }) {
             signals.append(
                 CodexLocalWasteSignal(
                     id: "model-overkill-\(overkill.model)",
                     kind: .modelOverkill,
                     title: "Model overkill",
-                    detail: "\(overkill.model) spent \(overkill.tokens.totalTokens) tokens for a small output."
+                    detail: "\(overkill.model) used \(compactTokens(overkill.tokens.uncachedTokens)) uncached tokens in one request for a small output."
                 )
             )
         }
 
-        if let heavySession = sessionSummaries(from: entries).first(where: { $0.tokens.totalTokens >= 150_000 }) {
+        if let heavySession = sessions.first(where: { $0.tokens.uncachedTokens >= 150_000 }) {
             signals.append(
                 CodexLocalWasteSignal(
                     id: "heavy-session-\(heavySession.id)",
                     kind: .heavySession,
                     title: "Heavy session",
-                    detail: "\(projectDisplayName(heavySession.projectPath ?? "Unknown")) used \(compactTokens(heavySession.tokens.totalTokens)) tokens."
+                    detail: "\(projectDisplayName(heavySession.projectPath ?? "Unknown")) used \(compactTokens(heavySession.tokens.uncachedTokens)) uncached tokens in the last 24 hours."
                 )
             )
         }
 
-        if let spike = entries.sorted(by: { $0.timestamp > $1.timestamp }).first(where: { $0.tokens.totalTokens >= 75_000 }) {
+        if let spike = recentEntries.sorted(by: { $0.timestamp > $1.timestamp }).first(where: { $0.tokens.uncachedTokens >= 75_000 }) {
             signals.append(
                 CodexLocalWasteSignal(
                     id: "sudden-spike-\(spike.id)",
                     kind: .suddenSpike,
                     title: "Sudden spike",
-                    detail: "\(compactTokens(spike.tokens.totalTokens)) tokens in one turn."
+                    detail: "\(compactTokens(spike.tokens.uncachedTokens)) uncached tokens in one request."
                 )
             )
         }
@@ -259,14 +226,14 @@ public enum CodexLocalUsageAggregator {
             return CodexLocalAttributionConfidence(
                 level: .partial,
                 title: "Partial confidence",
-                detail: "Some local session rows are missing project or model context."
+                detail: "Some local session rows are missing folder or model context."
             )
         }
 
         return CodexLocalAttributionConfidence(
             level: .high,
             title: "High confidence",
-            detail: "Official local Codex session logs provide session, project, and model burn. Per-user ownership is not claimed."
+            detail: "Official local Codex session logs provide session, folder, and model burn. Per-user ownership is not claimed."
         )
     }
 

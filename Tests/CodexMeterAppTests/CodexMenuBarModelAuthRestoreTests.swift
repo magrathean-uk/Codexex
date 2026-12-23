@@ -125,7 +125,7 @@ final class CodexMenuBarModelAuthRestoreTests: XCTestCase {
         XCTAssertEqual(model.popupSummary?.title, "Safe")
     }
 
-    func testSnoozeCurrentSummaryNotifiesObservers() async {
+    func testSnoozeSummaryNotifiesObservers() async throws {
         let model = testModel(service: SnapshotService(snapshot: makeRiskSnapshot()))
         await model.refreshNow()
         XCTAssertFalse(model.isCurrentSummarySnoozed)
@@ -137,7 +137,7 @@ final class CodexMenuBarModelAuthRestoreTests: XCTestCase {
             changed.fulfill()
         }
 
-        model.snoozeCurrentSummary()
+        model.snoozeSummary(try XCTUnwrap(model.popupSummary))
 
         await fulfillment(of: [changed], timeout: 1)
         XCTAssertTrue(model.isCurrentSummarySnoozed)
@@ -181,7 +181,6 @@ final class CodexMenuBarModelAuthRestoreTests: XCTestCase {
         await model.refreshNow()
         try? await waitUntil(timeout: 1) { model.localUsageSummary != nil }
 
-        XCTAssertEqual(model.localUsageSummary?.today.totalTokens, 42_000)
         XCTAssertEqual(model.localUsageSummary?.latestProjectName, "Codexex")
         XCTAssertEqual(model.localUsageSummary?.wasteSignals.first?.kind, .modelOverkill)
     }
@@ -504,6 +503,151 @@ final class CodexMenuBarModelAuthRestoreTests: XCTestCase {
         XCTAssertEqual(settingsStore.quotaNotificationReceipts.accountScope, first.accountScope?.rawValue)
     }
 
+    func testAccountSwitchTakesHistoryReminderAndNoticesAway() async throws {
+        let suiteName = "CodexMenuBarModelNotifications.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let settingsStore = CodexAppSettingsStore(defaults: defaults)
+        settingsStore.setQuotaNotificationsEnabled(true)
+        let delivery = RemindingNotificationDelivery()
+        let first = makeCurrentSnapshot(email: "a@example.invalid", used: 80, resetHours: 3)
+        let second = makeCurrentSnapshot(email: "b@example.invalid", used: 5, resetHours: 3)
+        let model = makeIsolatedModel(
+            service: SequenceSnapshotService(responses: [first, second].map {
+                CodexServiceSnapshotResponse(authMode: .chatGPT, snapshot: $0, errorMessage: nil)
+            }),
+            provider: StaticLocalUsageProvider(summary: nil),
+            settingsStore: settingsStore,
+            notificationDelivery: delivery
+        )
+
+        await model.refreshNow(manual: true)
+        XCTAssertEqual(model.usageHistory.map(\.accountScope), [first.accountScope?.rawValue])
+        XCTAssertNotNil(delivery.pending)
+        XCTAssertEqual(delivery.removalCount, 0)
+
+        await model.refreshNow(manual: true)
+        XCTAssertEqual(model.usageHistory.map(\.accountScope), [second.accountScope?.rawValue])
+        XCTAssertEqual(model.usageHistory.map { $0.fiveHour?.usedPercent }, [5])
+        XCTAssertNil(delivery.pending)
+        XCTAssertEqual(delivery.removalCount, 1)
+        XCTAssertEqual(settingsStore.quotaNotificationReceipts.accountScope, second.accountScope?.rawValue)
+        XCTAssertTrue(settingsStore.quotaNotificationReceipts.deliveredFingerprints.isEmpty)
+        XCTAssertEqual(settingsStore.lastAccountScope, second.accountScope)
+    }
+
+    func testNoticesOfAnEndedWindowAreJudgedBeforeTheNextReminderIsRecorded() async throws {
+        let suiteName = "CodexMenuBarModelNotifications.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let settingsStore = CodexAppSettingsStore(defaults: defaults)
+        settingsStore.setQuotaNotificationsEnabled(true)
+        let delivery = RemindingNotificationDelivery()
+        let model = makeIsolatedModel(
+            service: SequenceSnapshotService(responses: [3, 8].map {
+                CodexServiceSnapshotResponse(
+                    authMode: .chatGPT,
+                    snapshot: makeCurrentSnapshot(email: "a@example.invalid", used: 80, resetHours: $0),
+                    errorMessage: nil)
+            }),
+            provider: StaticLocalUsageProvider(summary: nil),
+            settingsStore: settingsStore,
+            notificationDelivery: delivery
+        )
+
+        await model.refreshNow(manual: true)
+        let earlier = try XCTUnwrap(delivery.pending?.notification.fingerprint)
+        await model.refreshNow(manual: true)
+
+        XCTAssertNotEqual(delivery.pending?.notification.fingerprint, earlier)
+        XCTAssertEqual(delivery.checkedReceipts.last?.deliveredFingerprints[.fiveHourResetSoon], earlier)
+    }
+
+    func testEachNoticeHasItsOwnSwitch() async throws {
+        let suiteName = "CodexMenuBarModelNotifications.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let settingsStore = CodexAppSettingsStore(defaults: defaults)
+        settingsStore.setQuotaNotificationsEnabled(true)
+        let delivery = RemindingNotificationDelivery()
+        let model = makeIsolatedModel(
+            service: SnapshotService(
+                snapshot: makeCurrentSnapshot(email: "a@example.invalid", used: 95, resetHours: 3)),
+            provider: StaticLocalUsageProvider(summary: nil),
+            settingsStore: settingsStore,
+            notificationDelivery: delivery
+        )
+        XCTAssertTrue(CodexQuotaNotificationKind.allCases.allSatisfy(model.isQuotaNotificationEnabled))
+
+        model.setQuotaNotification(.fiveHourPressure, enabled: false)
+        XCTAssertFalse(model.isQuotaNotificationEnabled(.fiveHourPressure))
+        XCTAssertFalse(settingsStore.isQuotaNotificationEnabled(.fiveHourPressure))
+        await model.refreshNow(manual: true)
+        XCTAssertTrue(delivery.delivered.isEmpty)
+        XCTAssertNotNil(delivery.pending)
+
+        model.setQuotaNotification(.fiveHourResetSoon, enabled: false)
+        XCTAssertNil(delivery.pending)
+        model.setQuotaNotification(.fiveHourResetSoon, enabled: true)
+        try await waitUntil(timeout: 1) { delivery.pending != nil }
+    }
+
+    func testFirstWorkspaceTakesTheReceiptsOfAnEarlierVersion() async throws {
+        let suiteName = "CodexMenuBarModelNotifications.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let settingsStore = CodexAppSettingsStore(defaults: defaults)
+        let snapshot = makeCurrentSnapshot(
+            email: "a@example.invalid", used: 5, resetHours: 3, workspace: "synthetic-workspace")
+        let scope = try XCTUnwrap(snapshot.accountScope)
+        settingsStore.setQuotaNotificationReceipts(CodexQuotaNotificationReceipts(
+            deliveredFingerprints: [.fiveHourPressure: "synthetic"], accountScope: scope.legacyRawValue))
+        let delivery = RemindingNotificationDelivery()
+        let model = makeIsolatedModel(
+            service: SnapshotService(snapshot: snapshot),
+            provider: StaticLocalUsageProvider(summary: nil),
+            settingsStore: settingsStore,
+            notificationDelivery: delivery
+        )
+
+        await model.refreshNow(manual: true)
+
+        XCTAssertEqual(delivery.removalCount, 0)
+        XCTAssertEqual(settingsStore.quotaNotificationReceipts, CodexQuotaNotificationReceipts(
+            deliveredFingerprints: [.fiveHourPressure: "synthetic"], accountScope: scope.rawValue))
+    }
+
+    func testLaunchWithoutAConnectionShowsTheStoredHistoryUntilNobodyIsSignedIn() async throws {
+        let suite = UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: "CodexOfflineLaunch.\(suite)"))
+        defer { defaults.removePersistentDomain(forName: "CodexOfflineLaunch.\(suite)") }
+        let settingsStore = CodexAppSettingsStore(defaults: defaults)
+        settingsStore.setAutoRefreshEnabled(false)
+        func launch(_ response: CodexServiceSnapshotResponse) async -> CodexMenuBarModel {
+            let model = makeIsolatedModel(
+                service: SequenceSnapshotService(responses: [response]),
+                provider: StaticLocalUsageProvider(summary: nil), suite: suite, settingsStore: settingsStore)
+            await model.start()
+            return model
+        }
+        let offline = CodexServiceSnapshotResponse(
+            authMode: .chatGPT, snapshot: nil,
+            errorMessage: "No internet connection. Try again when you are online.", errorCode: .offline)
+        let reading = makeCurrentSnapshot(email: "a@example.invalid", used: 40, resetHours: 3)
+        _ = await launch(CodexServiceSnapshotResponse(authMode: .chatGPT, snapshot: reading, errorMessage: nil))
+
+        let withoutConnection = await launch(offline)
+        XCTAssertNil(withoutConnection.snapshot)
+        XCTAssertEqual(withoutConnection.usageHistory.map { $0.fiveHour?.usedPercent }, [40])
+        XCTAssertEqual(withoutConnection.statusCardMessage, offline.errorMessage)
+
+        let signedOut = await launch(CodexServiceSnapshotResponse(
+            authMode: nil, snapshot: nil, errorMessage: "Not signed in.", errorCode: .signedOut))
+        XCTAssertTrue(signedOut.usageHistory.isEmpty)
+        let afterwards = await launch(offline)
+        XCTAssertTrue(afterwards.usageHistory.isEmpty)
+    }
+
     func testNotificationEnableReflectsDeniedSystemPermission() async throws {
         let suiteName = "CodexNotificationPermission.\(UUID().uuidString)"
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
@@ -678,8 +822,9 @@ final class CodexMenuBarModelAuthRestoreTests: XCTestCase {
         try await waitUntil(timeout: 1) { model.authDeviceCode == "CODE-123" }
         try await waitUntil(timeout: 1) { await service.pollCount > 0 }
 
-        model.clearAuthCode()
-        try await waitUntil(timeout: 1) { model.authDeviceCode == nil }
+        model.cancelPendingChatGPTSignIn()
+        // The account that was saved before is still signed in.
+        try await waitUntil(timeout: 1) { model.isSignedIn }
         let pollCountAfterClear = await service.pollCount
         try await Task.sleep(for: .seconds(0.08))
         let finalPollCount = await service.pollCount
@@ -688,7 +833,37 @@ final class CodexMenuBarModelAuthRestoreTests: XCTestCase {
         XCTAssertEqual(finalPollCount, pollCountAfterClear)
         XCTAssertEqual(cancelledFlowIDs, ["flow-123"])
         XCTAssertNil(model.authDeviceCode)
-        XCTAssertFalse(model.isSignedIn)
+        XCTAssertNotNil(model.snapshot)
+    }
+
+    func testAutomaticCheckLeavesAPendingCodeAlone() async throws {
+        let service = DeviceAuthService(snapshot: makeRiskSnapshot(), pollResults: [.pending])
+        let model = testModel(service: service)
+        model.startChatGPTSignIn()
+        try await waitUntil(timeout: 1) { model.authDeviceCode == "CODE-123" }
+
+        await model.refreshNow()
+
+        let fetchCount = await service.fetchCount
+        XCTAssertEqual(fetchCount, 0)
+        XCTAssertEqual(model.authDeviceCode, "CODE-123")
+    }
+
+    func testCodeThatRanOutBringsBackTheSignInButton() async throws {
+        let model = testModel(
+            service: DeviceAuthService(snapshot: makeRiskSnapshot(), pollResults: []),
+            deviceAuthPollingConfiguration: CodexDeviceAuthPollingConfiguration(
+                intervalSeconds: 0.02,
+                timeoutSeconds: 0.1,
+                requestTimeoutSeconds: 1
+            )
+        )
+
+        model.startChatGPTSignIn()
+        try await waitUntil(timeout: 1) { model.lastError == CodexSignInApprovalOutcome.expired.message }
+
+        XCTAssertNil(model.authDeviceCode)
+        XCTAssertTrue(model.canStartChatGPTSignIn)
     }
 
     func testCancelDeviceCodeFailurePreservesCodeAndAllowsRetry() async throws {
@@ -784,6 +959,28 @@ final class CodexMenuBarModelAuthRestoreTests: XCTestCase {
         )
     }
 
+    /// The history store judges readings by the real clock, so this one is taken now.
+    private func makeCurrentSnapshot(
+        email: String, used: Double, resetHours: Double, workspace: String? = nil
+    ) -> CodexSnapshot {
+        let now = Date()
+        return CodexSnapshot(
+            capturedAt: now,
+            executablePath: "/synthetic/codex",
+            account: CodexAccount(authType: "chatGPT", email: email, planType: "PLUS", workspaceHash: workspace),
+            limits: [
+                CodexLimit(
+                    id: "codex", rawLimitName: "Codex", bucket: .codex,
+                    primary: CodexQuotaWindow(
+                        usedPercent: used, windowDurationMinutes: 300,
+                        resetsAt: now.addingTimeInterval(resetHours * 3600)),
+                    secondary: CodexQuotaWindow(
+                        usedPercent: 20, windowDurationMinutes: 10_080,
+                        resetsAt: now.addingTimeInterval(2 * 86_400)))
+            ]
+        )
+    }
+
     private func makeHighPressureSnapshot(
         email: String? = "user@example.com",
         isQuiet: Bool = false
@@ -851,6 +1048,36 @@ private actor RecordingQuotaNotificationDelivery: CodexQuotaNotificationDeliveri
     func deliveredNotifications() -> [CodexQuotaNotification] {
         delivered
     }
+}
+
+/// Holds the reset reminder as macOS does, and notes what an outdated notice was judged by.
+@MainActor
+private final class RemindingNotificationDelivery: CodexQuotaNotificationDelivering, CodexQuotaResetReminderScheduling {
+    private(set) var delivered: [CodexQuotaNotification] = []
+    private(set) var pending: CodexQuotaScheduledNotification?
+    private(set) var checkedReceipts: [CodexQuotaNotificationReceipts] = []
+    private let removals = OSAllocatedUnfairLock(initialState: 0)
+    nonisolated var removalCount: Int { removals.withLock { $0 } }
+
+    nonisolated func removeAllDelivered() {
+        removals.withLock { $0 += 1 }
+    }
+
+    func removeOutdated(snapshot: CodexSnapshot, receipts: CodexQuotaNotificationReceipts, now: Date) async {
+        checkedReceipts.append(receipts)
+    }
+
+    func deliver(_ notifications: [CodexQuotaNotification]) async -> [CodexQuotaNotificationDeliveryResult] {
+        delivered += notifications
+        return notifications.map { CodexQuotaNotificationDeliveryResult(notification: $0, delivered: true) }
+    }
+
+    func scheduleResetReminder(_ reminder: CodexQuotaScheduledNotification) async -> Bool {
+        pending = reminder
+        return true
+    }
+
+    func cancelResetReminder() { pending = nil }
 }
 
 private struct PermissionNotificationDelivery: CodexQuotaNotificationDelivering {
@@ -926,8 +1153,6 @@ private func makeLocalUsageSummary(
         capturedAt: now,
         dataPath: "/Users/me/.codex/sessions",
         total: period,
-        today: period,
-        week: period,
         sessions: [
             CodexLocalSessionSummary(
                 id: "s1",
@@ -954,15 +1179,6 @@ private func makeLocalUsageSummary(
         ],
         modelSummaries: [
             CodexLocalModelSummary(model: "gpt-5.1-codex-max", entryCount: 1, tokens: tokens)
-        ],
-        fiveHourBlocks: [
-            CodexLocalUsageBlock(
-                id: "block",
-                startsAt: now.addingTimeInterval(-600),
-                endsAt: now.addingTimeInterval(5 * 60 * 60),
-                tokens: tokens,
-                entryCount: 1
-            )
         ],
         wasteSignals: [
             CodexLocalWasteSignal(

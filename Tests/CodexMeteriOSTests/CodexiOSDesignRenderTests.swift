@@ -15,8 +15,9 @@ final class CodexiOSDesignRenderTests: XCTestCase {
         }
         let output = environment["HIG_DESIGN_RENDER_OUTPUT"].map { URL(fileURLWithPath: $0, isDirectory: true) }
         if let output { try FileManager.default.createDirectory(at: output, withIntermediateDirectories: true) }
-        let fixtureRoot = output ?? FileManager.default.temporaryDirectory.appendingPathComponent("CodexexHIG-\(UUID().uuidString)", isDirectory: true)
+        let fixtureRoot = FileManager.default.temporaryDirectory.appendingPathComponent("CodexexHIG-\(UUID().uuidString)", isDirectory: true)
         try FileManager.default.createDirectory(at: fixtureRoot, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: fixtureRoot) }
         let suite = "CodexexHIG.\(UUID().uuidString)"
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
@@ -32,11 +33,13 @@ final class CodexiOSDesignRenderTests: XCTestCase {
         let expired = makeModel(defaults: defaults, historyRoot: fixtureRoot, outcome: .signedOut)
         await expired.start()
         expired.statusMessage = CodexiOSError.signInExpired.localizedDescription
+        expired.signInApproval = .expired
         let failed = makeModel(defaults: defaults, historyRoot: fixtureRoot, outcome: .signedOut)
         await failed.start()
         failed.errorMessage = "Could not connect. Check your connection and try again."
         let plus = makeModel(defaults: defaults, historyRoot: fixtureRoot, outcome: .loaded(Self.snapshot(plan: "PLUS")))
         await plus.start()
+        XCTAssertFalse(plus.usageHistory.isEmpty, "The history capture must show a chart, not the empty state.")
         let weekly = makeModel(defaults: defaults, historyRoot: fixtureRoot, outcome: .loaded(Self.snapshot(plan: "PRO")))
         await weekly.start()
         // One redacted observation supplies both views, including the original check time.
@@ -216,7 +219,7 @@ final class CodexiOSDesignRenderTests: XCTestCase {
         let service = StubCodexiOSService(outcomeHandler: { outcome }, recoverHandler: {
             pending ? CodexiOSDeviceAuthStart(flowID: "fixture-flow", verificationURL: URL(string: "https://fixture.invalid/device")!, userCode: "ABCD-1234") : nil
         })
-        return CodexiOSModel(service: service, defaults: defaults,
+        return CodexiOSModel.forTests(service: service, defaults: defaults,
             historyStore: CodexUsageHistoryStore(fileURL: historyRoot.appendingPathComponent("fixture-history-\(UUID().uuidString).json")),
             liveActivityManager: StubCodexiOSLiveActivityManager(state: .init(isAvailable: true, activityID: nil)),
             backgroundRefreshScheduler: StubBackgroundRefreshScheduler(),
@@ -244,7 +247,7 @@ final class CodexiOSDesignRenderTests: XCTestCase {
 
     private static func comparisonSnapshot(now: Date) -> CodexSnapshot {
         CodexSnapshot(capturedAt: now, executablePath: "Design fixture",
-            account: .init(authType: "chatGPT", email: nil, planType: "PLUS"),
+            account: .init(authType: "chatGPT", email: "fixture@example.invalid", planType: "PLUS"),
             limits: [.init(id: "codex", rawLimitName: "Codex", bucket: .codex,
                 primary: .init(usedPercent: 24, windowDurationMinutes: 300, resetsAt: now.addingTimeInterval(118 * 60)),
                 secondary: .init(usedPercent: 68, windowDurationMinutes: 10_080, resetsAt: now.addingTimeInterval(3 * 86_400)), credits: nil)])
@@ -253,7 +256,7 @@ final class CodexiOSDesignRenderTests: XCTestCase {
     private static func snapshot(plan: String) -> CodexSnapshot {
         let preview = CodexiOSPreviewData.snapshot(now: Date(), planType: plan)
         return CodexSnapshot(capturedAt: preview.capturedAt, executablePath: "Design fixture",
-            account: .init(authType: "chatGPT", email: nil, planType: plan), limits: preview.limits)
+            account: .init(authType: "chatGPT", email: "fixture@example.invalid", planType: plan), limits: preview.limits)
     }
 }
 

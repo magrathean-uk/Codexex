@@ -4,6 +4,10 @@ import Foundation
 extension CodexMenuBarModel {
     /// The selected folder with what was read from it; a previous folder's coverage never appears here.
     var localUsageSettingsDetail: String {
+        if isLocalUsageStopped {
+            if case .unavailable(let message) = localUsageLoadState { return message }
+            return "Off. Choose a folder to show local activity."
+        }
         let path = codexSessionsPath ?? "~/.codex/sessions"
         let presentation = CodexLocalUsagePresentation.resolve(
             summary: localUsageSummary, loadState: localUsageLoadState)
@@ -128,34 +132,6 @@ extension CodexMenuBarModel {
     var connectedPlanText: String {
         if previewModeEnabled { return "Sample data" }
         return snapshot?.account.displayPlan.map { "\($0) plan" } ?? "Subscription"
-    }
-
-    var accountDetail: String? {
-        if previewModeEnabled {
-            return "Sample data is active. Leave Preview Mode to read your live quota."
-        }
-        if let deviceCode = authDeviceCode {
-            if isSigningIn {
-                return "Code \(deviceCode) · Waiting for approval in your browser."
-            }
-            return "Code \(deviceCode) · Open your browser, approve sign-in, then check status here."
-        }
-        if isSigningOut {
-            return "Finishing account sign-out."
-        }
-        if isSigningIn {
-            return "Requesting a device code from ChatGPT."
-        }
-        if let snapshot {
-            return snapshot.account.displaySubtitle
-        }
-        if let lastError {
-            return lastError
-        }
-        if hasResolvedAuthState {
-            return "Sign in to load quota."
-        }
-        return nil
     }
 
     private func userFacingStatusMessage(for error: String) -> String {

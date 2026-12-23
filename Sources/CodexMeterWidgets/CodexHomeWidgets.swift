@@ -20,7 +20,7 @@ struct MonitoringTimelineProvider: TimelineProvider {
         // carries the same snapshot, so none can advance the observation time. Only the app obtains new data.
         let entries = MonitoringWidgetTimeline.entryDates(for: value, now: now)
             .map { MonitoringWidgetEntry(date: $0, snapshot: value) }
-        completion(Timeline(entries: entries, policy: .after(now.addingTimeInterval(15 * 60))))
+        completion(Timeline(entries: entries, policy: .after(MonitoringWidgetTimeline.reloadDate(now: now))))
     }
     private var sample: MonitoringWidgetEntry {
         let now = Date()
@@ -39,7 +39,7 @@ struct CodexSubscriptionWidget: Widget {
         }
         .configurationDisplayName("Subscription quota")
         .description("Codex allowance and reset times from your latest check.")
-        .supportedFamilies([.systemSmall, .systemMedium])
+        .supportedFamilies([.systemSmall, .systemMedium, .accessoryCircular, .accessoryRectangular, .accessoryInline])
     }
 }
 
@@ -70,6 +70,12 @@ struct MonitoringHomeWidgetView: View {
         return environmentFamily
         #endif
     }
+    private var isAccessory: Bool {
+        switch family {
+        case .accessoryCircular, .accessoryRectangular, .accessoryInline: true
+        default: false
+        }
+    }
     private let accent = CodexMeterDesign.Tone.allowance.color
     private var compactText: Bool { dynamicTypeSize.isAccessibilitySize }
     private var quota: MonitoringQuotaPresentation { entry.snapshot.quotaPresentation(now: entry.date) }
@@ -80,20 +86,90 @@ struct MonitoringHomeWidgetView: View {
     private var checkedText: String { showsAPI ? api.checkedText : quota.checkedText }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: compactText ? 4 : 6) {
-            header
-            if showsAPI { apiContent } else { quotaContent }
-            Spacer(minLength: 0)
-            footer
+        layout
+            .foregroundStyle(.primary)
+            .containerBackground(for: .widget) { isAccessory ? Color.clear : Self.backgroundColor }
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(showsAPI ? "Codexex API balance" : "Codexex subscription quota")
+            .accessibilityValue(accessibilitySummary)
+            .accessibilityHint(link.isConnectionRecovery && !showsAPI ? "Opens Codexex to connect" : "Opens Codexex")
+            .widgetURL(link.url)
+    }
+
+    @ViewBuilder private var layout: some View {
+        switch family {
+        case .accessoryCircular: circular
+        case .accessoryRectangular: rectangular
+        case .accessoryInline: inline
+        default:
+            VStack(alignment: .leading, spacing: compactText ? 4 : 6) {
+                header
+                if showsAPI { apiContent } else { quotaContent }
+                Spacer(minLength: 0)
+                footer
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        .foregroundStyle(.primary)
-        .containerBackground(for: .widget) { Self.backgroundColor }
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel(showsAPI ? "Codexex API balance" : "Codexex subscription quota")
-        .accessibilityValue(accessibilitySummary)
-        .accessibilityHint(link.isConnectionRecovery ? "Opens Codexex to connect" : "Opens Codexex")
-        .widgetURL(link.url)
+    }
+
+    // MARK: Lock Screen (subscription only)
+
+    /// "Sample" or "Stale": what qualifies the reading, for layouts without a footer.
+    private var readingMark: String? {
+        if entry.snapshot.isPreview { return "Sample" }
+        return isStale && hasObservation ? "Stale" : nil
+    }
+
+    @ViewBuilder private var circular: some View {
+        if !quota.isDiscreet, let row = quota.limiting {
+            Gauge(value: row.leftFraction) {
+                Text(readingMark ?? (row.period == .fiveHour ? "5h" : "Wk")).minimumScaleFactor(0.5)
+            } currentValueLabel: {
+                Text(row.leftText).minimumScaleFactor(0.5)
+            }
+            .gaugeStyle(.accessoryCircular)
+            .privacySensitive()
+        } else {
+            ZStack {
+                AccessoryWidgetBackground()
+                Image(systemName: quota.level.systemImage).font(.title2)
+            }
+        }
+    }
+
+    private var rectangular: some View {
+        VStack(alignment: .leading, spacing: 1) {
+            HStack(alignment: .firstTextBaseline, spacing: 4) {
+                if quota.isDiscreet {
+                    Text(quota.level.title).font(.headline).widgetAccentable()
+                } else if let row = quota.limiting {
+                    Text("\(row.name) \(row.leftText) left").font(.headline).widgetAccentable().privacySensitive()
+                } else {
+                    Text("Quota unavailable").font(.headline).widgetAccentable()
+                }
+                Spacer(minLength: 0)
+                if let readingMark { Text(readingMark).font(.caption2.weight(.semibold)) }
+            }
+            if let row = quota.limiting {
+                Text(quota.isDiscreet ? "\(row.name) · \(row.resetShortText)" : row.resetShortText).font(.caption)
+            }
+            Text(hasObservation ? checkedText : "Open Codexex to connect").font(.caption2).foregroundStyle(.secondary)
+        }
+        .lineLimit(1)
+        .minimumScaleFactor(0.7)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+    }
+
+    @ViewBuilder private var inline: some View {
+        let mark = readingMark.map { "\($0) · " } ?? ""
+        if quota.isDiscreet {
+            Label(mark + quota.level.title, systemImage: quota.level.systemImage)
+        } else if let row = quota.limiting {
+            Label("\(mark)\(row.name) \(row.leftText) left", systemImage: "gauge.with.dots.needle.67percent")
+                .privacySensitive()
+        } else {
+            Label("Quota unavailable", systemImage: "gauge.with.dots.needle.67percent")
+        }
     }
 
     // MARK: Header and footer
@@ -127,8 +203,13 @@ struct MonitoringHomeWidgetView: View {
                 .lineLimit(2)
                 .minimumScaleFactor(0.8)
         } else {
-            Text("Open Codexex to connect").font(.caption2).foregroundStyle(.secondary).lineLimit(1)
+            Text(notCheckedText).font(.caption2).foregroundStyle(.secondary).lineLimit(showsAPI ? 2 : 1)
         }
+    }
+
+    /// A missing balance does not mean a missing key: balance access can be off, or its check can have failed.
+    private var notCheckedText: String {
+        showsAPI ? "Open Codexex to check your balance" : "Open Codexex to connect"
     }
 
     // MARK: API
@@ -178,8 +259,11 @@ struct MonitoringHomeWidgetView: View {
     }
 
     private func amountText(_ row: MonitoringQuotaRow, style: Font.TextStyle) -> some View {
-        HStack(alignment: .firstTextBaseline, spacing: 3) {
+        let tone = CodexMeterDesign.Tone.allowance(usedPercent: row.usedPercent, resetPassed: row.resetStatus.isPassed)
+        return HStack(alignment: .firstTextBaseline, spacing: 3) {
+            // The figure stays neutral until the shared rule says that the allowance is used up.
             Text(row.leftText).font(CodexMeterDesign.metric(style))
+                .foregroundStyle(tone == .exhausted ? tone.color : .primary)
             Text("left").font(.caption).foregroundStyle(.secondary)
         }
         .lineLimit(1)
@@ -219,7 +303,7 @@ struct MonitoringHomeWidgetView: View {
     private func unavailable(_ message: String) -> some View {
         VStack(alignment: .leading, spacing: 2) {
             Text(message).font(.headline).lineLimit(2)
-            Text(link.isConnectionRecovery ? "Tap to connect" : "Tap to check").font(.caption).foregroundStyle(.secondary)
+            Text(link.isConnectionRecovery && !showsAPI ? "Tap to connect" : "Tap to check").font(.caption).foregroundStyle(.secondary)
         }
     }
 
@@ -244,7 +328,7 @@ struct MonitoringHomeWidgetView: View {
             parts.append(isStale ? "Stale. Update needed" : "Up to date")
             parts.append(checkedText)
         } else {
-            parts.append("Open Codexex to connect")
+            parts.append(notCheckedText)
         }
         return parts.joined(separator: ". ")
     }

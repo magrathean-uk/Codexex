@@ -1,10 +1,10 @@
-use anyhow::{Context, Result, bail};
+use anyhow::{Result, anyhow, bail};
 use chrono::Utc;
 use codex_client::build_reqwest_client_with_custom_ca;
 use codex_login::token_data::parse_chatgpt_jwt_claims;
 use codex_login::{
     AuthCredentialsStoreMode, AuthDotJson, AuthKeyringBackendKind, TokenData, load_auth_dot_json,
-    logout, save_auth,
+    logout, logout_with_revoke, save_auth,
 };
 use codex_protocol::auth::AuthMode;
 use reqwest::Response;
@@ -12,10 +12,12 @@ use reqwest::StatusCode;
 use reqwest::header::RETRY_AFTER;
 use serde::de::{self, Deserializer};
 use serde::{Deserialize, Serialize};
+use std::io;
 use std::path::Path;
 use std::time::{Duration, SystemTime};
-use tokio::runtime::Builder;
+use tokio::time::timeout;
 
+use crate::connection::{block_on, request_error};
 use crate::flow_registry;
 use crate::protocol::HelperResponse;
 use crate::secure_file_permissions::harden_helper_state_permissions;
@@ -105,23 +107,21 @@ where
     s.trim().parse::<u64>().map_err(de::Error::custom)
 }
 
-fn runtime() -> Result<tokio::runtime::Runtime> {
-    Builder::new_current_thread()
-        .enable_all()
-        .build()
-        .context("failed to create helper runtime")
-}
-
 fn client() -> Result<reqwest::Client> {
     build_reqwest_client_with_custom_ca(
         reqwest::Client::builder().timeout(Duration::from_secs(AUTH_HTTP_TIMEOUT_SECS)),
     )
-    .map_err(Into::into)
+    .map_err(|_| anyhow!("failed to prepare the connection to OpenAI"))
+}
+
+/// The library's own text can name a path, so only the kind of the failure is passed on.
+fn storage_error(action: &str, error: &io::Error) -> anyhow::Error {
+    anyhow!("{action}: {}", error.kind())
 }
 
 pub fn begin_device_auth() -> Result<HelperResponse> {
     let opts = state::server_options()?;
-    let device_code = runtime()?.block_on(request_device_code(&opts))?;
+    let device_code = block_on(request_device_code(&opts))?;
     let flow_id = flow_registry::insert(device_code.clone())?;
     Ok(HelperResponse::DeviceAuthStarted {
         flow_id,
@@ -140,9 +140,7 @@ pub fn poll_device_auth(flow_id: &str) -> Result<HelperResponse> {
     match flow_registry::begin_poll(trimmed)? {
         flow_registry::FlowAction::Wait { .. } => Ok(pending_response()),
         flow_registry::FlowAction::Poll(device_code, claim) => {
-            let outcome = match runtime()
-                .and_then(|runtime| runtime.block_on(poll_for_token_once(&opts, &device_code)))
-            {
+            let outcome = match block_on(poll_for_token_once(&opts, &device_code)) {
                 Ok(outcome) => outcome,
                 Err(error) => {
                     let _ = flow_registry::defer(trimmed, claim, None, false);
@@ -204,7 +202,7 @@ fn discard_stored_sign_in(codex_home: &Path, tokens: Option<&TokenExchangeResp>)
         AuthCredentialsStoreMode::File,
         AuthKeyringBackendKind::default(),
     )
-    .context("failed to read the saved sign-in")?;
+    .map_err(|error| storage_error("failed to read the saved sign-in", &error))?;
     let is_from_flow = tokens.is_none_or(|tokens| {
         saved_auth
             .as_ref()
@@ -217,19 +215,34 @@ fn discard_stored_sign_in(codex_home: &Path, tokens: Option<&TokenExchangeResp>)
             AuthCredentialsStoreMode::File,
             AuthKeyringBackendKind::default(),
         )
-        .context("failed to remove the cancelled sign-in")?;
+        .map_err(|error| storage_error("failed to remove the cancelled sign-in", &error))?;
     }
     Ok(())
 }
 
+/// The library waits ten seconds for OpenAI. A cancel or a reset has less time than that.
+const REVOKE_TIME_LIMIT: Duration = Duration::from_secs(4);
+
+/// Removes the saved sign-in, then asks OpenAI to cancel its token. The library deletes the file before
+/// it sends that request, so neither a failure nor the time limit leaves a sign-in behind.
 pub fn sign_out() -> Result<HelperResponse> {
     let codex_home = state::codex_home()?;
     flow_registry::clear_all_with(|| {
-        let _ = logout(
-            &codex_home,
-            AuthCredentialsStoreMode::File,
-            AuthKeyringBackendKind::default(),
-        )?;
+        block_on(async {
+            let route_config = state::auth_route_config();
+            let logout = logout_with_revoke(
+                &codex_home,
+                AuthCredentialsStoreMode::File,
+                AuthKeyringBackendKind::default(),
+                &route_config,
+            );
+            match timeout(REVOKE_TIME_LIMIT, logout).await {
+                Ok(result) => result
+                    .map(|_| ())
+                    .map_err(|error| storage_error("failed to remove the saved sign-in", &error)),
+                Err(_) => Ok(()),
+            }
+        })?;
         Ok(())
     })?;
     Ok(HelperResponse::SignedOut)
@@ -247,14 +260,13 @@ fn exchange_and_finish(
     opts: &codex_login::ServerOptions,
     code: ApprovedDeviceCode,
 ) -> Result<HelperResponse> {
-    let outcome =
-        match runtime().and_then(|runtime| runtime.block_on(exchange_approved_login(opts, code))) {
-            Ok(outcome) => outcome,
-            Err(error) => {
-                let _ = flow_registry::defer(flow_id, claim, None, false);
-                return Err(error);
-            }
-        };
+    let outcome = match block_on(exchange_approved_login(opts, code)) {
+        Ok(outcome) => outcome,
+        Err(error) => {
+            let _ = flow_registry::defer(flow_id, claim, None, false);
+            return Err(error);
+        }
+    };
     match outcome {
         ExchangeOutcome::Exchanged(tokens) => {
             if !flow_registry::mark_exchanged(flow_id, claim, tokens.clone())? {
@@ -332,7 +344,7 @@ async fn request_device_code(opts: &codex_login::ServerOptions) -> Result<Stored
         .body(body)
         .send()
         .await
-        .map_err(std::io::Error::other)?;
+        .map_err(request_error)?;
 
     if !resp.status().is_success() {
         let status = resp.status();
@@ -344,8 +356,7 @@ async fn request_device_code(opts: &codex_login::ServerOptions) -> Result<Stored
         bail!("device code request failed with status {status}");
     }
 
-    let body = resp.text().await.map_err(std::io::Error::other)?;
-    let user_code: UserCodeResp = serde_json::from_str(&body).map_err(std::io::Error::other)?;
+    let user_code = resp.json::<UserCodeResp>().await.map_err(request_error)?;
 
     Ok(StoredDeviceCode {
         verification_url: format!("{base_url}/codex/device"),
@@ -374,14 +385,14 @@ async fn poll_for_token_once(
         .body(body)
         .send()
         .await
-        .map_err(std::io::Error::other)?;
+        .map_err(request_error)?;
 
     let status = resp.status();
     if status.is_success() {
         let payload = resp
             .json::<ApprovedDeviceCode>()
             .await
-            .map_err(std::io::Error::other)?;
+            .map_err(request_error)?;
         return Ok(PollOutcome::Approved(payload));
     }
 
@@ -440,7 +451,7 @@ async fn exchange_approved_login(
         .body(body)
         .send()
         .await
-        .map_err(std::io::Error::other)?;
+        .map_err(request_error)?;
 
     let status = resp.status();
     if !status.is_success() {
@@ -460,7 +471,7 @@ async fn exchange_approved_login(
     let tokens = resp
         .json::<TokenExchangeResp>()
         .await
-        .map_err(std::io::Error::other)?;
+        .map_err(request_error)?;
     Ok(ExchangeOutcome::Exchanged(tokens))
 }
 
@@ -498,7 +509,9 @@ fn parse_retry_after(value: &str, now: SystemTime) -> Option<Duration> {
 
 fn persist_tokens(opts: &codex_login::ServerOptions, tokens: TokenExchangeResp) -> Result<()> {
     let mut token_data = TokenData {
-        id_token: parse_chatgpt_jwt_claims(&tokens.id_token).map_err(std::io::Error::other)?,
+        // A decoding error can quote the claims, so it is not passed on.
+        id_token: parse_chatgpt_jwt_claims(&tokens.id_token)
+            .map_err(|_| anyhow!("OpenAI sent a sign-in token that could not be read"))?,
         access_token: tokens.access_token,
         refresh_token: tokens.refresh_token,
         // Same as pre-0.173 records: upstream treats missing provenance/owner as legacy and keeps them usable.
@@ -524,7 +537,7 @@ fn persist_tokens(opts: &codex_login::ServerOptions, tokens: TokenExchangeResp) 
         AuthCredentialsStoreMode::File,
         AuthKeyringBackendKind::default(),
     )
-    .context("failed to persist approved ChatGPT login")?;
+    .map_err(|error| storage_error("failed to save the approved ChatGPT sign-in", &error))?;
     harden_helper_state_permissions(&opts.codex_home)?;
     Ok(())
 }

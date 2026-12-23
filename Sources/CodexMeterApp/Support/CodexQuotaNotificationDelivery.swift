@@ -1,4 +1,5 @@
 #if os(macOS)
+import CodexMeterCore
 import Foundation
 import UserNotifications
 
@@ -12,6 +13,10 @@ protocol CodexQuotaNotificationDelivering: Sendable {
     func authorizationState(requestIfNeeded: Bool) async -> CodexNotificationAuthorizationState
     /// Notices describe one account, so they leave Notification Centre with it.
     func removeAllDelivered()
+    /// Removes the notices of windows that are over, so none is left beside the one of the next window.
+    func removeOutdated(snapshot: CodexSnapshot, receipts: CodexQuotaNotificationReceipts, now: Date) async
+    /// Removes delivered notices and anything still pending, whatever the settings recorded about them.
+    func removeAll()
 }
 
 extension CodexQuotaNotificationDelivering {
@@ -20,16 +25,8 @@ extension CodexQuotaNotificationDelivering {
     }
 
     func removeAllDelivered() {}
-}
-
-struct CodexNoopQuotaNotificationDelivery: CodexQuotaNotificationDelivering {
-    func deliver(_ notifications: [CodexQuotaNotification]) async -> [CodexQuotaNotificationDeliveryResult] {
-        notifications.map { CodexQuotaNotificationDeliveryResult(notification: $0, delivered: true) }
-    }
-
-    func authorizationState(requestIfNeeded: Bool) async -> CodexNotificationAuthorizationState {
-        .authorized
-    }
+    func removeOutdated(snapshot: CodexSnapshot, receipts: CodexQuotaNotificationReceipts, now: Date) async {}
+    func removeAll() { removeAllDelivered() }
 }
 
 final class CodexUserNotificationDelivery: CodexQuotaNotificationDelivering, @unchecked Sendable {
@@ -84,9 +81,38 @@ final class CodexUserNotificationDelivery: CodexQuotaNotificationDelivering, @un
         centerProvider().removeAllDeliveredNotifications()
     }
 
+    func removeOutdated(snapshot: CodexSnapshot, receipts: CodexQuotaNotificationReceipts, now: Date) async {
+        let center = centerProvider()
+        let outdated = await deliveredIdentifiers(center: center).filter { identifier in
+            // A notice is named by its fingerprint. The reminder that was handed over ahead of time has one fixed
+            // name, so its receipt says which window it describes.
+            let fingerprint = identifier.hasSuffix(".\(CodexQuotaNotificationKind.fiveHourResetSoon.rawValue)")
+                ? receipts.deliveredFingerprints[.fiveHourResetSoon] : identifier
+            return fingerprint.map {
+                CodexQuotaNotificationPlanner.isOutdated(fingerprint: $0, snapshot: snapshot, now: now)
+            } ?? false
+        }
+        guard outdated.isEmpty == false else { return }
+        center.removeDeliveredNotifications(withIdentifiers: outdated)
+    }
+
+    func removeAll() {
+        let center = centerProvider()
+        center.removeAllPendingNotificationRequests()
+        center.removeAllDeliveredNotifications()
+    }
+
     /// Never asks: an unanswered prompt would hold the refresh that waits for this delivery.
     private func canDeliver(center: UNUserNotificationCenter) async -> Bool {
         await authorizationState(requestIfNeeded: false) == .authorized
+    }
+
+    private func deliveredIdentifiers(center: UNUserNotificationCenter) async -> [String] {
+        await withCheckedContinuation { continuation in
+            center.getDeliveredNotifications { notifications in
+                continuation.resume(returning: notifications.map(\.request.identifier))
+            }
+        }
     }
 
     private func authorizationStatus(center: UNUserNotificationCenter) async -> UNAuthorizationStatus {

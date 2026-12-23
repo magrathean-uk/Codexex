@@ -421,6 +421,7 @@ final class CodexUsageInsightsTests: XCTestCase {
         let hot = makeWeek(from: 46, through: 48) { 40 * $0 / 48 }
         let hotForecast = CodexUsageHistoryAnalytics.forecast(from: single + hot, series: .weekly)
         XCTAssertEqual(hotForecast.projectedPercentAtReset ?? -1, 140, accuracy: 0.001)
+        XCTAssertEqual(hotForecast.modelReadiness?.cycleCount, 2)
 
         // The reset moves by 20 seconds halfway: the first half still belongs to a finished week.
         let quiet = makeWeek(from: 46, through: 48) { 20 * $0 / 48 }
@@ -433,6 +434,27 @@ final class CodexUsageInsightsTests: XCTestCase {
         XCTAssertEqual(exact.confidence, .patternMatched)
         XCTAssertEqual(moved.confidence, .patternMatched)
         XCTAssertEqual(moved.projectedPercentAtReset ?? -1, exact.projectedPercentAtReset ?? -2, accuracy: 0.001)
+    }
+
+    func testWeeksOfAnotherPlanDoNotFeedTheEstimate() {
+        func week(_ weeksAgo: Int, plan: String?, end: Double, through lastHour: Double = 167.5) -> [CodexUsageHistorySample] {
+            makeWeek(weeksAgo: weeksAgo, through: lastHour) { end * $0 / lastHour }.map {
+                CodexUsageHistorySample(capturedAt: $0.capturedAt, fiveHour: $0.fiveHour, weekly: $0.weekly, planType: plan)
+            }
+        }
+        func projection(earlierPlans: [String?]) -> Double? {
+            let earlier = earlierPlans.enumerated().flatMap { week($0.offset + 1, plan: $0.element, end: 90) }
+            return CodexUsageHistoryAnalytics.forecast(
+                from: earlier + week(0, plan: "pro", end: 2, through: 10),
+                series: .weekly
+            ).projectedPercentAtReset
+        }
+
+        XCTAssertEqual(projection(earlierPlans: ["pro", "pro"]) ?? -1, 90, accuracy: 0.001)
+        XCTAssertNil(projection(earlierPlans: ["plus", "plus"]))
+        // Stored before plans were: they count as the plan of the next reading that names one.
+        XCTAssertEqual(projection(earlierPlans: [nil, nil]) ?? -1, 90, accuracy: 0.001)
+        XCTAssertNil(projection(earlierPlans: ["plus", nil, nil]))
     }
 
     func testEarlierWeeksDoNotReplaceTheOwnPaceLateInTheWeek() {

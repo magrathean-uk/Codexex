@@ -1,4 +1,5 @@
 pub mod auth;
+mod connection;
 pub mod flow_registry;
 pub mod protocol;
 pub mod quota;

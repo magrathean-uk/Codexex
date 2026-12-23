@@ -1,4 +1,5 @@
 import CodexMeterCore
+import CryptoKit
 import Foundation
 import UIKit
 import Observation
@@ -44,6 +45,12 @@ protocol CodexiOSPushRegistering {
     func enable() async
     func disable() async
     func didRegister(deviceToken: Data) async
+    /// Part of resetting the app, after `disable()`.
+    func clearLocalRecords()
+}
+
+extension CodexiOSPushRegistering {
+    func clearLocalRecords() {}
 }
 
 struct CodexiOSPushRegistrationRecord: Codable, Equatable, Sendable {
@@ -86,9 +93,13 @@ final class CodexiOSPushRegistrationManager: CodexiOSPushRegistering {
     private static let enabledKey = "ios.liveActivity.pushWakeEnabled"
     private static let requestTimeout: TimeInterval = 10
     private static let registeredAtKey = "ios.liveActivity.pushRegisteredAt"
+    private static let registeredTokenHashKey = "ios.liveActivity.pushRegisteredTokenHash"
+    /// The relay can drop an installation without telling the app, so an unchanged token is sent again after a day.
+    private static let registrationRenewalInterval: TimeInterval = 24 * 60 * 60
     private static let registrationStateKey = "ios.liveActivity.pushRegistrationState"
     private static let wakeReceiptKey = "ios.liveActivity.lastWakeReceipt"
     private static let testWakeCooldownKey = "ios.liveActivity.testWakeCooldownUntil"
+    static let wakeReceiptFileURL = URL.cachesDirectory.appending(path: "CodexexAPNsWake.json")
 
     private(set) var registrationState: CodexiOSPushRegistrationState = .disabled
     private(set) var registeredAt: Date?
@@ -106,10 +117,11 @@ final class CodexiOSPushRegistrationManager: CodexiOSPushRegistering {
     private var debugTestPhase: String?
     func recordDebugTestPhase(_ phase: String) {
         debugTestPhase = phase
-        publishDiagnostics()
+        writeDiagnostics()
     }
     #endif
     private let diagnosticsFileURL: URL?
+    private let wakeReceiptFileURL: URL?
 
     private let store: CodexiOSPushRegistrationStore
     private let defaults: UserDefaults
@@ -131,6 +143,7 @@ final class CodexiOSPushRegistrationManager: CodexiOSPushRegistering {
         defaults: UserDefaults = .standard,
         session: URLSession = .shared,
         diagnosticsFileURL: URL? = URL.cachesDirectory.appending(path: "CodexexAPNsDiagnostics.json"),
+        wakeReceiptFileURL: URL? = CodexiOSPushRegistrationManager.wakeReceiptFileURL,
         registrationRetryDelay: Duration = .seconds(30),
         registerForRemoteNotifications: @escaping @MainActor @Sendable () -> Void = {
             UIApplication.shared.registerForRemoteNotifications()
@@ -140,6 +153,7 @@ final class CodexiOSPushRegistrationManager: CodexiOSPushRegistering {
         self.defaults = defaults
         self.session = session
         self.diagnosticsFileURL = diagnosticsFileURL
+        self.wakeReceiptFileURL = wakeReceiptFileURL
         self.registrationRetryDelay = registrationRetryDelay
         self.registerForRemoteNotifications = registerForRemoteNotifications
         if let diagnosticsFileURL,
@@ -169,20 +183,25 @@ final class CodexiOSPushRegistrationManager: CodexiOSPushRegistering {
     func enable() async {
         // Recovery may run in both the foreground and a background wake. An
         // already-enabled recovery must not invalidate an in-flight retry.
-        if defaults.bool(forKey: Self.enabledKey) == false {
+        let wasEnabled = defaults.bool(forKey: Self.enabledKey)
+        defaults.set(true, forKey: Self.enabledKey)
+        if wasEnabled == false {
             desiredStateVersion &+= 1
             setRegistrationState(.pending)
         }
-        defaults.set(true, forKey: Self.enabledKey)
         registerForRemoteNotifications()
     }
 
     func disable() async {
         // A repeated removal keeps the version. A new one would make the first removal forget to clear
         // the record, and the relay would receive the same request again.
-        if defaults.bool(forKey: Self.enabledKey) { desiredStateVersion &+= 1 }
+        let wasEnabled = defaults.bool(forKey: Self.enabledKey)
+        if wasEnabled { desiredStateVersion &+= 1 }
         defaults.set(false, forKey: Self.enabledKey)
+        defaults.removeObject(forKey: Self.registeredTokenHashKey)
         setRegistrationState(.disabled)
+        // The last write until wakes are enabled again, so the file does not keep an old state.
+        if wasEnabled { writeDiagnostics() }
         testWakeStatus = nil
         pendingDeviceToken = nil
         endRegistrationRetries()
@@ -216,10 +235,22 @@ final class CodexiOSPushRegistrationManager: CodexiOSPushRegistering {
         guard defaults.bool(forKey: Self.enabledKey) else { return }
         guard deviceToken.isEmpty == false else { return }
         let token = deviceToken.map { String(format: "%02x", $0) }.joined()
+        guard isAlreadyRegistered(token) == false else { return }
         pendingDeviceToken = token
         let stateVersion = desiredStateVersion
 
         await registerPendingDeviceToken(token, stateVersion: stateVersion)
+    }
+
+    /// iOS hands over the same token at each opening and wake. The relay needs it again only once in a while.
+    private func isAlreadyRegistered(_ token: String) -> Bool {
+        guard registrationState == .registered, pendingDeviceToken == nil, let registeredAt,
+              defaults.string(forKey: Self.registeredTokenHashKey) == Self.tokenHash(token) else { return false }
+        return (0..<Self.registrationRenewalInterval).contains(Date().timeIntervalSince(registeredAt))
+    }
+
+    private static func tokenHash(_ token: String) -> String {
+        SHA256.hash(data: Data(token.utf8)).map { String(format: "%02x", $0) }.joined()
     }
 
     func didFailRemoteRegistration() {
@@ -236,10 +267,7 @@ final class CodexiOSPushRegistrationManager: CodexiOSPushRegistering {
         defer { isRequestingTestWake = false }
         do {
             guard let record = try store.load() else { throw URLError(.userAuthenticationRequired) }
-            var request = URLRequest(url: Self.endpoint.appending(path: record.installationID).appending(path: "wake"))
-            request.httpMethod = "POST"
-            request.timeoutInterval = Self.requestTimeout
-            request.setValue("Bearer \(record.installationSecret)", forHTTPHeaderField: "Authorization")
+            let request = Self.request("POST", for: record, action: "wake")
             recordRequest(method: "POST", response: nil)
             let (data, response) = try await session.data(for: request)
             recordRequest(method: "POST", response: response)
@@ -299,7 +327,25 @@ final class CodexiOSPushRegistrationManager: CodexiOSPushRegistering {
         publishDiagnostics()
     }
 
-    func recordSystemState() { publishDiagnostics() }
+    func clearLocalRecords() {
+        testWakeCooldownTask?.cancel()
+        testWakeCooldownTask = nil
+        isTestWakeCoolingDown = false
+        testWakeStatus = nil
+        lastWake = nil
+        registeredAt = nil
+        isLiveActivityRunning = nil
+        lastRequestMethod = nil
+        lastHTTPStatus = nil
+        lastRequestAt = nil
+        lastTestWakeHTTPStatus = nil
+        for key in [Self.wakeReceiptKey, Self.registeredAtKey, Self.registeredTokenHashKey, Self.testWakeCooldownKey] {
+            defaults.removeObject(forKey: key)
+        }
+        for url in [diagnosticsFileURL, wakeReceiptFileURL].compactMap({ $0 }) {
+            try? FileManager.default.removeItem(at: url)
+        }
+    }
 
     private func recordRequest(method: String, response: URLResponse?) {
         lastRequestMethod = method
@@ -309,7 +355,13 @@ final class CodexiOSPushRegistrationManager: CodexiOSPushRegistering {
         publishDiagnostics()
     }
 
+    /// The file only helps to examine background updates, so nothing is written while they are off.
     private func publishDiagnostics() {
+        guard defaults.bool(forKey: Self.enabledKey) else { return }
+        writeDiagnostics()
+    }
+
+    private func writeDiagnostics() {
         guard let diagnosticsFileURL else { return }
         var value: [String: Any] = [
             "registrationState": registrationState.rawValue,
@@ -356,16 +408,10 @@ final class CodexiOSPushRegistrationManager: CodexiOSPushRegistering {
         publishDiagnostics()
     }
 
-    /// Called at foreground entry and by the bounded retry task. A token is
-    /// retried only while the corresponding Live Activity remains enabled.
-    func retryPendingRegistration() async {
-        guard defaults.bool(forKey: Self.enabledKey) else { return }
-        guard let pendingDeviceToken else {
-            // A transient UIKit/APNs failure happens before a token exists.
-            // Foreground recovery must retry that stage, not just relay PUTs.
-            if registrationState == .pending { registerForRemoteNotifications() }
-            return
-        }
+    /// Called by the bounded retry task. A token is retried only while the corresponding Live Activity
+    /// remains enabled. Opening the app does not come here: `enable()` asks iOS for the token again.
+    private func retryPendingRegistration() async {
+        guard defaults.bool(forKey: Self.enabledKey), let pendingDeviceToken else { return }
         await registerPendingDeviceToken(
             pendingDeviceToken,
             stateVersion: desiredStateVersion
@@ -401,10 +447,10 @@ final class CodexiOSPushRegistrationManager: CodexiOSPushRegistering {
                     return
                 }
                 self.pendingDeviceToken = nil
-                self.setRegistrationState(.registered)
                 self.registeredAt = Date()
                 self.defaults.set(self.registeredAt, forKey: Self.registeredAtKey)
-                self.publishDiagnostics()
+                self.defaults.set(Self.tokenHash(token), forKey: Self.registeredTokenHashKey)
+                self.setRegistrationState(.registered)
                 self.endRegistrationRetries()
             } catch {
                 guard self.desiredStateVersion == stateVersion,
@@ -458,10 +504,7 @@ final class CodexiOSPushRegistrationManager: CodexiOSPushRegistering {
     }
 
     private func register(_ record: CodexiOSPushRegistrationRecord, deviceToken: String) async throws {
-        var request = URLRequest(url: Self.endpoint.appending(path: record.installationID))
-        request.httpMethod = "PUT"
-        request.timeoutInterval = Self.requestTimeout
-        request.setValue("Bearer \(record.installationSecret)", forHTTPHeaderField: "Authorization")
+        var request = Self.request("PUT", for: record)
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         request.httpBody = try JSONEncoder().encode([
             "deviceToken": deviceToken,
@@ -487,16 +530,28 @@ final class CodexiOSPushRegistrationManager: CodexiOSPushRegistering {
     }
 
     private func unregister(_ record: CodexiOSPushRegistrationRecord) async throws {
-        var request = URLRequest(url: Self.endpoint.appending(path: record.installationID))
-        request.httpMethod = "DELETE"
-        request.timeoutInterval = Self.requestTimeout
-        request.setValue("Bearer \(record.installationSecret)", forHTTPHeaderField: "Authorization")
+        let request = Self.request("DELETE", for: record)
         recordRequest(method: "DELETE", response: nil)
         let (_, response) = try await session.data(for: request)
         recordRequest(method: "DELETE", response: response)
         guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode) else {
             throw URLError(.badServerResponse)
         }
+    }
+
+    private static func request(
+        _ method: String, for record: CodexiOSPushRegistrationRecord, action: String? = nil
+    ) -> URLRequest {
+        var url = endpoint.appending(path: record.installationID)
+        if let action { url.append(path: action) }
+        var request = URLRequest(url: url)
+        request.httpMethod = method
+        request.timeoutInterval = requestTimeout
+        request.httpShouldHandleCookies = false
+        request.setValue("Bearer \(record.installationSecret)", forHTTPHeaderField: "Authorization")
+        // URLSession would otherwise add the device's preferred languages.
+        request.setValue("*", forHTTPHeaderField: "Accept-Language")
+        return request
     }
 
     private static var environment: String {

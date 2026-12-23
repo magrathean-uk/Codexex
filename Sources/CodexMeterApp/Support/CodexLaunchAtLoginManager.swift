@@ -24,7 +24,7 @@ enum CodexLaunchAtLoginManager {
         }
 
         let actual = isEnabled
-        CodexAppSettings.launchAtLoginEnabled = actual
+        CodexAppSettingsStore().setLaunchAtLoginEnabled(actual)
         return CodexLaunchAtLoginChangeResult(
             isEnabled: actual, errorMessage: errorMessage,
             requiresApproval: enabled && SMAppService.mainApp.status == .requiresApproval)
@@ -33,7 +33,7 @@ enum CodexLaunchAtLoginManager {
     @discardableResult
     static func syncStoredState() -> Bool {
         let actual = isEnabled
-        CodexAppSettings.launchAtLoginEnabled = actual
+        CodexAppSettingsStore().setLaunchAtLoginEnabled(actual)
         return actual
     }
 
@@ -43,6 +43,12 @@ enum CodexLaunchAtLoginManager {
 
     static var isEnabled: Bool {
         SMAppService.mainApp.status == .enabled
+    }
+
+    /// macOS keeps the login item, also while it still waits for approval.
+    static var isRegistered: Bool {
+        let status = SMAppService.mainApp.status
+        return status == .enabled || status == .requiresApproval
     }
 }
 #endif

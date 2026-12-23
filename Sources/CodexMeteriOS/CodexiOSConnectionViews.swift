@@ -31,6 +31,10 @@ struct CodexiOSSubscriptionConnectionView: View {
                             Text("Device code").font(.subheadline).foregroundStyle(.secondary)
                             Text(code).font(.title2.monospaced().bold()).textSelection(.enabled)
                                 .accessibilityIdentifier("ios.signIn.deviceCode")
+                            if let address = model.verificationURL {
+                                Text(verbatim: address.absoluteString).font(.footnote).foregroundStyle(.secondary).textSelection(.enabled)
+                                    .accessibilityIdentifier("ios.signIn.address")
+                            }
                             Button(CodexSignInApprovalOutcome.copyTitle, systemImage: "doc.on.doc") { model.copyCode() }
                                 .buttonStyle(.bordered).accessibilityIdentifier("ios.signIn.copyCode")
                         }.padding(.vertical, 8)
@@ -94,7 +98,9 @@ struct CodexiOSSubscriptionConnectionView: View {
         if let outcome = model.signInApproval {
             switch outcome {
             case .waiting: return nil
-            case .codeCopied, .browserUnavailable, .stillPending, .timedOut, .expired, .cancelled:
+            // The service says whether it asked, and how long to wait before it asks again.
+            case .stillPending: return model.statusMessage
+            case .codeCopied, .browserUnavailable, .timedOut, .expired, .cancelled:
                 return outcome.message
             }
         }
@@ -127,7 +133,7 @@ struct CodexiOSAPIConnectionView: View {
                         Text("Prepaid balance")
                             .fixedSize(horizontal: false, vertical: true)
                         if !dynamicTypeSize.isAccessibilitySize { Spacer(minLength: 8) }
-                        Text(monitor.balance.map { OpenAIAPIFormatting.currency($0.remainingUSD, code: "USD") } ?? (monitor.unofficialBalanceEnabled ? "Unavailable" : "Off"))
+                        Text(monitor.balance.map { OpenAIAPIFormatting.balance($0) } ?? (monitor.unofficialBalanceEnabled ? "Unavailable" : "Off"))
                             .foregroundStyle(.secondary)
                             .fixedSize(horizontal: false, vertical: true)
                     }
@@ -201,12 +207,8 @@ private struct CodexiOSAPIKeySetupView: View {
             } }
             if monitor.hasKey || monitor.deletionPending {
                 Section {
-                    Button(monitor.deletionPending ? "Retry key removal" : "Disconnect monitoring", role: .destructive) {
-                        monitor.setUnofficialBalanceEnabled(false)
-                        monitor.disconnect()
-                        Task { await OpenAIBillingWebsiteData.clear() }
-                    }.disabled(preview)
-                }
+                    Button(monitor.deletionPending ? "Retry key removal" : "Disconnect monitoring", role: .destructive) { monitor.disconnectAndClearSignIn() }.disabled(preview)
+                } footer: { if monitor.hasKey, let note = monitor.disconnectNote { Text(note) } }
             }
         }
         .navigationTitle("API key").navigationBarTitleDisplayMode(.inline)
@@ -246,10 +248,12 @@ private struct CodexiOSPrepaidBalanceView: View {
         Form {
             Section {
                 LabeledContent("Remaining") {
-                    Text(monitor.balance.map { OpenAIAPIFormatting.currency($0.remainingUSD, code: "USD") } ?? (monitor.unofficialBalanceEnabled ? "Unavailable" : "Off")).monospacedDigit()
+                    Text(monitor.balance.map { OpenAIAPIFormatting.balance($0) } ?? (monitor.unofficialBalanceEnabled ? "Unavailable" : "Off")).monospacedDigit()
                 }
-                if let balance = monitor.balance { LabeledContent("Balance checked", value: balance.fetchedAt.formatted(date: .abbreviated, time: .shortened)) }
-                else if let date = monitor.validatedAt { LabeledContent(monitor.isValidated ? "Connection verified" : "Last verified", value: date.formatted(date: .abbreviated, time: .shortened)) }
+                if let balance = monitor.balance {
+                    LabeledContent("Balance checked", value: balance.fetchedAt.formatted(date: .abbreviated, time: .shortened))
+                    Text(monitor.organizationText).foregroundStyle(.secondary)
+                } else if let date = monitor.validatedAt { LabeledContent(monitor.isValidated ? "Connection verified" : "Last verified", value: date.formatted(date: .abbreviated, time: .shortened)) }
                 LabeledContent("Automatic balance", value: monitor.unofficialBalanceEnabled ? "On" : "Off")
             } footer: { Text(monitor.unofficialBalanceEnabled ? "The billing sign-in replaces a saved API key. A connection check time is not a balance check time." : "Balance monitoring is off by choice. This is not a failed check; API key access and reports work without it.") }
             Section {
@@ -282,7 +286,7 @@ private struct CodexiOSPrepaidBalanceView: View {
             Button("Cancel", role: .cancel) {}
             Button("Enable unofficial balance") { monitor.setUnofficialBalanceEnabled(true); if monitor.unofficialBalanceEnabled { openSignIn() } }
         } message: {
-            Text("This is not an official or provider-approved method. It uses an undocumented billing endpoint and may breach account terms, resulting in account restrictions, suspension or a ban. Codexex copies the session token that the billing page uses. This token gives access to your OpenAI account and stays in this device’s Keychain until you replace it or disconnect. Sign-in cookies persist in the app’s own browser storage across retries and restarts. Disable stops monitoring; Disconnect, Remove saved browser sign-in or Reset App also clears the browser login. Private endpoints may change or stop working. Enable only if you accept these risks." + (monitor.billingSignInImpact.map { "\n\n" + $0 } ?? ""))
+            Text(monitor.unofficialBalanceWarning)
         }
         .sheet(isPresented: $showingLogin) {
             if monitor.unofficialBalanceEnabled && !preview {

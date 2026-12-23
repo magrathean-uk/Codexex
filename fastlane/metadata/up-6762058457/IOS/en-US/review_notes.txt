@@ -1,9 +1,11 @@
 No demo account is required. On the welcome screen, tap Try preview to inspect sample subscription quota, reset times, Codex credits and local history offline. Open Settings using the gear button. Preview mode is also available in Settings > Data.
 
-Open Settings > Accounts > OpenAI API to inspect API setup and preview monitoring. Standard API keys verify API access; organization Admin keys provide usage and cost reports. The app does not generate content. Optional prepaid balance monitoring has a separate billing sign-in and an explicit notice before it is enabled.
+Open Settings > Accounts > OpenAI API to inspect API setup and preview monitoring. Standard API keys verify API access; organization Admin keys provide usage and cost reports. The app does not generate content. Prepaid balance monitoring is optional, unofficial and off by default: it uses a separate billing sign-in and an undocumented billing endpoint, and an explicit notice explains the account risk before it can be switched on.
 
-The widget extension offers subscription quota and API balance in small and medium Home Screen widgets. Live Activities display subscription quota and start explicitly from Settings after a real account reading. Background updates use content-free app wake notifications; the phone obtains readings directly from the provider. Delivery timing is controlled by iOS.
+The widget extension offers subscription quota and API balance in small and medium Home Screen widgets, and subscription quota in Lock Screen widgets. Live Activities display subscription quota and start explicitly from the dashboard or Settings after a real account reading. Background updates use content-free app wake notifications; the phone obtains readings directly from the provider. Delivery timing is controlled by iOS.
 
 Settings > Notifications has an opt-in toggle for local quota notifications. The permission prompt appears only when it is switched on, never at launch or onboarding. They are calculated and scheduled on the device, and preview mode shows the section but never schedules notifications.
 
-Saved credentials and browser sign-in remain on the device. The optional wake service does not receive provider credentials, account identity, quota values or usage history. Diagnostics remain local.
+Saved credentials and browser sign-in remain on the device. The optional wake service does not receive provider credentials, account identity, quota values or usage history. Background-update diagnostics remain on the device.
+
+The app sends crash, hang and resource reports to crash.magrathean.uk and, once a day, anonymous usage counts to data.magrathean.uk. Both servers are run by Magrathean. The app sends nothing unless a remote switch at data.magrathean.uk, read in the last 24 hours, allows it. Neither contains a user or installation identifier, account details, quota values or balances. There is no in-app setting; the Privacy Policy describes both.

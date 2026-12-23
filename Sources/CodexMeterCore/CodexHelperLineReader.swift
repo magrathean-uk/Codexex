@@ -9,11 +9,11 @@ public enum CodexHelperLineReaderError: LocalizedError, Sendable, Equatable {
     public var errorDescription: String? {
         switch self {
         case .timeout:
-            return "Helper timed out before returning a response."
+            return "OpenAI took too long to respond. Check your connection and try again."
         case .responseTooLarge:
-            return "Helper response exceeded the maximum line size."
+            return "The Codexex helper sent an answer that is too long to read. Try again."
         case .closed:
-            return "Helper process closed unexpectedly."
+            return "The Codexex helper stopped before it answered. Try again."
         }
     }
 }

@@ -34,6 +34,11 @@ public struct CodexLocalTokenUsage: Codable, Sendable, Equatable {
         return min(1, Double(cachedInputTokens) / Double(inputTokens))
     }
 
+    /// Input that did not come from the cache, plus the output.
+    public var uncachedTokens: Int {
+        codexSaturatingNonnegativeAdd(inputTokens - cachedInputTokens, outputTokens)
+    }
+
     public func adding(_ other: CodexLocalTokenUsage) -> CodexLocalTokenUsage {
         CodexLocalTokenUsage(
             inputTokens: codexSaturatingNonnegativeAdd(inputTokens, other.inputTokens),
@@ -95,6 +100,8 @@ public struct CodexLocalUsageEntry: Codable, Sendable, Equatable, Identifiable {
     public let sourcePath: String
     public let commandCount: Int
     public let rateLimits: CodexLocalRateLimits?
+    /// What the session had used in total when Codex wrote this row; nil when the row does not say.
+    public let cumulativeTotalTokens: Int?
 
     public init(
         id: String,
@@ -106,7 +113,8 @@ public struct CodexLocalUsageEntry: Codable, Sendable, Equatable, Identifiable {
         tokens: CodexLocalTokenUsage,
         sourcePath: String,
         commandCount: Int,
-        rateLimits: CodexLocalRateLimits?
+        rateLimits: CodexLocalRateLimits?,
+        cumulativeTotalTokens: Int? = nil
     ) {
         self.id = id
         self.timestamp = timestamp
@@ -118,6 +126,7 @@ public struct CodexLocalUsageEntry: Codable, Sendable, Equatable, Identifiable {
         self.sourcePath = sourcePath
         self.commandCount = max(0, commandCount)
         self.rateLimits = rateLimits
+        self.cumulativeTotalTokens = cumulativeTotalTokens
     }
 }
 
@@ -211,22 +220,6 @@ public struct CodexLocalModelSummary: Codable, Sendable, Equatable, Identifiable
         self.model = model
         self.entryCount = entryCount
         self.tokens = tokens
-    }
-}
-
-public struct CodexLocalUsageBlock: Codable, Sendable, Equatable, Identifiable {
-    public let id: String
-    public let startsAt: Date
-    public let endsAt: Date
-    public let tokens: CodexLocalTokenUsage
-    public let entryCount: Int
-
-    public init(id: String, startsAt: Date, endsAt: Date, tokens: CodexLocalTokenUsage, entryCount: Int) {
-        self.id = id
-        self.startsAt = startsAt
-        self.endsAt = endsAt
-        self.tokens = tokens
-        self.entryCount = entryCount
     }
 }
 
@@ -345,12 +338,9 @@ public struct CodexLocalUsageSummary: Codable, Sendable, Equatable {
     public let capturedAt: Date
     public let dataPath: String
     public let total: CodexLocalUsagePeriodSummary
-    public let today: CodexLocalUsagePeriodSummary
-    public let week: CodexLocalUsagePeriodSummary
     public let sessions: [CodexLocalSessionSummary]
     public let projects: [CodexLocalProjectSummary]
     public let modelSummaries: [CodexLocalModelSummary]
-    public let fiveHourBlocks: [CodexLocalUsageBlock]
     public let wasteSignals: [CodexLocalWasteSignal]
     public let configReport: CodexLocalConfigReport
     public let latestProjectName: String?
@@ -364,12 +354,9 @@ public struct CodexLocalUsageSummary: Codable, Sendable, Equatable {
         capturedAt: Date,
         dataPath: String,
         total: CodexLocalUsagePeriodSummary,
-        today: CodexLocalUsagePeriodSummary,
-        week: CodexLocalUsagePeriodSummary,
         sessions: [CodexLocalSessionSummary],
         projects: [CodexLocalProjectSummary],
         modelSummaries: [CodexLocalModelSummary],
-        fiveHourBlocks: [CodexLocalUsageBlock],
         wasteSignals: [CodexLocalWasteSignal],
         configReport: CodexLocalConfigReport,
         latestProjectName: String?,
@@ -382,12 +369,9 @@ public struct CodexLocalUsageSummary: Codable, Sendable, Equatable {
         self.capturedAt = capturedAt
         self.dataPath = dataPath
         self.total = total
-        self.today = today
-        self.week = week
         self.sessions = sessions
         self.projects = projects
         self.modelSummaries = modelSummaries
-        self.fiveHourBlocks = fiveHourBlocks
         self.wasteSignals = wasteSignals
         self.configReport = configReport
         self.latestProjectName = latestProjectName
@@ -496,6 +480,7 @@ public struct CodexLocalUsageCoverage: Codable, Sendable, Equatable {
 
 public struct CodexLocalUsageParserState: Codable, Sendable, Equatable {
     public var sessionID: String?
+    public var forkedFromID: String?
     public var projectPath: String?
     public var model: String?
     public var turnID: String?
@@ -504,9 +489,12 @@ public struct CodexLocalUsageParserState: Codable, Sendable, Equatable {
     public var isDiscardingOversizedLine: Bool
     public var pendingLineByteCount: Int
     public var hasParsedUnterminatedLine: Bool
+    /// The total of the last token row, to recognise a row that Codex writes again.
+    public var cumulativeTotalTokens: Int?
 
     public init(
         sessionID: String? = nil,
+        forkedFromID: String? = nil,
         projectPath: String? = nil,
         model: String? = nil,
         turnID: String? = nil,
@@ -514,9 +502,11 @@ public struct CodexLocalUsageParserState: Codable, Sendable, Equatable {
         parsedLineCount: Int = 0,
         isDiscardingOversizedLine: Bool = false,
         pendingLineByteCount: Int = 0,
-        hasParsedUnterminatedLine: Bool = false
+        hasParsedUnterminatedLine: Bool = false,
+        cumulativeTotalTokens: Int? = nil
     ) {
         self.sessionID = sessionID
+        self.forkedFromID = forkedFromID
         self.projectPath = projectPath
         self.model = model
         self.turnID = turnID
@@ -525,6 +515,7 @@ public struct CodexLocalUsageParserState: Codable, Sendable, Equatable {
         self.isDiscardingOversizedLine = isDiscardingOversizedLine
         self.pendingLineByteCount = max(0, pendingLineByteCount)
         self.hasParsedUnterminatedLine = hasParsedUnterminatedLine
+        self.cumulativeTotalTokens = cumulativeTotalTokens
     }
 }
 

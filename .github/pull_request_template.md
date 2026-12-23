@@ -8,4 +8,4 @@ List checks run and their results. Name any blockers. For UI or Live Activity ch
 
 ## Review notes
 
-Note relevant privacy, helper/XPC, generated-project, dependency, or licence changes. Remove private data from screenshots and logs. Follow CONTRIBUTING.md and the applicable AGENTS.md scope.
+Note relevant privacy, helper/XPC, generated-project, dependency, or licence changes. Remove private data from screenshots and logs. Never post vulnerability details here; follow the [security policy](https://github.com/magrathean-uk/Codexex/security/policy). Follow CONTRIBUTING.md and AGENTS.md.

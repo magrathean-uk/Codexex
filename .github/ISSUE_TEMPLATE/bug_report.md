@@ -6,7 +6,7 @@ labels: ''
 assignees: ''
 ---
 
-For security issues, use SECURITY.md instead of a public issue. Remove account details, credentials, private paths, and session content before posting.
+For security issues, follow the [security policy](https://github.com/magrathean-uk/Codexex/security/policy) instead of opening a public issue. Remove account details, credentials, private paths, and session content before posting.
 
 ## Environment
 

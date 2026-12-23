@@ -14,22 +14,17 @@ private final class IsolationWidgetRecorder: CodexiOSWidgetPublishing {
 }
 
 @MainActor
-private final class IsolationPush: CodexiOSPushRegistering {
-    func enable() async {}
-    func disable() async {}
-    func didRegister(deviceToken: Data) async {}
-}
-
-@MainActor
 final class CodexiOSSourceIsolationTests: XCTestCase {
     private let now = Date(timeIntervalSince1970: 1_800_000_000)
 
     private func monitor(
         key: Bool,
-        transport: (@Sendable (URLRequest) async throws -> (Data, HTTPURLResponse))? = nil
+        transport: @escaping @Sendable (URLRequest) async throws -> (Data, HTTPURLResponse) = { _ in
+            throw OpenAIAPIError.unavailable
+        }
     ) -> OpenAIMonitorModel {
         OpenAIMonitorModel(
-            client: transport.map { OpenAIAPIClient(transport: $0) } ?? OpenAIAPIClient(),
+            client: OpenAIAPIClient(transport: transport),
             load: { key ? .init(key: "sk-test-isolation", kind: .regular) : nil },
             persist: { _ in }, delete: {}, loadConsent: { false }, persistConsent: { _ in }
         )
@@ -42,16 +37,12 @@ final class CodexiOSSourceIsolationTests: XCTestCase {
         api: OpenAIMonitorModel,
         defaults: UserDefaults? = nil
     ) -> CodexiOSModel {
-        CodexiOSModel(
+        CodexiOSModel.forTests(
             service: service,
             defaults: defaults ?? UserDefaults(suiteName: "Isolation.\(UUID().uuidString)")!,
-            historyStore: CodexUsageHistoryStore(fileURL: URL.temporaryDirectory.appendingPathComponent(UUID().uuidString).appendingPathComponent("history.json")),
             liveActivityManager: activity,
-            backgroundRefreshScheduler: StubBackgroundRefreshScheduler(),
-            pushRegistrationManager: IsolationPush(),
             widgetPublisher: widgets,
-            apiMonitor: api,
-            openURLAction: { _ in true }, copyTextAction: { _ in }
+            apiMonitor: api
         )
     }
 
@@ -121,14 +112,13 @@ final class CodexiOSSourceIsolationTests: XCTestCase {
     func testRetryCooldownIsSharedAndEndsAtTheDeadline() async {
         let service = StubCodexiOSService(outcomeHandler: { .unavailable(
             message: "Try later.", hasStoredCredentials: true,
-            retry: .init(retryAfter: Date().addingTimeInterval(0.2), isTransient: true)) })
+            retry: .init(retryAfter: Date().addingTimeInterval(3), isTransient: true)) })
         let model = makeModel(service: service, widgets: IsolationWidgetRecorder(installed: false), api: monitor(key: false))
         await model.refresh()
         XCTAssertTrue(model.isRetryCoolingDown)
         let epoch = model.retryCooldownEpoch
-        try? await Task.sleep(for: .milliseconds(500))
+        await waitUntil(timeout: 30) { model.retryCooldownEpoch > epoch }
         XCTAssertFalse(model.isRetryCoolingDown)
-        XCTAssertGreaterThan(model.retryCooldownEpoch, epoch)
     }
 
     func testPreviewNeverReachesLiveActivityAndEndsRunningOne() async {
@@ -141,7 +131,7 @@ final class CodexiOSSourceIsolationTests: XCTestCase {
         model.enablePreviewMode()
         await model.refresh()
         await model.startLiveActivity()
-        try? await Task.sleep(for: .milliseconds(200))
+        await waitUntil { await activity.recordedCalls().contains(.stop) }
 
         let calls = await activity.recordedCalls()
         XCTAssertFalse(calls.contains { if case .update = $0 { true } else if case .start = $0 { true } else if case .markStale = $0 { true } else { false } })

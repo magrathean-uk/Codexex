@@ -2,11 +2,11 @@
 
 ## Reporting a vulnerability
 
-Report a vulnerability privately to `contact@magrathean.uk` with the subject
-`SECURITY: Codexex`. If GitHub presents a private vulnerability-reporting form
-for this repository, it may also be used. Do not post credentials, private
-keys, signing certificates, database dumps, or exploit details in public
-issues.
+Do not open a public issue, discussion or pull request for a suspected
+vulnerability. Use GitHub's **Report a vulnerability** button on this
+repository's Security and quality tab, or email <contact@magrathean.uk> with the
+subject `SECURITY: Codexex`. Do not post credentials, private keys, signing
+certificates, database dumps, or exploit details in public.
 
 Include the affected version or commit, platform, reproduction steps, expected
 impact, and redacted evidence. The repository does not establish a response or
@@ -69,6 +69,5 @@ No safe harbour covers phishing, credential stuffing, accessing private producti
 ## Limitations
 
 The checkout shows an optional `push.magrathean.uk` integration but does not
-establish its deployed configuration or whether GitHub private reporting is
-enabled. Treat those as deployment questions rather than source-level
-assurances.
+establish its deployed configuration. Treat that as a deployment question rather
+than a source-level assurance.

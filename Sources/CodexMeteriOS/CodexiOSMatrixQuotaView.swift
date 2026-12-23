@@ -50,6 +50,7 @@ struct CodexiOSMatrixQuotaView: View {
     let onOpenSettings: () -> Void
     @State private var motion = CodexiOSMatrixMotion()
     @AppStorage(CodexiOSSettingsKeys.showUsedQuota) private var showUsedQuota = false
+    @AppStorage(CodexiOSSettingsKeys.refreshIntervalSeconds) private var refreshIntervalSeconds = 300
     @State private var speedMultiplier = matrixDefaultSpeedMultiplier
     @State private var dragStartSpeed = matrixDefaultSpeedMultiplier
     @State private var density = matrixDefaultDensity
@@ -69,13 +70,14 @@ struct CodexiOSMatrixQuotaView: View {
             snapshot: model.snapshot,
             showUsedQuota: showUsedQuota,
             error: model.errorMessage,
-            isSample: model.previewModeEnabled
+            isSample: model.previewModeEnabled,
+            statusMessage: model.statusMessage
         )
     }
 
-    /// Nothing animates for an unavailable reading, a hidden view, a background scene or Reduce Motion.
+    /// Nothing animates for an unavailable reading, an empty level, a hidden view, a background scene or Reduce Motion.
     private func isAnimating(_ reading: CodexiOSMatrixReading) -> Bool {
-        reading.isAvailable && reduceMotion == false && scenePhase == .active && isVisible
+        matrixHasMovingPicture(fillPercent: reading.displayPercent) && reduceMotion == false && scenePhase == .active && isVisible
     }
 
     private var activeRenderInterval: TimeInterval {
@@ -127,7 +129,14 @@ struct CodexiOSMatrixQuotaView: View {
                     }
 
                     TimelineView(.everyMinute) { timeline in
-                        label(CodexiOSMatrixLabel.make(reading, now: timeline.date), width: proxy.size.width)
+                        label(
+                            CodexiOSMatrixLabel.make(
+                                reading,
+                                now: timeline.date,
+                                ageLimit: MonitoringWidgetSnapshot.ageLimit(refreshInterval: Double(refreshIntervalSeconds))
+                            ),
+                            width: proxy.size.width
+                        )
                     }
                     .padding(.top, 16)
 
@@ -422,7 +431,6 @@ let matrixDefaultSpeedMultiplier = 1.0
 let matrixDefaultDensity = 0.5
 let matrixDisplayFPS = 60.0
 let matrixLowPowerDisplayFPS = 30.0
-let matrixRenderInterval = 1.0 / matrixDisplayFPS
 let matrixMotionSamplingInterval = 1.0 / 30.0
 
 func matrixRenderInterval(lowPowerMode: Bool) -> TimeInterval {

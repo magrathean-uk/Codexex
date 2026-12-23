@@ -268,7 +268,7 @@ struct CodexForecastModelReadiness: Equatable {
 }
 
 enum CodexUsageHistoryAnalytics {
-    private static let resetSkewTolerance: TimeInterval = 5 * 60
+    static let resetSkewTolerance: TimeInterval = 5 * 60
     private static let mlRequiredHistoryDays = 30
     private static let mlRequiredSamples = 40
     private static let mlRequiredWeeklyCycles = 4
@@ -279,6 +279,7 @@ enum CodexUsageHistoryAnalytics {
         let usedPercent: Double
         let resetsAt: Date?
         let windowDurationMinutes: Int?
+        let planType: String?
     }
 
     private struct HistoricalProjection {
@@ -341,7 +342,8 @@ enum CodexUsageHistoryAnalytics {
                     date: sample.capturedAt,
                     usedPercent: window.usedPercent,
                     resetsAt: window.resetsAt,
-                    windowDurationMinutes: window.windowDurationMinutes
+                    windowDurationMinutes: window.windowDurationMinutes,
+                    planType: sample.planType
                 ))
             }
             if let window = sample.weekly {
@@ -349,7 +351,8 @@ enum CodexUsageHistoryAnalytics {
                     date: sample.capturedAt,
                     usedPercent: window.usedPercent,
                     resetsAt: window.resetsAt,
-                    windowDurationMinutes: window.windowDurationMinutes
+                    windowDurationMinutes: window.windowDurationMinutes,
+                    planType: sample.planType
                 ))
             }
         }
@@ -622,7 +625,7 @@ enum CodexUsageHistoryAnalytics {
         expectedResetAt: Date? = nil,
         now: Date? = nil
     ) -> CodexUsageForecast {
-        let allObservations = prepared.observations(for: series)
+        let allObservations = currentPlanObservations(in: prepared.observations(for: series))
         let modelReadiness = self.modelReadiness(observations: allObservations, series: series)
         let observations = currentCycleObservations(from: allObservations)
         if let latestReset = observations.last?.resetsAt {
@@ -932,7 +935,13 @@ enum CodexUsageHistoryAnalytics {
             historyDays = 0
         }
 
-        let cycleCount = Set(observations.compactMap(\.resetsAt)).count
+        var cycleCount = 0
+        var cycleReset: Date?
+        for resetAt in observations.compactMap(\.resetsAt).sorted() {
+            if let cycleReset, resetTimesMatch(resetAt, cycleReset) { continue }
+            cycleReset = resetAt
+            cycleCount += 1
+        }
         let requiredCycles = series == .weekly ? mlRequiredWeeklyCycles : mlRequiredFiveHourCycles
         return CodexForecastModelReadiness(
             historyDays: historyDays,
@@ -942,13 +951,6 @@ enum CodexUsageHistoryAnalytics {
             requiredSamples: mlRequiredSamples,
             requiredCycles: requiredCycles
         )
-    }
-
-    static func currentCyclePoints(
-        from samples: [CodexUsageHistorySample],
-        series: CodexUsageHistorySeries
-    ) -> [CodexUsageHistoryPoint] {
-        currentCyclePoints(observations: resolvedObservations(from: samples, series: series), series: series)
     }
 
     static func currentCyclePoints(
@@ -984,10 +986,27 @@ enum CodexUsageHistoryAnalytics {
                 date: sample.capturedAt,
                 usedPercent: window.usedPercent,
                 resetsAt: window.resetsAt,
-                windowDurationMinutes: window.windowDurationMinutes
+                windowDurationMinutes: window.windowDurationMinutes,
+                planType: sample.planType
             )
         }
         .sorted { $0.date < $1.date }
+    }
+
+    /// The readings made under the plan of the newest one: a percentage of another plan's allowance
+    /// says nothing about this one. Readings without a plan were stored before plans were, so they
+    /// count as the plan of the next reading that names one.
+    private static func currentPlanObservations(in observations: [Observation]) -> [Observation] {
+        guard let currentPlan = observations.last(where: { $0.planType != nil })?.planType else {
+            return observations
+        }
+        var plan = currentPlan
+        var kept: [Observation] = []
+        for observation in observations.reversed() {
+            plan = observation.planType ?? plan
+            if plan == currentPlan { kept.append(observation) }
+        }
+        return kept.reversed()
     }
 
     static func currentCycleObservations(from observations: [Observation]) -> [Observation] {

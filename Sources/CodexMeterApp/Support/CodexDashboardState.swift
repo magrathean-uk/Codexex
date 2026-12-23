@@ -6,15 +6,6 @@ enum CodexLocalUsageLoadState: Sendable, Equatable {
     case loading
     case available
     case unavailable(String)
-
-    var statusText: String {
-        switch self {
-        case .idle: return "Not checked"
-        case .loading: return "Indexing local sessions"
-        case .available: return "Available"
-        case .unavailable(let message): return message
-        }
-    }
 }
 
 struct CodexDashboardState {
@@ -25,21 +16,18 @@ struct CodexDashboardState {
     var usageHistory: [CodexUsageHistorySample] = []
     /// Why history could not be read or saved, if it could not. Nil when history is healthy.
     var usageHistoryFailure: String?
+    /// Stored readings that name no account. They are not part of `usageHistory`.
+    var unassignedHistoryCount = 0
     var usageInsights: CodexUsageInsights?
     var localUsageSummary: CodexLocalUsageSummary?
     /// The folder `localUsageSummary` was read from. Nil for sample data, which has no folder.
     var localUsageSourceKey: String?
     var localUsageLoadState: CodexLocalUsageLoadState = .idle
 
-    mutating func setHistory(_ history: [CodexUsageHistorySample], now: Date = Date()) {
-        usageHistory = history
-        usageHistoryFailure = nil
-        refreshInsights(now: now)
-    }
-
     mutating func setHistory(_ state: CodexHistoryRepositoryState) {
         usageHistory = state.samples
         usageHistoryFailure = state.failure
+        unassignedHistoryCount = state.unassignedCount
         usageInsights = state.insights
     }
 
@@ -68,21 +56,13 @@ struct CodexDashboardState {
         }
     }
 
-    mutating func applySnapshot(_ snapshot: CodexSnapshot, history: [CodexUsageHistorySample]) {
-        self.snapshot = snapshot
-        lastUpdatedAt = snapshot.capturedAt
-        lastError = nil
-        usageHistory = history
-        usageHistoryFailure = nil
-        refreshInsights(now: snapshot.capturedAt)
-    }
-
     mutating func applySnapshot(_ snapshot: CodexSnapshot, historyState: CodexHistoryRepositoryState) {
         self.snapshot = snapshot
         lastUpdatedAt = snapshot.capturedAt
         lastError = nil
         usageHistory = historyState.samples
         usageHistoryFailure = historyState.failure
+        unassignedHistoryCount = historyState.unassignedCount
         usageInsights = historyState.insights
     }
 
@@ -97,23 +77,30 @@ struct CodexDashboardState {
         if keepHistory == false {
             usageHistory = []
             usageHistoryFailure = nil
+            unassignedHistoryCount = 0
         }
         if keepLocalUsage == false {
-            localUsageSummary = nil
-            localUsageSourceKey = nil
-            localUsageLoadState = .idle
+            clearLocalUsage()
         }
         refreshInsights(now: now)
     }
 
-    mutating func setError(_ message: String?, now: Date = Date()) {
+    mutating func clearLocalUsage() {
+        localUsageSummary = nil
+        localUsageSourceKey = nil
+        localUsageLoadState = .idle
+    }
+
+    /// The forecast stays as it is: a failed check changes none of its inputs.
+    mutating func setError(_ message: String?) {
         lastError = message
-        refreshInsights(now: now)
     }
 
     mutating func applyPreview(now: Date) {
         snapshot = CodexPreviewData.snapshot(now: now)
         usageHistory = CodexPreviewData.history(now: now)
+        usageHistoryFailure = nil
+        unassignedHistoryCount = 0
         localUsageSummary = CodexPreviewData.localUsageSummary(now: now)
         localUsageSourceKey = nil
         localUsageLoadState = .available

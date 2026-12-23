@@ -153,12 +153,11 @@ struct CodexiOSShellView: View {
     private func runAutoRefreshLoop() async {
         guard refreshWhenActive, scenePhase == .active else { return }
         while Task.isCancelled == false {
-            try? await Task.sleep(for: .seconds(Double(max(refreshIntervalSeconds, 300))))
+            // The model knows when a source is due; a short tick also finds an early retry after a failure.
+            try? await Task.sleep(for: .seconds(30))
             guard Task.isCancelled == false else { return }
-            if model.canAutoRefresh {
-                // A phase change ends this timer, but not a check that has started.
-                await Task { await model.refresh() }.value
-            }
+            // A phase change ends this timer, but not a check that has started.
+            await Task { await model.refreshDueSources() }.value
         }
     }
 }

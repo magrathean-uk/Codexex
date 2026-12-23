@@ -36,6 +36,31 @@ import Testing
         #expect(MonitoringWidgetSnapshot(apiRemainingUSD: 5).isValid == false)
     }
 
+    @Test func ageLimitFollowsTheRefreshIntervalAndIsOptional() throws {
+        #expect(MonitoringWidgetSnapshot.ageLimit(refreshInterval: 300) == 1_800)
+        #expect(MonitoringWidgetSnapshot.ageLimit(refreshInterval: 3_600) == 7_200)
+        let quota = CodexSnapshot(capturedAt: now, executablePath: "Synthetic", account: .init(authType: "chatGPT", email: nil, planType: "plus"),
+            limits: [.init(id: "codex", rawLimitName: nil, bucket: .codex, primary: nil,
+                          secondary: .init(usedPercent: 32, windowDurationMinutes: 10_080, resetsAt: nil), credits: nil)])
+        let hourly = MonitoringWidgetSnapshot(snapshot: quota, apiRemainingUSD: 5, apiUpdatedAt: now, ageLimit: 7_200)
+        #expect(!hourly.quotaIsStale(at: now.addingTimeInterval(7_199)) && !hourly.apiIsStale(at: now.addingTimeInterval(7_199)))
+        #expect(hourly.quotaIsStale(at: now.addingTimeInterval(7_200)) && hourly.apiIsStale(at: now.addingTimeInterval(7_200)))
+        let balance = MonitoringWidgetSnapshot(apiRemainingUSD: 5, apiUpdatedAt: now, ageLimit: 4_000)
+        #expect(MonitoringWidgetTimeline.entryDates(for: balance, now: now).contains(now.addingTimeInterval(4_000)))
+
+        var object = try #require(JSONSerialization.jsonObject(with: JSONEncoder().encode(hourly)) as? [String: Any])
+        object.removeValue(forKey: "ageLimit")
+        let earlier = try JSONDecoder().decode(MonitoringWidgetSnapshot.self, from: JSONSerialization.data(withJSONObject: object))
+        #expect(earlier.isValid)
+        #expect(earlier.quotaIsStale(at: now.addingTimeInterval(1_800)) && earlier.apiIsStale(at: now.addingTimeInterval(1_800)))
+    }
+
+    @Test func nextTimelineIsAskedForWhileAgeTextStillHasEntries() {
+        let reload = MonitoringWidgetTimeline.reloadDate(now: now)
+        #expect(reload == now.addingTimeInterval(3 * 3_600))
+        #expect(MonitoringWidgetTimeline.entryDates(for: .empty, now: now).last == reload)
+    }
+
     @Test func signOutClearsTheStoredQuotaWhileTheBalanceIsNegative() throws {
         let directory = URL.temporaryDirectory.appendingPathComponent("widget-test-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: directory) }

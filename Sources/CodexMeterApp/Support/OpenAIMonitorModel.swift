@@ -19,6 +19,9 @@ final class OpenAIMonitorModel {
     /// Why the last entered key was refused while the saved connection stays in use.
     private(set) var replacementError: String?
     private(set) var validatedAt: Date?
+    /// When the saved connection was last tried, also when the check failed or could not send a request.
+    /// A locked key or a cancelled check does not count, so the source stays due.
+    private(set) var lastTriedAt: Date?
     private(set) var unofficialBalanceEnabled = false
     /// The kind being verified while a replacement is pending; the saved connection is unchanged until it succeeds.
     private(set) var pendingReplacementKind: OpenAIAPIKeyKind?
@@ -81,6 +84,17 @@ final class OpenAIMonitorModel {
     }
     /// A new billing sign-in helps only when OpenAI refused the saved session or balance access is off.
     var needsReconnect: Bool { hasKey && keyKind == .billingSession && (wasRefused || !unofficialBalanceEnabled) }
+    /// The key exists but could not be read while the device was locked, which says nothing about the last reading.
+    var keyIsLocked: Bool { error == OpenAIAPICredentialStore.CredentialError.locked.localizedDescription }
+    /// Whether a check can return the dollars remaining. A locked key has an unknown kind, so it counts as one that can.
+    var canCheckBalance: Bool { unofficialBalanceEnabled && (keyIsLocked || (hasKey && keyKind == .billingSession)) }
+    var organizationText: String { organizationID.map { "Organization: \($0)" } ?? "Default billing organization" }
+    /// Shown before unofficial balance access is enabled.
+    var unofficialBalanceWarning: String { Self.unofficialBalanceRisk + (billingSignInImpact.map { "\n\n" + $0 } ?? "") }
+    /// Shown beside Disconnect.
+    var disconnectNote: String? {
+        keyKind == .billingSession ? "Disconnect removes only the copy that Codexex keeps. The session may stay valid until you log out of all sessions at OpenAI." : nil
+    }
     /// Continue may only imply a verified choice when nothing is pending or failed.
     var canContinue: Bool { isValidated && !isRefreshing && error == nil && replacementError == nil && pendingReplacementKind == nil }
     /// Warning shown before saving a key of `kind` over the saved one.
@@ -96,7 +110,7 @@ final class OpenAIMonitorModel {
         guard enabled != preview else { return }
         preview = enabled
         cancelPendingRequest()
-        lastAttempt = nil
+        lastAttempt = nil; lastTriedAt = nil
         isValidated = false
         wasRefused = false
         report = nil
@@ -164,7 +178,7 @@ final class OpenAIMonitorModel {
                 self.hasKey = true; self.keyKind = kind; self.organizationID = credential.organizationID; self.isValidated = true; self.report = result.report
                 self.wasRefused = false
                 self.balance = result.balance; self.balanceError = result.balanceError
-                self.validatedAt = now; self.lastAttempt = now; self.isRefreshing = false
+                self.validatedAt = now; self.lastAttempt = now; self.lastTriedAt = now; self.isRefreshing = false
                 self.pendingReplacementKind = nil
                 if kind == .billingSession { self.billingSignIn = .succeeded }
                 onSaved()
@@ -186,7 +200,7 @@ final class OpenAIMonitorModel {
         guard let task = refreshTask else { return }
         let currentGeneration = generation
         await withTaskCancellationHandler { await task.value } onCancel: { task.cancel() }
-        if Task.isCancelled, isRefreshing, generation == currentGeneration { cancelPendingRequest() }
+        if Task.isCancelled, isRefreshing, generation == currentGeneration { cancelPendingRequest(); lastTriedAt = nil }
     }
 
     /// The native confirmation dialog is the only UI entry point for enabling this.
@@ -198,7 +212,7 @@ final class OpenAIMonitorModel {
         cancelPendingRequest()
         balance = nil
         balanceError = enabled ? nil : Self.balanceDisabledMessage
-        lastAttempt = nil
+        lastAttempt = nil; lastTriedAt = nil
         if keyKind == .billingSession { isValidated = false; validatedAt = nil }
         do {
             try persistConsent(enabled)
@@ -214,12 +228,18 @@ final class OpenAIMonitorModel {
     func disconnect() {
         guard !preview else { return }
         cancelPendingRequest()
-        hasKey = false; isValidated = false; wasRefused = false; organizationID = nil; report = nil; balance = nil; balanceError = nil; error = nil; validatedAt = nil; lastAttempt = nil
+        hasKey = false; isValidated = false; wasRefused = false; organizationID = nil; report = nil; balance = nil; balanceError = nil; error = nil; validatedAt = nil; lastAttempt = nil; lastTriedAt = nil
         do { try deleteCredential(); setDeletionPending(false) }
         catch {
             setDeletionPending(true)
             self.error = "Monitoring stopped, but Keychain could not remove the API key. Unlock the device and retry removal."
         }
+    }
+    /// The Disconnect button: balance access goes off, and the credential and the browser sign-in are removed.
+    func disconnectAndClearSignIn() {
+        setUnofficialBalanceEnabled(false)
+        disconnect()
+        Task { await OpenAIBillingWebsiteData.clear() }
     }
     /// A reset clears the stored settings, and with them the mark of a removal that did not finish.
     func keepPendingRemoval() {
@@ -258,11 +278,16 @@ final class OpenAIMonitorModel {
             guard stored.kind != .billingSession || unofficialBalanceEnabled else {
                 self.error = Self.balanceDisabledMessage
                 self.isValidated = false
+                lastTriedAt = now
                 return
             }
             credential = stored
-        } catch { self.error = error.localizedDescription; return }
-        lastAttempt = now
+        } catch {
+            self.error = error.localizedDescription
+            if !keyIsLocked { lastTriedAt = now }
+            return
+        }
+        lastAttempt = now; lastTriedAt = now
         isRefreshing = true
         error = nil; replacementError = nil
         let currentGeneration = generation
@@ -286,6 +311,9 @@ final class OpenAIMonitorModel {
             }
         }
     }
+    /// Part of every text that a person reads before the billing sign-in.
+    static let sessionTokenNote = "Codexex copies the session token that the billing page uses. This token gives access to your OpenAI account and stays in the Keychain until you replace it or disconnect."
+    private static let unofficialBalanceRisk = "This is not an official or provider-approved method. It uses an undocumented billing endpoint and may breach account terms, resulting in account restrictions, suspension or a ban. \(sessionTokenNote) Sign-in cookies persist in the app’s own browser storage across retries and restarts. Disable stops monitoring; Disconnect, Remove saved browser sign-in or Reset App also clears the browser login. Private endpoints may change or stop working. Enable only if you accept these risks."
     private static let balanceDisabledMessage = "Unofficial balance access is disabled. Review the account-risk warning to enable it, or open API billing."
     private struct FetchResult: Sendable {
         let report: OpenAIAPIReport?

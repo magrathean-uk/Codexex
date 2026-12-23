@@ -29,6 +29,17 @@ final class CodexAuthFlowTests: XCTestCase {
         )
     }
 
+    func testExpiredSignInIsRecognisedByItsCode() {
+        func event(_ code: CodexServiceErrorCode?, _ message: String) -> CodexAuthSessionEvent {
+            CodexAuthFlow.signedOutEvent(for: CodexServiceSnapshotResponse(
+                authMode: nil, snapshot: nil, errorMessage: message, errorCode: code))
+        }
+        XCTAssertEqual(event(.signInExpired, "Reworded."), .signInExpired("Reworded."))
+        XCTAssertEqual(event(.signedOut, "Not signed in."), .signedOut("Not signed in."))
+        let earlierHelper = "Your ChatGPT sign-in expired or was revoked. Sign in again."
+        XCTAssertEqual(event(nil, earlierHelper), .signInExpired(earlierHelper))
+    }
+
     func testPollingFailureClassificationKeepsTransientFlowAndClearsTerminalFlow() {
         XCTAssertFalse(CodexAuthFlow.isTerminalPollingFailure("device auth temporarily failed with status 503"))
         XCTAssertFalse(CodexAuthFlow.isTerminalPollingFailure("network connection was lost"))

@@ -5,7 +5,7 @@ import CodexMeterCore
 @testable import Codexex
 
 @MainActor
-private final class RecordingNotificationCenter: CodexiOSNotificationCenter {
+final class RecordingNotificationCenter: CodexiOSNotificationCenter {
     var state: CodexNotificationAuthorizationState
     var stateAfterPrompt: CodexNotificationAuthorizationState = .authorized
     private(set) var promptCount = 0
@@ -182,6 +182,57 @@ final class CodexiOSQuotaNotificationTests: XCTestCase {
         XCTAssertNil(center.pending[resetSoonID])
     }
 
+    func testAReminderCancelledBeforeItWasDueIsAnnouncedInsideTheLeadTime() async {
+        for permissionIsMissing in [false, true] {
+            let center = RecordingNotificationCenter()
+            let scheduler = makeScheduler(center: center)
+            let resetOffset: TimeInterval = 2 * 60 * 60
+            await scheduler.update(snapshot: makeSnapshot(fiveHourUsed: 71, resetOffset: resetOffset), insights: nil, now: now)
+            XCTAssertNotNil(center.pending[resetSoonID])
+
+            if permissionIsMissing { center.state = .denied }
+            await scheduler.update(
+                snapshot: makeSnapshot(fiveHourUsed: permissionIsMissing ? 71 : 69, resetOffset: resetOffset),
+                insights: nil, now: now.addingTimeInterval(30 * 60))
+            XCTAssertNil(center.pending[resetSoonID])
+
+            center.state = .authorized
+            let reading = makeSnapshot(fiveHourUsed: 88, resetOffset: resetOffset)
+            for minutes in [110.0, 112] {
+                await scheduler.update(snapshot: reading, insights: nil, now: now.addingTimeInterval(minutes * 60))
+            }
+            XCTAssertEqual(center.added.filter { $0.identifier == resetSoonID && $0.fireDate == nil }.count, 1)
+        }
+    }
+
+    func testAReminderThatWasDueIsNotRepeated() async {
+        let center = RecordingNotificationCenter()
+        let scheduler = makeScheduler(center: center)
+        let resetOffset: TimeInterval = 2 * 60 * 60
+        await scheduler.update(snapshot: makeSnapshot(fiveHourUsed: 80, resetOffset: resetOffset), insights: nil, now: now)
+
+        // It arrived at 105 minutes. A lower figure and a shifted reset change nothing about that.
+        for (minutes, used, shift) in [(105.1, 80.0, 30.0), (107.0, 69.0, 0.0), (108.0, 85.0, 0.0)] {
+            await scheduler.update(
+                snapshot: makeSnapshot(fiveHourUsed: used, resetOffset: resetOffset + shift),
+                insights: nil, now: now.addingTimeInterval(minutes * 60))
+        }
+        XCTAssertEqual(center.added.filter { $0.identifier == resetSoonID }.count, 1)
+    }
+
+    func testDeliveredNoticeLeavesWithItsWindow() async {
+        let center = RecordingNotificationCenter()
+        let scheduler = makeScheduler(center: center)
+        await scheduler.update(snapshot: makeSnapshot(fiveHourUsed: 92, resetOffset: 2 * 60 * 60), insights: nil, now: now)
+        await scheduler.update(
+            snapshot: makeSnapshot(fiveHourUsed: 95, resetOffset: 2 * 60 * 60 + 1), insights: nil, now: now.addingTimeInterval(60))
+        XCTAssertNotNil(center.delivered[pressureID])
+
+        await scheduler.update(
+            snapshot: makeSnapshot(fiveHourUsed: 5, resetOffset: 7 * 60 * 60), insights: nil, now: now.addingTimeInterval(3 * 60 * 60))
+        XCTAssertNil(center.delivered[pressureID])
+    }
+
     func testWindowInsideLeadTimeNotifiesOnceWithoutBackgroundSchedule() async {
         let center = RecordingNotificationCenter()
         let (model, _) = makeModel(
@@ -232,19 +283,6 @@ final class CodexiOSQuotaNotificationTests: XCTestCase {
         XCTAssertFalse(model.quotaNotificationsEnabled)
         XCTAssertNil(defaults.object(forKey: CodexiOSSettingsKeys.quotaNotificationsEnabled))
         XCTAssertNil(defaults.object(forKey: CodexiOSSettingsKeys.quotaNotificationFingerprints))
-    }
-
-    func testAppResetterClearsNotifications() throws {
-        var cleared = false
-        try CodexiOSAppResetter.resetLocalData(
-            defaults: UserDefaults(suiteName: "CodexiOSQuotaNotificationTests.\(UUID().uuidString)")!,
-            clearTokens: {},
-            clearPendingAuth: {},
-            clearHistory: {},
-            clearAPIKey: {},
-            clearNotifications: { cleared = true }
-        )
-        XCTAssertTrue(cleared)
     }
 
     func testPreviewModeNeverSchedules() async {
@@ -476,7 +514,62 @@ final class CodexiOSQuotaNotificationTests: XCTestCase {
         XCTAssertNil(center.pending[resetSoonID])
     }
 
+    func testTurningNotificationsOnLateDoesNotAnnounceAWindowThatHasEnded() async {
+        let center = RecordingNotificationCenter()
+        let clock = SteppedTestClock(now)
+        let (model, _, _) = makeModelWithDefaults(
+            center: center,
+            enabled: false,
+            snapshot: makeSnapshot(fiveHourUsed: 92, resetOffset: 2 * 60 * 60),
+            clock: { clock.date }
+        )
+        await model.refresh()
+
+        clock.date += 4 * 60 * 60
+        await model.setQuotaNotificationsEnabled(true)
+        await model.discreetExternalSummaryDidChange(true)
+
+        XCTAssertTrue(model.quotaNotificationsEnabled)
+        XCTAssertTrue(center.added.isEmpty)
+    }
+
+    func testEachNoticeHasItsOwnSwitch() async throws {
+        let center = RecordingNotificationCenter()
+        let (model, _, defaults) = makeModelWithDefaults(
+            center: center,
+            enabled: true,
+            snapshot: makeSnapshot(fiveHourUsed: 92, resetOffset: 2 * 60 * 60)
+        )
+        XCTAssertTrue(CodexQuotaNotificationKind.allCases.allSatisfy(model.isQuotaNotificationEnabled))
+        model.setQuotaNotification(.fiveHourPressure, enabled: false)
+        await model.refresh()
+        XCTAssertFalse(model.isQuotaNotificationEnabled(.fiveHourPressure))
+        XCTAssertEqual(center.added.map(\.identifier), [resetSoonID])
+
+        model.setQuotaNotification(.fiveHourResetSoon, enabled: false)
+        try await waitUntil { center.pending.isEmpty }
+        XCTAssertEqual(defaults.object(forKey: CodexQuotaNotificationKind.fiveHourResetSoon.enabledKey) as? Bool, false)
+
+        model.setQuotaNotification(.fiveHourResetSoon, enabled: true)
+        try await waitUntil { center.pending[self.resetSoonID] != nil }
+        XCTAssertNil(center.delivered[pressureID])
+    }
+
     // MARK: Helpers
+
+    private func waitUntil(_ condition: @MainActor () -> Bool) async throws {
+        let deadline = Date().addingTimeInterval(3)
+        while condition() == false, Date() < deadline { try await Task.sleep(for: .milliseconds(5)) }
+        XCTAssertTrue(condition())
+    }
+
+    private func makeScheduler(center: RecordingNotificationCenter) -> CodexiOSQuotaNotificationScheduler {
+        let suiteName = "CodexiOSQuotaNotificationTests.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suiteName)!
+        defaults.removePersistentDomain(forName: suiteName)
+        defaults.set(true, forKey: CodexiOSSettingsKeys.quotaNotificationsEnabled)
+        return CodexiOSQuotaNotificationScheduler(center: center, defaults: defaults)
+    }
 
     private func makeModel(
         center: RecordingNotificationCenter,
@@ -503,8 +596,10 @@ final class CodexiOSQuotaNotificationTests: XCTestCase {
         snapshot: CodexSnapshot,
         backgroundScheduler: StubBackgroundRefreshScheduler = StubBackgroundRefreshScheduler(),
         backgroundRefreshStatus: UIBackgroundRefreshStatus = .available,
-        openURLAction: @escaping CodexiOSOpenURLAction = { _ in true }
+        openURLAction: @escaping CodexiOSOpenURLAction = { _ in true },
+        clock: (@MainActor () -> Date)? = nil
     ) -> (CodexiOSModel, NotificationStubService, UserDefaults) {
+        let capturedAt = now
         let suiteName = "CodexiOSQuotaNotificationTests.\(UUID().uuidString)"
         let defaults = UserDefaults(suiteName: suiteName)!
         defaults.removePersistentDomain(forName: suiteName)
@@ -527,7 +622,8 @@ final class CodexiOSQuotaNotificationTests: XCTestCase {
             backgroundRefreshStatus: { backgroundRefreshStatus },
             apiMonitor: makeIsolatedMonitor(),
             openURLAction: openURLAction,
-            copyTextAction: { _ in }
+            copyTextAction: { _ in },
+            now: clock ?? { capturedAt }
         )
         return (model, service, defaults)
     }

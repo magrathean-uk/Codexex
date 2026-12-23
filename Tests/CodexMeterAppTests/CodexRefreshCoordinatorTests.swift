@@ -104,7 +104,7 @@ final class CodexRefreshCoordinatorTests: XCTestCase {
     func testOutOfDateReadingStaysMarkedDuringARefresh() async throws {
         let driver = TestMenuBarClockDriver(now: Date(timeIntervalSince1970: 1_900_000_000))
         let service = CountingSnapshotService(
-            snapshot: schedulerSnapshot(at: driver.currentDate), holdsLaterFetches: true)
+            snapshot: schedulerSnapshot(at: driver.currentDate), holdsSecondFetch: true)
         let (model, defaults) = schedulerModel(
             service: service, driver: driver, autoRefreshEnabled: false, interval: 300)
         defer { defaults.removePersistentDomain(forName: defaultsSuiteName(defaults)) }
@@ -133,6 +133,47 @@ final class CodexRefreshCoordinatorTests: XCTestCase {
         try await waitUntil { await service.fetchCount == 2 }
     }
 
+    func testRateLimitedServiceIsNotAskedAtTheNextTurn() async throws {
+        let driver = TestMenuBarClockDriver(now: Date(timeIntervalSince1970: 1_900_000_000))
+        let service = CountingSnapshotService(snapshot: nil, failureCode: .rateLimited)
+        let (model, defaults) = schedulerModel(
+            service: service, driver: driver, autoRefreshEnabled: true, interval: 300)
+        defer { defaults.removePersistentDomain(forName: defaultsSuiteName(defaults)) }
+
+        await model.start()
+        try await waitUntil { driver.activeWaiterDurations == [300] }
+        driver.advance(by: 300)
+        try await waitUntil { driver.recordedDurations == [300, 300] }
+        let callsAtTheNextTurn = await service.fetchCount
+        XCTAssertEqual(callsAtTheNextTurn, 1)
+
+        driver.advance(by: 300)
+        try await waitUntil { await service.fetchCount == 2 }
+    }
+
+    func testLeavingSampleDataDuringASlowCheckStartsANewOne() async throws {
+        let driver = TestMenuBarClockDriver(now: Date(timeIntervalSince1970: 1_900_000_000))
+        let service = CountingSnapshotService(
+            snapshot: schedulerSnapshot(at: driver.currentDate), holdsSecondFetch: true)
+        let (model, defaults) = schedulerModel(
+            service: service, driver: driver, autoRefreshEnabled: false, interval: 300)
+        defer { defaults.removePersistentDomain(forName: defaultsSuiteName(defaults)) }
+        await model.start()
+        let slow = Task { await model.refreshNow(manual: true) }
+        try await waitUntil { await service.fetchCount == 2 }
+
+        model.enablePreviewMode()
+        model.disablePreviewMode()
+        try await waitUntil { model.isSignedIn && model.isRefreshing == false }
+        let fetchCount = await service.fetchCount
+        XCTAssertEqual(fetchCount, 3)
+        XCTAssertNotNil(model.snapshot)
+
+        await service.releaseHeldFetch()
+        await slow.value
+        XCTAssertFalse(model.isRefreshing)
+    }
+
     private func schedulerModel(
         service: CountingSnapshotService,
         driver: TestMenuBarClockDriver,
@@ -152,7 +193,7 @@ final class CodexRefreshCoordinatorTests: XCTestCase {
             localUsageProvider: SchedulerLocalUsageProvider(),
             settingsStore: settings,
             historyRepository: CodexHistoryRepository(store: CodexUsageHistoryStore(fileURL: historyURL)),
-            notificationDelivery: CodexNoopQuotaNotificationDelivery(),
+            notificationDelivery: AcceptingNotificationDelivery(),
             clock: driver.clock,
             apiMonitor: makeIsolatedAPIMonitor()
         )
@@ -196,13 +237,15 @@ private struct SchedulerLocalUsageProvider: CodexLocalUsageProviding {
 private actor CountingSnapshotService: CodexServiceClient {
     /// Without a snapshot the service answers that it is unavailable.
     let snapshot: CodexSnapshot?
-    private let holdsLaterFetches: Bool
+    private let failureCode: CodexServiceErrorCode?
+    private let holdsSecondFetch: Bool
     private var heldFetch: CheckedContinuation<Void, Never>?
     private(set) var fetchCount = 0
 
-    init(snapshot: CodexSnapshot?, holdsLaterFetches: Bool = false) {
+    init(snapshot: CodexSnapshot?, failureCode: CodexServiceErrorCode? = nil, holdsSecondFetch: Bool = false) {
         self.snapshot = snapshot
-        self.holdsLaterFetches = holdsLaterFetches
+        self.failureCode = failureCode
+        self.holdsSecondFetch = holdsSecondFetch
     }
 
     func releaseHeldFetch() {
@@ -212,11 +255,12 @@ private actor CountingSnapshotService: CodexServiceClient {
 
     func fetchSnapshotResponse() async throws -> CodexServiceSnapshotResponse {
         fetchCount += 1
-        if holdsLaterFetches, fetchCount > 1 {
+        if holdsSecondFetch, fetchCount == 2 {
             await withCheckedContinuation { heldFetch = $0 }
         }
         return CodexServiceSnapshotResponse(
-            authMode: .chatGPT, snapshot: snapshot, errorMessage: snapshot == nil ? "server unavailable 503" : nil)
+            authMode: .chatGPT, snapshot: snapshot,
+            errorMessage: snapshot == nil ? "server unavailable 503" : nil, errorCode: failureCode)
     }
 
     func beginChatGPTSignIn() async throws -> CodexDeviceAuthStart { throw SchedulerUnusedError() }

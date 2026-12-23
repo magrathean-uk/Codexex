@@ -9,7 +9,6 @@ struct PopupResetDashboardView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Bindable var model: CodexMenuBarModel
     let snapshot: CodexSnapshot
-    let onOpenSettings: () -> Void
 
     /// Pace is a menu bar mode; plain readings in the popup are shown as used under it,
     /// matching the menu bar's latest-reading figure.
@@ -23,6 +22,13 @@ struct PopupResetDashboardView: View {
             VStack(alignment: .leading, spacing: 10) {
                 ForEach(summary.rows) { row in
                     allowanceRow(row)
+                }
+                if let block = snapshot.codexLimit?.usageBlock {
+                    Text(block.message)
+                        .font(.callout)
+                        .foregroundStyle(CodexMeterDesign.Tone.exhausted.color)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .accessibilityIdentifier("mac.popup.usageBlock")
                 }
                 if let label = summary.nextResetLabel, let next = summary.nextReset {
                     HStack(alignment: .firstTextBaseline) {
@@ -67,7 +73,8 @@ struct PopupResetDashboardView: View {
             HStack(alignment: .firstTextBaseline, spacing: 8) {
                 Text(row.title)
                     .font(.callout.weight(.semibold))
-                    .frame(width: 72, alignment: .leading)
+                    .lineLimit(1)
+                    .frame(minWidth: 72, alignment: .leading)
                 Text(row.amountText)
                     .font(CodexMeterDesign.metric())
                     .foregroundStyle(accent)

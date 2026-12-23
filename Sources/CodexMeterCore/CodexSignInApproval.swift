@@ -37,7 +37,7 @@ public enum CodexSignInApprovalOutcome: Sendable, Equatable {
         case .codeCopied: "Code copied."
         case .browserUnavailable: "The browser could not open. Copy the code, then open auth.openai.com/codex/device."
         case .stillPending: "Still waiting for approval in your browser."
-        case .timedOut: "Sign-in timed out. Check status or start again."
+        case .timedOut: "Sign-in timed out. Check status, or cancel and sign in again."
         case .expired: "The code expired. Start again."
         case .cancelled: "Sign-in cancelled."
         }
@@ -56,7 +56,7 @@ public enum CodexSignInApprovalOutcome: Sendable, Equatable {
     public static func isTerminalFailure(_ message: String) -> Bool {
         let normalized = message.lowercased()
         return normalized.contains("start again")
-            || normalized.contains("expired")
+            || normalized.contains("code expired")
             || normalized.contains("invalid flow")
     }
 }

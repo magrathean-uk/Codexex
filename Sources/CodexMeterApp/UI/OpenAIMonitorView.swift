@@ -15,11 +15,16 @@ struct OpenAIMonitorView: View {
 
     var body: some View {
         Group {
+            #if os(macOS)
             if configuration { expandedContent }
             else { compactContent }
+            #else
+            compactContent
+            #endif
         }
         .buttonStyle(.bordered)
         .onAppear { if !preview { kind = monitor.keyKind == .billingSession && !monitor.unofficialBalanceEnabled ? .regular : monitor.keyKind; monitor.refresh(automatic: true) } }
+        #if os(macOS)
         .onChange(of: monitor.unofficialBalanceEnabled) { _, enabled in
             if !enabled { showingBillingLogin = false; if kind == .billingSession { kind = .regular } }
         }
@@ -33,7 +38,7 @@ struct OpenAIMonitorView: View {
                 openLoginAfterConsent = false
             }
         } message: {
-            Text("This is not an official or provider-approved method. It uses an undocumented billing endpoint and may breach account terms, resulting in account restrictions, suspension or a ban. Codexex copies the session token that the billing page uses. This token gives access to your OpenAI account and stays in this device’s Keychain until you replace it or disconnect. Sign-in cookies persist in the app’s own browser storage across retries and restarts. Disable stops monitoring; Disconnect, Remove saved browser sign-in or Reset App also clears the browser login. Private endpoints may change or stop working. Enable only if you accept these risks." + (monitor.billingSignInImpact.map { "\n\n" + $0 } ?? ""))
+            Text(monitor.unofficialBalanceWarning)
         }
         .sheet(isPresented: $showingBillingLogin) {
             if monitor.unofficialBalanceEnabled && !preview {
@@ -44,8 +49,10 @@ struct OpenAIMonitorView: View {
                 }
             }
         }
+        #endif
     }
 
+    #if os(macOS)
     private func openBillingSignIn() { monitor.beginBillingSignIn(); showingBillingLogin = true }
 
     /// A saved key shows its own progress; the first one has no other sign that it is being checked.
@@ -68,11 +75,11 @@ struct OpenAIMonitorView: View {
                 if monitor.hasKey {
                     VStack(alignment: .leading, spacing: 4) {
                         if let balance = monitor.balance {
-                            Text(OpenAIAPIFormatting.currency(balance.remainingUSD, code: "USD"))
+                            Text(OpenAIAPIFormatting.balance(balance))
                                 .font(.system(.largeTitle, design: .rounded, weight: .semibold)).monospacedDigit()
-                            Text("remaining · unofficial balance source").font(.subheadline).foregroundStyle(.secondary)
+                            Text(balance.hasNoPrepaidCredits ? "Unofficial balance source" : "remaining · unofficial balance source").font(.subheadline).foregroundStyle(.secondary)
                             Text("Checked \(balance.fetchedAt.formatted(date: .abbreviated, time: .shortened))\(monitor.connectionStatus.phase == .retained ? ". The latest check failed." : "")").font(.caption).foregroundStyle(.secondary)
-                            Text(monitor.organizationID.map { "Organization: \($0)" } ?? "Default billing organization").font(.caption).foregroundStyle(.secondary)
+                            Text(monitor.organizationText).font(.caption).foregroundStyle(.secondary)
                         } else {
                             let status = monitor.connectionStatus
                             Text(status.headline).font(.title3.weight(.semibold))
@@ -147,7 +154,7 @@ struct OpenAIMonitorView: View {
                         Text("Organization Admin key").tag(OpenAIAPIKeyKind.admin)
                         if monitor.unofficialBalanceEnabled { Text("Billing session token").tag(OpenAIAPIKeyKind.billingSession) }
                     }
-                    Text(kind == .billingSession ? "Use your OpenAI billing session token (sess-). It grants account access, stays in this device’s Keychain, and may expire. This balance route is unofficial." : "Standard keys verify Models access. Select Admin only for an organization Admin API key with reporting permission.\(kind == .admin ? " An Admin key can manage the whole organization, so create a separate key that can only read usage and costs." : "") API keys are never sent to the private billing endpoint.").font(.caption).foregroundStyle(.secondary)
+                    Text(kind == .billingSession ? "Use your OpenAI billing session token (sess-). It grants account access, is saved in your login Keychain, and may expire. This balance route is unofficial." : "Standard keys verify Models access. Select Admin only for an organization Admin API key with reporting permission.\(kind == .admin ? " An Admin key can manage the whole organization, so create a separate key that can only read usage and costs." : "") API keys are never sent to the private billing endpoint.").font(.caption).foregroundStyle(.secondary)
                     let keyFieldTitle = kind == .billingSession ? "Billing session token" : "API key"
                     // A hidden label lets the field span its row inside a grouped settings form.
                     SecureField(keyFieldTitle, text: $key, prompt: Text(keyFieldTitle))
@@ -167,12 +174,11 @@ struct OpenAIMonitorView: View {
                         } message: { Text(monitor.replacementImpact(for: kind) ?? "") }
                         if monitor.hasKey || monitor.deletionPending { Button(monitor.deletionPending ? "Retry key removal" : "Disconnect", role: .destructive) {
                             showingBillingLogin = false
-                            monitor.setUnofficialBalanceEnabled(false)
-                            monitor.disconnect()
-                            Task { await OpenAIBillingWebsiteData.clear() }
+                            monitor.disconnectAndClearSignIn()
                         } }
                     }
-                    Text("API credentials stay in this device’s Keychain. Billing sign-in cookies stay in the app’s own browser storage. Neither is synced or sent to Magrathean.").font(.caption).foregroundStyle(.secondary)
+                    if monitor.hasKey, let note = monitor.disconnectNote { Text(note).font(.caption).foregroundStyle(.secondary) }
+                    Text("API credentials are saved in your login Keychain. Billing sign-in cookies stay in the app’s own browser storage. Neither is synced or sent to Magrathean.").font(.caption).foregroundStyle(.secondary)
                     Button("Remove saved browser sign-in", role: .destructive) { Task { await OpenAIBillingWebsiteData.clear() } }
                 }
             }
@@ -183,12 +189,14 @@ struct OpenAIMonitorView: View {
         }
     }
 
+    #endif
+
     private var compactContent: some View {
         let status = monitor.connectionStatus
         return VStack(alignment: .leading, spacing: 8) {
             Label("OpenAI API", systemImage: "chart.bar.xaxis")
                 .font(.headline)
-            Text(monitor.balance.map { OpenAIAPIFormatting.currency($0.remainingUSD, code: "USD") + " remaining" } ?? status.headline)
+            Text(monitor.balance.map { OpenAIAPIFormatting.balance($0) + ($0.hasNoPrepaidCredits ? "" : " remaining") } ?? status.headline)
                 .font(.title3.weight(.semibold)).monospacedDigit()
                 .lineLimit(2).minimumScaleFactor(0.8)
             Text(compactStatus).font(.caption).foregroundStyle(.secondary).lineLimit(2)

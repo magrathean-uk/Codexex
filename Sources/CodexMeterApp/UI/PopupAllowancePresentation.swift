@@ -7,7 +7,7 @@ struct PopupAllowanceRow: Equatable, Identifiable {
     enum Period: String, Equatable {
         case fiveHour
         case weekly
-        /// A valid reading whose period could not be established. Never shown as 5-hour or weekly.
+        /// A valid reading that is neither 5-hour nor weekly. Never shown as either.
         case unknown
     }
 
@@ -54,8 +54,9 @@ struct PopupAllowanceSummary: Equatable {
         if let window = periods?.weekly {
             rows.append(row(.weekly, "Weekly", window, direction, now, timeZone, locale))
         }
-        if rows.isEmpty, let window = limit?.unknownPeriodWindow {
-            rows.append(row(.unknown, "Allowance", window, direction, now, timeZone, locale))
+        if let window = periods?.unknown {
+            let title = window.windowDurationMinutes == nil ? "Allowance" : window.windowText
+            rows.append(row(.unknown, title, window, direction, now, timeZone, locale))
         }
         let nextReset = rows.compactMap { row -> Date? in
             if case .upcoming(let date) = row.resetStatus { return date }

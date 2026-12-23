@@ -19,7 +19,7 @@ final class CodexPopoverSizingTests: XCTestCase {
     }
 
     func testMaxHeightUsesSafeScreenBounds() {
-        let maxHeight = CodexPopoverSizing.maxHeight(for: nil)
+        let maxHeight = CodexPopoverSizing.maxHeight(anchorFrame: nil, screen: nil)
 
         XCTAssertLessThanOrEqual(maxHeight, GlassTokens.popupMaxHeight)
     }
@@ -56,9 +56,6 @@ final class CodexPopoverSizingTests: XCTestCase {
         XCTAssertEqual(GlassTokens.pagePadding, 9)
         XCTAssertEqual(GlassTokens.popupScreenMargin, 72)
         XCTAssertEqual(GlassTokens.contentSpacing, 7)
-        XCTAssertEqual(GlassTokens.cardPadding, 14)
-        // The macOS 27 design uses the system's continuous 12 pt group corners.
-        XCTAssertEqual(GlassTokens.cardRadius, 12)
         XCTAssertEqual(GlassTokens.summaryBannerMinHeight, 0)
         XCTAssertEqual(GlassTokens.historyGraphHeight, 48)
     }

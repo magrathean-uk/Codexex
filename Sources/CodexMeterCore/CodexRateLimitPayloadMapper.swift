@@ -28,6 +28,7 @@ public enum CodexRateLimitPayloadMapper {
                 name: nil,
                 details: payload.rateLimit,
                 credits: payload.credits,
+                usageBlock: payload.usageBlock,
                 capturedAt: capturedAt
             )
         ]
@@ -38,7 +39,8 @@ public enum CodexRateLimitPayloadMapper {
             account: CodexAccount(
                 authType: account.authType,
                 email: account.email,
-                planType: account.planType ?? payload.planType?.uppercased()
+                planType: payload.knownPlanType?.uppercased() ?? account.planType,
+                workspaceHash: account.workspaceHash
             ),
             rawLimits: limits
         )
@@ -49,6 +51,7 @@ public enum CodexRateLimitPayloadMapper {
         name: String?,
         details: RateLimitDetails?,
         credits: CreditsPayload?,
+        usageBlock: CodexUsageBlock?,
         capturedAt: Date
     ) -> CodexRawQuotaLimit {
         let primary = window(from: details?.primaryWindow, capturedAt: capturedAt)
@@ -82,7 +85,8 @@ public enum CodexRateLimitPayloadMapper {
                     balance: $0.balance
                 )
             },
-            untaggedWindowFallback: fallback
+            untaggedWindowFallback: fallback,
+            usageBlock: usageBlock
         )
     }
 
@@ -90,9 +94,12 @@ public enum CodexRateLimitPayloadMapper {
         from payload: WindowPayload?,
         capturedAt: Date
     ) -> CodexRawQuotaWindow? {
-        guard let payload, let usedPercent = payload.usedPercent, usedPercent.isFinite else { return nil }
-        let resetAt = payload.resetAt.flatMap { displayableDate(Date(timeIntervalSince1970: $0)) }
-            ?? payload.resetAfterSeconds.flatMap { displayableDate(capturedAt.addingTimeInterval(TimeInterval($0))) }
+        guard let payload, let usedPercent = payload.usedPercent, usedPercent.isFinite, usedPercent >= 0 else { return nil }
+        // Zero or less stands for "not known", not for a reset that has already passed.
+        let resetAt = payload.resetAt.flatMap { $0 > 0 ? displayableDate(Date(timeIntervalSince1970: $0)) : nil }
+            ?? payload.resetAfterSeconds.flatMap {
+                $0 > 0 ? displayableDate(capturedAt.addingTimeInterval(TimeInterval($0))) : nil
+            }
         let durationMinutes = payload.limitWindowSeconds.flatMap { seconds -> Int? in
             guard seconds > 0 else { return nil }
             return Int(ceil(Double(seconds) / 60.0))
@@ -115,19 +122,48 @@ private struct WhamUsagePayload: Decodable {
     let planType: String?
     let rateLimit: RateLimitDetails?
     let credits: CreditsPayload?
+    let reachedType: ReachedTypePayload?
+    let spendControl: SpendControlPayload?
 
     enum CodingKeys: String, CodingKey {
         case planType = "plan_type"
         case rateLimit = "rate_limit"
         case credits
+        case reachedType = "rate_limit_reached_type"
+        case spendControl = "spend_control"
     }
 
     init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
-        planType = try container.decodeIfPresent(String.self, forKey: .planType)
-        rateLimit = try container.decodeFlexibleOptional(RateLimitDetails.self, forKey: .rateLimit)
-        credits = try container.decodeFlexibleOptional(CreditsPayload.self, forKey: .credits)
+        planType = container.decodeIfReadable(String.self, forKey: .planType)
+        rateLimit = try container.decodeIfPresent(RateLimitDetails.self, forKey: .rateLimit)
+        credits = container.decodeIfReadable(CreditsPayload.self, forKey: .credits)
+        reachedType = container.decodeIfReadable(ReachedTypePayload.self, forKey: .reachedType)
+        spendControl = container.decodeIfReadable(SpendControlPayload.self, forKey: .spendControl)
     }
+
+    var knownPlanType: String? {
+        guard let planType, planType.isEmpty == false, planType != "unknown" else { return nil }
+        return planType
+    }
+
+    /// The reached type names the cause more closely than the spending flag, so it comes first.
+    var usageBlock: CodexUsageBlock? {
+        switch reachedType?.type {
+        case "rate_limit_reached": return .rateLimit
+        case "workspace_owner_credits_depleted", "workspace_member_credits_depleted": return .workspaceCredits
+        case "workspace_owner_usage_limit_reached", "workspace_member_usage_limit_reached": return .workspaceLimit
+        default: return spendControl?.reached == true ? .spendLimit : nil
+        }
+    }
+}
+
+private struct ReachedTypePayload: Decodable {
+    let type: String
+}
+
+private struct SpendControlPayload: Decodable {
+    let reached: Bool
 }
 
 private struct RateLimitDetails: Decodable {
@@ -141,8 +177,8 @@ private struct RateLimitDetails: Decodable {
 
     init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
-        primaryWindow = try container.decodeFlexibleOptional(WindowPayload.self, forKey: .primaryWindow)
-        secondaryWindow = try container.decodeFlexibleOptional(WindowPayload.self, forKey: .secondaryWindow)
+        primaryWindow = container.decodeIfReadable(WindowPayload.self, forKey: .primaryWindow)
+        secondaryWindow = container.decodeIfReadable(WindowPayload.self, forKey: .secondaryWindow)
     }
 }
 
@@ -188,12 +224,9 @@ private struct CreditsPayload: Decodable {
 }
 
 private extension KeyedDecodingContainer {
-    func decodeFlexibleOptional<T: Decodable>(_ type: T.Type, forKey key: Key) throws -> T? {
-        guard contains(key) else { return nil }
-        if try decodeNil(forKey: key) {
-            return nil
-        }
-        return try decodeIfPresent(T.self, forKey: key)
+    /// A part with an unexpected type counts as missing, so that it cannot discard the rest of the reply.
+    func decodeIfReadable<T: Decodable>(_ type: T.Type, forKey key: Key) -> T? {
+        try? decode(type, forKey: key)
     }
 
     func decodeLossyDouble(forKey key: Key) throws -> Double? {

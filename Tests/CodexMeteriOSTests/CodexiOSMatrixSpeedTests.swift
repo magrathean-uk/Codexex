@@ -10,7 +10,6 @@ final class CodexiOSMatrixSpeedTests: XCTestCase {
     func testRainCapsAt60FPSAndUses30FPSInLowPowerMode() {
         XCTAssertEqual(matrixDisplayFPS, 60, accuracy: 0.0001)
         XCTAssertEqual(matrixLowPowerDisplayFPS, 30, accuracy: 0.0001)
-        XCTAssertEqual(matrixRenderInterval, 1.0 / 60.0, accuracy: 0.0001)
         XCTAssertEqual(matrixRenderInterval(lowPowerMode: false), 1.0 / 60.0, accuracy: 0.0001)
         XCTAssertEqual(matrixRenderInterval(lowPowerMode: true), 1.0 / 30.0, accuracy: 0.0001)
         XCTAssertEqual(matrixMotionSamplingInterval, 1.0 / 30.0, accuracy: 0.0001)
@@ -66,11 +65,6 @@ final class CodexiOSMatrixSpeedTests: XCTestCase {
         let window = CodexQuotaWindow(usedPercent: 91, windowDurationMinutes: 10_080, resetsAt: nil)
 
         XCTAssertEqual(CodexiOSQuotaDisplay.percent(for: window, showUsedQuota: false), 9)
-        XCTAssertEqual(CodexiOSQuotaDisplay.percentText(for: window, showUsedQuota: false), "9%")
-        XCTAssertEqual(CodexiOSQuotaDisplay.label(showUsedQuota: false), "left")
-
         XCTAssertEqual(CodexiOSQuotaDisplay.percent(for: window, showUsedQuota: true), 91)
-        XCTAssertEqual(CodexiOSQuotaDisplay.percentText(for: window, showUsedQuota: true), "91%")
-        XCTAssertEqual(CodexiOSQuotaDisplay.label(showUsedQuota: true), "used")
     }
 }

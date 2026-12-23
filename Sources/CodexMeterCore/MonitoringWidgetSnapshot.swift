@@ -21,11 +21,22 @@ public struct MonitoringWidgetSnapshot: Codable, Equatable, Sendable {
     /// Optional so snapshots written before the discreet preference existed still decode (as full detail).
     public let discreet: Bool?
     public var isDiscreet: Bool { discreet ?? false }
+    /// Seconds after which a reading counts as old. Optional so earlier snapshots still decode.
+    public let ageLimit: TimeInterval?
+    /// `ageLimit`, never below `freshnessInterval`.
+    public var effectiveAgeLimit: TimeInterval { max(ageLimit ?? 0, Self.freshnessInterval) }
+
+    /// Twice the refresh interval, at least 30 minutes, as for the Live Activity.
+    public static func ageLimit(refreshInterval: TimeInterval) -> TimeInterval {
+        max(refreshInterval * 2, freshnessInterval)
+    }
 
     public init(snapshot: CodexSnapshot? = nil, quotaStale: Bool = false,
                 apiRemainingUSD: Decimal? = nil, apiUpdatedAt: Date? = nil,
                 apiStale: Bool = false, isPreview: Bool = false,
-                previousQuota: MonitoringWidgetSnapshot? = nil, discreet: Bool = false) {
+                previousQuota: MonitoringWidgetSnapshot? = nil, discreet: Bool = false,
+                ageLimit: TimeInterval? = nil) {
+        self.ageLimit = ageLimit
         self.discreet = discreet ? true : nil
         version = Self.schemaVersion
         let previousQuota = snapshot == nil ? previousQuota : nil
@@ -61,13 +72,13 @@ public struct MonitoringWidgetSnapshot: Codable, Equatable, Sendable {
     /// Earliest-deadline staleness shared with the other presentations: failure, observation age, or a passed reset.
     public func quotaIsStale(at now: Date) -> Bool {
         quotaUpdatedAt == nil
-            || CodexQuotaFreshness(observedAt: quotaUpdatedAt, ageLimit: Self.freshnessInterval, refreshFailed: quotaStale)
+            || CodexQuotaFreshness(observedAt: quotaUpdatedAt, ageLimit: effectiveAgeLimit, refreshFailed: quotaStale)
                 .isStale(at: now, resetDates: [weeklyResetAt, fiveHourResetAt])
     }
 
     /// The next instant `quotaIsStale` can flip without new data.
     public func nextQuotaDeadline(after now: Date) -> Date? {
-        CodexQuotaFreshness(observedAt: quotaUpdatedAt, ageLimit: Self.freshnessInterval, refreshFailed: quotaStale)
+        CodexQuotaFreshness(observedAt: quotaUpdatedAt, ageLimit: effectiveAgeLimit, refreshFailed: quotaStale)
             .nextDeadline(after: now, resetDates: [weeklyResetAt, fiveHourResetAt])
     }
 
@@ -75,7 +86,7 @@ public struct MonitoringWidgetSnapshot: Codable, Equatable, Sendable {
 
     private func isExpired(_ date: Date?, at now: Date) -> Bool {
         guard let date else { return true }
-        return now.timeIntervalSince(date) >= Self.freshnessInterval || date > now.addingTimeInterval(60)
+        return now.timeIntervalSince(date) >= effectiveAgeLimit || date > now.addingTimeInterval(60)
     }
 
     public var isValid: Bool {

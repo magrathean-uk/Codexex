@@ -1,4 +1,4 @@
-import Foundation
+import AppKit
 import XCTest
 @testable import CodexMeterApp
 @testable import CodexMeterCore
@@ -33,7 +33,7 @@ final class StatusBarLabelTests: XCTestCase {
         XCTAssertEqual(title, "5H 87% W 30%")
     }
 
-    func testWeeklyOnlyMenuBarUsesTheOpenAILogoSlot() {
+    func testWeeklyOnlyMenuBarShowsOnlyTheWeek() {
         let title = StatusBarLabel.makeTitle(
             snapshot: makeSnapshot(),
             isRefreshing: false,
@@ -45,7 +45,6 @@ final class StatusBarLabelTests: XCTestCase {
         )
 
         XCTAssertEqual(title, "W 30%")
-        XCTAssertTrue(StatusBarLabel.usesOpenAILogo(showFiveHour: false, showWeekly: true))
     }
 
     func testMenuBarPaceModeShowsWeeklyProjection() {
@@ -83,7 +82,7 @@ final class StatusBarLabelTests: XCTestCase {
         XCTAssertEqual(title, "W 70%->89% proj.")
     }
 
-    func testWeeklyOnlyPaceMenuBarUsesTheOpenAILogoSlot() {
+    func testWeeklyOnlyPaceMenuBarShowsWeeklyProjection() {
         let title = StatusBarLabel.makeTitle(
             snapshot: makeSnapshot(),
             isRefreshing: false,
@@ -119,47 +118,132 @@ final class StatusBarLabelTests: XCTestCase {
     }
 
     func testNormalMenuBarImageUsesSeverityDotInTheStableSlot() {
-        let image = StatusBarLabel.menuBarImage(
-            isRefreshing: false,
-            hasError: false,
-            isStale: false,
-            severity: .safe
-        )
+        let image = StatusBarLabel.menuBarImage(hasError: false, isStale: false, severity: .safe)
 
         XCTAssertEqual(image.size, StatusBarLabel.imageSlotSize)
         XCTAssertFalse(image.isTemplate)
     }
 
-    func testImageNeverEmptyAndKeepsTheSlotWithoutSeverityOrArtwork() {
-        for (refreshing, error, stale) in [(true, false, false), (false, true, false), (false, false, true)] {
-            let image = StatusBarLabel.menuBarImage(
-                isRefreshing: refreshing,
-                hasError: error,
-                isStale: stale,
-                severity: .risk,
-                logo: nil
-            )
-            XCTAssertTrue(image.isTemplate, "state \(refreshing) \(error) \(stale) falls back to a template symbol")
-            XCTAssertGreaterThan(image.size.width, 0)
+    func testGaugeTakesTheSameSlotWithoutACurrentSeverity() throws {
+        for (error, stale, severity) in [
+            (true, false, CodexQuotaSeverity.risk), (false, true, .risk), (false, false, nil)
+        ] as [(Bool, Bool, CodexQuotaSeverity?)] {
+            let image = StatusBarLabel.menuBarImage(hasError: error, isStale: stale, severity: severity)
+            XCTAssertTrue(image.isTemplate, "error \(error) stale \(stale)")
+            XCTAssertEqual(image.size, StatusBarLabel.imageSlotSize)
+            // A symbol name that the system does not know would leave the slot empty.
+            let bitmap = try XCTUnwrap(image.tiffRepresentation.flatMap(NSBitmapImageRep.init(data:)))
+            let hasInk = (0..<bitmap.pixelsWide).contains { x in
+                (0..<bitmap.pixelsHigh).contains { y in (bitmap.colorAt(x: x, y: y)?.alphaComponent ?? 0) > 0 }
+            }
+            XCTAssertTrue(hasInk)
         }
     }
 
-    func testMissingArtworkWithoutSeverityStillGivesATemplateSymbol() {
-        let image = StatusBarLabel.menuBarImage(isRefreshing: false, hasError: false, isStale: false, severity: nil, logo: nil)
-        XCTAssertTrue(image.isTemplate)
-        XCTAssertGreaterThan(image.size.width, 0)
+    func testSeverityStaysDuringACheckUnlessTheReadingIsOutOfDate() async throws {
+        for (hoursLater, isStale) in [(0.0, false), (4.0, true)] {
+            let now = SyntheticSnapshots.now.addingTimeInterval(hoursLater * 3600)
+            let probe = CheckProbe()
+            let model = makeIsolatedModel(
+                service: ProbedCheckService(probe: probe), provider: QueuedLocalUsageProvider(),
+                clock: CodexMenuBarClock(now: { now }, sleep: { _ in throw CancellationError() }))
+            probe.model = model
+            await model.refreshNow(manual: true)
+            await model.refreshNow(manual: true)
+
+            let state = try XCTUnwrap(probe.states.last)
+            XCTAssertTrue(state.isRefreshing)
+            XCTAssertNotNil(state.severity)
+            XCTAssertEqual(state.isStale, isStale)
+            let image = StatusBarLabel.menuBarImage(
+                hasError: state.hasError, isStale: state.isStale, severity: state.severity)
+            XCTAssertEqual(image.isTemplate, isStale, "only an old reading loses its dot")
+        }
     }
 
-    func testStatusStatesKeepTheLogoInsteadOfReplacingIt() {
-        let logo = NSImage(size: StatusBarLabel.imageSlotSize)
-        let image = StatusBarLabel.menuBarImage(
-            isRefreshing: true,
-            hasError: true,
-            isStale: true,
-            severity: .safe,
-            logo: logo
-        )
-        XCTAssertTrue(image === logo)
+    func testUsedUpAllowanceShowsTheTimeUntilItsReset() {
+        let now = SyntheticSnapshots.now
+        func title(
+            _ fiveHour: (Double, TimeInterval), _ weekly: (Double, TimeInterval), mode: CodexMenuBarDisplayMode = .used
+        ) -> String {
+            StatusBarLabel.makeTitle(
+                snapshot: SyntheticSnapshots.snapshot(
+                    fiveHourUsed: fiveHour.0, fiveHourReset: now.addingTimeInterval(fiveHour.1),
+                    weeklyUsed: weekly.0, weeklyReset: now.addingTimeInterval(weekly.1)),
+                isRefreshing: false, hasError: false, displayMode: mode, showFiveHour: true, showWeekly: true,
+                insights: paceInsights(evidence: .currentCycle), now: now)
+        }
+        let minute = 60.0, day = 86_400.0
+        XCTAssertEqual(title((100, 42 * minute + 10), (40, 2 * day)), "5H resets 42m W 40%")
+        XCTAssertEqual(title((100, 30), (40, 2 * day)), "5H resets <1m W 40%")
+        XCTAssertEqual(title((64, 60 * minute), (100, 3 * day), mode: .remaining), "5H 36% W resets 3d")
+        XCTAssertEqual(title((64, 60 * minute), (100, 3 * day), mode: .pace), "5H 64% W resets 3d")
+        XCTAssertEqual(title((100, 42 * minute), (100, 125 * minute)), "W resets 2h 05m", "work waits for the later reset")
+        XCTAssertEqual(title((95, 42 * minute), (40, 2 * day)), "5H 95% W 40%")
+        XCTAssertEqual(title((100, -1), (40, 2 * day)), "5H 100% W 40%", "a passed reset is not a refill")
+    }
+
+    func testCountdownIsRedrawnWhenItsTextChangesAndOnlyWhileItIsShown() {
+        let now = SyntheticSnapshots.now
+        func change(used: Double, reset: TimeInterval) -> TimeInterval? {
+            StatusBarLabel.nextTitleChange(
+                snapshot: SyntheticSnapshots.snapshot(
+                    fiveHourUsed: used, fiveHourReset: now.addingTimeInterval(reset), weeklyUsed: nil),
+                showFiveHour: true, showWeekly: true, now: now
+            )?.timeIntervalSince(now)
+        }
+        XCTAssertEqual(change(used: 100, reset: 42 * 60 + 10), 11)
+        XCTAssertEqual(change(used: 100, reset: 30), 31)
+        XCTAssertNil(change(used: 100, reset: -1))
+        XCTAssertNil(change(used: 95, reset: 42 * 60))
+    }
+
+    func testOldAPIBalanceIsDimmedByTheQuotaAgeLimit() async {
+        let checkedAt = SyntheticSnapshots.now
+        let monitor = OpenAIMonitorModel(
+            client: OpenAIAPIClient { request in
+                (Data(#"{"total_available":2.37}"#.utf8),
+                 HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!)
+            },
+            load: { OpenAIAPICredential(key: "sess-test-fixture", kind: .billingSession) },
+            persist: { _ in }, delete: {}, loadConsent: { true }, persistConsent: { _ in }, clock: { checkedAt })
+        let model = makeIsolatedModel(provider: QueuedLocalUsageProvider(), apiMonitor: monitor)
+        await model.refreshNow(manual: true)
+        await monitor.waitForPendingRequest()
+        let deadline = checkedAt.addingTimeInterval(model.quotaFreshness.ageLimit)
+
+        let current = CodexStatusItemViewState(model: model, now: deadline.addingTimeInterval(-1))
+        XCTAssertEqual(current.title, "$2.37")
+        XCTAssertFalse(current.shouldDim)
+        XCTAssertEqual(current.nextTimedUpdate, deadline)
+
+        let old = CodexStatusItemViewState(model: model, now: deadline)
+        XCTAssertTrue(old.isStale)
+        XCTAssertTrue(old.shouldDim)
+        XCTAssertNil(old.nextTimedUpdate)
+    }
+
+    func testAccountWithoutPrepaidCreditsIsNotShownAsZeroDollars() async {
+        for (reply, title) in [
+            (#"{"total_available":0,"total_granted":0}"#, "No prepaid credits"),
+            (#"{"total_available":0,"total_granted":5}"#, "$0.00"),
+            (#"{"total_available":0}"#, "$0.00"),
+        ] {
+            let monitor = OpenAIMonitorModel(
+                client: OpenAIAPIClient { request in
+                    (Data(reply.utf8),
+                     HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!)
+                },
+                load: { OpenAIAPICredential(key: "sess-test-fixture", kind: .billingSession) },
+                persist: { _ in }, delete: {}, loadConsent: { true }, persistConsent: { _ in })
+            let model = makeIsolatedModel(provider: QueuedLocalUsageProvider(), apiMonitor: monitor)
+            await model.refreshNow(manual: true)
+            await monitor.waitForPendingRequest()
+
+            let state = CodexStatusItemViewState(model: model)
+            XCTAssertEqual(state.title, title)
+            XCTAssertEqual(state.tooltip.contains("remaining"), title == "$0.00", state.tooltip)
+        }
     }
 
     func testSignedOutTitleIsIdentifiable() {
@@ -230,6 +314,18 @@ final class StatusBarLabelTests: XCTestCase {
         XCTAssertTrue(tooltip.contains("Weekly: 30% left · resets"))
         XCTAssertTrue(tooltip.contains("Checked"))
         XCTAssertTrue(tooltip.contains("out of date"))
+    }
+
+    func testTooltipStaysTrueWhileItIsNotRebuilt() {
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        let texts = [0, 30 * 60, 90 * 60].map { later in
+            StatusBarLabel.tooltip(
+                snapshot: makeSnapshot(), direction: .used, displayMode: .used, insights: nil,
+                lastUpdatedAt: now, isRefreshing: false, errorText: nil, isStale: false, isSignedOut: false,
+                now: now.addingTimeInterval(later))
+        }
+        XCTAssertEqual(Set(texts).count, 1, texts.joined(separator: "\n"))
+        XCTAssertFalse(texts[0].contains("Today"), texts[0])
     }
 
     func testTooltipSaysResetsOnlyForAResetStillToCome() {
@@ -313,4 +409,28 @@ final class StatusBarLabelTests: XCTestCase {
             ]
         )
     }
+}
+
+/// Records the menu bar state while a check waits for its answer.
+@MainActor
+private final class CheckProbe {
+    var model: CodexMenuBarModel?
+    private(set) var states: [CodexStatusItemViewState] = []
+
+    func record() {
+        if let model { states.append(CodexStatusItemViewState(model: model)) }
+    }
+}
+
+private struct ProbedCheckService: CodexServiceClient {
+    let probe: CheckProbe
+
+    func fetchSnapshotResponse() async throws -> CodexServiceSnapshotResponse {
+        await probe.record()
+        return CodexServiceSnapshotResponse(
+            authMode: .chatGPT, snapshot: SyntheticSnapshots.snapshot(), errorMessage: nil)
+    }
+    func beginChatGPTSignIn() async throws -> CodexDeviceAuthStart { throw SyntheticFailure() }
+    func completeChatGPTSignIn(flowID: String) async throws -> CodexDeviceAuthPollResult { throw SyntheticFailure() }
+    func signOut() async throws {}
 }

@@ -153,12 +153,9 @@ final class CodexiOSStoreRenderTests: XCTestCase {
     }
 
     private func makeModel(defaults: UserDefaults, directory: URL) -> CodexiOSModel {
-        let activity = StubCodexiOSLiveActivityManager(state: .init(isAvailable: true, activityID: nil))
-        return CodexiOSModel(service: StubCodexiOSService(outcomeHandler: { .signedOut }), defaults: defaults,
+        CodexiOSModel.forTests(service: StubCodexiOSService(outcomeHandler: { .signedOut }), defaults: defaults,
             historyStore: CodexUsageHistoryStore(fileURL: directory.appendingPathComponent("history-\(UUID().uuidString).json")),
-            liveActivityManager: activity, liveActivityCoordinator: activity,
-            backgroundRefreshScheduler: StubBackgroundRefreshScheduler(), pushRegistrationManager: StoreWakeRegistration(),
-            widgetPublisher: StoreWidgetPublisher(), apiMonitor: makeAPI(connected: false),
+            pushRegistrationManager: StoreWakeRegistration(), apiMonitor: makeAPI(connected: false),
             openURLAction: { _ in XCTFail("Store capture cannot open provider authorization"); return false },
             copyTextAction: { _ in XCTFail("Store capture cannot modify the clipboard") })
     }
@@ -208,9 +205,4 @@ private struct StoreNavigationCapture: View {
     func enable() async { XCTFail("Store capture cannot enroll APNs") }
     func disable() async {}
     func didRegister(deviceToken: Data) async { XCTFail("Store capture cannot register a device") }
-}
-@MainActor private struct StoreWidgetPublisher: CodexiOSWidgetPublishing {
-    func publish(_ snapshot: MonitoringWidgetSnapshot) {}
-    func clear() {}
-    func hasInstalledWidgets() async -> Bool { false }
 }
