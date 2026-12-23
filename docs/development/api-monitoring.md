@@ -5,7 +5,7 @@ Both native apps offer subscription setup and API setup on first use. Codexex re
 ## Documented public API monitoring
 
 - Standard keys are checked through each provider’s public Models API using GET. This verifies access to that endpoint, not prepaid balance or future inference availability.
-- An explicitly selected organization Admin key is required for organization usage/cost reports. Costs are reported spend, never remaining funds. No initial £2 balance is invented.
+- An explicitly selected organization Admin key is required for organization usage/cost reports. Costs are reported spend, never remaining funds. No initial balance is invented.
 - Validated API credentials use separate device-only Keychain items for each product. Invalid checks do not persist a new key. Keys and provider response bodies are never displayed or logged. Preview, disconnect and cancelled setup invalidate pending results; a failed Keychain deletion stops monitoring and offers a retry.
 - Reporting requests are read-only, pinned to the intended provider, reject redirects and disable cookies. OpenAI setup rejects Anthropic-key syntax before any network request. No model generation or coding request is part of monitoring.
 
@@ -15,19 +15,13 @@ OpenAI's documented Models, Usage and Costs APIs do not establish a prepaid bala
 
 Affirmative consent is stored in the app/device preference `codexex.unofficialOpenAIBalanceConsent.v2`. Cancel leaves access disabled. An explicit Disable control cancels pending work, clears the displayed balance and prevents further session capture/requests without deleting an owner's Keychain credential. Revocation takes effect in memory even if preference persistence fails, including after Preview Mode is exited. The browser authorization closure and session-delivery callback recheck consent. Session setup is rejected before transport unless consent is active; previously stored sessions remain user-removable while disabled.
 
-The low-level balance method defaults `allowUnofficial` to false and rejects before transport. Only enabled monitoring calls the pinned read-only GET `/v1/dashboard/billing/credit_grants` endpoint. The reader uses the actual `total_available` Decimal value, preserves zero and negative amounts, shows the fetch timestamp and labels its source unofficial. Missing/rejected/malformed values remain unavailable; costs, spending caps and an assumed £2 are never substituted. OpenAI billing remains linked as the account source of truth.
+The low-level balance method defaults `allowUnofficial` to false and rejects before transport. Only enabled monitoring calls the pinned read-only GET `/v1/dashboard/billing/credit_grants` endpoint. The reader uses the actual `total_available` Decimal value, preserves zero and negative amounts, shows the fetch timestamp and labels its source unofficial. Missing/rejected/malformed values remain unavailable; costs, spending caps and assumed balances are never substituted. OpenAI billing remains linked as the account source of truth.
 
 After consent, a separate WebKit browser with a dedicated persistent app-owned website data store opens the provider's billing page. Its main-frame observer captures only a `Bearer sess-…` authorization and same-request `OpenAI-Organization` scope sent to the permitted OpenAI billing API path. It does not read password fields, cookies, local storage or response bodies. The session is verified against the balance endpoint before an app-owned device-only Keychain credential is saved. This replaces the API reporting credential with a balance-only credential; reconnecting an API key restores public reporting. An API key is never sent to the private endpoint. The selected billing organization is validated, persisted and supplied on balance requests. Manually entered tokens without a scope are labeled as the default billing organization.
 
 Standard Models validation and organization Admin reports never invoke private billing while consent is disabled. With an API key the balance stays unavailable even when consent is enabled, because only a billing session is used for it. Refresh is throttled to once per minute. Preview Mode, disconnect and consent withdrawal invalidate late results so cancelled work cannot save credentials or publish a balance.
 
 An SDK is not itself permission to use an undocumented endpoint. No claim of provider approval or guaranteed freedom from account enforcement is made for this feature. Live billing sign-in compatibility remains unverified until a user completes provider sign-in and the actual endpoint accepts that account's credential.
-
-## Historical live verification, 13 October 2026
-
-Existing keys were retrieved from 1Password in a local process and passed only in memory to the production Swift clients. Both providers’ Models checks returned HTTP 200. Public organization-report checks returned OpenAI 403 and Anthropic 401; these keys cannot currently authorize organization monitoring. No secret was printed, written to a project file, or persisted to app Keychain during the test. No inference request was made. The approximately £2 balance remains unverified.
-
-Earlier private OpenAI balance probes returned HTTP 403 with the existing standard key. The historical probe is not evidence that the opt-in automatic reader works with this account or is approved by the provider. No new live account requests are part of the consent-gate verification.
 
 ## Local checks
 

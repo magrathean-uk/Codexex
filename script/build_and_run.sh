@@ -4,16 +4,8 @@ set -euo pipefail
 MODE="${1:-run}"
 APP_NAME="Codexex"
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-# Keep explicit caller paths; load machine routing when either path is missing.
-DERIVED_DATA_ROOT="${XCODE_DERIVED_DATA_PATH:-}"
-SWIFTPM_CACHE_ROOT="${SWIFTPM_SHARED_CACHE:-}"
-if [[ -z "$DERIVED_DATA_ROOT" || -z "$SWIFTPM_CACHE_ROOT" ]]; then
-  if [[ -r "$HOME/dev/machine/env.zsh" ]]; then
-    source "$HOME/dev/machine/env.zsh"
-  fi
-fi
-DERIVED_DATA_ROOT="${DERIVED_DATA_ROOT:-${XCODE_DERIVED_DATA_PATH:?Load ~/dev/machine/env.zsh or supply XCODE_DERIVED_DATA_PATH}}"
-SWIFTPM_CACHE_ROOT="${SWIFTPM_CACHE_ROOT:-${SWIFTPM_SHARED_CACHE:?Load ~/dev/machine/env.zsh or supply SWIFTPM_SHARED_CACHE}}"
+DERIVED_DATA_ROOT="${XCODE_DERIVED_DATA_PATH:-$ROOT_DIR/.build/xcode}"
+SWIFTPM_CACHE_ROOT="${SWIFTPM_SHARED_CACHE:-$ROOT_DIR/.build/xcode}"
 DERIVED_DATA="$DERIVED_DATA_ROOT/codexex-macos-derived"
 SWIFTPM_CACHE="$SWIFTPM_CACHE_ROOT/codexex-swiftpm-cache"
 APP_BUNDLE="$DERIVED_DATA/Build/Products/Debug/$APP_NAME.app"

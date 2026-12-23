@@ -6,8 +6,8 @@ the source of truth in your OpenAI account dashboard or invoices.
 
 ## What the apps show
 
-- On macOS, the menu bar shows the reported 5-hour quota value, or the weekly
-  value when the 5-hour window is unavailable. The connected popup shows quota
+- On macOS, the menu bar shows the 5-hour quota value when OpenAI reports one, and
+  the weekly value unless Settings turns it off. The connected popup shows quota
   and reset timing, reported credits, the last check and refresh controls.
   Settings includes notifications, appearance and launch-at-login controls.
 - The apps show the reported 5-hour quota window when one is available, with weekly
@@ -17,12 +17,13 @@ the source of truth in your OpenAI account dashboard or invoices.
   Activity for the Lock Screen and Dynamic Island.
 - Codex extra-usage credits alongside subscription quota on Mac and iOS, refreshed
   from the same signed-in response when a credit balance is reported.
-- On iPhone and iPad, an on-device Usage history view shows quota history and forecasts.
+- On-device quota history and forecasts, in the popup's History section on the Mac and
+  in the Usage history view on iPhone and iPad.
 - On macOS, Settings → Data → Local activity shows access to the Codex sessions
   folder. The local reader can analyse token burn, project and model activity,
   cache-read pressure, tool-loop signals and context-window pressure when the
-  relevant data is present. Local details can appear in the popup when no quota
-  snapshot is displayed.
+  relevant data is present. The popup shows a Local activity section once a scan has
+  started, with or without a quota snapshot.
 
 ## Sign-in modes
 
