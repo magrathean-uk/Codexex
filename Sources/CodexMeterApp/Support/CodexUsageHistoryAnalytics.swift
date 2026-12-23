@@ -705,7 +705,7 @@ enum CodexUsageHistoryAnalytics {
             excludingResetAt: resetAt,
             durationMinutes: durationMinutes
         )
-        let finishedCycles = priorCycles.filter { hasKnownOutcome($0, cycleDuration: cycleDuration) }
+        let finishedCycles = priorCycles.filter { wasSeen($0, inLast: 0.15, of: cycleDuration) }
         let historicalProjection = historicalProjection(from: finishedCycles)
 
         guard observations.count >= 3, elapsedFraction >= 0.12 else {
@@ -724,8 +724,11 @@ enum CodexUsageHistoryAnalytics {
 
             // Earlier weeks stand in only while this one is too young to show a pace of its own.
             // Weeks without a known end are the last resort, when fewer than two finished ones exist.
+            // Weeks seen only in their first quarter do not count, because their peak is no final use.
             if elapsedFraction < 0.12,
-               let historicalProjection = historicalProjection ?? self.historicalProjection(from: priorCycles) {
+               let historicalProjection = historicalProjection ?? self.historicalProjection(
+                   from: priorCycles.filter { wasSeen($0, inLast: 0.75, of: cycleDuration) }
+               ) {
                 let projectedPercentAtReset = max(
                     currentPercent,
                     historicalProjection.projectedPercent.clamped(to: 0 ... 100)
@@ -1073,11 +1076,12 @@ enum CodexUsageHistoryAnalytics {
     }
 
     /// A cycle that was last seen early says nothing about its end, unless it was already full.
-    private static func hasKnownOutcome(_ cycle: [Observation], cycleDuration: TimeInterval) -> Bool {
+    /// `share` is the last part of the cycle in which a reading has to lie.
+    private static func wasSeen(_ cycle: [Observation], inLast share: Double, of cycleDuration: TimeInterval) -> Bool {
         cycle.contains { observation in
             guard let resetAt = observation.resetsAt else { return false }
             return observation.usedPercent >= 100
-                || resetAt.timeIntervalSince(observation.date) <= cycleDuration * 0.15
+                || resetAt.timeIntervalSince(observation.date) <= cycleDuration * share
         }
     }
 
