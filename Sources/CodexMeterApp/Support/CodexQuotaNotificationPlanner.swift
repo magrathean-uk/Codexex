@@ -30,19 +30,19 @@ struct CodexQuotaNotificationPreferences: Sendable, Equatable {
     let fiveHourPressureEnabled: Bool
     let resetReminderEnabled: Bool
     let weeklyForecastEnabled: Bool
-    /// Discreet external summaries: bodies carry a qualitative state, never a figure. Read at
-    /// construction so a changed preference applies to the next plan.
+    /// Discreet external summaries: bodies carry a qualitative state, never a figure. The caller reads
+    /// the preference from its own store for each plan, so a change applies to the next one.
     let discreet: Bool
 
-    static let disabled = CodexQuotaNotificationPreferences(isEnabled: false)
-    static var enabled: CodexQuotaNotificationPreferences { CodexQuotaNotificationPreferences(isEnabled: true) }
+    static let disabled = CodexQuotaNotificationPreferences(isEnabled: false, discreet: false)
+    static let enabled = CodexQuotaNotificationPreferences(isEnabled: true, discreet: false)
 
     init(
         isEnabled: Bool,
         fiveHourPressureEnabled: Bool = true,
         resetReminderEnabled: Bool = true,
         weeklyForecastEnabled: Bool = true,
-        discreet: Bool = CodexDiscreetPreference.isEnabled()
+        discreet: Bool
     ) {
         self.discreet = discreet
         self.isEnabled = isEnabled
@@ -79,7 +79,8 @@ struct CodexQuotaNotificationReceipts: Sendable, Equatable {
         var raw = Dictionary(uniqueKeysWithValues: deliveredFingerprints.map { kind, fingerprint in
             (kind.rawValue, fingerprint)
         })
-        if let accountScope, raw.isEmpty == false { raw[Self.accountKey] = accountScope }
+        // Kept without fingerprints too: a later reading without a scope still belongs to this account.
+        if let accountScope { raw[Self.accountKey] = accountScope }
         return raw
     }
 

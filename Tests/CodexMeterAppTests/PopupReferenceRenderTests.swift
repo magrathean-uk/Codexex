@@ -75,7 +75,8 @@ final class PopupReferenceRenderTests: XCTestCase {
             let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
             defaults.removePersistentDomain(forName: suiteName)
             defer { defaults.removePersistentDomain(forName: suiteName) }
-            let model = CodexMenuBarModel(settingsStore: CodexAppSettingsStore(defaults: defaults))
+            let model = makeIsolatedModel(
+                provider: RenderLocalUsageProvider(), settingsStore: CodexAppSettingsStore(defaults: defaults))
             model.setAppearanceMode(appearanceMode)
 
             let view = PopupRootView(
@@ -159,7 +160,8 @@ final class PopupReferenceRenderTests: XCTestCase {
             let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
             defaults.removePersistentDomain(forName: suiteName)
             defer { defaults.removePersistentDomain(forName: suiteName) }
-            let model = CodexMenuBarModel(settingsStore: CodexAppSettingsStore(defaults: defaults))
+            let model = makeIsolatedModel(
+                provider: RenderLocalUsageProvider(), settingsStore: CodexAppSettingsStore(defaults: defaults))
             model.setAppearanceMode(.dark)
 
             let view = PopupResetDashboardView(model: model, snapshot: snapshot, onOpenSettings: {})
@@ -198,7 +200,8 @@ final class PopupReferenceRenderTests: XCTestCase {
             let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
             defaults.removePersistentDomain(forName: suiteName)
             defer { defaults.removePersistentDomain(forName: suiteName) }
-            let model = CodexMenuBarModel(settingsStore: CodexAppSettingsStore(defaults: defaults))
+            let model = makeIsolatedModel(
+                provider: RenderLocalUsageProvider(), settingsStore: CodexAppSettingsStore(defaults: defaults))
             model.setAppearanceMode(.dark)
             model.setMenuBarDisplayMode(.remaining)
             model.enablePreviewMode()
@@ -278,9 +281,9 @@ final class PopupReferenceRenderTests: XCTestCase {
     }
 
     func testFailurePopupRendersReadablePrimaryAction() async throws {
-        let model = CodexMenuBarModel(
+        let model = makeIsolatedModel(
             service: RenderFailingService(),
-            localUsageProvider: RenderLocalUsageProvider()
+            provider: RenderLocalUsageProvider()
         )
 
         await model.refreshNow(manual: true)
@@ -328,9 +331,9 @@ final class PopupReferenceRenderTests: XCTestCase {
     }
 
     func testSignedOutPopupUsesOneRefreshAndEqualActionWidths() async throws {
-        let model = CodexMenuBarModel(
+        let model = makeIsolatedModel(
             service: RenderSignedOutService(),
-            localUsageProvider: RenderLocalUsageProvider()
+            provider: RenderLocalUsageProvider()
         )
 
         await model.refreshNow(manual: true)
@@ -382,7 +385,7 @@ final class PopupReferenceRenderTests: XCTestCase {
             CodexServiceSnapshotResponse(authMode: .chatGPT, snapshot: snapshot, errorMessage: nil),
             CodexServiceSnapshotResponse(authMode: .chatGPT, snapshot: nil, errorMessage: "server unavailable 503")
         ])
-        let model = CodexMenuBarModel(service: service, localUsageProvider: RenderLocalUsageProvider())
+        let model = makeIsolatedModel(service: service, provider: RenderLocalUsageProvider())
         await model.refreshNow(manual: true)
         await model.refreshNow(manual: true)
 
@@ -408,7 +411,8 @@ final class PopupReferenceRenderTests: XCTestCase {
             let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
             defaults.removePersistentDomain(forName: suiteName)
             defer { defaults.removePersistentDomain(forName: suiteName) }
-            let model = CodexMenuBarModel(settingsStore: CodexAppSettingsStore(defaults: defaults))
+            let model = makeIsolatedModel(
+                provider: RenderLocalUsageProvider(), settingsStore: CodexAppSettingsStore(defaults: defaults))
             model.enablePreviewMode()
             model.setDefaultHistoryMode(historyMode)
 
@@ -434,16 +438,10 @@ final class PopupReferenceRenderTests: XCTestCase {
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
         defaults.removePersistentDomain(forName: suiteName)
         defer { defaults.removePersistentDomain(forName: suiteName) }
-        let historyURL = FileManager.default.temporaryDirectory
-            .appendingPathComponent("\(UUID().uuidString)-usage-history.json")
-        defer { try? FileManager.default.removeItem(at: historyURL) }
-        let model = CodexMenuBarModel(
+        let model = makeIsolatedModel(
             service: RenderSuccessfulService(now: now),
-            localUsageProvider: RenderLocalUsageProvider(),
-            settingsStore: CodexAppSettingsStore(defaults: defaults),
-            historyRepository: CodexHistoryRepository(
-                store: CodexUsageHistoryStore(fileURL: historyURL)
-            )
+            provider: RenderLocalUsageProvider(),
+            settingsStore: CodexAppSettingsStore(defaults: defaults)
         )
         model.setAppearanceMode(.dark)
         model.setShowHistoryEnabled(false)
@@ -486,9 +484,9 @@ final class PopupReferenceRenderTests: XCTestCase {
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
         defaults.removePersistentDomain(forName: suiteName)
         defer { defaults.removePersistentDomain(forName: suiteName) }
-        let model = CodexMenuBarModel(
+        let model = makeIsolatedModel(
             service: RenderSuccessfulService(now: now),
-            localUsageProvider: RenderLocalUsageProvider(),
+            provider: RenderLocalUsageProvider(),
             settingsStore: CodexAppSettingsStore(defaults: defaults)
         )
         model.setAppearanceMode(.dark)

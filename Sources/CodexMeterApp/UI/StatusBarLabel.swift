@@ -120,7 +120,8 @@ enum StatusBarLabel {
         if let snapshot {
             let summary = PopupAllowanceSummary.make(snapshot: snapshot, direction: direction, now: now)
             for row in summary.rows {
-                lines.append("\(row.title): \(row.amountText) · resets \(row.resetText)")
+                let reset = if case .upcoming = row.resetStatus { "resets \(row.resetText)" } else { row.resetText }
+                lines.append("\(row.title): \(row.amountText) · \(reset)")
             }
             if displayMode == .pace,
                let forecast = insights?.weeklyPace,
@@ -128,7 +129,7 @@ enum StatusBarLabel {
                let current = forecast.currentPercent,
                let projected = forecast.projectedPercentAtReset {
                 let nowText = CodexQuotaPercentFormatter.text(usedPercent: current, direction: .used)
-                let later = CodexQuotaPercentFormatter.text(usedPercent: projected, direction: .used)
+                let later = CodexQuotaPercentFormatter.projectionText(usedPercent: projected)
                 lines.append("Weekly pace: \(nowText) used now, \(later) projected at reset")
             }
             if let credits = summary.credits {
@@ -163,7 +164,7 @@ enum StatusBarLabel {
            let projected = forecast.projectedPercentAtReset {
             // Latest reading (used) then the projection at reset, labelled so it is not read as the latest figure.
             let now = CodexQuotaPercentFormatter.text(usedPercent: current, direction: .used)
-            let later = CodexQuotaPercentFormatter.text(usedPercent: projected, direction: .used)
+            let later = CodexQuotaPercentFormatter.projectionText(usedPercent: projected)
             return "W \(now)->\(later) proj."
         }
         if let weekly {

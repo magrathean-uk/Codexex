@@ -237,7 +237,7 @@ struct SettingsRootView: View {
                     Text("Approve sign-in in your browser, then return here.")
                 }
             } footer: {
-                if model.authDeviceCode == nil, let error = model.lastError {
+                if model.authDeviceCode == nil, let error = model.lastError ?? model.expiredSignInMessage {
                     Text(error).foregroundStyle(.secondary)
                 }
             }
@@ -280,6 +280,9 @@ struct SettingsRootView: View {
                         "Launch at login",
                         detail: model.launchAtLoginStatusMessage ?? "Open Codexex when your Mac starts.",
                         systemImage: "power")
+                }
+                if model.launchAtLoginNeedsApproval {
+                    Button("Open Login Items") { CodexLaunchAtLoginManager.openLoginItemsSettings() }
                 }
             }
 

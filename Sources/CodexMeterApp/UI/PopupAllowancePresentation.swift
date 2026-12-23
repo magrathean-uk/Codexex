@@ -21,6 +21,8 @@ struct PopupAllowanceRow: Equatable, Identifiable {
     /// "Today 3:00 PM · in 2 h", or the shared unavailable / passed wording.
     let resetText: String
     let resetStatus: CodexResetStatus
+    /// Nothing is left of this period, and its reset has not passed yet.
+    let isExhausted: Bool
 
     var id: String { period.rawValue }
 }
@@ -90,7 +92,8 @@ struct PopupAllowanceSummary: Equatable {
             fraction: CodexQuotaPercentFormatter.fraction(usedPercent: window.usedPercent, direction: direction) ?? 0,
             accessibilityAmount: CodexQuotaPercentFormatter.accessibilityText(usedPercent: window.usedPercent, direction: direction),
             resetText: resetText,
-            resetStatus: status
+            resetStatus: status,
+            isExhausted: window.usedPercent >= 100 && status.isPassed == false
         )
     }
 }

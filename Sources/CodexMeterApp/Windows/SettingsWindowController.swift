@@ -2,6 +2,22 @@
 import AppKit
 import SwiftUI
 
+/// Codexex has a Dock icon and a place in the app switcher while Settings or Welcome is open.
+@MainActor
+enum CodexDockPresence {
+    private static var openWindows: Set<ObjectIdentifier> = []
+
+    static func opened(_ controller: NSWindowController) {
+        openWindows.insert(ObjectIdentifier(controller))
+        NSApp.setActivationPolicy(.regular)
+    }
+
+    static func closed(_ controller: NSWindowController) {
+        openWindows.remove(ObjectIdentifier(controller))
+        if openWindows.isEmpty { NSApp.setActivationPolicy(.accessory) }
+    }
+}
+
 @MainActor
 final class SettingsWindowController: NSWindowController, NSWindowDelegate {
     private let model: CodexMenuBarModel
@@ -47,7 +63,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
     /// a reopen all land here and reuse the same window, selection and focus.
     func showSettingsWindow() {
         let window = makeWindowIfNeeded()
-        NSApp.setActivationPolicy(.regular)
+        CodexDockPresence.opened(self)
         if window.isMiniaturized {
             window.deminiaturize(nil)
         }
@@ -56,7 +72,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
     }
 
     func windowWillClose(_ notification: Notification) {
-        NSApp.setActivationPolicy(.accessory)
+        CodexDockPresence.closed(self)
     }
 
     func closeSettingsWindow() {

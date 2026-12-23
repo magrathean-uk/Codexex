@@ -3,7 +3,7 @@ import AppKit
 import SwiftUI
 
 @MainActor
-final class OnboardingWindowController: NSWindowController {
+final class OnboardingWindowController: NSWindowController, NSWindowDelegate {
     private let model: CodexMenuBarModel
 
     init(model: CodexMenuBarModel) {
@@ -26,6 +26,7 @@ final class OnboardingWindowController: NSWindowController {
         window.isReleasedWhenClosed = false
 
         super.init(window: window)
+        window.delegate = self
 
         hosting.rootView = OnboardingRootView(
             model: model,
@@ -41,9 +42,14 @@ final class OnboardingWindowController: NSWindowController {
     }
 
     func showWelcomeWindow() {
+        CodexDockPresence.opened(self)
         showWindow(nil)
         window?.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
+    }
+
+    func windowWillClose(_ notification: Notification) {
+        CodexDockPresence.closed(self)
     }
 }
 #endif
