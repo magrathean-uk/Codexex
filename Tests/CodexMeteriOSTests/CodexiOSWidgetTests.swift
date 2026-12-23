@@ -148,14 +148,14 @@ import CodexMeterCore
 
         await model.refresh()
         let initial = try #require(widgets.last)
-        #expect(initial.weeklyPercentLeft == 60)
+        #expect(initial.weeklyPercentLeft == 32)
         #expect(initial.quotaUpdatedAt == observedAt)
         #expect(!initial.quotaIsStale(at: observedAt))
         #expect(initial.quotaIsStale(at: observedAt.addingTimeInterval(MonitoringWidgetSnapshot.freshnessInterval)))
 
         await model.refresh()
         let retained = try #require(widgets.last)
-        #expect(retained.weeklyPercentLeft == 60)
+        #expect(retained.weeklyPercentLeft == 32)
         #expect(retained.quotaUpdatedAt == observedAt)
         #expect(retained.quotaStale)
         #expect(retained.quotaIsStale(at: observedAt))

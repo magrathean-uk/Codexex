@@ -17,7 +17,7 @@ enum CodexiOSPreviewData {
                     rawLimitName: "Codex",
                     bucket: .codex,
                     primary: isPro
-                        ? CodexQuotaWindow(usedPercent: 40, windowDurationMinutes: 10_080, resetsAt: weeklyReset)
+                        ? CodexQuotaWindow(usedPercent: 68, windowDurationMinutes: 10_080, resetsAt: weeklyReset)
                         : CodexQuotaWindow(usedPercent: 24, windowDurationMinutes: 300, resetsAt: fiveHourReset),
                     secondary: isPro
                         ? nil
