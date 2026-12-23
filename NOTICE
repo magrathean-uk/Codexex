@@ -16,7 +16,7 @@ The helper embedded in the macOS app is built from Helper/CodexexHelper. It incl
   (http://www.apache.org/licenses/LICENSE-2.0).
 - tokio-tungstenite 0.28.0 (MIT) and tungstenite 0.27.0 (MIT OR Apache-2.0), from the
   openai-oss-forks repositories.
-- 574 further Rust crates, including tokio, reqwest, rustls, serde and chrono, under MIT,
+- 653 further Rust crates, including tokio, reqwest, rustls, serde and chrono, under MIT,
   Apache-2.0, BSD-2-Clause, BSD-3-Clause, ISC, Zlib, Unicode-3.0, CDLA-Permissive-2.0
   and other permissive licences, and one crate under MPL-2.0 (below), as listed in
   docs/legal/third-party-notices.md.
