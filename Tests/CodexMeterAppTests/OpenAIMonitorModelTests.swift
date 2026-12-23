@@ -461,13 +461,84 @@ struct ResetReminderSchedulingTests {
         #expect(delivery.delivered.isEmpty)
     }
 
-    private func makeModel() throws -> (CodexMenuBarModel, ReminderSnapshotService, ReminderSchedulingDelivery, CodexAppSettingsStore) {
+    @Test func rejectedReplacementRemovesOnlyAReminderForAMovedReset() async throws {
+        let (model, service, delivery, settings) = try makeModel()
+        await model.refreshNow(manual: true)
+        let first = try #require(delivery.pending)
+
+        // The same reset: the earlier request is still right, so a rejected repeat leaves it.
+        delivery.acceptsRequests = false
+        await model.refreshNow(manual: true)
+        #expect(delivery.pending == first)
+        #expect(settings.quotaNotificationReceipts.deliveredFingerprints[.fiveHourResetSoon] == first.notification.fingerprint)
+
+        // The reset moved: the earlier request would fire at the wrong time.
+        let movedReset = reset.addingTimeInterval(3600)
+        await service.set(SyntheticSnapshots.snapshot(fiveHourUsed: 80, fiveHourReset: movedReset))
+        await model.refreshNow(manual: true)
+        #expect(delivery.pending == nil)
+        #expect(settings.quotaNotificationReceipts.deliveredFingerprints[.fiveHourResetSoon] == nil)
+
+        delivery.acceptsRequests = true
+        await model.refreshNow(manual: true)
+        #expect(delivery.pending?.fireDate == movedReset.addingTimeInterval(-15 * 60))
+    }
+
+    @Test func optingOutAfterAQuitDuringTheRequestRemovesTheReminder() async throws {
+        let (model, _, delivery, settings) = try makeModel()
+        delivery.holdsNextAnswer = true
+        let interrupted = Task { await model.refreshNow(manual: true) }
+        await waitUntil { delivery.isHoldingAnswer }
+        #expect(delivery.pending != nil)
+
+        // The system has the request but the app never heard back; a relaunch has only the settings.
+        let (relaunched, _, _, _) = try makeModel(settings: settings, delivery: delivery)
+        relaunched.setQuotaNotificationsEnabled(false)
+        #expect(delivery.pending == nil)
+        #expect(settings.quotaNotificationReceipts.deliveredFingerprints[.fiveHourResetSoon] == nil)
+
+        delivery.releaseHeldAnswer()
+        await interrupted.value
+    }
+
+    @Test func callLeftFromBeforeSignOutKeepsTheNewSessionsReminder() async throws {
+        let (model, service, delivery, settings) = try makeModel()
+        await model.refreshNow(manual: true)
+        delivery.holdsNextAnswer = true
+        model.setQuotaNotificationsEnabled(true)
+        await waitUntil { delivery.isHoldingAnswer }
+        #expect(delivery.isHoldingAnswer)
+
+        model.signOut()
+        await waitUntil { !model.isSigningOut }
+        #expect(delivery.pending == nil)
+
+        let newReset = reset.addingTimeInterval(3600)
+        await service.set(SyntheticSnapshots.snapshot(fiveHourUsed: 80, fiveHourReset: newReset))
+        let newSession = Task { await model.refreshNow(manual: true) }
+        await waitUntil { model.snapshot != nil }
+        #expect(model.snapshot != nil)
+
+        // The old call hears back only now, and gets time to finish before the result is read.
+        delivery.releaseHeldAnswer()
+        await newSession.value
+        try await Task.sleep(for: .milliseconds(50))
+        let pending = try #require(delivery.pending)
+        #expect(pending.fireDate == newReset.addingTimeInterval(-15 * 60))
+        #expect(settings.quotaNotificationReceipts.deliveredFingerprints[.fiveHourResetSoon] == pending.notification.fingerprint)
+    }
+
+    /// Passing the settings and delivery of an earlier model stands in for a relaunch.
+    private func makeModel(
+        settings existingSettings: CodexAppSettingsStore? = nil,
+        delivery existingDelivery: ReminderSchedulingDelivery? = nil
+    ) throws -> (CodexMenuBarModel, ReminderSnapshotService, ReminderSchedulingDelivery, CodexAppSettingsStore) {
         let suite = "ResetReminderTests.\(UUID().uuidString)"
         let defaults = try #require(UserDefaults(suiteName: suite))
-        let settings = CodexAppSettingsStore(defaults: defaults)
+        let settings = existingSettings ?? CodexAppSettingsStore(defaults: defaults)
         settings.setQuotaNotificationsEnabled(true)
         let service = ReminderSnapshotService(snapshot: snapshot(at: SyntheticSnapshots.now))
-        let delivery = ReminderSchedulingDelivery()
+        let delivery = existingDelivery ?? ReminderSchedulingDelivery()
         let history = FileManager.default.temporaryDirectory.appendingPathComponent("reminder-history-\(UUID().uuidString).json")
         let model = CodexMenuBarModel(
             service: service,
@@ -494,13 +565,29 @@ struct ResetReminderSchedulingTests {
 private final class ReminderSchedulingDelivery: CodexQuotaNotificationDelivering, CodexQuotaResetReminderScheduling {
     private(set) var delivered: [CodexQuotaNotification] = []
     private(set) var pending: CodexQuotaScheduledNotification?
+    /// False rejects a request and, like the system, leaves any earlier one in place.
+    var acceptsRequests = true
+    /// Accepts the next request but withholds the answer until `releaseHeldAnswer()`.
+    var holdsNextAnswer = false
+    private var heldAnswer: CheckedContinuation<Void, Never>?
+    var isHoldingAnswer: Bool { heldAnswer != nil }
+
+    func releaseHeldAnswer() {
+        heldAnswer?.resume()
+        heldAnswer = nil
+    }
 
     func deliver(_ notifications: [CodexQuotaNotification]) async -> [CodexQuotaNotificationDeliveryResult] {
         delivered += notifications
         return notifications.map { CodexQuotaNotificationDeliveryResult(notification: $0, delivered: true) }
     }
     func scheduleResetReminder(_ reminder: CodexQuotaScheduledNotification) async -> Bool {
+        guard acceptsRequests else { return false }
         pending = reminder
+        if holdsNextAnswer {
+            holdsNextAnswer = false
+            await withCheckedContinuation { heldAnswer = $0 }
+        }
         return true
     }
     func cancelResetReminder() { pending = nil }
