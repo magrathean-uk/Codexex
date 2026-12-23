@@ -69,7 +69,7 @@ final class CodexMenuBarModelRecoveryTests: XCTestCase {
         _ = await model.clearHelperStateForAppReset(clearWebsiteData: {})
         CodexAppResetter.resetAndQuit(
             disableLaunchAtLogin: { .init(isEnabled: false, errorMessage: nil) },
-            resetData: { settings.removeAll(); return CodexAppResetResult(errors: ["API key could not be removed from Keychain."]) },
+            resetData: { settings.removeAll(); return CodexAppResetResult(errors: ["Application data could not be deleted."]) },
             resume: { model.cancelAppReset() }, terminate: {})
         for _ in 0..<50 { await Task.yield() }
         try await Task.sleep(for: .milliseconds(100))
