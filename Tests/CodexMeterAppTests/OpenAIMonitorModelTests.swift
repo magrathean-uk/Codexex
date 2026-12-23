@@ -645,6 +645,20 @@ struct ResetReminderSchedulingTests {
         #expect(delivery.pending == pending)
     }
 
+    @Test func resetThatShiftsJustAfterTheReminderDoesNotSendItAgain() async throws {
+        let (model, service, delivery, _) = try makeModel()
+        await model.refreshNow(manual: true)
+        #expect(delivery.pending != nil)
+        delivery.deliverPending()
+
+        let shifted = SyntheticSnapshots.snapshot(fiveHourUsed: 85, fiveHourReset: reset.addingTimeInterval(120))
+        await service.set(CodexSnapshot(
+            capturedAt: reset.addingTimeInterval(-14 * 60), executablePath: shifted.executablePath,
+            account: shifted.account, limits: shifted.limits))
+        await model.refreshNow(manual: true)
+        #expect(delivery.pending == nil)
+    }
+
     @Test func signingOutRemovesThePendingReminder() async throws {
         let (model, _, delivery, settings) = try makeModel()
         await model.refreshNow(manual: true)
@@ -826,6 +840,8 @@ private final class ReminderSchedulingDelivery: CodexQuotaNotificationDelivering
         return true
     }
     func cancelResetReminder() { pending = nil }
+    /// The system shows the pending reminder; nothing is left to cancel.
+    func deliverPending() { pending = nil }
 }
 
 private struct ReminderLocalUsageProvider: CodexLocalUsageProviding {

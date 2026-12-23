@@ -965,6 +965,11 @@ final class CodexMenuBarModel {
             return
         }
 
+        // A reset time that shifts a little just after the reminder arrived must not send it again.
+        let receipts = quotaNotificationReceipts(for: snapshot)
+        if receipts.hasDelivered(reminder.notification),
+           CodexQuotaNotificationPlanner.resetReminderWasDue(receipts: receipts, now: now) { return }
+
         let pendingIsCurrent = CodexQuotaNotificationPlanner.pendingResetReminderIsCurrent(
             snapshot: snapshot,
             preferences: preferences,
