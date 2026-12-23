@@ -3,6 +3,7 @@ import XCTest
 @testable import CodexMeterCore
 
 final class CodexMeterDesignRolesTests: XCTestCase {
+    @MainActor
     func testMeterIsSixPointsAndClampsReadings() {
         XCTAssertEqual(CodexMeterDesign.meterHeight, 6)
         XCTAssertEqual(CodexMeterBar.clamped(-0.5), 0)
