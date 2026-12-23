@@ -57,7 +57,7 @@ struct OpenAIAPIPresentationTests {
     }
     @Test func billingOutcomesAreDistinct() {
         let all: [OpenAIBillingSignInOutcome] = [.waitingForSignIn, .cancelled, .validating, .succeeded, .failed("x")]
-        #expect(Set(all.map(\.title)).count == 4 + 0 || Set(all.map(\.title)).count == all.count)
+        #expect(Set(all.map(\.title)).count == all.count)
         #expect(OpenAIBillingSignInOutcome.validating.isFinished == false)
         #expect(OpenAIBillingSignInOutcome.failed("x").detail == "x")
     }
@@ -128,6 +128,11 @@ struct OpenAIAPIPresentationTests {
         let usd = OpenAIAPIFormatting.currency(Decimal(string: "1234567.5")!, code: "usd", locale: locale)
         #expect(usd.contains("USD") && usd.contains("1,234,567.50"))
         #expect(OpenAIAPIFormatting.currency(0, code: "EUR", locale: locale).contains("EUR"))
+    }
+    @Test func amountBelowOneCentIsNotShownAsZero() {
+        #expect(OpenAIAPIFormatting.currency(Decimal(string: "0.0042")!, code: "usd", locale: locale)
+            == "Less than " + OpenAIAPIFormatting.currency(Decimal(string: "0.01")!, code: "usd", locale: locale))
+        #expect(!OpenAIAPIFormatting.currency(0, code: "usd", locale: locale).contains("Less than"))
     }
     @Test func creditsAreGroupedSignedAndUnitLabelled() {
         let large = CodexCredits(hasCredits: true, unlimited: false, balance: "1234567.891")

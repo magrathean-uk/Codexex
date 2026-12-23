@@ -540,6 +540,7 @@ final class CodexiOSModel {
         } catch {
             failures.append(message(for: error))
         }
+        apiMonitor.keepPendingRemoval()
 
         previewModeEnabled = false
         quotaNotificationsEnabled = false

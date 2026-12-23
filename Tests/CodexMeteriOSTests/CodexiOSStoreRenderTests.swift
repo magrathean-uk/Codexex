@@ -64,14 +64,16 @@ final class CodexiOSStoreRenderTests: XCTestCase {
         let api = makeAPI(connected: true)
         api.refresh(); await api.waitForPendingRequest()
         XCTAssertTrue(api.isValidated)
-        XCTAssertNotNil(api.balance)
         XCTAssertNotNil(api.report)
         XCTAssertNil(api.error)
+        let balanceAPI = makeAPI(connected: true, kind: .billingSession)
+        balanceAPI.refresh(); await balanceAPI.waitForPendingRequest()
+        XCTAssertNotNil(balanceAPI.balance)
         let fixtures: [(String, AnyView, UserDefaults)] = [
             ("01-quota", AnyView(CodexiOSRootView(model: quota)), quotaPreferences),
             ("02-weekly", AnyView(CodexiOSRootView(model: weekly)), weeklyPreferences),
             ("03-history", pushed(parent: "Codexex", CodexiOSHistoryScreen(model: quota)), quotaPreferences),
-            ("04-api-balance", pushed(parent: "OpenAI API", CodexiOSConnectionDesignFixtures.balance(monitor: api)), apiPreferences),
+            ("04-api-balance", pushed(parent: "OpenAI API", CodexiOSConnectionDesignFixtures.balance(monitor: balanceAPI)), apiPreferences),
             ("05-settings", pushed(parent: "Codexex", CodexiOSSettingsView(model: quota)), quotaPreferences),
             ("06-onboarding", AnyView(CodexiOSOnboardingView(model: onboarding)), onboardingPreferences),
             ("07-api-setup", pushed(parent: "Settings", CodexiOSAPIConnectionView(monitor: api)), apiPreferences)
@@ -160,7 +162,7 @@ final class CodexiOSStoreRenderTests: XCTestCase {
             openURLAction: { _ in XCTFail("Store capture cannot open provider authorization"); return false },
             copyTextAction: { _ in XCTFail("Store capture cannot modify the clipboard") })
     }
-    private func makeAPI(connected: Bool) -> OpenAIMonitorModel {
+    private func makeAPI(connected: Bool, kind: OpenAIAPIKeyKind = .admin) -> OpenAIMonitorModel {
         OpenAIMonitorModel(client: .init(transport: { request in
             let body: String
             switch request.url?.path {
@@ -173,7 +175,7 @@ final class CodexiOSStoreRenderTests: XCTestCase {
             default: throw OpenAIAPIError.unavailable
             }
             return (Data(body.utf8), HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!)
-        }), load: { connected ? .init(key: "sk-store-fixture-only", kind: .admin) : nil },
+        }), load: { connected ? .init(key: kind == .billingSession ? "sess-store-fixture-only" : "sk-store-fixture-only", kind: kind) : nil },
             persist: { _ in XCTFail("Store capture cannot persist credentials") }, delete: {},
             loadConsent: { connected }, persistConsent: { _ in XCTFail("Store capture cannot change consent") })
     }

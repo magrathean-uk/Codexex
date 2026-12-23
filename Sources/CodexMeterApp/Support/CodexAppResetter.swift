@@ -82,6 +82,9 @@ enum CodexAppResetter {
         deleteCredential: () throws -> Void = { try OpenAIAPICredentialStore().delete() },
         removeItem: ((URL) throws -> Void)? = nil
     ) -> CodexAppResetResult {
+        // A key removal that an earlier Disconnect could not finish stays noted until the key is gone.
+        let removalPendingKey = "codexex.openAIAPIKeyRemovalPending"
+        let removalPending = defaults.bool(forKey: removalPendingKey)
         var errors: [String] = []
         defaults.removeObject(forKey: "codexex.unofficialOpenAIBalanceConsent.v1")
         defaults.removeObject(forKey: "codexex.unofficialOpenAIBalanceConsent.v2")
@@ -91,6 +94,8 @@ enum CodexAppResetter {
         }
 
         CodexAppSettings.removeAll(defaults: defaults)
+        // Up to here only the key can have failed.
+        if removalPending, errors.isEmpty == false { defaults.set(true, forKey: removalPendingKey) }
         if defaults.synchronize() == false {
             errors.append("Settings could not be flushed.")
         }

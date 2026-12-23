@@ -1422,6 +1422,7 @@ final class CodexiOSModelTests: XCTestCase {
         defaults.set(true, forKey: CodexiOSSettingsKeys.previewModeEnabled)
         defaults.set(true, forKey: CodexiOSSettingsKeys.hasCompletedOnboarding)
         defaults.set(600, forKey: CodexiOSSettingsKeys.refreshIntervalSeconds)
+        let pendingKey = "codexex.openAIAPIKeyRemovalPending"
         var deletionAttempts = 0
         let api = OpenAIMonitorModel(client: OpenAIAPIClient(transport: { _ in
             XCTFail("Reset must not contact the provider.")
@@ -1429,7 +1430,8 @@ final class CodexiOSModelTests: XCTestCase {
         }), load: { .init(key: "sk-preview-reset-fixture", kind: .regular) },
             persist: { _ in XCTFail("Reset must not save a credential.") },
             delete: { deletionAttempts += 1; throw OpenAIAPICredentialStore.CredentialError.unavailable },
-            loadConsent: { false }, persistConsent: { _ in })
+            loadConsent: { false }, persistConsent: { _ in },
+            loadDeletionPending: { false }, persistDeletionPending: { defaults.set($0, forKey: pendingKey) })
         let service = StubCodexiOSService()
         let model = CodexiOSModel(service: service, defaults: defaults, historyStore: history,
             liveActivityManager: StubCodexiOSLiveActivityManager(state: .init(isAvailable: true, activityID: nil)),
@@ -1442,6 +1444,7 @@ final class CodexiOSModelTests: XCTestCase {
 
         XCTAssertEqual(deletionAttempts, 1, "Reset must attempt the injected API store even while Preview was active.")
         XCTAssertTrue(api.deletionPending)
+        XCTAssertTrue(defaults.bool(forKey: pendingKey), "The next launch must finish the removal.")
         XCTAssertEqual(model.liveAccountState, .unavailable)
         XCTAssertEqual(model.errorMessage, "Some local data could not be deleted. API key could not be removed from Keychain.")
         XCTAssertFalse(FileManager.default.fileExists(atPath: fileURL.path))
