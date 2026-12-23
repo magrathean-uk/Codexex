@@ -1,3 +1,4 @@
+import ActivityKit
 import XCTest
 import CodexMeterCore
 @testable import Codexex
@@ -1896,6 +1897,121 @@ final class CodexiOSModelTests: XCTestCase {
         XCTAssertEqual(signOutCount, 1)
     }
 
+    func testEndedActivitiesDoNotCountAsRunning() {
+        XCTAssertTrue(CodexiOSLiveActivity.isRunning(.active))
+        XCTAssertTrue(CodexiOSLiveActivity.isRunning(.stale))
+        XCTAssertFalse(CodexiOSLiveActivity.isRunning(.ended))
+        XCTAssertFalse(CodexiOSLiveActivity.isRunning(.dismissed))
+    }
+
+    func testRefusedQuotaRequestKeepsTheWidgetReadingAsStale() async {
+        let observedAt = Date(timeIntervalSince1970: 1_800_000_000)
+        let widgets = HeldReadingWidgetPublisher(observedAt: observedAt)
+        let refused = refusedOutcome
+        let model = makeWidgetModel(
+            service: StubCodexiOSService(outcomeHandler: { refused }),
+            widgets: widgets
+        )
+
+        await model.refresh()
+
+        XCTAssertNil(model.snapshot)
+        XCTAssertEqual(model.liveAccountState, .unavailable)
+        XCTAssertFalse(model.canAutoRefresh)
+        XCTAssertEqual(widgets.last.weeklyPercentLeft, 32)
+        XCTAssertEqual(widgets.last.fiveHourPercentLeft, 76)
+        XCTAssertEqual(widgets.last.quotaUpdatedAt, observedAt)
+        XCTAssertTrue(widgets.last.quotaStale)
+        XCTAssertEqual(widgets.last.quotaLink, .subscription)
+    }
+
+    func testCreditsOnlyReadingKeepsTheWidgetReadingAndItsCheckTime() async {
+        let observedAt = Date(timeIntervalSince1970: 1_800_000_000)
+        let widgets = HeldReadingWidgetPublisher(observedAt: observedAt)
+        let creditsOnly = CodexSnapshot(
+            capturedAt: observedAt.addingTimeInterval(60),
+            executablePath: "Codexex iOS Tests",
+            account: CodexAccount(authType: "chatgpt", email: "credits@example.test", planType: "pro"),
+            limits: [
+                CodexLimit(
+                    id: "codex",
+                    rawLimitName: "Codex",
+                    bucket: .codex,
+                    primary: nil,
+                    secondary: nil,
+                    credits: CodexCredits(hasCredits: true, unlimited: false, balance: "8.40")
+                )
+            ]
+        )
+        let model = makeWidgetModel(
+            service: StubCodexiOSService(outcomeHandler: { .loaded(creditsOnly) }),
+            widgets: widgets
+        )
+
+        await model.refresh()
+
+        XCTAssertEqual(model.snapshot, creditsOnly)
+        XCTAssertTrue(model.isSignedIn)
+        XCTAssertEqual(widgets.last.weeklyPercentLeft, 32)
+        XCTAssertEqual(widgets.last.quotaUpdatedAt, observedAt)
+        XCTAssertEqual(widgets.last.quotaLink, .subscription)
+    }
+
+    func testFailedSignOutStillRemovesTheHeldWidgetReading() async {
+        let widgets = HeldReadingWidgetPublisher(observedAt: Date(timeIntervalSince1970: 1_800_000_000))
+        let refused = refusedOutcome
+        let model = makeWidgetModel(
+            service: StubCodexiOSService(
+                outcomeHandler: { refused },
+                signOutHandler: { throw CodexiOSError.secureStoreFailure("Could not delete saved sign-in.") }
+            ),
+            widgets: widgets
+        )
+        await model.refresh()
+        XCTAssertEqual(widgets.last.weeklyPercentLeft, 32)
+
+        await model.signOut()
+        XCTAssertEqual(model.liveAccountState, .unavailable)
+        XCTAssertNil(widgets.last.weeklyPercentLeft)
+
+        await model.refresh()
+        XCTAssertNil(widgets.last.weeklyPercentLeft)
+        XCTAssertNil(widgets.last.quotaUpdatedAt)
+    }
+
+    /// What the service reports for HTTP 403: credentials stay stored and no automatic retry follows.
+    private var refusedOutcome: CodexiOSSnapshotOutcome {
+        .unavailable(
+            message: "OpenAI denied access to quota data. Try again later.",
+            hasStoredCredentials: true,
+            retry: .init(retryAfter: nil, isTransient: false)
+        )
+    }
+
+    private func makeWidgetModel(
+        service: StubCodexiOSService,
+        widgets: HeldReadingWidgetPublisher
+    ) -> CodexiOSModel {
+        CodexiOSModel(
+            service: service,
+            defaults: makeDefaults(),
+            historyStore: CodexUsageHistoryStore(
+                fileURL: FileManager.default.temporaryDirectory
+                    .appendingPathComponent(UUID().uuidString, isDirectory: true)
+                    .appendingPathComponent("usage-history.json")
+            ),
+            liveActivityManager: StubCodexiOSLiveActivityManager(
+                state: .init(isAvailable: true, activityID: nil)
+            ),
+            backgroundRefreshScheduler: StubBackgroundRefreshScheduler(),
+            pushRegistrationManager: RecordingWakeRegistration(),
+            widgetPublisher: widgets,
+            apiMonitor: makeIsolatedMonitor(),
+            openURLAction: { _ in true },
+            copyTextAction: { _ in }
+        )
+    }
+
     private func makeIsolatedMonitor() -> OpenAIMonitorModel {
         OpenAIMonitorModel(client: OpenAIAPIClient(transport: { _ in
             XCTFail("Quota model tests must not perform provider API requests.")
@@ -1953,6 +2069,18 @@ final class CodexiOSModelTests: XCTestCase {
             ]
         )
     }
+}
+
+/// Starts with a stored reading, as after an earlier successful check in another process.
+@MainActor private final class HeldReadingWidgetPublisher: CodexiOSWidgetPublishing {
+    private(set) var last: MonitoringWidgetSnapshot
+    init(observedAt: Date) {
+        last = MonitoringWidgetSnapshot(snapshot: CodexiOSPreviewData.snapshot(now: observedAt))
+    }
+    func publish(_ value: MonitoringWidgetSnapshot) { last = value }
+    func clear() { last = .empty }
+    func hasInstalledWidgets() async -> Bool { true }
+    func currentSnapshot() -> MonitoringWidgetSnapshot? { last }
 }
 
 @MainActor private struct ResetTestWidgetPublisher: CodexiOSWidgetPublishing {

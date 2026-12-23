@@ -175,10 +175,20 @@ actor CodexiOSLiveActivitySerialManager: CodexiOSLiveActivityManaging {
 /// Keeps non-Sendable `Activity` instances local to each async operation so
 /// ActivityKit's concurrent update and end methods can safely consume them.
 struct CodexiOSLiveActivity: CodexiOSLiveActivityManaging, Sendable {
+    /// An ended activity can stay visible, and listed, until it is dismissed. It takes no more updates,
+    /// so it never counts as running.
+    static func isRunning(_ state: ActivityState) -> Bool {
+        state != .ended && state != .dismissed
+    }
+
+    private var runningActivityIDs: [String] {
+        Activity<CodexLiveActivityAttributes>.activities
+            .filter { Self.isRunning($0.activityState) }
+            .map(\.id)
+    }
+
     func recover() async -> CodexiOSLiveActivityRuntimeState {
-        let plan = CodexLiveActivityLifecyclePolicy.recoveryPlan(
-            existingIDs: Activity<CodexLiveActivityAttributes>.activities.map(\.id)
-        )
+        let plan = CodexLiveActivityLifecyclePolicy.recoveryPlan(existingIDs: runningActivityIDs)
 
         for duplicateID in plan.duplicateIDs {
             guard let duplicate = Activity<CodexLiveActivityAttributes>.activities
@@ -186,9 +196,7 @@ struct CodexiOSLiveActivity: CodexiOSLiveActivityManaging, Sendable {
             await duplicate.end(nil, dismissalPolicy: .immediate)
         }
 
-        let remainingID = Activity<CodexLiveActivityAttributes>.activities
-            .first(where: { $0.id == plan.primaryID })?
-            .id
+        let remainingID = runningActivityIDs.first(where: { $0 == plan.primaryID })
         return runtimeState(activityID: remainingID)
     }
 

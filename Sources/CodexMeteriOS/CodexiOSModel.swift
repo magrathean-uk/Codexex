@@ -1262,13 +1262,19 @@ final class CodexiOSModel {
             )
         }
 
+        // Still connected, but without a new allowance reading: the widget keeps the one it holds,
+        // with its own check time, instead of asking the person to connect.
+        let retained: MonitoringWidgetSourceChange<MonitoringWidgetQuotaReading> =
+            errorMessage != nil ? .markedStale : .unchanged
         let quota: MonitoringWidgetSourceChange<MonitoringWidgetQuotaReading>
         if let snapshot = checkedSnapshot {
-            quota = .updated(.init(snapshot: snapshot, isStale: errorMessage != nil))
+            let reading = MonitoringWidgetQuotaReading(snapshot: snapshot, isStale: errorMessage != nil)
+            let hasAllowance = reading.weeklyPercentLeft != nil || reading.fiveHourPercentLeft != nil
+            quota = hasAllowance ? .updated(reading) : retained
         } else {
             switch liveAccountState {
             case .checking, .unavailable:
-                quota = errorMessage != nil ? .markedStale : .unchanged
+                quota = retained
             case .signedOut, .authExpired, .pendingSignIn, .signedIn:
                 quota = .cleared
             }
