@@ -1085,6 +1085,68 @@ final class CodexiOSModelTests: XCTestCase {
         XCTAssertEqual(fetchCount, 0)
     }
 
+    func testSilentPushOnTheOpenModelReportsOnlyWhatThisCheckDid() async {
+        let now = Date()
+        let outcomes = SnapshotOutcomeQueue([
+            .loaded(makeHistorySnapshot(capturedAt: now.addingTimeInterval(-600), usedPercent: 20)),
+            .loaded(makeHistorySnapshot(capturedAt: now, usedPercent: 30)),
+            .unavailable(
+                message: "Try again later.", hasStoredCredentials: true,
+                retry: .init(retryAfter: now.addingTimeInterval(3_600), isTransient: true)
+            )
+        ])
+        let service = StubCodexiOSService(outcomeHandler: { await outcomes.next() })
+        let model = CodexiOSModel(
+            service: service,
+            defaults: makeDefaults(),
+            liveActivityManager: StubCodexiOSLiveActivityManager(state: .init(isAvailable: true, activityID: "running")),
+            backgroundRefreshScheduler: StubBackgroundRefreshScheduler(),
+            pushRegistrationManager: RecordingWakeRegistration(),
+            widgetPublisher: ResetTestWidgetPublisher(),
+            apiMonitor: makeIsolatedMonitor(),
+            openURLAction: { _ in true }, copyTextAction: { _ in }
+        )
+        await model.refresh()
+
+        let updated = await CodexiOSSilentPushQuotaCheck.run(on: model)
+        XCTAssertEqual(updated, .newData)
+        XCTAssertEqual(model.lastUpdatedAt, now)
+
+        // A failed check keeps the old reading, which must not count as new.
+        let failed = await CodexiOSSilentPushQuotaCheck.run(on: model)
+        XCTAssertEqual(failed, .failed)
+        XCTAssertEqual(model.lastUpdatedAt, now)
+
+        let waiting = await CodexiOSSilentPushQuotaCheck.run(on: model)
+        let fetchCount = await service.fetchCallCount()
+        XCTAssertEqual(waiting, .noData)
+        XCTAssertEqual(fetchCount, 3, "Nothing is asked during the cooldown.")
+    }
+
+    func testSilentPushLeavesAPendingSignInAlone() async {
+        let service = StubCodexiOSService(outcomeHandler: { .signedOut })
+        let model = CodexiOSModel(
+            service: service,
+            defaults: makeDefaults(),
+            liveActivityManager: StubCodexiOSLiveActivityManager(state: .init(isAvailable: true, activityID: "running")),
+            backgroundRefreshScheduler: StubBackgroundRefreshScheduler(),
+            pushRegistrationManager: RecordingWakeRegistration(),
+            widgetPublisher: ResetTestWidgetPublisher(),
+            apiMonitor: makeIsolatedMonitor(),
+            openURLAction: { _ in true }, copyTextAction: { _ in }
+        )
+        await model.beginSignIn()
+        XCTAssertTrue(model.hasPendingSignIn)
+
+        let result = await CodexiOSSilentPushQuotaCheck.run(on: model)
+        _ = await model.refreshLiveActivityInBackground(refreshAPIWidgets: false)
+        let fetchCount = await service.fetchCallCount()
+        XCTAssertEqual(result, .noData)
+        XCTAssertEqual(fetchCount, 0)
+        XCTAssertTrue(model.hasPendingSignIn)
+        XCTAssertNotNil(model.deviceCode)
+    }
+
     func testBackgroundSignOutDoesNotReportSuccessfulRefresh() async {
         let model = CodexiOSModel(
             service: StubCodexiOSService(outcomeHandler: { .signedOut }),
@@ -1898,6 +1960,13 @@ final class CodexiOSModelTests: XCTestCase {
     func publish(_ update: MonitoringWidgetUpdate) { updates.append(update) }
     func clear() {}
     func hasInstalledWidgets() async -> Bool { true }
+}
+
+/// Answers each check with the next outcome.
+private actor SnapshotOutcomeQueue {
+    private var outcomes: [CodexiOSSnapshotOutcome]
+    init(_ outcomes: [CodexiOSSnapshotOutcome]) { self.outcomes = outcomes }
+    func next() -> CodexiOSSnapshotOutcome { outcomes.removeFirst() }
 }
 
 actor SnapshotFetchGate {

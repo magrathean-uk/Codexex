@@ -195,6 +195,13 @@ final class CodexiOSModel {
             || apiMonitor.hasKey
     }
 
+    /// Sign-in, sign-out and reset own the account state until they finish. A check that starts meanwhile
+    /// could bring the previous account's quota back or replace the sign-in instructions.
+    var isAccountChanging: Bool {
+        isSigningIn || hasPendingSignIn || isResetting
+            || (liveAccountState == .signedOut && isLiveActivityTransitioning)
+    }
+
     /// One cooldown shared by every subscription retry control.
     var isRetryCoolingDown: Bool {
         _ = retryCooldownEpoch
@@ -1068,12 +1075,15 @@ final class CodexiOSModel {
             return true
         }
 
+        // The open app's own model may have begun a sign-in, sign-out or reset while the wake prepared.
+        guard isAccountChanging == false else { return true }
+
         await refresh(includeAPIMonitor: refreshAPIWidgets && hasInstalledWidgets, prioritizeQuota: true)
         // A reading without a weekly period leaves the activity stale, but the quota check itself succeeded.
-        let lacksWeeklyPeriod = snapshot.map {
+        let lacksWeeklyPeriod = checkedSnapshot.map {
             CodexLiveActivityPresentation.state(snapshot: $0, showFiveHour: false) == nil
         } ?? false
-        let quotaFresh = errorMessage == nil && snapshot != nil
+        let quotaFresh = errorMessage == nil && checkedSnapshot != nil
             && (!isLiveActivityRunning || !isLiveActivityStale || lacksWeeklyPeriod)
         let balanceFresh = apiMonitor.balance != nil && apiMonitor.error == nil && apiMonitor.balanceError == nil
         let succeeded = !Task.isCancelled && (quotaFresh || (hasInstalledWidgets && balanceFresh))

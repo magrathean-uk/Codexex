@@ -30,6 +30,7 @@ struct CodexiOSPushWakeReceipt: Codable, Equatable {
         case "received": "Received"
         case "coalesced": "Coalesced"
         case "no-active-activity": "Activity ended"
+        case "skipped": "Skipped"
         case "timed-out": "Timed out"
         default: "Refresh failed"
         }

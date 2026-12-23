@@ -12,6 +12,8 @@ final class CodexiOSAppDelegate: NSObject, UIApplicationDelegate {
     private static let silentPushWakeThrottle = CodexiOSSilentPushWakeThrottle()
     /// The notification centre holds its delegate weakly.
     private let notificationPresenter = CodexiOSNotificationPresenter()
+    /// The model shown by the app's window; nil only in hosted tests.
+    static var openAppModel: CodexiOSModel?
 
     func application(
         _ application: UIApplication,
@@ -74,21 +76,23 @@ final class CodexiOSAppDelegate: NSObject, UIApplicationDelegate {
             return
         }
         CodexiOSSilentPushWakeRunner.run {
-            let model = CodexiOSModel()
-            // Silent wakes have a short execution budget. Subscription quota
-            // takes priority; API widgets use the separately scheduled BG task.
-            let success = await model.refreshLiveActivityInBackground(refreshAPIWidgets: false)
+            let model = Self.modelForWake()
+            let result = await CodexiOSSilentPushQuotaCheck.run(on: model)
+            if model === Self.openAppModel, UIApplication.shared.applicationState != .background {
+                Self.resumeSkippedRefresh(of: model, quotaCheckStopped: Task.isCancelled)
+            }
             // Only the deadline cancels this work, and it has already recorded "timed-out".
             guard Task.isCancelled == false else { return .failed }
-            let updated = success && model.lastUpdatedAt != nil
+            let updated = result == .newData
             Self.logger.notice("Background wake completed; refreshed: \(updated, privacy: .public)")
             Self.recordWake(
                 receivedAt: receivedAt,
-                outcome: updated ? "refreshed" : (success ? "no-active-activity" : "failed"),
+                outcome: updated ? "refreshed" : (result == .noData
+                    ? (model.isLiveActivityRunning ? "skipped" : "no-active-activity") : "failed"),
                 snapshotCapturedAt: updated ? model.lastUpdatedAt : nil,
                 appState: appState, protectedDataAvailable: protectedDataAvailable
             )
-            return updated ? .newData : (success ? .noData : .failed)
+            return result
         } onDeadline: {
             Self.logger.error("Background wake exceeded its local deadline.")
             Self.recordWake(receivedAt: receivedAt, outcome: "timed-out", appState: appState,
@@ -96,6 +100,44 @@ final class CodexiOSAppDelegate: NSObject, UIApplicationDelegate {
         } completion: { result in
             Self.silentPushWakeThrottle.finish()
             completionHandler(result)
+        }
+    }
+
+    /// Wakes check quota on the app's own model, so its reading never falls behind the widget and
+    /// Live Activity. A sign-in in progress owns that model's account state, so it is left alone.
+    private static func modelForWake() -> CodexiOSModel {
+        guard let openAppModel, !openAppModel.isSigningIn, !openAppModel.hasPendingSignIn else {
+            return CodexiOSModel()
+        }
+        return openAppModel
+    }
+
+    /// The visible app skips its own refresh while a wake checks quota on its model. The wake
+    /// covers quota unless the deadline stopped it, and never covers the API.
+    private static func resumeSkippedRefresh(of model: CodexiOSModel, quotaCheckStopped: Bool) {
+        guard quotaCheckStopped else {
+            model.apiMonitor.refresh(automatic: true)
+            return
+        }
+        Task {
+            // Sign-in, sign-out or reset may have started since the wake took the model.
+            guard !model.isAccountChanging else { return }
+            await model.refresh()
+        }
+    }
+
+    /// A failed wake leaves its error on the app's model beside a reading that can still be recent
+    /// enough for the view to skip its refresh on opening, so quota is checked again here.
+    static func retryQuotaErrorOnOpen(of model: CodexiOSModel) {
+        let refreshesOnOpen = UserDefaults.standard.object(
+            forKey: CodexiOSSettingsKeys.refreshWhenActive
+        ) as? Bool ?? true
+        guard refreshesOnOpen, model.errorMessage != nil,
+              model.isSignedIn || model.liveAccountState == .unavailable,
+              model.canAutoRefresh, !model.isRetryCoolingDown else { return }
+        Task {
+            guard !model.isAccountChanging else { return }
+            await model.refresh()
         }
     }
 
@@ -141,6 +183,40 @@ final class CodexiOSSilentPushWakeThrottle {
 
     func finish() {
         isRefreshing = false
+    }
+}
+
+/// Checks quota for a silent push on a model that may already hold a reading or
+/// be refreshing. Only a reading newer than the wake counts as new data.
+@MainActor
+enum CodexiOSSilentPushQuotaCheck {
+    static func run(on model: CodexiOSModel) async -> UIBackgroundFetchResult {
+        let previousReading = model.lastUpdatedAt
+        // The model ignores a refresh while another one runs, so use that one's result.
+        await waitForRunningRefresh(of: model)
+        if hasNewReading(model, since: previousReading) { return .newData }
+        guard model.isAccountChanging == false else { return .noData }
+
+        // During a cooldown the model asks nothing, and the error of the earlier check still stands.
+        let mustWait = model.isRetryCoolingDown
+        // Silent wakes have a short execution budget. Subscription quota
+        // takes priority; API widgets use the separately scheduled BG task.
+        let success = await model.refreshLiveActivityInBackground(refreshAPIWidgets: false)
+        // The app can start its own refresh while the call above is still preparing.
+        await waitForRunningRefresh(of: model)
+        guard Task.isCancelled == false else { return .failed }
+        if hasNewReading(model, since: previousReading) { return .newData }
+        return mustWait || (success && model.errorMessage == nil) ? .noData : .failed
+    }
+
+    private static func hasNewReading(_ model: CodexiOSModel, since previousReading: Date?) -> Bool {
+        model.lastUpdatedAt != nil && model.lastUpdatedAt != previousReading && model.errorMessage == nil
+    }
+
+    private static func waitForRunningRefresh(of model: CodexiOSModel) async {
+        while model.isRefreshing, Task.isCancelled == false {
+            try? await Task.sleep(for: .milliseconds(100))
+        }
     }
 }
 
@@ -226,7 +302,9 @@ struct CodexexiOSApp: App {
         }
         #endif
         CodexexTelemetry.start()
-        _model = State(initialValue: CodexiOSModel())
+        let openAppModel = CodexiOSModel()
+        _model = State(initialValue: openAppModel)
+        CodexiOSAppDelegate.openAppModel = openAppModel
     }
 
     var body: some Scene {
@@ -235,6 +313,7 @@ struct CodexexiOSApp: App {
                 CodexiOSShellView(model: model)
                     .onChange(of: scenePhase, initial: true) { _, phase in
                         guard phase == .active else { return }
+                        CodexiOSAppDelegate.retryQuotaErrorOnOpen(of: model)
                         CodexexTelemetry.sceneBecameActive()
                         Task {
                             await model.start()
