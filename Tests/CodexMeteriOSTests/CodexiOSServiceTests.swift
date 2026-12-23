@@ -470,10 +470,13 @@ final class CodexiOSServiceTests: XCTestCase {
         try tokenStore.save(makeTokens(expiresAt: Date().addingTimeInterval(-60)))
         let coordinator = CodexiOSCredentialCoordinator()
         let requestStarted = expectation(description: "refresh request started")
-        let revoked = expectation(description: "revocation sent")
+        let revoked = expectation(description: "old and new token revoked")
+        revoked.expectedFulfillmentCount = 2
+        let revokedTokens = LockedRecorder<String?>()
         let responseGate = DispatchSemaphore(value: 0)
         CodexiOSURLProtocolStub.handler = { request in
             if request.url?.path == "/oauth/revoke" {
+                revokedTokens.append(try Self.jsonFields(of: request)["token"])
                 revoked.fulfill()
                 return Self.response(for: request, status: 200)
             }
@@ -496,6 +499,45 @@ final class CodexiOSServiceTests: XCTestCase {
         XCTAssertEqual(outcome, .superseded)
         XCTAssertNil(try tokenStore.load())
         await fulfillment(of: [revoked], timeout: 2)
+        // Nobody will use the token that the renewal brought after the sign-out.
+        XCTAssertEqual(revokedTokens.values, ["refresh-token", "new-refresh"])
+    }
+
+    func testCancelDuringTheExchangeRevokesTheTokensThatNobodyWillUse() async throws {
+        let backend = InMemorySecureDataStore()
+        let record = makePendingRecord()
+        try CodexiOSPendingAuthStore(backend: backend).save(record)
+        let coordinator = CodexiOSCredentialCoordinator()
+        let exchangeStarted = expectation(description: "exchange started")
+        let revoked = expectation(description: "new token revoked")
+        let revokedTokens = LockedRecorder<String?>()
+        let responseGate = DispatchSemaphore(value: 0)
+        CodexiOSURLProtocolStub.handler = { request in
+            switch request.url?.path {
+            case "/oauth/token":
+                exchangeStarted.fulfill()
+                _ = responseGate.wait(timeout: .now() + 5)
+                return Self.response(for: request, status: 200, data: Self.tokenPayload)
+            case "/oauth/revoke":
+                revokedTokens.append(try Self.jsonFields(of: request)["token"])
+                revoked.fulfill()
+                return Self.response(for: request, status: 200)
+            default:
+                return Self.response(for: request, status: 200, data: Self.approvedPayload)
+            }
+        }
+        let service = makeService(backend: backend, coordinator: coordinator)
+
+        let poll = Task { try await service.pollSignIn(flowID: record.flowID) }
+        await fulfillment(of: [exchangeStarted], timeout: 2)
+        try await makeService(backend: backend, coordinator: coordinator).cancelSignIn()
+        responseGate.signal()
+
+        let result = await poll.result
+        XCTAssertThrowsError(try result.get())
+        await fulfillment(of: [revoked], timeout: 2)
+        XCTAssertEqual(revokedTokens.values, ["new-refresh"])
+        XCTAssertNil(try CodexiOSTokenStore(backend: backend).load())
     }
 
     func testSignOutRevokesTheRefreshTokenAfterTheLocalCopyIsGoneAndIgnoresAFailure() async throws {

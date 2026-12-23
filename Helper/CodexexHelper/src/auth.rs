@@ -15,6 +15,7 @@ use serde::{Deserialize, Serialize};
 use std::io;
 use std::path::Path;
 use std::time::{Duration, SystemTime};
+use tokio::time::timeout;
 
 use crate::connection::{block_on, request_error};
 use crate::flow_registry;
@@ -219,20 +220,28 @@ fn discard_stored_sign_in(codex_home: &Path, tokens: Option<&TokenExchangeResp>)
     Ok(())
 }
 
-/// Removes the saved sign-in, then asks OpenAI to cancel its token. The library gives that request
-/// ten seconds, which ends before the XPC service stops waiting, and ignores its failure.
+/// The library waits ten seconds for OpenAI. A cancel or a reset has less time than that.
+const REVOKE_TIME_LIMIT: Duration = Duration::from_secs(4);
+
+/// Removes the saved sign-in, then asks OpenAI to cancel its token. The library deletes the file before
+/// it sends that request, so neither a failure nor the time limit leaves a sign-in behind.
 pub fn sign_out() -> Result<HelperResponse> {
     let codex_home = state::codex_home()?;
     flow_registry::clear_all_with(|| {
         block_on(async {
-            logout_with_revoke(
+            let route_config = state::auth_route_config();
+            let logout = logout_with_revoke(
                 &codex_home,
                 AuthCredentialsStoreMode::File,
                 AuthKeyringBackendKind::default(),
-                &state::auth_route_config(),
-            )
-            .await
-            .map_err(|error| storage_error("failed to remove the saved sign-in", &error))
+                &route_config,
+            );
+            match timeout(REVOKE_TIME_LIMIT, logout).await {
+                Ok(result) => result
+                    .map(|_| ())
+                    .map_err(|error| storage_error("failed to remove the saved sign-in", &error)),
+                Err(_) => Ok(()),
+            }
         })?;
         Ok(())
     })?;

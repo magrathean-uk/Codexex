@@ -1035,8 +1035,11 @@ final class CodexLocalUsageCoreTests: XCTestCase {
         let store = CodexLocalUsageIndexStore(fileURL: indexURL)
         _ = try await store.summary(in: sessions)
         XCTAssertTrue(FileManager.default.fileExists(atPath: indexURL.path))
+        let interruptedSave = root.appending(path: ".index.json.interrupted.tmp")
+        try FileManager.default.copyItem(at: indexURL, to: interruptedSave)
 
         try await store.deleteIndex()
+        XCTAssertFalse(FileManager.default.fileExists(atPath: interruptedSave.path))
         let forgotten = await store.load()
         XCTAssertNil(forgotten)
         let scan: Task<CodexLocalUsageSummary, any Error> = Task {

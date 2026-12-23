@@ -193,9 +193,11 @@ actor CodexUsageHistoryStore {
                 removeExpiredDamagedCopyLocked()
                 let stored = try readSamplesLocked()
                 let samples = trim(assigningEarlierReadings(in: addingUnsaved(to: stored), to: scope), now: now)
-                if samples != stored {
+                // Readings from the future mean that the clock is behind, so this is no moment to delete any.
+                let clockIsBehind = stored.contains { $0.capturedAt > now.addingTimeInterval(futureTolerance) }
+                if samples != stored, clockIsBehind == false {
                     saveLocked(samples)
-                } else {
+                } else if clockIsBehind == false {
                     unsavedSamples.removeAll()
                     persistenceFailureDescription = nil
                 }
@@ -363,13 +365,9 @@ actor CodexUsageHistoryStore {
         if fileManager.fileExists(atPath: damagedFileURL.path) {
             try fileManager.removeItem(at: damagedFileURL)
         }
-        try fileManager.moveItem(at: fileURL, to: damagedFileURL)
-        do {
-            try writeLocked(samples)
-        } catch {
-            try? fileManager.moveItem(at: damagedFileURL, to: fileURL)
-            throw error
-        }
+        // The damaged file keeps its name until the new one replaces it, so a crash in between loses nothing.
+        try fileManager.linkItem(at: fileURL, to: damagedFileURL)
+        try writeLocked(samples)
         damageReport = "The usage history file was damaged. It was kept as a copy and a new history was started."
         codexUsageHistoryLog.error("usage history was damaged, rescued=\(samples.count, privacy: .public)")
         return samples

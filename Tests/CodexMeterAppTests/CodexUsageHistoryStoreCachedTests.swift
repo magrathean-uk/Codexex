@@ -207,6 +207,36 @@ final class CodexUsageHistoryStorePersistenceTests: XCTestCase {
         XCTAssertTrue(FileManager.default.fileExists(atPath: unrelated.path))
     }
 
+    func testStartWithAClockThatIsBehindDeletesNothing() async throws {
+        let fileURL = try makeHistoryFolder()
+        defer { try? FileManager.default.removeItem(at: fileURL.deletingLastPathComponent()) }
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        let snapshot = makeSnapshot(now: now, used: 10)
+        _ = await CodexUsageHistoryStore(fileURL: fileURL).append(snapshot: snapshot, now: now)
+
+        _ = await CodexUsageHistoryStore(fileURL: fileURL).load(now: Date(timeIntervalSince1970: 978_307_200), scope: nil)
+
+        let kept = await CodexUsageHistoryStore(fileURL: fileURL).load(now: now, scope: snapshot.accountScope)
+        XCTAssertEqual(kept.count, 1)
+    }
+
+    func testRescueThatWasInterruptedIsRepeated() async throws {
+        let fileURL = try makeHistoryFolder()
+        defer { try? FileManager.default.removeItem(at: fileURL.deletingLastPathComponent()) }
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        let snapshot = makeSnapshot(now: now, used: 10)
+        _ = await CodexUsageHistoryStore(fileURL: fileURL).append(snapshot: snapshot, now: now)
+        let damaged = try String(contentsOf: fileURL, encoding: .utf8).dropLast() + #",{"broken":1}]"#
+        // The state after the copy was made and before the new file replaced the damaged one.
+        try Data(damaged.utf8).write(to: fileURL)
+        try FileManager.default.linkItem(at: fileURL, to: damagedCopy(of: fileURL))
+
+        let rescued = await CodexUsageHistoryStore(fileURL: fileURL).load(now: now, scope: snapshot.accountScope)
+
+        XCTAssertEqual(rescued.count, 1)
+        XCTAssertEqual(try Data(contentsOf: damagedCopy(of: fileURL)), Data(damaged.utf8))
+    }
+
     private func makeHistoryFolder() throws -> URL {
         let root = FileManager.default.temporaryDirectory
             .appendingPathComponent("CodexHistory-\(UUID().uuidString)", isDirectory: true)

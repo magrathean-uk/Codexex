@@ -429,16 +429,17 @@ final class CodexiOSCredentialCoordinator: @unchecked Sendable {
         _ originalTokens: CodexiOSTokens,
         expectedGeneration: UInt64,
         store: CodexiOSTokenStore,
-        operation: @escaping @Sendable (CodexiOSTokens) async throws -> CodexiOSTokens
+        operation: @escaping @Sendable (CodexiOSTokens) async throws -> CodexiOSTokens,
+        revoke: @Sendable (CodexiOSTokens) -> Void = { _ in }
     ) async throws -> CodexiOSCredentialRefreshResult {
         let assertion = await CodexiOSBackgroundAssertion(name: "Token refresh")
         defer { Task { await assertion.end() } }
 
-        let mayRefresh = try lock.withLock {
-            guard generation == expectedGeneration else { return false }
-            return try store.load() == originalTokens
+        let startedSignIn = try lock.withLock { () throws -> UInt64? in
+            guard generation == expectedGeneration, try store.load() == originalTokens else { return nil }
+            return signIn
         }
-        guard mayRefresh else { return .superseded }
+        guard let startedSignIn else { return .superseded }
 
         let refreshToken = originalTokens.refreshToken
         let lease = await tokenRefreshSingleFlight.lease(refreshToken: refreshToken) {
@@ -459,7 +460,12 @@ final class CodexiOSCredentialCoordinator: @unchecked Sendable {
             if current == refreshedTokens {
                 return .ready(generation: generation, tokens: refreshedTokens)
             }
-            guard current == originalTokens else { return .superseded }
+            guard current == originalTokens else {
+                // Signed out meanwhile, which revoked the old token: nobody will use the new one.
+                // Within the same sign-in another caller has saved a newer one, so this one stays valid.
+                if signIn != startedSignIn { revoke(refreshedTokens) }
+                return .superseded
+            }
             try store.save(refreshedTokens)
             // Sample data or a cancelled sign-in began a new epoch: keep the tokens, but not this check.
             guard generation == expectedGeneration else { return .superseded }

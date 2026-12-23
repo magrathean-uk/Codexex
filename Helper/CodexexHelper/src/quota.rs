@@ -16,6 +16,7 @@ use crate::protocol::HelperResponse;
 use crate::state;
 
 /// The XPC service waits 15 seconds for the helper, so that a quota request has to end earlier.
+/// A renewal of the sign-in has no such limit: ending it could lose the new token.
 const QUOTA_TIME_LIMIT: Duration = Duration::from_secs(12);
 const REFRESH_FAILED_MESSAGE: &str =
     "Could not refresh ChatGPT sign-in. Check your connection and try again.";
@@ -83,6 +84,18 @@ enum UsageBlock {
     WorkspaceCredits,
     WorkspaceLimit,
     SpendLimit,
+}
+
+impl UsageBlock {
+    /// Only for a reply without a reading. Otherwise the app has its own sentence, with the same words.
+    fn message(self) -> &'static str {
+        match self {
+            Self::RateLimit => "You have reached your usage limit.",
+            Self::WorkspaceCredits => "Your workspace has no credits left.",
+            Self::WorkspaceLimit => "You have reached the usage limit set in your workspace.",
+            Self::SpendLimit => "The spending limit for this account has been reached.",
+        }
+    }
 }
 
 #[derive(Debug, Serialize)]
@@ -220,7 +233,10 @@ async fn fetch_snapshot_payload() -> Result<ServiceSnapshotPayload> {
     if primary.is_none() && secondary.is_none() && !has_usable_credits {
         return Ok(signed_in_error_payload(
             ErrorCode::NoQuota,
-            "Signed in, but no quota windows were returned for this account.",
+            usage_block.map_or(
+                "Signed in, but no quota windows were returned for this account.",
+                UsageBlock::message,
+            ),
         ));
     }
 

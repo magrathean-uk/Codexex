@@ -146,6 +146,7 @@ public actor CodexLocalUsageIndexStore {
         cachedSummary = nil
         didAttemptLoad = true
         hasUnsavedChanges = false
+        try? CodexSecureAtomicFile.removeUnfinishedWrites(to: fileURL)
         do {
             try FileManager.default.removeItem(at: fileURL)
         } catch CocoaError.fileNoSuchFile {
@@ -162,6 +163,7 @@ public actor CodexLocalUsageIndexStore {
                 userInfo: [NSLocalizedDescriptionKey: "Local usage index exceeds its safe size limit."]
             )
         }
+        try? CodexSecureAtomicFile.removeUnfinishedWrites(to: fileURL)
         try CodexSecureAtomicFile.write(
             data,
             to: fileURL,

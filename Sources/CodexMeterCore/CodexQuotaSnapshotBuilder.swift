@@ -56,7 +56,8 @@ public enum CodexQuotaSnapshotBuilder {
     }
 
     public static func limit(from rawLimit: CodexRawQuotaLimit) -> CodexLimit? {
-        guard rawLimit.primary != nil || rawLimit.secondary != nil || rawLimit.credits != nil else {
+        guard rawLimit.primary != nil || rawLimit.secondary != nil || rawLimit.credits != nil
+                || rawLimit.usageBlock != nil else {
             return nil
         }
 
