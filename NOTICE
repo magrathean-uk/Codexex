@@ -18,17 +18,18 @@ The helper embedded in the macOS app is built from Helper/CodexexHelper. It incl
   openai-oss-forks repositories.
 - 653 further Rust crates, including tokio, reqwest, rustls, serde and chrono, under MIT,
   Apache-2.0, BSD-2-Clause, BSD-3-Clause, ISC, Zlib, Unicode-3.0, CDLA-Permissive-2.0
-  and other permissive licences, and three crates under MPL-2.0 (below), as listed in
+  and other permissive licences, and three of them under MPL-2.0 (below), as listed in
   docs/legal/third-party-notices.md.
 - The Rust standard library — Apache-2.0 OR MIT.
 
-option-ext 0.2.0 is licensed under the Mozilla Public License 2.0 and is used
-unmodified. Its source code is available at https://crates.io/crates/option-ext/0.2.0
-and https://github.com/soc/option-ext.
+Three crates are licensed under the Mozilla Public License 2.0
+(https://www.mozilla.org/MPL/2.0/) and are used unmodified. Their source code is
+available here:
 
-nucleo 0.5.0 and nucleo-matcher 0.3.1 are licensed under the Mozilla Public License 2.0 and
-are used unmodified. Their source code is available at
-https://github.com/helix-editor/nucleo at commit 4253de9faabb4e5c6d81d946a5e35a90f87347ee.
+- option-ext 0.2.0: https://crates.io/crates/option-ext/0.2.0 and
+  https://github.com/soc/option-ext
+- nucleo 0.5.0 and nucleo-matcher 0.3.1: https://github.com/helix-editor/nucleo at
+  commit 4253de9faabb4e5c6d81d946a5e35a90f87347ee
 
 The NOTICE file of openai/codex at that commit reads:
 
@@ -55,29 +56,6 @@ The NOTICE file of moka 0.12.16 reads:
     These files were ported from the Java Caffeine library and are not dual-licensed.
 
     Please refer to the LICENSE-APACHE file for more details on the Apache License 2.0.
-
-Icon asset
-
-The OpenAI/Codex provider icon shown in the macOS menu bar is adapted from CodexBar's
-ProviderIcon-codex.svg, Copyright (c) 2026 Peter Steinberger, licensed under the MIT
-License (source: https://github.com/steipete/CodexBar/blob/main/LICENSE):
-
-Permission is hereby granted, free of charge, to any person obtaining a copy
-of this software and associated documentation files (the "Software"), to deal
-in the Software without restriction, including without limitation the rights
-to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
-copies of the Software, and to permit persons to whom the Software is
-furnished to do so, subject to the following conditions: The above copyright
-notice and this permission notice shall be included in all copies or
-substantial portions of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
-AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
-SOFTWARE.
 
 Codexex is independent. It is not affiliated with, endorsed by or supported by OpenAI,
 Inc., Anthropic, PBC or Apple Inc.

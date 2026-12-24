@@ -7,6 +7,7 @@ How Codexex refers to its own and other companies' names.
 how they may be used.
 
 "OpenAI", "ChatGPT", "GPT" and "Codex" are trade marks of OpenAI, Inc. "Apple", "macOS" and
-"iOS" are trade marks of Apple Inc. Codexex refers to them only to describe compatibility.
+"iOS" are trade marks of Apple Inc. Codexex refers to them only to describe compatibility
+and does not use their logos in its apps.
 Codexex is independent. It is not affiliated with, endorsed by or supported by OpenAI, Inc.
 or Apple Inc.
