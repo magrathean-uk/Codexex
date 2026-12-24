@@ -276,7 +276,9 @@ Keep review-facing copy in those files. Do not recreate `FEATURES.md`, `APP_REVI
 
 ### Store pictures
 
-Before the next version is submitted, retake every set from the release commit. Most pictures in `AppStore/Screenshots/2027-01-ios27/` were taken before the redesign of 19 December 2026 and show an older popup, dashboard, history and settings on Mac, iPhone and iPad. No picture shows the menu bar meter, a widget, the Live Activity or a notification, so add pictures of those.
+Before the next version is submitted, retake every set from the release commit. Most pictures in `AppStore/Screenshots/2027-01-ios27/` were taken before the redesign of 19 December 2026 and show an older popup, dashboard, history and settings on Mac, iPhone and iPad. No picture shows the menu bar meter, a widget, the Live Activity or a notification, so add pictures of those. `capture.zsh` has no scenes for these four yet: `all` only retakes the existing ones. Add each scene to `CodexiOSStoreRenderTests` or `MacStoreCaptureTests` and its caption to `copy/<family>.json` first.
+
+The script needs ImageMagick (`magick`) and `asc-screens` besides the build tools. Check that `magick -version` answers before you start, because the script replaces the raw pictures before it first calls it.
 
 ```bash
 SIMULATOR=<booted iOS simulator UDID> zsh AppStore/Screenshots/2027-01-ios27/capture.zsh all
