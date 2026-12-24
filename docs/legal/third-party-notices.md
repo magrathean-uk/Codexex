@@ -3,7 +3,7 @@
 This page lists the third-party material that Codexex ships and the licence each part is
 under.
 
-Last updated 23 December 2026.
+Last updated 24 December 2026.
 
 The attribution and notice text that must accompany a Codexex distribution is in
 [NOTICE](../../NOTICE). This page is the full inventory behind it.
@@ -17,25 +17,14 @@ include the helper.
 
 ## Swift app
 
-`Package.swift` names no third-party Swift package directly. Its `magrathean-telemetry`
-package (`Packages/magrathean-telemetry`) brings in one, which both `Package.resolved` files
-(the repository root and `CodexMeter.xcodeproj`) pin:
+The Mac app and the iPhone and iPad app use one third-party Swift package, sentry-cocoa,
+through `Packages/magrathean-telemetry`. Both `Package.resolved` files (the repository
+root and `CodexMeter.xcodeproj`) pin it at 9.37.1. Its licence and notices are under
+[sentry-cocoa](#sentry-cocoa-crash-reports) below.
 
 | Component | Pinned version | Licence |
 | --- | --- | --- |
 | `sentry-cocoa` ([getsentry/sentry-cocoa](https://github.com/getsentry/sentry-cocoa) at `a7327a15685df1013bca6ed516bdb9ee44dcb186`) | 9.37.1 | MIT, with the parts named [below](#sentry-cocoa-crash-reports) |
-
-### Icon asset
-
-The OpenAI/Codex mark shown in the macOS menu bar
-(`Sources/CodexMeterApp/Assets.xcassets/OpenAILogo.imageset/openai-logo.svg`) is adapted
-from CodexBar's `ProviderIcon-codex.svg`.
-
-| Component | Licence | Copyright |
-| --- | --- | --- |
-| CodexBar `ProviderIcon-codex.svg` ([steipete/CodexBar](https://github.com/steipete/CodexBar)) | MIT | Copyright (c) 2026 Peter Steinberger |
-
-The full MIT licence text is reproduced in [NOTICE](../../NOTICE).
 
 ## Rust helper
 
@@ -88,13 +77,14 @@ The repository's `NOTICE` file at that commit is reproduced verbatim in
 
 ### Licences with specific conditions
 
-Every licence in the helper's dependency graph is permissive, except the one file-level
-copyleft licence noted below.
+Every licence in the helper's dependency graph is permissive, except MPL-2.0, a file-level
+copyleft licence that applies to the three crates noted below.
 
 | Crate | Licence | How Codexex complies |
 | --- | --- | --- |
 | `moka` 0.12.16 | (MIT OR Apache-2.0) AND Apache-2.0 | Two of its files are under Apache-2.0 only. Its `NOTICE` file is reproduced verbatim in [NOTICE](../../NOTICE). |
-| `nucleo` 0.5.0 and `nucleo-matcher` 0.3.1 | MPL-2.0 | Used unmodified. Their source code is available at [helix-editor/nucleo](https://github.com/helix-editor/nucleo) at `4253de9faabb4e5c6d81d946a5e35a90f87347ee`. |
+| `nucleo` 0.5.0 | MPL-2.0 | Used unmodified. Its source code is available at [helix-editor/nucleo](https://github.com/helix-editor/nucleo/tree/4253de9faabb4e5c6d81d946a5e35a90f87347ee). |
+| `nucleo-matcher` 0.3.1 | MPL-2.0 | Used unmodified. Its source code is in the `matcher` folder of [helix-editor/nucleo](https://github.com/helix-editor/nucleo/tree/4253de9faabb4e5c6d81d946a5e35a90f87347ee/matcher). |
 | `option-ext` 0.2.0 | MPL-2.0 | Used unmodified. Its source code is available at [crates.io](https://crates.io/crates/option-ext/0.2.0) and [soc/option-ext](https://github.com/soc/option-ext). |
 | `self_cell` 1.3.0 | Apache-2.0 OR GPL-2.0-only | Codexex uses it under Apache-2.0. |
 | `webpki-roots` 1.0.10 | CDLA-Permissive-2.0 | The licence text is in the crate's `LICENSE` file and at <https://cdla.dev/permissive-2-0/>. |
