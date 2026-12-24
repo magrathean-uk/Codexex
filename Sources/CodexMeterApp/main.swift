@@ -19,7 +19,6 @@ private let sharedModel = CodexMenuBarModel()
 private let sharedSettingsWindowController = SettingsWindowController(model: sharedModel)
 private let sharedOnboardingWindowController = OnboardingWindowController(model: sharedModel)
 private var sharedStatusItemController: CodexStatusItemController?
-private var popupUseRecordedAt: Date?
 
 DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) {
     Task { @MainActor in
@@ -40,14 +39,6 @@ private func recordCodexexMacSetup() {
         refreshSeconds: sharedModel.autoRefreshEnabled ? sharedModel.refreshIntervalSeconds : nil)
 }
 
-/// Opening the popup does not activate the app. Once a day is enough, because each record also reads the remote switch.
-@MainActor
-private func recordCodexexMacPopupUse() {
-    if let popupUseRecordedAt, Calendar.current.isDateInToday(popupUseRecordedAt) { return }
-    popupUseRecordedAt = Date()
-    recordCodexexMacSetup()
-}
-
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationDidBecomeActive(_ notification: Notification) {
@@ -60,6 +51,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.setActivationPolicy(.accessory)
         CodexexTelemetry.start()
+        // A menu bar app is in use from its launch, and the system does not always activate it.
+        CodexexTelemetry.sceneBecameActive()
         let appIcon = NSWorkspace.shared.icon(forFile: Bundle.main.bundlePath)
         appIcon.isTemplate = false
         NSApp.applicationIconImage = appIcon
@@ -72,7 +65,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             openSettings: {
                 sharedSettingsWindowController.showSettingsWindow()
             },
-            popupOpened: { recordCodexexMacPopupUse() }
+            // Opening the popup does not activate the app, so it counts here.
+            popupOpened: { recordCodexexMacSetup() }
         )
 
         if sharedModel.needsSetup {
