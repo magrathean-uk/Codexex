@@ -341,7 +341,7 @@ public struct CodexLimit: Sendable, Equatable, Codable, Identifiable {
 
     public var fiveHourWindow: CodexQuotaWindow? { resolvedPeriods.fiveHour }
     public var weeklyWindow: CodexQuotaWindow? { resolvedPeriods.weekly }
-    /// A valid reading that is neither a five-hour nor a weekly window. `windowText` names its length
+    /// A valid reading that is neither a five-hour nor a weekly window. `otherPeriodName` names it
     /// when the provider reported one; otherwise its period could not be established.
     public var unknownPeriodWindow: CodexQuotaWindow? { resolvedPeriods.unknown }
 }
@@ -425,6 +425,13 @@ public struct CodexQuotaWindow: Sendable, Equatable, Codable {
 
     public var windowText: String {
         CodexFormatting.windowDuration(minutes: windowDurationMinutes)
+    }
+
+    /// The name of a period that is neither five hours nor a week; nil when its length is not known.
+    /// OpenAI's own client also calls 30 days, give or take 5%, a month. The Go plan has such a limit.
+    public var otherPeriodName: String? {
+        guard let minutes = windowDurationMinutes, minutes > 0 else { return nil }
+        return (41_040 ... 45_360).contains(minutes) ? "Monthly" : windowText
     }
 }
 

@@ -144,8 +144,7 @@ struct CodexiOSResetDashboardView: View {
     }
 
     static func unknownPeriodName(for window: CodexQuotaWindow) -> String? {
-        guard let minutes = window.windowDurationMinutes, minutes > 0 else { return nil }
-        return window.windowText
+        window.otherPeriodName
     }
 
     static func periodSummary(name: String?, percentage: String, reset: String) -> String {

@@ -85,6 +85,13 @@ final class CodexQuotaPeriodAndFormatterTests: XCTestCase {
         }
     }
 
+    func testAMonthIsNamedAndOtherLengthsKeepTheirLength() {
+        for (minutes, name) in [(43_200, "Monthly"), (44_640, "Monthly"), (1_440, "1 day window"), (20_160, "14 day window")] {
+            XCTAssertEqual(window(60, minutes).otherPeriodName, name)
+        }
+        XCTAssertNil(window(60, nil).otherPeriodName)
+    }
+
     func testFirstOfTwoWindowsOfAnotherLengthIsKept() {
         let periods = limit(primary: window(60, 43_200), secondary: window(5, 1_440)).resolvedPeriods
         XCTAssertEqual(periods.entries.map { $0.window.usedPercent }, [60])

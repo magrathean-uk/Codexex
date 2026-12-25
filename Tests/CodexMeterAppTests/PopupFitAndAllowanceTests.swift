@@ -274,8 +274,19 @@ final class PopupAllowancePresentationTests: XCTestCase {
             account: CodexAccount(authType: "chatGPT", email: nil, planType: "PRO"), limits: [limit]))
 
         XCTAssertEqual(summary.rows.map(\.period), [.weekly, .unknown])
-        XCTAssertEqual(summary.rows.map(\.title), ["Weekly", "30 day window"])
+        XCTAssertEqual(summary.rows.map(\.title), ["Weekly", "Monthly"])
         XCTAssertEqual(summary.rows.map(\.amountText), ["40% used", "90% used"])
+    }
+
+    func testAMonthlyOnlyAccountHasOneRowAndNoFiveHourOrWeeklyOne() {
+        let month = snapshot(fiveHour: nil, weekly: (30, 3600), weeklyMinutes: 43_200)
+        let summary = make(month)
+        XCTAssertEqual(summary.rows.map(\.title), ["Monthly"])
+        XCTAssertEqual(summary.rows.map(\.amountText), ["30% used"])
+        XCTAssertNotNil(summary.nextReset)
+        XCTAssertTrue(CodexQuotaNotificationPlanner.plan(
+            snapshot: month, insights: nil, preferences: .enabled, receipts: .empty, now: now
+        ).notifications.isEmpty)
     }
 
     func testNoWindowsAndNoCreditsIsEmpty() {

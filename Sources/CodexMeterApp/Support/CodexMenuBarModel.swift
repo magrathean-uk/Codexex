@@ -225,7 +225,7 @@ final class CodexMenuBarModel {
     }
     private var quotaResetDates: [Date?] {
         let periods = snapshot?.codexLimit?.resolvedPeriods
-        return [periods?.fiveHour?.resetsAt, periods?.weekly?.resetsAt]
+        return [periods?.fiveHour?.resetsAt, periods?.weekly?.resetsAt, periods?.unknown?.resetsAt]
     }
     var isDataStale: Bool {
         guard previewModeEnabled == false, lastUpdatedAt != nil else { return false }

@@ -55,7 +55,7 @@ struct PopupAllowanceSummary: Equatable {
             rows.append(row(.weekly, "Weekly", window, direction, now, timeZone, locale))
         }
         if let window = periods?.unknown {
-            let title = window.windowDurationMinutes == nil ? "Allowance" : window.windowText
+            let title = window.otherPeriodName ?? "Allowance"
             rows.append(row(.unknown, title, window, direction, now, timeZone, locale))
         }
         let nextReset = rows.compactMap { row -> Date? in

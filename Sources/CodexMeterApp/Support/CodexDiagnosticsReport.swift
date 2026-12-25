@@ -88,8 +88,7 @@ extension CodexMenuBarModel {
             return ["  No allowance reading \(CodexDiagnosticsReport.unavailable)"]
         }
         let periods = limit.resolvedPeriods
-        let otherName = periods.unknown.flatMap { $0.windowDurationMinutes == nil ? nil : $0.windowText }
-            ?? "Unknown period"
+        let otherName = periods.unknown?.otherPeriodName ?? "Unknown period"
         let sample = previewModeEnabled ? " (sample)" : ""
         return [
             ("5-hour", periods.fiveHour),
