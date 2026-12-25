@@ -297,7 +297,7 @@ final class CodexHistoryEvidenceTests: XCTestCase {
     }
 
     @MainActor
-    func testDiagnosticsNamesTheLengthOfAnotherWindow() async {
+    func testDiagnosticsNamesAMonthlyWindow() async {
         let limit = CodexLimit(
             id: "codex", rawLimitName: "Codex", bucket: .codex,
             primary: CodexQuotaWindow(usedPercent: 40, windowDurationMinutes: 10_080, resetsAt: nil),
@@ -314,7 +314,7 @@ final class CodexHistoryEvidenceTests: XCTestCase {
         await model.refreshNow(manual: true)
         let report = model.diagnosticsReport(now: SyntheticSnapshots.now)
 
-        XCTAssertTrue(report.contains("  30 day window: 90% used, 10% left"), report)
+        XCTAssertTrue(report.contains("  Monthly: 90% used, 10% left"), report)
         XCTAssertFalse(report.contains("Unknown period"), report)
     }
 
