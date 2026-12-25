@@ -79,7 +79,7 @@ final class CodexRefreshCoordinatorTests: XCTestCase {
     }
 
     func testPassedResetMarksTheReadingOutOfDate() async throws {
-        for windowMinutes in [300, 10_080] {
+        for windowMinutes in [300, 10_080, 43_200] {
             let driver = TestMenuBarClockDriver(now: Date(timeIntervalSince1970: 1_900_000_000))
             let window = CodexQuotaWindow(
                 usedPercent: 40, windowDurationMinutes: windowMinutes,

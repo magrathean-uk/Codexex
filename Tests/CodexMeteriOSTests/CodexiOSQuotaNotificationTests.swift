@@ -176,10 +176,12 @@ final class CodexiOSQuotaNotificationTests: XCTestCase {
         await model.refresh()
         XCTAssertNotNil(center.pending[resetSoonID])
 
-        await service.setSnapshot(makeSnapshot(fiveHourUsed: 20, resetOffset: 4 * 60 * 60))
+        // A banked reset: nothing used and a later reset.
+        await service.setSnapshot(makeSnapshot(fiveHourUsed: 0, resetOffset: 5 * 60 * 60))
         await model.refresh()
 
         XCTAssertNil(center.pending[resetSoonID])
+        XCTAssertEqual(center.added.map(\.identifier), [resetSoonID])
     }
 
     func testAReminderCancelledBeforeItWasDueIsAnnouncedInsideTheLeadTime() async {

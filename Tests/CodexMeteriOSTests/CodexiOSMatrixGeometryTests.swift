@@ -256,7 +256,7 @@ final class CodexiOSMatrixGeometryTests: XCTestCase {
         let untagged = CodexQuotaWindow(usedPercent: 40, windowDurationMinutes: nil, resetsAt: nil)
         XCTAssertEqual(
             CodexiOSResetDashboardView.periodTitle(CodexiOSResetDashboardView.unknownPeriodName(for: month)),
-            "30 day window allowance"
+            "Monthly allowance"
         )
         XCTAssertEqual(
             CodexiOSResetDashboardView.periodTitle(CodexiOSResetDashboardView.unknownPeriodName(for: untagged)),

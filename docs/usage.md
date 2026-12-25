@@ -12,7 +12,19 @@ the source of truth in your OpenAI account dashboard or invoices.
   Settings includes notifications, appearance and launch-at-login controls.
 - The apps show the reported 5-hour quota window when one is available, with weekly
   allowance and reset timing alongside it, and fall back to weekly allowance and
-  progress when an account reports no 5-hour window.
+  progress when an account reports no 5-hour window. OpenAI gives Plus and Business
+  Standard both limits, and Pro and Business Premium only the weekly one. Go has a
+  monthly allowance: the apps show it as "Monthly", and the menu bar as "Quota". The
+  widgets, the Live Activity, the forecast and the notifications do not cover it. The
+  usage history does not record it either, so the iPhone and iPad app shows no last
+  reading at its next start until a check has succeeded.
+- On Plus, Pro and Business Standard or Premium, ChatGPT and Codex have shared one
+  allowance since 14 December 2026, so the figure also falls when ChatGPT is used for
+  more than text replies on Instant. OpenAI rolls this out in stages. See
+  [Using Codex with your ChatGPT plan](https://help.openai.com/en/articles/11369540).
+- A reset that OpenAI grants, or one that you saved and use, can move the reset time in
+  the middle of a period. The apps show the new time after their next check. See
+  [How resets work in Codex](https://help.openai.com/en/articles/20001498).
 - Native iPhone and iPad quota views, Preview Mode, settings, and an optional Live
   Activity for the Lock Screen and Dynamic Island.
 - Codex extra-usage credits alongside subscription quota on Mac and iOS, refreshed
@@ -28,6 +40,16 @@ the source of truth in your OpenAI account dashboard or invoices.
   started, with or without a quota snapshot. Stop Reading ends local activity and
   deletes what Codexex saved about the folder. Your session files stay as they are,
   and nothing is read again until you choose a folder.
+
+## Intel Macs
+
+The Mac app runs on Apple silicon and on the Intel Macs that support macOS 26. On
+15 January 2027 OpenAI ends its support for the ChatGPT desktop app, the Codex CLI and
+the Codex IDE extension on Intel Macs. Installed copies keep working, according to the
+[ChatGPT release notes](https://help.openai.com/en/articles/6825453-chatgpt-release-notes)
+of 18 December 2026. Codexex does not need any of them for quota. Local activity reads
+the session files that they write, so on an Intel Mac it depends on an unsupported tool
+from that date.
 
 ## Sign-in modes
 

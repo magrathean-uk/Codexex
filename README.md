@@ -4,7 +4,7 @@
 
 <h1 align="center">Codexex</h1>
 
-<p align="center">See how much of your Codex allowance is left, when it resets and how fast you are using it.</p>
+<p align="center">See how much of your ChatGPT and Codex allowance is left, when it resets and how fast you are using it.</p>
 
 <p align="center">
   <a href="https://magrathean.uk/solutions/codexex/">Website</a> ·
@@ -46,7 +46,7 @@ is in [.github/CONTRIBUTING.md](.github/CONTRIBUTING.md) and support in
 
 ## Features
 
-- Reported 5-hour quota, weekly allowance and reset timing in the macOS menu bar and popup.
+- Reported 5-hour quota, weekly allowance and reset timing in the macOS menu bar and popup. An account that has only a weekly limit shows only that one.
 - Extra-usage credits shown next to subscription quota when a balance is reported.
 - Native iPhone and iPad quota views, Preview Mode and an optional Live Activity.
 - Home Screen widgets for quota and API balance, and Lock Screen widgets for quota.

@@ -6,14 +6,14 @@ final class CodexAccountTierTests: XCTestCase {
         let account = CodexAccount(authType: "chatGPT", email: "plus@example.com", planType: " plus ")
 
         XCTAssertEqual(account.tier, .plus)
-        XCTAssertEqual(account.displayPlan, "PLUS")
+        XCTAssertEqual(account.displayPlan, "Plus")
     }
 
     func testProIsDisplayed() {
         let account = CodexAccount(authType: "chatGPT", email: "pro@example.com", planType: "Pro")
 
         XCTAssertEqual(account.tier, .pro)
-        XCTAssertEqual(account.displayPlan, "PRO")
+        XCTAssertEqual(account.displayPlan, "Pro 200")
     }
 
     func testBusinessVariantsAreDisplayed() {
@@ -21,6 +21,77 @@ final class CodexAccountTierTests: XCTestCase {
             let account = CodexAccount(authType: "chatGPT", email: nil, planType: planType)
 
             XCTAssertEqual(account.tier, .business, planType)
+        }
+    }
+
+    func testEveryPlanHasTheSameLabelAndTierInBothSpellings() {
+        let cases: [(server: String, helper: String, label: String, tier: CodexAccountTier)] = [
+            ("free", "Free", "Free", .other),
+            ("go", "Go", "Go", .other),
+            ("plus", "Plus", "Plus", .plus),
+            ("prolite", "ProLite", "Pro 100", .pro),
+            ("pro", "Pro", "Pro 200", .pro),
+            ("promax", "ProMax", "Pro 500", .pro),
+            ("team", "Team", "Business", .business),
+            ("self_serve_business_usage_based", "SelfServeBusinessUsageBased", "Business", .business),
+            ("self_serve_business_prolite", "SelfServeBusinessProLite", "Business Premium", .business),
+            ("business", "Business", "Enterprise", .business),
+            ("enterprise", "Enterprise", "Enterprise", .business),
+            ("ent26", "Ent26", "Enterprise", .business),
+            // The sign-in token may use these two older names.
+            ("hc", "Enterprise", "Enterprise", .business),
+            ("education", "Edu", "Edu", .business),
+            ("enterprise_cbp_usage_based", "EnterpriseCbpUsageBased", "Enterprise", .business),
+            ("enterprise_cbp_automation", "EnterpriseCbpAutomation", "Enterprise (Automation)", .business),
+            ("hc_consumption", "HcConsumption", "Enterprise", .business),
+            ("law", "Law", "Enterprise", .business),
+            ("finserv", "Finserv", "Enterprise", .business),
+            ("edu", "Edu", "Edu", .business),
+            ("edu_plus", "EduPlus", "Edu Plus", .business),
+            ("edu_pro", "EduPro", "Edu Pro", .business),
+            ("sci", "Sci", "Academic Researchers", .business),
+            ("sci_plus", "SciPlus", "Academic Researchers Plus", .business)
+        ]
+
+        for plan in cases {
+            for planType in [plan.server, plan.server.uppercased(), plan.helper] {
+                let account = CodexAccount(authType: "chatGPT", email: nil, planType: planType)
+
+                XCTAssertEqual(account.displayPlan, plan.label, planType)
+                XCTAssertEqual(account.tier, plan.tier, planType)
+                XCTAssertEqual(account.planType, planType)
+            }
+        }
+    }
+
+    func testUnknownPlanReadsAsWordsAndHasNoKnownTier() {
+        let cases = [
+            ("SOME_NEW_PLAN", "Some new plan"),
+            ("SomeNewPlan", "Some new plan"),
+            ("some_new_plan", "Some new plan"),
+            (" some-new \t\n plan ", "Some new plan"),
+            ("XMLPlan", "Xml plan"),
+            ("education_partner", "Education partner"),
+            ("entirely_new", "Entirely new"),
+            ("pro_ultra", "Pro ultra"),
+            (String(repeating: "a", count: 60), "A" + String(repeating: "a", count: 39)),
+            (String(repeating: "a", count: 39) + "_b", "A" + String(repeating: "a", count: 38))
+        ]
+
+        for (planType, label) in cases {
+            let account = CodexAccount(authType: "chatGPT", email: nil, planType: planType)
+
+            XCTAssertEqual(account.displayPlan, label, planType)
+            XCTAssertEqual(account.tier, .other, planType)
+        }
+    }
+
+    func testMissingPlanHasNoLabel() {
+        for planType in [nil, "", "  \n ", "___", "unknown", "Unknown", "UNKNOWN"] {
+            let account = CodexAccount(authType: "chatGPT", email: nil, planType: planType)
+
+            XCTAssertNil(account.displayPlan, planType ?? "nil")
+            XCTAssertEqual(account.tier, .other, planType ?? "nil")
         }
     }
 
