@@ -39,38 +39,61 @@ public enum CodexAccountTier: String, Sendable, Codable, Equatable {
     case other
 
     public init(planType: String?) {
-        let normalized = (planType ?? "")
-            .trimmingCharacters(in: .whitespacesAndNewlines)
-            .lowercased()
-            .replacingOccurrences(of: "-", with: "_")
-            .replacingOccurrences(of: " ", with: "_")
+        self = CodexPlan.known(planType)?.tier ?? .other
+    }
+}
 
-        if normalized == "plus" {
-            self = .plus
-        } else if normalized == "pro" {
-            self = .pro
-        } else if normalized.contains("business")
-            || normalized.contains("enterprise")
-            || normalized.contains("team")
-            || normalized.contains("edu")
-            || normalized.hasPrefix("ent") {
-            self = .business
-        } else {
-            self = .other
-        }
+/// OpenAI's own plan labels, keyed by the server value and the Mac helper's variant name alike.
+private enum CodexPlan {
+    static let table: [String: (label: String, tier: CodexAccountTier)] = [
+        "free": ("Free", .other),
+        "go": ("Go", .other),
+        "plus": ("Plus", .plus),
+        "prolite": ("Pro 100", .pro),
+        "pro": ("Pro 200", .pro),
+        "promax": ("Pro 500", .pro),
+        "team": ("Business", .business),
+        "selfservebusinessusagebased": ("Business", .business),
+        "selfservebusinessprolite": ("Business Premium", .business),
+        "business": ("Enterprise", .business),
+        "enterprise": ("Enterprise", .business),
+        "ent26": ("Enterprise", .business),
+        "hc": ("Enterprise", .business),
+        "enterprisecbpusagebased": ("Enterprise", .business),
+        "enterprisecbpautomation": ("Enterprise (Automation)", .business),
+        "hcconsumption": ("Enterprise", .business),
+        "law": ("Enterprise", .business),
+        "finserv": ("Enterprise", .business),
+        "edu": ("Edu", .business),
+        "education": ("Edu", .business),
+        "eduplus": ("Edu Plus", .business),
+        "edupro": ("Edu Pro", .business),
+        "sci": ("Academic Researchers", .business),
+        "sciplus": ("Academic Researchers Plus", .business)
+    ]
+
+    static func key(_ planType: String?) -> String {
+        (planType ?? "").lowercased().filter { $0 != "_" && $0 != "-" && !$0.isWhitespace }
     }
 
-    public var displayName: String? {
-        switch self {
-        case .plus:
-            return "PLUS"
-        case .pro:
-            return "PRO"
-        case .business:
-            return "BUSINESS"
-        case .other:
-            return nil
-        }
+    static func known(_ planType: String?) -> (label: String, tier: CodexAccountTier)? {
+        table[key(planType)]
+    }
+
+    static func label(_ planType: String?) -> String? {
+        if let plan = known(planType) { return plan.label }
+        guard let planType, ["", "unknown"].contains(key(planType)) == false else { return nil }
+        let words = planType
+            .replacingOccurrences(
+                of: #"(?<=\p{Ll})(?=\p{Lu})|(?<=\p{Lu})(?=\p{Lu}\p{Ll})"#,
+                with: " ",
+                options: .regularExpression
+            )
+            .split { $0 == "_" || $0 == "-" || $0.isWhitespace }
+            .joined(separator: " ")
+            .lowercased()
+        let text = words.prefix(1).uppercased() + words.dropFirst()
+        return String(text.prefix(40)).trimmingCharacters(in: .whitespaces)
     }
 }
 
@@ -94,7 +117,7 @@ public struct CodexAccount: Sendable, Equatable, Codable {
     }
 
     public var displayPlan: String? {
-        tier.displayName ?? planType?.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
+        CodexPlan.label(planType)
     }
 }
 

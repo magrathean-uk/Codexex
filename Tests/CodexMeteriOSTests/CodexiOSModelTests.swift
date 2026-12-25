@@ -22,7 +22,7 @@ final class CodexiOSModelTests: XCTestCase {
     func testPreviewDataUsesPlusTierForFiveHourPresentation() {
         let snapshot = CodexiOSPreviewData.snapshot(now: Date(timeIntervalSince1970: 1_800_000_000))
 
-        XCTAssertEqual(snapshot.account.displayPlan, "PLUS")
+        XCTAssertEqual(snapshot.account.displayPlan, "Plus")
         XCTAssertTrue(snapshot.showsFiveHourLimit)
     }
 
@@ -32,7 +32,7 @@ final class CodexiOSModelTests: XCTestCase {
             planType: "PRO"
         )
 
-        XCTAssertEqual(snapshot.account.displayPlan, "PRO")
+        XCTAssertEqual(snapshot.account.displayPlan, "Pro 200")
         XCTAssertFalse(snapshot.showsFiveHourLimit)
         XCTAssertNil(snapshot.codexLimit?.fiveHourWindow)
         XCTAssertEqual(snapshot.codexLimit?.weeklyWindow?.remainingPercent, 32)

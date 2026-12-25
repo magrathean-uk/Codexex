@@ -13,7 +13,9 @@ the source of truth in your OpenAI account dashboard or invoices.
 - The apps show the reported 5-hour quota window when one is available, with weekly
   allowance and reset timing alongside it, and fall back to weekly allowance and
   progress when an account reports no 5-hour window. OpenAI gives Plus and Business
-  Standard both limits, and Pro and Business Premium only the weekly one.
+  Standard both limits, and Pro and Business Premium only the weekly one. Go has a
+  monthly allowance: the apps show such a period under the length that OpenAI reports,
+  but the widgets and the Live Activity do not show it.
 - On Plus, Pro and Business Standard or Premium, ChatGPT and Codex have shared one
   allowance since 14 December 2026, so the figure also falls when ChatGPT is used for
   more than text replies on Instant. OpenAI rolls this out in stages. See

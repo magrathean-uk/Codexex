@@ -181,6 +181,29 @@ final class CodexRateLimitPayloadMapperTests: XCTestCase {
         }
     }
 
+    func testAWeeklyOnlyReplyGivesOneWindowWithTheResetItReports() throws {
+        let account = CodexAccount(authType: "chatGPT", email: "person@example.invalid", planType: "pro")
+        func reply(used: Int, resetAt: Int, secondary: String) throws -> CodexSnapshot {
+            try mapped(
+                "{\"rate_limit\":{\"primary_window\":{\"used_percent\":\(used),\"limit_window_seconds\":604800,"
+                    + "\"reset_at\":\(resetAt)}\(secondary)}}",
+                account: account
+            )
+        }
+        for secondary in [#","secondary_window":null"#, ""] {
+            for (used, resetAt) in [(80, 1_800_259_200), (3, 1_800_604_800)] {
+                let snapshot = try reply(used: used, resetAt: resetAt, secondary: secondary)
+                let limit = try XCTUnwrap(snapshot.codexLimit)
+                XCTAssertEqual(snapshot.limits.count, 1)
+                XCTAssertNil(limit.fiveHourWindow, secondary)
+                XCTAssertFalse(snapshot.showsFiveHourLimit, secondary)
+                XCTAssertEqual(limit.resolvedPeriods.entries.map(\.period), [.weekly], secondary)
+                XCTAssertEqual(limit.weeklyWindow?.usedPercent, Double(used), secondary)
+                XCTAssertEqual(limit.weeklyWindow?.resetsAt, Date(timeIntervalSince1970: TimeInterval(resetAt)), secondary)
+            }
+        }
+    }
+
     func testReplyNamesTheCurrentPlanAndTheWorkspaceIsKept() throws {
         let account = CodexAccount(authType: "chatGPT", email: "person@example.invalid", planType: "plus", workspaceHash: "abc")
         for (reply, plan) in [(#"{"plan_type":"pro"}"#, "PRO"), (#"{"plan_type":"unknown"}"#, "plus"), ("{}", "plus")] {

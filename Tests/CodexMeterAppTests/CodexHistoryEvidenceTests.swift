@@ -150,6 +150,36 @@ final class CodexHistoryEvidenceTests: XCTestCase {
         XCTAssertEqual(summary?.severity, .tooEarly, "an old cycle must not set the status dot")
     }
 
+    func testAMovedWeeklyResetLeavesTheOldReadingsOutOfForecastAndNotice() throws {
+        let oldReset = now.addingTimeInterval(3 * 86_400)
+        let newReset = now.addingTimeInterval(7 * 86_400)
+        let history = [(1.0, 80.0), (0.5, 90.0), (0.25, 95.0)].map {
+            sample(daysAgo: $0.0, weekly: $0.1, weeklyReset: oldReset)
+        }
+        func result(
+            used: Double, reset: Date, samples: [CodexUsageHistorySample]
+        ) throws -> (pace: CodexUsageForecast, notices: [CodexQuotaNotificationKind]) {
+            let reading = snapshot(weeklyUsed: used, weeklyReset: reset, email: "a@example.invalid")
+            let insights = try XCTUnwrap(CodexUsageHistoryAnalytics.insights(snapshot: reading, samples: samples, now: now))
+            let plan = CodexQuotaNotificationPlanner.plan(
+                snapshot: reading, insights: insights, preferences: .enabled, receipts: .empty, now: now
+            )
+            return (insights.weeklyPace, plan.notifications.map(\.kind))
+        }
+
+        // Before the reset these readings do raise the notice.
+        XCTAssertEqual(try result(used: 95, reset: oldReset, samples: history).notices, [.weeklyForecastRisk])
+
+        // Without and with a stored reading of the restarted week.
+        for samples in [history, history + [sample(daysAgo: 0, weekly: 3, weeklyReset: newReset)]] {
+            let after = try result(used: 3, reset: newReset, samples: samples)
+            XCTAssertNil(after.pace.projectedPercentAtReset)
+            XCTAssertNotEqual(after.pace.tone, .danger)
+            XCTAssertEqual(after.pace.resetAt, newReset)
+            XCTAssertTrue(after.notices.isEmpty)
+        }
+    }
+
     func testFullSnapshotMarksTheWeekUsedUpWithoutAMatchingHistoryReading() throws {
         let reset = now.addingTimeInterval(4 * 86_400)
         let oldCycle = (4...6).map { sample(daysAgo: Double($0), weekly: 80, weeklyReset: now.addingTimeInterval(-86_400)) }

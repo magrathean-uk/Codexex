@@ -416,7 +416,7 @@ final class MacLifecycleAndSourceTests: XCTestCase {
             provider: QueuedLocalUsageProvider())
         await model.refreshNow(manual: true)
         XCTAssertEqual(model.accountHeadline, "person@synthetic.invalid")
-        XCTAssertEqual(model.connectedPlanText, "PLUS plan")
+        XCTAssertEqual(model.connectedPlanText, "Plus plan")
         XCTAssertFalse(model.connectedPlanText.contains("synthetic.invalid"))
     }
 

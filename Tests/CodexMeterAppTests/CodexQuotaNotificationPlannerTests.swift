@@ -529,6 +529,63 @@ final class CodexQuotaNotificationPlannerTests: XCTestCase {
         XCTAssertNil(receipts.removing(.fiveHourResetSoon).deliveredFingerprints[.fiveHourResetSoon])
     }
 
+    // MARK: Weekly-only plans and moved resets
+
+    func testAWeeklyOnlyAccountGetsNoFiveHourNotice() {
+        let snapshot = makeSnapshot(
+            fiveHourUsed: 95, fiveHourResetOffset: 2 * 60 * 60, weeklyUsed: 100,
+            email: "a@example.invalid", includeFiveHour: false)
+
+        XCTAssertEqual(CodexQuotaNotificationPlanner.plan(
+            snapshot: snapshot, insights: nil, preferences: .enabled, receipts: .empty, now: now
+        ).notifications.map(\.kind), [.weeklyForecastRisk])
+        XCTAssertNil(CodexQuotaNotificationPlanner.scheduledResetSoon(snapshot: snapshot, preferences: .enabled, now: now))
+    }
+
+    func testABankedResetRetiresTheNoticesOfTheMovedWindows() throws {
+        let before = makeSnapshot(
+            fiveHourUsed: 95, fiveHourResetOffset: 2 * 60 * 60, weeklyUsed: 100, email: "a@example.invalid")
+        func plan(_ snapshot: CodexSnapshot, _ receipts: CodexQuotaNotificationReceipts) -> [CodexQuotaNotification] {
+            CodexQuotaNotificationPlanner.plan(
+                snapshot: snapshot, insights: nil, preferences: .enabled,
+                receipts: receipts.scoped(to: snapshot.accountScope), now: now
+            ).notifications
+        }
+        let announced = plan(before, .empty)
+        XCTAssertEqual(announced.map(\.kind), [.fiveHourPressure, .weeklyForecastRisk])
+        let reminder = try XCTUnwrap(CodexQuotaNotificationPlanner.scheduledResetSoon(
+            snapshot: before, preferences: .enabled, now: now)).notification
+        let receipts = (announced + [reminder]).reduce(
+            CodexQuotaNotificationReceipts.empty.scoped(to: before.accountScope)) { $0.recording($1) }
+
+        let after = makeSnapshot(
+            fiveHourUsed: 0, fiveHourResetOffset: 5 * 60 * 60, weeklyUsed: 0,
+            email: "a@example.invalid", weeklyResetOffset: 7 * 24 * 60 * 60)
+        XCTAssertTrue(plan(after, receipts).isEmpty)
+        XCTAssertNil(CodexQuotaNotificationPlanner.scheduledResetSoon(snapshot: after, preferences: .enabled, now: now))
+        for notice in announced + [reminder] {
+            XCTAssertTrue(CodexQuotaNotificationPlanner.isOutdated(
+                fingerprint: notice.fingerprint, snapshot: after, now: now), notice.fingerprint)
+        }
+        XCTAssertFalse(CodexQuotaNotificationPlanner.pendingResetReminderIsCurrent(
+            snapshot: after, preferences: .enabled, receipts: receipts, now: now))
+
+        let weekMoved = makeSnapshot(
+            fiveHourUsed: 95, fiveHourResetOffset: 2 * 60 * 60, weeklyUsed: 0,
+            email: "a@example.invalid", weeklyResetOffset: 7 * 24 * 60 * 60)
+        XCTAssertTrue(plan(weekMoved, receipts).isEmpty)
+        XCTAssertEqual(announced.map {
+            CodexQuotaNotificationPlanner.isOutdated(fingerprint: $0.fingerprint, snapshot: weekMoved, now: now)
+        }, [false, true])
+        XCTAssertTrue(CodexQuotaNotificationPlanner.pendingResetReminderIsCurrent(
+            snapshot: weekMoved, preferences: .enabled, receipts: receipts, now: now))
+
+        // The same figures and reset times on another account are announced afresh.
+        let other = makeSnapshot(
+            fiveHourUsed: 95, fiveHourResetOffset: 2 * 60 * 60, weeklyUsed: 100, email: "b@example.invalid")
+        XCTAssertEqual(plan(other, receipts).map(\.kind), [.fiveHourPressure, .weeklyForecastRisk])
+    }
+
     private func makeSnapshot(
         fiveHourUsed: Double,
         fiveHourResetOffset: TimeInterval,
@@ -536,9 +593,21 @@ final class CodexQuotaNotificationPlannerTests: XCTestCase {
         planType: String = "PLUS",
         email: String? = nil,
         capturedAt: Date? = nil,
-        includeWeekly: Bool = true
+        includeWeekly: Bool = true,
+        includeFiveHour: Bool = true,
+        weeklyResetOffset: TimeInterval = 4 * 24 * 60 * 60
     ) -> CodexSnapshot {
-        CodexSnapshot(
+        let fiveHour = includeFiveHour ? CodexQuotaWindow(
+            usedPercent: fiveHourUsed,
+            windowDurationMinutes: 300,
+            resetsAt: now.addingTimeInterval(fiveHourResetOffset)
+        ) : nil
+        let weekly = includeWeekly ? CodexQuotaWindow(
+            usedPercent: weeklyUsed,
+            windowDurationMinutes: 10_080,
+            resetsAt: now.addingTimeInterval(weeklyResetOffset)
+        ) : nil
+        return CodexSnapshot(
             capturedAt: capturedAt ?? now,
             executablePath: "/Applications/Codexex.app/Contents/Helpers/codexex-helper",
             account: CodexAccount(authType: "chatGPT", email: email, planType: planType),
@@ -547,16 +616,9 @@ final class CodexQuotaNotificationPlannerTests: XCTestCase {
                     id: "codex",
                     rawLimitName: "Codex",
                     bucket: .codex,
-                    primary: CodexQuotaWindow(
-                        usedPercent: fiveHourUsed,
-                        windowDurationMinutes: 300,
-                        resetsAt: now.addingTimeInterval(fiveHourResetOffset)
-                    ),
-                    secondary: includeWeekly ? CodexQuotaWindow(
-                        usedPercent: weeklyUsed,
-                        windowDurationMinutes: 10_080,
-                        resetsAt: now.addingTimeInterval(4 * 24 * 60 * 60)
-                    ) : nil
+                    // A weekly-only reply carries its week in the first place.
+                    primary: fiveHour ?? weekly,
+                    secondary: fiveHour == nil ? nil : weekly
                 )
             ]
         )
