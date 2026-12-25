@@ -15,7 +15,9 @@ the source of truth in your OpenAI account dashboard or invoices.
   progress when an account reports no 5-hour window. OpenAI gives Plus and Business
   Standard both limits, and Pro and Business Premium only the weekly one. Go has a
   monthly allowance: the apps show it as "Monthly", and the menu bar as "Quota". The
-  widgets, the Live Activity, the forecast and the notifications do not cover it.
+  widgets, the Live Activity, the forecast and the notifications do not cover it. The
+  usage history does not record it either, so the iPhone and iPad app shows no last
+  reading at its next start until a check has succeeded.
 - On Plus, Pro and Business Standard or Premium, ChatGPT and Codex have shared one
   allowance since 14 December 2026, so the figure also falls when ChatGPT is used for
   more than text replies on Instant. OpenAI rolls this out in stages. See
