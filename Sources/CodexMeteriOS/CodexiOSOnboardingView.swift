@@ -11,7 +11,7 @@ struct CodexiOSOnboardingView: View {
             Form {
                 Section {
                     NavigationLink(value: Connection.subscription) {
-                        choice("ChatGPT subscription", detail: "Codex limits and reset times", icon: "gauge.with.dots.needle.bottom.50percent")
+                        choice("ChatGPT subscription", detail: "Usage limits and reset times", icon: "gauge.with.dots.needle.bottom.50percent")
                     }.accessibilityIdentifier("ios.onboarding.subscription")
                     NavigationLink(value: Connection.api) {
                         choice("API monitoring", detail: "API access, costs and credits", icon: "chart.bar.xaxis")

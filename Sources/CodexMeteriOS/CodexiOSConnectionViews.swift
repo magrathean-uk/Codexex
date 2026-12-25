@@ -20,7 +20,7 @@ struct CodexiOSSubscriptionConnectionView: View {
             Section {
                 LabeledContent("Status", value: Self.status(for: model))
                 if model.isSignedIn, let plan = model.snapshot?.account.displayPlan { LabeledContent("Plan", value: plan) }
-            } footer: { Text("View Codex limits and reset times.") }
+            } footer: { Text("View your usage limits and reset times. On Plus, Pro and Business, ChatGPT and Codex can share one allowance.") }
             if model.previewModeEnabled {
                 Section { Text("Turn off Preview mode in Settings to connect an account.").foregroundStyle(.secondary) }
             } else if model.hasPendingSignIn {

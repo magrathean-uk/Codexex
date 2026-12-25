@@ -38,7 +38,7 @@ struct CodexSubscriptionWidget: Widget {
             MonitoringHomeWidgetView(entry: entry, showsAPI: false)
         }
         .configurationDisplayName("Subscription quota")
-        .description("Codex allowance and reset times from your latest check.")
+        .description("Subscription allowance and reset times from your latest check.")
         .supportedFamilies([.systemSmall, .systemMedium, .accessoryCircular, .accessoryRectangular, .accessoryInline])
     }
 }
