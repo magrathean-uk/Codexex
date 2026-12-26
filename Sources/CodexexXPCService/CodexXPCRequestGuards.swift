@@ -18,7 +18,7 @@ enum CodexXPCRequestGuards {
     }
 
     static func redactedError(_ error: Error) -> String {
-        CodexSensitiveRedactor.safeErrorDescription(error)
+        error is CancellationError ? "The operation was cancelled." : CodexSensitiveRedactor.safeErrorDescription(error)
     }
 
     private static func error(_ message: String) -> NSError {

@@ -54,6 +54,19 @@ final class CodexChatGPTAuthParsingTests: XCTestCase {
         XCTAssertEqual(claims.planType, "pro")
     }
 
+    func testEmailComesFromTheProfileClaimWhenTheTopLevelHasNone() throws {
+        func token(_ payload: [String: Any]) throws -> String {
+            "header.\(try JSONSerialization.data(withJSONObject: payload).base64URLEncodedString()).signature"
+        }
+        let profile = ["email": "profile@example.invalid"]
+
+        let fromProfile = try token(["https://api.openai.com/profile": profile])
+        let both = try token(["email": "top@example.invalid", "https://api.openai.com/profile": profile])
+
+        XCTAssertEqual(CodexChatGPTAuthParsing.claims(fromJWT: fromProfile).email, "profile@example.invalid")
+        XCTAssertEqual(CodexChatGPTAuthParsing.claims(fromJWT: both).email, "top@example.invalid")
+    }
+
     private static func jwt(email: String, accountID: String, planType: String) throws -> String {
         let payload: [String: Any] = [
             "email": email,

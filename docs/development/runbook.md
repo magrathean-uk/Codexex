@@ -7,11 +7,10 @@ the current store version, availability and pricing.
 
 ## Architecture map
 
-- `Sources/CodexMeterCore/` owns quota models, formatting, binary lookup, and service contracts.
+- `Sources/CodexMeterCore/` owns quota models, formatting, binary lookup, service contracts, and the ChatGPT sign-in (an OAuth device-code flow), token renewal and quota reads of both apps.
 - `Sources/CodexMeterApp/Support/` owns auth state, usage history, launch-at-login, XPC client, and menu bar model.
 - `Sources/CodexMeterApp/UI/` and `Windows/` own popup, settings, onboarding, and status item presentation.
-- `Helper/CodexexHelper/` is the Rust helper for ChatGPT sign-in, implemented as an OAuth device-code flow, and quota reads.
-- `Sources/CodexexXPCService/` is the sandbox-safe bridge that launches the helper inside the app bundle.
+- `Sources/CodexexXPCService/` is the sandboxed XPC service that runs the sign-in and quota code for the Mac app.
 
 ## Build loop
 
@@ -23,8 +22,6 @@ Building the apps needs:
   The current design was checked with Xcode 27.3.
 - XcodeGen. The repository does not record which version generated the project, so
   read the project diff after regenerating it.
-- rustup with the `stable` toolchain and both Apple targets:
-  `rustup target add --toolchain stable aarch64-apple-darwin x86_64-apple-darwin`
 
 Run the commands below from the repository root.
 
@@ -34,23 +31,6 @@ Swift package tests:
 swift test
 ```
 
-Rust helper tests:
-
-```bash
-cargo test --manifest-path Helper/CodexexHelper/Cargo.toml
-```
-
-The helper takes four crates from one `openai/codex` commit, which
-`Helper/CodexexHelper/Cargo.toml` pins. To update it, move all four revisions
-together, compare the `[patch.crates-io]` list with the upstream workspace, and
-follow [Keeping this page current](../legal/third-party-notices.md#keeping-this-page-current),
-including the version and crate counts in `NOTICE`. Reqwest stays on `0.12`
-because the upstream custom-CA builder exposes that version's client types.
-Keep the committed lock file: upstream pins Rama `0.3.0-alpha.4`, and its
-`rama-error`, `rama-macros`, and `rama-utils` must stay on the matching alpha
-versions. Their stable `0.3.0` releases are incompatible with this cohort.
-Use `--locked` for repeatable verification and packaged helper builds.
-
 Regenerate the Xcode project after `project.yml` changes:
 
 ```bash
@@ -59,37 +39,9 @@ xcodegen generate --spec project.yml
 
 `Package.swift` is a local development and package-test adapter. Keep Xcode target wiring in `project.yml`.
 
-Use builds and tests as the Swift typecheck gate. The existing
-[helper workflow](../../.github/workflows/cargo-deny.yml) runs the Rust helper
-tests and the `cargo-deny` licence, dependency-ban, and source checks on pushes
-and pull requests to `main`. It does not build or test the apps or the Swift
-package. No standalone formatter or linter configuration is supplied.
-
-The workflow also lists advisories in its log, including those for unmaintained and
-yanked crates, but they do not fail it. The security alerts open on GitHub in
-December 2026 are in crates that the pinned Codex revision brings in. Codex
-0.180.0 still requires the affected versions and no lockfile change or patch
-override can replace them, so only a later release of Codex or of its
-dependencies can clear them:
-
-- `hickory-proto` and `hickory-resolver` come only through the network proxy crate
-  (`codex-network-proxy`), whose Rama `0.3.0-alpha.4` needs hickory `0.25`.
-- `tar` comes only through the feedback crate (`codex-feedback`), which pins `=0.4.45`.
-- `opentelemetry_sdk` belongs to telemetry exporters that the helper never starts.
-- `jsonwebtoken` serves agent-identity sign-in and the network proxy.
-- `crypto-bigint` `0.5` comes with `p256` `0.13` from the `age` and `hpke` crates.
-- `curve25519-dalek` `4.1.3` is flagged for its AVX-512 backend, which a build
-  with the stable toolchain does not compile.
-- `heapless` comes through the Git libraries (`gix`), and `basic-toml` through
-  the translation macros of `age`.
-- `zbus_names` and `zvariant` serve the Linux keyring and are not in the Mac build.
-- `chrono` is marked unmaintained. The helper also uses it directly, and Codex
-  requires it either way.
-
-The helper does not use the network proxy, the feedback upload or the telemetry
-exporters.
-
-Look into an alert for any other crate, above all for the TLS and HTTP crates.
+Use builds and tests as the Swift typecheck gate. CI covers code scanning only; no
+workflow in the repository builds or tests the apps or the Swift package. No standalone
+formatter or linter configuration is supplied.
 
 ## Local Codex usage path
 
@@ -243,39 +195,31 @@ section once a scan has started, with or without a quota snapshot. Quota history
 and forecasts are in the popup's History section on the Mac and in a separate
 Usage history view on iPhone and iPad.
 
-## Helper and XPC flow
+## Sign-in and XPC flow
 
-- Prebuild script: `Scripts/build-codexex-helper.sh`
-- Embed/sign script: `Scripts/embed-codexex-helper.sh`
-- Helper crate: `Helper/CodexexHelper/`
+- Shared sign-in and quota code: `Sources/CodexMeterCore/`, mainly `CodexSignInService.swift` and `CodexCredentialStore.swift`
 - XPC service target: `Sources/CodexexXPCService/`
+- Mapping of the results for the Mac app: `CodexMacAccountSession.swift` in core
 
-The normal path is:
+The normal path on the Mac is:
 
-1. Xcode prebuild compiles the helper in release mode.
-2. The helper binary is staged in derived data.
-3. The service target embeds that helper into its own `Contents/Helpers/`, and the app target refreshes that copy in the bundled XPC service. The app's own `Contents/Helpers/` holds none.
-4. The embed script signs it when code signing is enabled, with the hardened runtime unless the build has only the local identity `-`.
-5. The app talks to the helper through the bundled XPC service.
+1. The app calls the bundled XPC service, which accepts only the signed app.
+2. The service signs in, renews tokens and reads quota with the shared code on `URLSession`. The system's proxy settings apply; proxy environment variables do not.
+3. The service keeps the sign-in in the login Keychain (service `com.magrathean.CodexexApp.macOS`), not synchronised. It can move to another Mac with Migration Assistant or a restored login Keychain.
 
-After a change of `Helper/CodexexHelper/Cargo.lock` or of the Sentry pin, run
-`Scripts/generate-third-party-notices.py` with a checkout of the pinned sentry-cocoa
-revision. It writes the licence texts that both apps show under About.
+Earlier versions kept the sign-in in `auth.json` inside the sandbox container. The first
+check after the update moves it to the Keychain and deletes the file
+(`CodexLegacySignInFile.swift`). An older version of the app does not find the moved
+sign-in. A sign-in that OpenAI no longer accepts is removed from the iPhone or
+iPad; the Mac keeps it until a new sign-in or a sign-out.
+
+After a change of the Sentry pin, run `Scripts/generate-third-party-notices.py` with a
+checkout of the pinned sentry-cocoa revision. It writes the licence texts that both apps
+show under About.
 
 The hardened runtime applies only to a build with a real signing identity. On the
-signed archive, confirm before a release that the helper starts and sign-in works.
-
-Release builds follow Xcode's `ARCHS`: the helper is compiled for both
-`arm64` and `x86_64`, then combined before signing. Keep both Rust standard
-library targets installed (`aarch64-apple-darwin` and
-`x86_64-apple-darwin`) so the helper matches the universal macOS app. The
-build uses the `stable` rustup toolchain for both Cargo and rustc by default;
-set `CODEXEX_RUSTUP_TOOLCHAIN` to select another installed toolchain or
-`CODEXEX_RUSTUP_BIN` to select a specific rustup executable. The staged helper
-is stripped with Apple's `strip` after its slices are combined; set
-`CODEXEX_STRIP_BIN` only when selecting another compatible Apple strip tool.
-
-`CodexAppServerProbe` in core is a legacy parity path only. App Store builds should stay on the helper plus XPC path.
+signed archive, confirm before a release that sign-in works, and that an existing
+sign-in from an earlier version survives the update.
 
 ## Release inputs
 
@@ -376,11 +320,7 @@ Run the release guard before archiving:
 Scripts/release-smoke.sh
 ```
 
-This combines static checks, helper tests, and toolchain/build-settings checks. It is not full UI proof and can compile Rust test artifacts. It checks the project source of truth, App Store entitlements, helper build/embed wiring, `LSUIElement`, review metadata, privacy text, the versioned helper protocol markers, and the legacy-probe compile flag. It also preflights both macOS Rust targets, runs helper tests with that same rustup toolchain, and checks that the versions in the generated Xcode project match `project.yml` when `xcodebuild` is available.
-
-## Legacy probe quarantine
-
-Direct `codex app-server` capture is excluded from normal shipping builds unless `CODEXEX_ENABLE_LEGACY_PROBE` is explicitly defined. The reducer and payload support types stay in the tree only for that probe, and `CodexSnapshotParityTests` and `CodexSnapshotParsingTests` cover them. They do not test the shipped path. The Mac path is covered by the helper's protocol tests and `CodexServiceContractsTests`, the iPhone path by `CodexRateLimitPayloadMapperTests`.
+This combines static checks and build-settings checks. It is not full UI proof and runs no tests. It checks the project source of truth, App Store entitlements, the shared sign-in files, `LSUIElement`, review metadata and privacy text, and that the versions in the generated Xcode project match `project.yml` when `xcodebuild` is available.
 
 ## Guardrails
 
@@ -391,12 +331,12 @@ Direct `codex app-server` capture is excluded from normal shipping builds unless
   off by default and starts only after the person accepts its warning. Its limits are in
   [API setup and monitoring verification](api-monitoring.md#optional-unofficial-dollars-remaining);
   do not widen it.
-- Update `project.yml` when target wiring changes; update helper scripts when helper packaging changes.
+- Update `project.yml` when target wiring changes; keep its signing and sandbox settings with it.
 - Do not hand-edit `CodexMeter.xcodeproj`; regenerate it from `project.yml`.
 - Do not add project-local Codex hooks; keep generated Xcode protection in the documented `project.yml` workflow.
 
 ## Validation scope
 
-Run checks that cover the changed behavior. SwiftPM covers core and macOS package targets; Xcode also covers the XPC host and iOS target wiring. For iOS changes, run the `CodexMeteriOS` scheme against an installed simulator destination. For helper or packaging changes, include helper tests and the release smoke script.
+Run checks that cover the changed behavior. SwiftPM covers core and macOS package targets; Xcode also covers the XPC host and iOS target wiring. For iOS changes, run the `CodexMeteriOS` scheme against an installed simulator destination. For XPC or packaging changes, include the XPC service tests and the release smoke script.
 
 Record the revision, command, result, and any blocker. A source review, passing unit test, or successful archive does not establish UI behavior, device background delivery, or App Store acceptance. Use the review smoke path and physical-device checks where those behaviors changed.

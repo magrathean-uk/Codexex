@@ -67,37 +67,6 @@ targets:
         INFOPLIST_KEY_CFBundleDisplayName: Codexex
         INFOPLIST_KEY_LSApplicationCategoryType: public.app-category.utilities
         INFOPLIST_KEY_ITSAppUsesNonExemptEncryption: NO
-    preBuildScripts:
-      - name: Build Codexex Helper
-        inputFiles:
-          - $(PROJECT_DIR)/Scripts/build-codexex-helper.sh
-          - $(PROJECT_DIR)/Helper/CodexexHelper/Cargo.toml
-          - $(PROJECT_DIR)/Helper/CodexexHelper/Cargo.lock
-          - $(PROJECT_DIR)/Helper/CodexexHelper/src/auth.rs
-          - $(PROJECT_DIR)/Helper/CodexexHelper/src/connection.rs
-          - $(PROJECT_DIR)/Helper/CodexexHelper/src/flow_registry.rs
-          - $(PROJECT_DIR)/Helper/CodexexHelper/src/lib.rs
-          - $(PROJECT_DIR)/Helper/CodexexHelper/src/main.rs
-          - $(PROJECT_DIR)/Helper/CodexexHelper/src/protocol.rs
-          - $(PROJECT_DIR)/Helper/CodexexHelper/src/quota.rs
-          - $(PROJECT_DIR)/Helper/CodexexHelper/src/release_environment_gating.rs
-          - $(PROJECT_DIR)/Helper/CodexexHelper/src/secure_file_permissions.rs
-          - $(PROJECT_DIR)/Helper/CodexexHelper/src/state.rs
-        outputFiles:
-          - $(DERIVED_FILE_DIR)/codexex-helper/codexex-helper
-        script: |
-          "$PROJECT_DIR/Scripts/build-codexex-helper.sh"
-    postBuildScripts:
-      - name: Embed Codexex Helper
-        inputFiles:
-          - $(PROJECT_DIR)/Scripts/embed-codexex-helper.sh
-          - $(DERIVED_FILE_DIR)/codexex-helper/codexex-helper
-          - $(PROJECT_DIR)/AppStore/CodexexHelper.entitlements
-          - $(PROJECT_DIR)/AppStore/CodexexXPCService.entitlements
-        outputFiles:
-          - $(TARGET_BUILD_DIR)/$(CONTENTS_FOLDER_PATH)/XPCServices/CodexexXPCService.xpc/Contents/Helpers/codexex-helper
-        script: |
-          "$PROJECT_DIR/Scripts/embed-codexex-helper.sh"
 
   CodexMeteriOS:
     type: application
@@ -163,36 +132,6 @@ targets:
       - path: Sources/CodexexXPCService
     dependencies:
       - target: CodexMeterCore
-    preBuildScripts:
-      - name: Build Codexex Helper
-        inputFiles:
-          - $(PROJECT_DIR)/Scripts/build-codexex-helper.sh
-          - $(PROJECT_DIR)/Helper/CodexexHelper/Cargo.toml
-          - $(PROJECT_DIR)/Helper/CodexexHelper/Cargo.lock
-          - $(PROJECT_DIR)/Helper/CodexexHelper/src/auth.rs
-          - $(PROJECT_DIR)/Helper/CodexexHelper/src/connection.rs
-          - $(PROJECT_DIR)/Helper/CodexexHelper/src/flow_registry.rs
-          - $(PROJECT_DIR)/Helper/CodexexHelper/src/lib.rs
-          - $(PROJECT_DIR)/Helper/CodexexHelper/src/main.rs
-          - $(PROJECT_DIR)/Helper/CodexexHelper/src/protocol.rs
-          - $(PROJECT_DIR)/Helper/CodexexHelper/src/quota.rs
-          - $(PROJECT_DIR)/Helper/CodexexHelper/src/release_environment_gating.rs
-          - $(PROJECT_DIR)/Helper/CodexexHelper/src/secure_file_permissions.rs
-          - $(PROJECT_DIR)/Helper/CodexexHelper/src/state.rs
-        outputFiles:
-          - $(DERIVED_FILE_DIR)/codexex-helper/codexex-helper
-        script: |
-          "$PROJECT_DIR/Scripts/build-codexex-helper.sh"
-    postBuildScripts:
-      - name: Embed Codexex Helper
-        inputFiles:
-          - $(PROJECT_DIR)/Scripts/embed-codexex-helper.sh
-          - $(DERIVED_FILE_DIR)/codexex-helper/codexex-helper
-          - $(PROJECT_DIR)/AppStore/CodexexHelper.entitlements
-        outputFiles:
-          - $(TARGET_BUILD_DIR)/$(CONTENTS_FOLDER_PATH)/Helpers/codexex-helper
-        script: |
-          "$PROJECT_DIR/Scripts/embed-codexex-helper.sh"
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.magrathean.CodexexApp.CodexexXPCService
@@ -238,8 +177,6 @@ targets:
     platform: macOS
     sources:
       - path: Tests/CodexexXPCServiceTests
-      - path: Sources/CodexexXPCService/CodexHelperProcess.swift
-      - path: Sources/CodexexXPCService/CodexHelperSession.swift
       - path: Sources/CodexexXPCService/CodexXPCRequestGuards.swift
       - path: Sources/CodexexXPCService/CodexXPCService.swift
     dependencies:

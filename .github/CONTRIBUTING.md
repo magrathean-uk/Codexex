@@ -6,16 +6,16 @@ Codexex is proprietary software. Read [LICENSE](../LICENSE) before copying, modi
 
 Keep changes focused and preserve unrelated work. Use the ownership map and project rules in [AGENTS.md](../AGENTS.md). Keep generated Xcode configuration in sync by editing `project.yml` and running `xcodegen generate --spec project.yml`.
 
-Build prerequisites, commands, helper packaging, and manual checks are documented in the [runbook](../docs/development/runbook.md). Start with the checks for the code you changed:
+Build prerequisites, commands, packaging, and manual checks are documented in the [runbook](../docs/development/runbook.md). Start with the checks for the code you changed:
 
 | Change | Checks |
 | --- | --- |
 | Core parsing or formatting | `swift test` |
 | macOS UI, settings, or XPC | `CodexMeterApp` Xcode scheme tests and the relevant manual flow |
 | iOS UI, authentication, or Live Activity | `CodexMeteriOS` Xcode scheme tests and simulator or device checks appropriate to the change |
-| Rust authentication or quota helper | `cargo test --manifest-path Helper/CodexexHelper/Cargo.toml` |
+| Shared sign-in or quota code | `swift test`, the `CodexexXPCServiceTests` and the `CodexMeteriOS` scheme tests |
 | Companion scripts | `bash Scripts/check-codexex-companions.sh` |
-| Release or helper packaging | `bash Scripts/release-smoke.sh` and the runbook's review smoke path |
+| Release or packaging | `bash Scripts/release-smoke.sh` and the runbook's review smoke path |
 
 ## Review information
 

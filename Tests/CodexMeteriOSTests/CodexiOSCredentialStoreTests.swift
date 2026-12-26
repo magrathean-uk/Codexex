@@ -1,6 +1,7 @@
 import Foundation
 import Security
 import XCTest
+import CodexMeterCore
 @testable import Codexex
 
 final class CodexiOSCredentialStoreTests: XCTestCase {

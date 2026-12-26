@@ -1,0 +1,4632 @@
+{
+ "accounts": [
+  {
+   "auth_json": {
+    "OPENAI_API_KEY": null,
+    "auth_mode": "chatgpt",
+    "last_refresh": "2026-12-26T20:02:12.124095124Z",
+    "tokens": {
+     "access_token": "claims:7b22657870223a343130323434343830302c226e223a317d",
+     "account_id": "account-alpha",
+     "id_token": "claims:7b2268747470733a2f2f6170692e6f70656e61692e636f6d2f61757468223a7b22636861746770745f6163636f756e745f6964223a226163636f756e742d616c706861222c22636861746770745f706c616e5f74797065223a22706c7573227d2c22656d61696c223a22616c706861406578616d706c652e74657374227d",
+     "refresh_token": "refresh-1"
+    }
+   },
+   "name": "plain",
+   "reply": {
+    "payload": {
+     "authMode": "chatGPT",
+     "errorCode": null,
+     "errorMessage": null,
+     "snapshot": {
+      "account": {
+       "authType": "chatGPT",
+       "email": "alpha@example.test",
+       "planType": "Plus",
+       "workspaceHash": "d7df5ef75804866cc8ce8709d9188ea9"
+      },
+      "limits": [
+       {
+        "bucket": "codex",
+        "credits": null,
+        "id": "codex",
+        "primary": {
+         "resetsAt": 1798300000.0,
+         "usedPercent": 12.0,
+         "windowDurationMinutes": 300
+        },
+        "rawLimitName": null,
+        "secondary": {
+         "resetsAt": 1798800000.0,
+         "usedPercent": 34.0,
+         "windowDurationMinutes": 10080
+        },
+        "usageBlock": null
+       }
+      ]
+     }
+    },
+    "type": "snapshot"
+   }
+  },
+  {
+   "auth_json": {
+    "OPENAI_API_KEY": null,
+    "auth_mode": "chatgpt",
+    "last_refresh": "2026-12-26T20:02:14.740095809Z",
+    "tokens": {
+     "access_token": "claims:7b22657870223a343130323434343830302c226e223a317d",
+     "account_id": "account-alpha",
+     "id_token": "claims:7b2268747470733a2f2f6170692e6f70656e61692e636f6d2f61757468223a7b22636861746770745f6163636f756e745f6964223a226163636f756e742d616c706861222c22636861746770745f706c616e5f74797065223a22706c7573227d2c2268747470733a2f2f6170692e6f70656e61692e636f6d2f70726f66696c65223a7b22656d61696c223a2262657461406578616d706c652e74657374227d7d",
+     "refresh_token": "refresh-1"
+    }
+   },
+   "name": "profile email",
+   "reply": {
+    "payload": {
+     "authMode": "chatGPT",
+     "errorCode": null,
+     "errorMessage": null,
+     "snapshot": {
+      "account": {
+       "authType": "chatGPT",
+       "email": "beta@example.test",
+       "planType": "Plus",
+       "workspaceHash": "d7df5ef75804866cc8ce8709d9188ea9"
+      },
+      "limits": [
+       {
+        "bucket": "codex",
+        "credits": null,
+        "id": "codex",
+        "primary": {
+         "resetsAt": 1798300000.0,
+         "usedPercent": 12.0,
+         "windowDurationMinutes": 300
+        },
+        "rawLimitName": null,
+        "secondary": {
+         "resetsAt": 1798800000.0,
+         "usedPercent": 34.0,
+         "windowDurationMinutes": 10080
+        },
+        "usageBlock": null
+       }
+      ]
+     }
+    },
+    "type": "snapshot"
+   }
+  },
+  {
+   "auth_json": {
+    "OPENAI_API_KEY": null,
+    "auth_mode": "chatgpt",
+    "last_refresh": "2026-12-26T20:02:17.368318322Z",
+    "tokens": {
+     "access_token": "claims:7b22657870223a343130323434343830302c226e223a317d",
+     "account_id": "account-alpha",
+     "id_token": "claims:7b2268747470733a2f2f6170692e6f70656e61692e636f6d2f61757468223a7b22636861746770745f6163636f756e745f6964223a226163636f756e742d616c706861222c22636861746770745f706c616e5f74797065223a22706c7573227d2c2268747470733a2f2f6170692e6f70656e61692e636f6d2f70726f66696c65223a7b22656d61696c223a2262657461406578616d706c652e74657374227d2c22656d61696c223a22616c706861406578616d706c652e74657374227d",
+     "refresh_token": "refresh-1"
+    }
+   },
+   "name": "both emails",
+   "reply": {
+    "payload": {
+     "authMode": "chatGPT",
+     "errorCode": null,
+     "errorMessage": null,
+     "snapshot": {
+      "account": {
+       "authType": "chatGPT",
+       "email": "alpha@example.test",
+       "planType": "Plus",
+       "workspaceHash": "d7df5ef75804866cc8ce8709d9188ea9"
+      },
+      "limits": [
+       {
+        "bucket": "codex",
+        "credits": null,
+        "id": "codex",
+        "primary": {
+         "resetsAt": 1798300000.0,
+         "usedPercent": 12.0,
+         "windowDurationMinutes": 300
+        },
+        "rawLimitName": null,
+        "secondary": {
+         "resetsAt": 1798800000.0,
+         "usedPercent": 34.0,
+         "windowDurationMinutes": 10080
+        },
+        "usageBlock": null
+       }
+      ]
+     }
+    },
+    "type": "snapshot"
+   }
+  },
+  {
+   "auth_json": {
+    "OPENAI_API_KEY": null,
+    "auth_mode": "chatgpt",
+    "last_refresh": "2026-12-26T20:02:19.962461824Z",
+    "tokens": {
+     "access_token": "claims:7b22657870223a343130323434343830302c226e223a317d",
+     "account_id": "account-alpha",
+     "id_token": "claims:7b2268747470733a2f2f6170692e6f70656e61692e636f6d2f61757468223a7b22636861746770745f6163636f756e745f6964223a226163636f756e742d616c706861222c22636861746770745f706c616e5f74797065223a22706c7573227d7d",
+     "refresh_token": "refresh-1"
+    }
+   },
+   "name": "no email",
+   "reply": {
+    "payload": {
+     "authMode": "chatGPT",
+     "errorCode": null,
+     "errorMessage": null,
+     "snapshot": {
+      "account": {
+       "authType": "chatGPT",
+       "email": null,
+       "planType": "Plus",
+       "workspaceHash": "d7df5ef75804866cc8ce8709d9188ea9"
+      },
+      "limits": [
+       {
+        "bucket": "codex",
+        "credits": null,
+        "id": "codex",
+        "primary": {
+         "resetsAt": 1798300000.0,
+         "usedPercent": 12.0,
+         "windowDurationMinutes": 300
+        },
+        "rawLimitName": null,
+        "secondary": {
+         "resetsAt": 1798800000.0,
+         "usedPercent": 34.0,
+         "windowDurationMinutes": 10080
+        },
+        "usageBlock": null
+       }
+      ]
+     }
+    },
+    "type": "snapshot"
+   }
+  },
+  {
+   "auth_json": {
+    "OPENAI_API_KEY": null,
+    "auth_mode": "chatgpt",
+    "last_refresh": "2026-12-26T20:02:22.619803972Z",
+    "tokens": {
+     "access_token": "claims:7b22657870223a343130323434343830302c226e223a317d",
+     "account_id": null,
+     "id_token": "claims:7b2268747470733a2f2f6170692e6f70656e61692e636f6d2f61757468223a7b22636861746770745f706c616e5f74797065223a22706c7573227d2c22656d61696c223a22616c706861406578616d706c652e74657374227d",
+     "refresh_token": "refresh-1"
+    }
+   },
+   "name": "no account",
+   "reply": {
+    "payload": {
+     "authMode": "chatGPT",
+     "errorCode": null,
+     "errorMessage": null,
+     "snapshot": {
+      "account": {
+       "authType": "chatGPT",
+       "email": "alpha@example.test",
+       "planType": "Plus",
+       "workspaceHash": null
+      },
+      "limits": [
+       {
+        "bucket": "codex",
+        "credits": null,
+        "id": "codex",
+        "primary": {
+         "resetsAt": 1798300000.0,
+         "usedPercent": 12.0,
+         "windowDurationMinutes": 300
+        },
+        "rawLimitName": null,
+        "secondary": {
+         "resetsAt": 1798800000.0,
+         "usedPercent": 34.0,
+         "windowDurationMinutes": 10080
+        },
+        "usageBlock": null
+       }
+      ]
+     }
+    },
+    "type": "snapshot"
+   }
+  },
+  {
+   "auth_json": {
+    "OPENAI_API_KEY": null,
+    "auth_mode": "chatgpt",
+    "last_refresh": "2026-12-26T20:02:25.270662710Z",
+    "tokens": {
+     "access_token": "claims:7b22657870223a343130323434343830302c226e223a317d",
+     "account_id": "account-alpha",
+     "id_token": "claims:7b2268747470733a2f2f6170692e6f70656e61692e636f6d2f61757468223a7b22636861746770745f6163636f756e745f6964223a226163636f756e742d616c706861227d2c22656d61696c223a22616c706861406578616d706c652e74657374227d",
+     "refresh_token": "refresh-1"
+    }
+   },
+   "name": "no plan",
+   "reply": {
+    "payload": {
+     "authMode": "chatGPT",
+     "errorCode": null,
+     "errorMessage": null,
+     "snapshot": {
+      "account": {
+       "authType": "chatGPT",
+       "email": "alpha@example.test",
+       "planType": "Unknown",
+       "workspaceHash": "d7df5ef75804866cc8ce8709d9188ea9"
+      },
+      "limits": [
+       {
+        "bucket": "codex",
+        "credits": null,
+        "id": "codex",
+        "primary": {
+         "resetsAt": 1798300000.0,
+         "usedPercent": 12.0,
+         "windowDurationMinutes": 300
+        },
+        "rawLimitName": null,
+        "secondary": {
+         "resetsAt": 1798800000.0,
+         "usedPercent": 34.0,
+         "windowDurationMinutes": 10080
+        },
+        "usageBlock": null
+       }
+      ]
+     }
+    },
+    "type": "snapshot"
+   }
+  },
+  {
+   "auth_json": {
+    "OPENAI_API_KEY": null,
+    "auth_mode": "chatgpt",
+    "last_refresh": "2026-12-26T20:02:27.895849911Z",
+    "tokens": {
+     "access_token": "claims:7b22657870223a343130323434343830302c226e223a317d",
+     "account_id": "account-alpha",
+     "id_token": "claims:7b2268747470733a2f2f6170692e6f70656e61692e636f6d2f61757468223a7b22636861746770745f6163636f756e745f6964223a226163636f756e742d616c706861222c22636861746770745f706c616e5f74797065223a22706c7573227d2c22656d61696c223a22416c706861404578616d706c652e74657374227d",
+     "refresh_token": "refresh-1"
+    }
+   },
+   "name": "upper email",
+   "reply": {
+    "payload": {
+     "authMode": "chatGPT",
+     "errorCode": null,
+     "errorMessage": null,
+     "snapshot": {
+      "account": {
+       "authType": "chatGPT",
+       "email": "Alpha@Example.test",
+       "planType": "Plus",
+       "workspaceHash": "d7df5ef75804866cc8ce8709d9188ea9"
+      },
+      "limits": [
+       {
+        "bucket": "codex",
+        "credits": null,
+        "id": "codex",
+        "primary": {
+         "resetsAt": 1798300000.0,
+         "usedPercent": 12.0,
+         "windowDurationMinutes": 300
+        },
+        "rawLimitName": null,
+        "secondary": {
+         "resetsAt": 1798800000.0,
+         "usedPercent": 34.0,
+         "windowDurationMinutes": 10080
+        },
+        "usageBlock": null
+       }
+      ]
+     }
+    },
+    "type": "snapshot"
+   }
+  },
+  {
+   "auth_json": {
+    "OPENAI_API_KEY": null,
+    "auth_mode": "chatgpt",
+    "last_refresh": "2026-12-26T20:02:30.515185106Z",
+    "tokens": {
+     "access_token": "claims:7b22657870223a343130323434343830302c226e223a317d",
+     "account_id": null,
+     "id_token": "claims:7b2268747470733a2f2f6170692e6f70656e61692e636f6d2f61757468223a7b22636861746770745f706c616e5f74797065223a22706c7573227d2c22636861746770745f6163636f756e745f6964223a226163636f756e742d746f70222c22656d61696c223a22616c706861406578616d706c652e74657374227d",
+     "refresh_token": "refresh-1"
+    }
+   },
+   "name": "top level account",
+   "reply": {
+    "payload": {
+     "authMode": "chatGPT",
+     "errorCode": null,
+     "errorMessage": null,
+     "snapshot": {
+      "account": {
+       "authType": "chatGPT",
+       "email": "alpha@example.test",
+       "planType": "Plus",
+       "workspaceHash": null
+      },
+      "limits": [
+       {
+        "bucket": "codex",
+        "credits": null,
+        "id": "codex",
+        "primary": {
+         "resetsAt": 1798300000.0,
+         "usedPercent": 12.0,
+         "windowDurationMinutes": 300
+        },
+        "rawLimitName": null,
+        "secondary": {
+         "resetsAt": 1798800000.0,
+         "usedPercent": 34.0,
+         "windowDurationMinutes": 10080
+        },
+        "usageBlock": null
+       }
+      ]
+     }
+    },
+    "type": "snapshot"
+   }
+  },
+  {
+   "auth_json": {
+    "OPENAI_API_KEY": null,
+    "auth_mode": "chatgpt",
+    "last_refresh": "2026-12-26T20:02:33.175682592Z",
+    "tokens": {
+     "access_token": "claims:7b22657870223a343130323434343830302c226e223a317d",
+     "account_id": "account-gamma",
+     "id_token": "claims:7b2268747470733a2f2f6170692e6f70656e61692e636f6d2f61757468223a7b22636861746770745f6163636f756e745f6964223a226163636f756e742d67616d6d61222c22636861746770745f706c616e5f74797065223a2273656c665f73657276655f627573696e6573735f75736167655f6261736564227d2c22656d61696c223a2267616d6d61406578616d706c652e74657374227d",
+     "refresh_token": "refresh-1"
+    }
+   },
+   "name": "business",
+   "reply": {
+    "payload": {
+     "authMode": "chatGPT",
+     "errorCode": null,
+     "errorMessage": null,
+     "snapshot": {
+      "account": {
+       "authType": "chatGPT",
+       "email": "gamma@example.test",
+       "planType": "SelfServeBusinessUsageBased",
+       "workspaceHash": "5f534dca41e16d9b80c2a03cbeda3d56"
+      },
+      "limits": [
+       {
+        "bucket": "codex",
+        "credits": null,
+        "id": "codex",
+        "primary": {
+         "resetsAt": 1798300000.0,
+         "usedPercent": 12.0,
+         "windowDurationMinutes": 300
+        },
+        "rawLimitName": null,
+        "secondary": {
+         "resetsAt": 1798800000.0,
+         "usedPercent": 34.0,
+         "windowDurationMinutes": 10080
+        },
+        "usageBlock": null
+       }
+      ]
+     }
+    },
+    "type": "snapshot"
+   }
+  }
+ ],
+ "auth_json": {
+  "OPENAI_API_KEY": null,
+  "auth_mode": "chatgpt",
+  "last_refresh": "2026-12-26T20:01:52.956286556Z",
+  "tokens": {
+   "access_token": "claims:7b22657870223a343130323434343830302c226e223a317d",
+   "account_id": "account-alpha",
+   "id_token": "claims:7b2268747470733a2f2f6170692e6f70656e61692e636f6d2f61757468223a7b22636861746770745f6163636f756e745f6964223a226163636f756e742d616c706861222c22636861746770745f706c616e5f74797065223a22706c7573227d2c22656d61696c223a22616c706861406578616d706c652e74657374227d",
+   "refresh_token": "refresh-1"
+  }
+ },
+ "begin": [
+  {
+   "body": "<html>",
+   "reply": {
+    "message": "OpenAI sent an unexpected reply. Try again.",
+    "type": "error"
+   },
+   "status": 200
+  },
+  {
+   "body": "{}",
+   "reply": {
+    "message": "device code request failed with status 400 Bad Request",
+    "type": "error"
+   },
+   "status": 400
+  },
+  {
+   "body": "{}",
+   "reply": {
+    "message": "device code request failed with status 401 Unauthorized",
+    "type": "error"
+   },
+   "status": 401
+  },
+  {
+   "body": "{}",
+   "reply": {
+    "message": "device code request failed with status 403 Forbidden",
+    "type": "error"
+   },
+   "status": 403
+  },
+  {
+   "body": "{}",
+   "reply": {
+    "message": "device code login is not enabled for this Codex server. Use the browser login or verify the server URL.",
+    "type": "error"
+   },
+   "status": 404
+  },
+  {
+   "body": "{}",
+   "reply": {
+    "message": "device code request failed with status 429 Too Many Requests",
+    "type": "error"
+   },
+   "status": 429
+  },
+  {
+   "body": "{}",
+   "reply": {
+    "message": "device code request failed with status 500 Internal Server Error",
+    "type": "error"
+   },
+   "status": 500
+  },
+  {
+   "body": "{}",
+   "reply": {
+    "message": "device code request failed with status 503 Service Unavailable",
+    "type": "error"
+   },
+   "status": 503
+  }
+ ],
+ "exchange": [
+  {
+   "body": "<html>",
+   "flow_kept": true,
+   "reply": {
+    "message": "OpenAI sent an unexpected reply. Try again.",
+    "type": "error"
+   },
+   "status": 200
+  },
+  {
+   "body": "{\"id_token\": \"claims:7b2268747470733a2f2f6170692e6f70656e61692e636f6d2f61757468223a7b22636861746770745f6163636f756e745f6964223a226163636f756e742d616c706861222c22636861746770745f706c616e5f74797065223a22706c7573227d2c22656d61696c223a22616c706861406578616d706c652e74657374227d\", \"access_token\": \"claims:7b22657870223a343130323434343830302c226e223a317d\", \"refresh_token\": \"refresh-1\"}",
+   "flow_kept": false,
+   "reply": {
+    "type": "signedIn"
+   },
+   "status": 200
+  },
+  {
+   "body": "{}",
+   "flow_kept": false,
+   "reply": {
+    "message": "token endpoint returned status 400 Bad Request. Start again.",
+    "type": "error"
+   },
+   "status": 400
+  },
+  {
+   "body": "{}",
+   "flow_kept": false,
+   "reply": {
+    "message": "token endpoint returned status 401 Unauthorized. Start again.",
+    "type": "error"
+   },
+   "status": 401
+  },
+  {
+   "body": "{}",
+   "flow_kept": false,
+   "reply": {
+    "message": "token endpoint returned status 403 Forbidden. Start again.",
+    "type": "error"
+   },
+   "status": 403
+  },
+  {
+   "body": "{}",
+   "flow_kept": true,
+   "reply": {
+    "message": "token endpoint temporarily failed with status 408 Request Timeout",
+    "type": "error"
+   },
+   "status": 408
+  },
+  {
+   "body": "{}",
+   "flow_kept": true,
+   "reply": {
+    "message": "token endpoint temporarily failed with status 425 Too Early",
+    "type": "error"
+   },
+   "status": 425
+  },
+  {
+   "body": "{}",
+   "flow_kept": true,
+   "reply": {
+    "message": "token endpoint temporarily failed with status 429 Too Many Requests",
+    "type": "error"
+   },
+   "status": 429
+  },
+  {
+   "body": "{}",
+   "flow_kept": true,
+   "reply": {
+    "message": "token endpoint temporarily failed with status 500 Internal Server Error",
+    "type": "error"
+   },
+   "status": 500
+  },
+  {
+   "body": "{}",
+   "flow_kept": true,
+   "reply": {
+    "message": "token endpoint temporarily failed with status 503 Service Unavailable",
+    "type": "error"
+   },
+   "status": 503
+  }
+ ],
+ "poll": [
+  {
+   "body": "<html>",
+   "flow_kept": true,
+   "reply": {
+    "message": "OpenAI sent an unexpected reply. Try again.",
+    "type": "error"
+   },
+   "status": 200
+  },
+  {
+   "body": "{}",
+   "flow_kept": false,
+   "reply": {
+    "message": "device auth failed with status 400 Bad Request. Start again.",
+    "type": "error"
+   },
+   "status": 400
+  },
+  {
+   "body": "{\"error\":\"authorization_pending\"}",
+   "flow_kept": true,
+   "reply": {
+    "message": "Still waiting for approval. Finish in Safari, then check again.",
+    "type": "deviceAuthPending"
+   },
+   "status": 400
+  },
+  {
+   "body": "{\"error\":\"slow_down\"}",
+   "flow_kept": true,
+   "reply": {
+    "message": "Still waiting for approval. Finish in Safari, then check again.",
+    "type": "deviceAuthPending"
+   },
+   "status": 400
+  },
+  {
+   "body": "{\"error\":\"expired_token\"}",
+   "flow_kept": false,
+   "reply": {
+    "message": "device auth failed with status 400 Bad Request. Start again.",
+    "type": "error"
+   },
+   "status": 400
+  },
+  {
+   "body": "{}",
+   "flow_kept": false,
+   "reply": {
+    "message": "device auth failed with status 401 Unauthorized. Start again.",
+    "type": "error"
+   },
+   "status": 401
+  },
+  {
+   "body": "{}",
+   "flow_kept": true,
+   "reply": {
+    "message": "Still waiting for approval. Finish in Safari, then check again.",
+    "type": "deviceAuthPending"
+   },
+   "status": 403
+  },
+  {
+   "body": "{}",
+   "flow_kept": true,
+   "reply": {
+    "message": "Still waiting for approval. Finish in Safari, then check again.",
+    "type": "deviceAuthPending"
+   },
+   "status": 404
+  },
+  {
+   "body": "{}",
+   "flow_kept": true,
+   "reply": {
+    "message": "device auth temporarily failed with status 408 Request Timeout",
+    "type": "error"
+   },
+   "status": 408
+  },
+  {
+   "body": "{}",
+   "flow_kept": false,
+   "reply": {
+    "message": "device auth failed with status 410 Gone. Start again.",
+    "type": "error"
+   },
+   "status": 410
+  },
+  {
+   "body": "{}",
+   "flow_kept": true,
+   "reply": {
+    "message": "device auth temporarily failed with status 425 Too Early",
+    "type": "error"
+   },
+   "status": 425
+  },
+  {
+   "body": "{}",
+   "flow_kept": true,
+   "reply": {
+    "message": "Still waiting for approval. Finish in Safari, then check again.",
+    "type": "deviceAuthPending"
+   },
+   "status": 429
+  },
+  {
+   "body": "{\"error\":\"slow_down\"}",
+   "flow_kept": true,
+   "reply": {
+    "message": "Still waiting for approval. Finish in Safari, then check again.",
+    "type": "deviceAuthPending"
+   },
+   "status": 429
+  },
+  {
+   "body": "{}",
+   "flow_kept": true,
+   "reply": {
+    "message": "device auth temporarily failed with status 500 Internal Server Error",
+    "type": "error"
+   },
+   "status": 500
+  },
+  {
+   "body": "{}",
+   "flow_kept": true,
+   "reply": {
+    "message": "device auth temporarily failed with status 503 Service Unavailable",
+    "type": "error"
+   },
+   "status": 503
+  }
+ ],
+ "recorded_from": "codexex-helper at f8c063d (openai/codex rust-v0.180.0)",
+ "renewal": [
+  {
+   "auth_file_kept": true,
+   "body": "{\"id_token\": \"claims:7b2268747470733a2f2f6170692e6f70656e61692e636f6d2f61757468223a7b22636861746770745f6163636f756e745f6964223a226163636f756e742d616c706861222c22636861746770745f706c616e5f74797065223a22706c7573227d2c22656d61696c223a22616c706861406578616d706c652e74657374227d\", \"access_token\": \"claims:7b22657870223a343130323434343830302c226e223a327d\", \"refresh_token\": \"refresh-2\"}",
+   "name": "ok",
+   "reply": {
+    "payload": {
+     "authMode": "chatGPT",
+     "errorCode": null,
+     "errorMessage": null,
+     "snapshot": {
+      "account": {
+       "authType": "chatGPT",
+       "email": "alpha@example.test",
+       "planType": "Plus",
+       "workspaceHash": "d7df5ef75804866cc8ce8709d9188ea9"
+      },
+      "limits": [
+       {
+        "bucket": "codex",
+        "credits": null,
+        "id": "codex",
+        "primary": {
+         "resetsAt": 1798300000.0,
+         "usedPercent": 12.0,
+         "windowDurationMinutes": 300
+        },
+        "rawLimitName": null,
+        "secondary": {
+         "resetsAt": 1798800000.0,
+         "usedPercent": 34.0,
+         "windowDurationMinutes": 10080
+        },
+        "usageBlock": null
+       }
+      ]
+     }
+    },
+    "type": "snapshot"
+   },
+   "requests": 1,
+   "status": 200
+  },
+  {
+   "auth_file_kept": true,
+   "body": "{\"access_token\": \"claims:7b22657870223a343130323434343830302c226e223a337d\"}",
+   "name": "ok access only",
+   "reply": {
+    "payload": {
+     "authMode": "chatGPT",
+     "errorCode": null,
+     "errorMessage": null,
+     "snapshot": {
+      "account": {
+       "authType": "chatGPT",
+       "email": "alpha@example.test",
+       "planType": "Plus",
+       "workspaceHash": "d7df5ef75804866cc8ce8709d9188ea9"
+      },
+      "limits": [
+       {
+        "bucket": "codex",
+        "credits": null,
+        "id": "codex",
+        "primary": {
+         "resetsAt": 1798300000.0,
+         "usedPercent": 12.0,
+         "windowDurationMinutes": 300
+        },
+        "rawLimitName": null,
+        "secondary": {
+         "resetsAt": 1798800000.0,
+         "usedPercent": 34.0,
+         "windowDurationMinutes": 10080
+        },
+        "usageBlock": null
+       }
+      ]
+     }
+    },
+    "type": "snapshot"
+   },
+   "requests": 1,
+   "status": 200
+  },
+  {
+   "auth_file_kept": true,
+   "body": "{\"error\": {\"code\": \"refresh_token_reused\"}}",
+   "name": "reused",
+   "reply": {
+    "payload": {
+     "authMode": null,
+     "errorCode": "signInExpired",
+     "errorMessage": "Your ChatGPT sign-in expired or was revoked. Sign in again.",
+     "snapshot": null
+    },
+    "type": "snapshot"
+   },
+   "requests": 1,
+   "status": 401
+  },
+  {
+   "auth_file_kept": true,
+   "body": "{\"error\": {\"code\": \"refresh_token_expired\"}}",
+   "name": "expired",
+   "reply": {
+    "payload": {
+     "authMode": null,
+     "errorCode": "signInExpired",
+     "errorMessage": "Your ChatGPT sign-in expired or was revoked. Sign in again.",
+     "snapshot": null
+    },
+    "type": "snapshot"
+   },
+   "requests": 1,
+   "status": 401
+  },
+  {
+   "auth_file_kept": true,
+   "body": "{\"error\": {\"code\": \"refresh_token_invalidated\"}}",
+   "name": "invalidated",
+   "reply": {
+    "payload": {
+     "authMode": null,
+     "errorCode": "signInExpired",
+     "errorMessage": "Your ChatGPT sign-in expired or was revoked. Sign in again.",
+     "snapshot": null
+    },
+    "type": "snapshot"
+   },
+   "requests": 1,
+   "status": 401
+  },
+  {
+   "auth_file_kept": true,
+   "body": "{}",
+   "name": "plain 401",
+   "reply": {
+    "payload": {
+     "authMode": null,
+     "errorCode": "signInExpired",
+     "errorMessage": "Your ChatGPT sign-in expired or was revoked. Sign in again.",
+     "snapshot": null
+    },
+    "type": "snapshot"
+   },
+   "requests": 1,
+   "status": 401
+  },
+  {
+   "auth_file_kept": true,
+   "body": "{\"error\": \"invalid_grant\"}",
+   "name": "invalid_grant",
+   "reply": {
+    "payload": {
+     "authMode": null,
+     "errorCode": "signInExpired",
+     "errorMessage": "Your ChatGPT sign-in expired or was revoked. Sign in again.",
+     "snapshot": null
+    },
+    "type": "snapshot"
+   },
+   "requests": 1,
+   "status": 400
+  },
+  {
+   "auth_file_kept": true,
+   "body": "{}",
+   "name": "400",
+   "reply": {
+    "payload": {
+     "authMode": "chatGPT",
+     "errorCode": "other",
+     "errorMessage": "Could not refresh ChatGPT sign-in. Check your connection and try again.",
+     "snapshot": null
+    },
+    "type": "snapshot"
+   },
+   "requests": 1,
+   "status": 400
+  },
+  {
+   "auth_file_kept": true,
+   "body": "{}",
+   "name": "403",
+   "reply": {
+    "payload": {
+     "authMode": "chatGPT",
+     "errorCode": "other",
+     "errorMessage": "Could not refresh ChatGPT sign-in. Check your connection and try again.",
+     "snapshot": null
+    },
+    "type": "snapshot"
+   },
+   "requests": 1,
+   "status": 403
+  },
+  {
+   "auth_file_kept": true,
+   "body": "{}",
+   "name": "429",
+   "reply": {
+    "payload": {
+     "authMode": "chatGPT",
+     "errorCode": "rateLimited",
+     "errorMessage": "ChatGPT sign-in refresh is rate-limited. Try again shortly.",
+     "snapshot": null
+    },
+    "type": "snapshot"
+   },
+   "requests": 1,
+   "status": 429
+  },
+  {
+   "auth_file_kept": true,
+   "body": "{}",
+   "name": "500",
+   "reply": {
+    "payload": {
+     "authMode": "chatGPT",
+     "errorCode": "serverUnavailable",
+     "errorMessage": "OpenAI sign-in service is temporarily unavailable. Try again shortly.",
+     "snapshot": null
+    },
+    "type": "snapshot"
+   },
+   "requests": 1,
+   "status": 500
+  },
+  {
+   "auth_file_kept": true,
+   "body": "{}",
+   "name": "503",
+   "reply": {
+    "payload": {
+     "authMode": "chatGPT",
+     "errorCode": "serverUnavailable",
+     "errorMessage": "OpenAI sign-in service is temporarily unavailable. Try again shortly.",
+     "snapshot": null
+    },
+    "type": "snapshot"
+   },
+   "requests": 1,
+   "status": 503
+  },
+  {
+   "auth_file_kept": true,
+   "body": "<html>",
+   "name": "not json",
+   "reply": {
+    "payload": {
+     "authMode": "chatGPT",
+     "errorCode": "other",
+     "errorMessage": "Could not refresh ChatGPT sign-in. Check your connection and try again.",
+     "snapshot": null
+    },
+    "type": "snapshot"
+   },
+   "requests": 1,
+   "status": 200
+  },
+  {
+   "name": "still 401",
+   "reply": {
+    "payload": {
+     "authMode": "chatGPT",
+     "errorCode": "other",
+     "errorMessage": "Quota access is temporarily unavailable. Your ChatGPT sign-in is still active.",
+     "snapshot": null
+    },
+    "type": "snapshot"
+   }
+  }
+ ],
+ "renewal_request": {
+  "body": "{\"client_id\":\"app_EMoamEEZ73f0CkXaXp7hrann\",\"grant_type\":\"refresh_token\",\"refresh_reason\":\"unauthorized_recovery\",\"refresh_token\":\"refresh-1\"}",
+  "content-type": "application/json"
+ },
+ "sign_out": {
+  "files": [
+   ".pending-device-auth.lock",
+   "auth.json.lock",
+   "auth.lock"
+  ],
+  "reply": {
+   "type": "signedOut"
+  },
+  "requests": [
+   {
+    "body": "{\"token\":\"refresh-1\",\"token_type_hint\":\"refresh_token\",\"client_id\":\"app_EMoamEEZ73f0CkXaXp7hrann\"}",
+    "path": "/oauth/revoke"
+   }
+  ],
+  "then": {
+   "payload": {
+    "authMode": null,
+    "errorCode": "signedOut",
+    "errorMessage": "Not signed in. Use the button below.",
+    "snapshot": null
+   },
+   "type": "snapshot"
+  }
+ },
+ "state_files": [
+  ".pending-device-auth.lock",
+  "auth.json",
+  "auth.json.lock",
+  "auth.lock",
+  "pending-device-auth.json"
+ ],
+ "status": [
+  {
+   "body": "<html>",
+   "headers": {},
+   "name": "not json",
+   "reply": {
+    "payload": {
+     "authMode": "chatGPT",
+     "errorCode": "invalidReply",
+     "errorMessage": "OpenAI sent an unexpected reply. Try again.",
+     "snapshot": null
+    },
+    "type": "snapshot"
+   },
+   "status": 200
+  },
+  {
+   "body": "",
+   "headers": {},
+   "name": "empty",
+   "reply": {
+    "payload": {
+     "authMode": "chatGPT",
+     "errorCode": "invalidReply",
+     "errorMessage": "OpenAI sent an unexpected reply. Try again.",
+     "snapshot": null
+    },
+    "type": "snapshot"
+   },
+   "status": 200
+  },
+  {
+   "body": "[]",
+   "headers": {},
+   "name": "array",
+   "reply": {
+    "payload": {
+     "authMode": "chatGPT",
+     "errorCode": "invalidReply",
+     "errorMessage": "OpenAI sent an unexpected reply. Try again.",
+     "snapshot": null
+    },
+    "type": "snapshot"
+   },
+   "status": 200
+  },
+  {
+   "body": "{}",
+   "headers": {},
+   "name": "400",
+   "reply": {
+    "payload": {
+     "authMode": "chatGPT",
+     "errorCode": "other",
+     "errorMessage": "Quota is temporarily unavailable. Refresh again shortly.",
+     "snapshot": null
+    },
+    "type": "snapshot"
+   },
+   "status": 400
+  },
+  {
+   "body": "{}",
+   "headers": {},
+   "name": "402",
+   "reply": {
+    "payload": {
+     "authMode": "chatGPT",
+     "errorCode": "other",
+     "errorMessage": "Quota is temporarily unavailable. Refresh again shortly.",
+     "snapshot": null
+    },
+    "type": "snapshot"
+   },
+   "status": 402
+  },
+  {
+   "body": "{}",
+   "headers": {},
+   "name": "403",
+   "reply": {
+    "payload": {
+     "authMode": "chatGPT",
+     "errorCode": "refused",
+     "errorMessage": "Quota access is unavailable for this account. Your ChatGPT sign-in is still active.",
+     "snapshot": null
+    },
+    "type": "snapshot"
+   },
+   "status": 403
+  },
+  {
+   "body": "{}",
+   "headers": {},
+   "name": "404",
+   "reply": {
+    "payload": {
+     "authMode": "chatGPT",
+     "errorCode": "other",
+     "errorMessage": "Quota is temporarily unavailable. Refresh again shortly.",
+     "snapshot": null
+    },
+    "type": "snapshot"
+   },
+   "status": 404
+  },
+  {
+   "body": "{}",
+   "headers": {},
+   "name": "408",
+   "reply": {
+    "payload": {
+     "authMode": "chatGPT",
+     "errorCode": "other",
+     "errorMessage": "Quota is temporarily unavailable. Refresh again shortly.",
+     "snapshot": null
+    },
+    "type": "snapshot"
+   },
+   "status": 408
+  },
+  {
+   "body": "{}",
+   "headers": {},
+   "name": "418",
+   "reply": {
+    "payload": {
+     "authMode": "chatGPT",
+     "errorCode": "other",
+     "errorMessage": "Quota is temporarily unavailable. Refresh again shortly.",
+     "snapshot": null
+    },
+    "type": "snapshot"
+   },
+   "status": 418
+  },
+  {
+   "body": "{}",
+   "headers": {},
+   "name": "425",
+   "reply": {
+    "payload": {
+     "authMode": "chatGPT",
+     "errorCode": "other",
+     "errorMessage": "Quota is temporarily unavailable. Refresh again shortly.",
+     "snapshot": null
+    },
+    "type": "snapshot"
+   },
+   "status": 425
+  },
+  {
+   "body": "{}",
+   "headers": {},
+   "name": "429",
+   "reply": {
+    "payload": {
+     "authMode": "chatGPT",
+     "errorCode": "rateLimited",
+     "errorMessage": "Quota refresh is rate-limited. Try again shortly.",
+     "snapshot": null
+    },
+    "type": "snapshot"
+   },
+   "status": 429
+  },
+  {
+   "body": "{}",
+   "headers": {},
+   "name": "500",
+   "reply": {
+    "payload": {
+     "authMode": "chatGPT",
+     "errorCode": "serverUnavailable",
+     "errorMessage": "OpenAI quota service is temporarily unavailable. Try again shortly.",
+     "snapshot": null
+    },
+    "type": "snapshot"
+   },
+   "status": 500
+  },
+  {
+   "body": "{}",
+   "headers": {},
+   "name": "502",
+   "reply": {
+    "payload": {
+     "authMode": "chatGPT",
+     "errorCode": "serverUnavailable",
+     "errorMessage": "OpenAI quota service is temporarily unavailable. Try again shortly.",
+     "snapshot": null
+    },
+    "type": "snapshot"
+   },
+   "status": 502
+  },
+  {
+   "body": "{}",
+   "headers": {},
+   "name": "503",
+   "reply": {
+    "payload": {
+     "authMode": "chatGPT",
+     "errorCode": "serverUnavailable",
+     "errorMessage": "OpenAI quota service is temporarily unavailable. Try again shortly.",
+     "snapshot": null
+    },
+    "type": "snapshot"
+   },
+   "status": 503
+  },
+  {
+   "body": "{}",
+   "headers": {},
+   "name": "504",
+   "reply": {
+    "payload": {
+     "authMode": "chatGPT",
+     "errorCode": "serverUnavailable",
+     "errorMessage": "OpenAI quota service is temporarily unavailable. Try again shortly.",
+     "snapshot": null
+    },
+    "type": "snapshot"
+   },
+   "status": 504
+  },
+  {
+   "body": "{}",
+   "headers": {},
+   "name": "529",
+   "reply": {
+    "payload": {
+     "authMode": "chatGPT",
+     "errorCode": "serverUnavailable",
+     "errorMessage": "OpenAI quota service is temporarily unavailable. Try again shortly.",
+     "snapshot": null
+    },
+    "type": "snapshot"
+   },
+   "status": 529
+  },
+  {
+   "body": "{}",
+   "headers": {
+    "retry-after": "120"
+   },
+   "name": "429 retry",
+   "reply": {
+    "payload": {
+     "authMode": "chatGPT",
+     "errorCode": "rateLimited",
+     "errorMessage": "Quota refresh is rate-limited. Try again shortly.",
+     "snapshot": null
+    },
+    "type": "snapshot"
+   },
+   "status": 429
+  }
+ ],
+ "usage": [
+  {
+   "body": {
+    "plan_type": "plus",
+    "rate_limit": {
+     "allowed": true,
+     "limit_reached": false,
+     "primary_window": {
+      "limit_window_seconds": 18000,
+      "reset_after_seconds": 1200,
+      "reset_at": 1798300000,
+      "used_percent": 12
+     },
+     "secondary_window": {
+      "limit_window_seconds": 604800,
+      "reset_after_seconds": 3600,
+      "reset_at": 1798800000,
+      "used_percent": 34
+     }
+    }
+   },
+   "name": "both",
+   "reply": {
+    "payload": {
+     "authMode": "chatGPT",
+     "errorCode": null,
+     "errorMessage": null,
+     "snapshot": {
+      "account": {
+       "authType": "chatGPT",
+       "email": "alpha@example.test",
+       "planType": "Plus",
+       "workspaceHash": "d7df5ef75804866cc8ce8709d9188ea9"
+      },
+      "limits": [
+       {
+        "bucket": "codex",
+        "credits": null,
+        "id": "codex",
+        "primary": {
+         "resetsAt": 1798300000.0,
+         "usedPercent": 12.0,
+         "windowDurationMinutes": 300
+        },
+        "rawLimitName": null,
+        "secondary": {
+         "resetsAt": 1798800000.0,
+         "usedPercent": 34.0,
+         "windowDurationMinutes": 10080
+        },
+        "usageBlock": null
+       }
+      ]
+     }
+    },
+    "type": "snapshot"
+   }
+  },
+  {
+   "body": {
+    "plan_type": "plus",
+    "rate_limit": {
+     "allowed": true,
+     "limit_reached": false,
+     "primary_window": {
+      "limit_window_seconds": 18000,
+      "reset_after_seconds": 1200,
+      "reset_at": 1798300000,
+      "used_percent": 12
+     },
+     "secondary_window": null
+    }
+   },
+   "name": "primary only",
+   "reply": {
+    "payload": {
+     "authMode": "chatGPT",
+     "errorCode": null,
+     "errorMessage": null,
+     "snapshot": {
+      "account": {
+       "authType": "chatGPT",
+       "email": "alpha@example.test",
+       "planType": "Plus",
+       "workspaceHash": "d7df5ef75804866cc8ce8709d9188ea9"
+      },
+      "limits": [
+       {
+        "bucket": "codex",
+        "credits": null,
+        "id": "codex",
+        "primary": {
+         "resetsAt": 1798300000.0,
+         "usedPercent": 12.0,
+         "windowDurationMinutes": 300
+        },
+        "rawLimitName": null,
+        "secondary": null,
+        "usageBlock": null
+       }
+      ]
+     }
+    },
+    "type": "snapshot"
+   }
+  },
+  {
+   "body": {
+    "plan_type": "plus",
+    "rate_limit": {
+     "allowed": true,
+     "limit_reached": false,
+     "primary_window": null,
+     "secondary_window": {
+      "limit_window_seconds": 604800,
+      "reset_after_seconds": 3600,
+      "reset_at": 1798800000,
+      "used_percent": 34
+     }
+    }
+   },
+   "name": "secondary only",
+   "reply": {
+    "payload": {
+     "authMode": "chatGPT",
+     "errorCode": null,
+     "errorMessage": null,
+     "snapshot": {
+      "account": {
+       "authType": "chatGPT",
+       "email": "alpha@example.test",
+       "planType": "Plus",
+       "workspaceHash": "d7df5ef75804866cc8ce8709d9188ea9"
+      },
+      "limits": [
+       {
+        "bucket": "codex",
+        "credits": null,
+        "id": "codex",
+        "primary": null,
+        "rawLimitName": null,
+        "secondary": {
+         "resetsAt": 1798800000.0,
+         "usedPercent": 34.0,
+         "windowDurationMinutes": 10080
+        },
+        "usageBlock": null
+       }
+      ]
+     }
+    },
+    "type": "snapshot"
+   }
+  },
+  {
+   "body": {
+    "plan_type": "plus",
+    "rate_limit": {
+     "allowed": true,
+     "limit_reached": false,
+     "primary_window": null,
+     "secondary_window": null
+    }
+   },
+   "name": "none",
+   "reply": {
+    "payload": {
+     "authMode": "chatGPT",
+     "errorCode": "noQuota",
+     "errorMessage": "Signed in, but no quota windows were returned for this account.",
+     "snapshot": null
+    },
+    "type": "snapshot"
+   }
+  },
+  {
+   "body": {
+    "plan_type": "plus"
+   },
+   "name": "no rate_limit",
+   "reply": {
+    "payload": {
+     "authMode": "chatGPT",
+     "errorCode": "noQuota",
+     "errorMessage": "Signed in, but no quota windows were returned for this account.",
+     "snapshot": null
+    },
+    "type": "snapshot"
+   }
+  },
+  {
+   "body": {
+    "plan_type": "plus",
+    "rate_limit": null
+   },
+   "name": "null rate_limit",
+   "reply": {
+    "payload": {
+     "authMode": "chatGPT",
+     "errorCode": "noQuota",
+     "errorMessage": "Signed in, but no quota windows were returned for this account.",
+     "snapshot": null
+    },
+    "type": "snapshot"
+   }
+  },
+  {
+   "body": {
+    "plan_type": "plus",
+    "rate_limit": {
+     "allowed": true,
+     "limit_reached": false,
+     "primary_window": {
+      "limit_window_seconds": 18000,
+      "reset_after_seconds": 1200,
+      "reset_at": 1798300000,
+      "used_percent": 0
+     },
+     "secondary_window": {
+      "limit_window_seconds": 604800,
+      "reset_after_seconds": 3600,
+      "reset_at": 1798800000,
+      "used_percent": 34
+     }
+    }
+   },
+   "name": "zero percent",
+   "reply": {
+    "payload": {
+     "authMode": "chatGPT",
+     "errorCode": null,
+     "errorMessage": null,
+     "snapshot": {
+      "account": {
+       "authType": "chatGPT",
+       "email": "alpha@example.test",
+       "planType": "Plus",
+       "workspaceHash": "d7df5ef75804866cc8ce8709d9188ea9"
+      },
+      "limits": [
+       {
+        "bucket": "codex",
+        "credits": null,
+        "id": "codex",
+        "primary": {
+         "resetsAt": 1798300000.0,
+         "usedPercent": 0.0,
+         "windowDurationMinutes": 300
+        },
+        "rawLimitName": null,
+        "secondary": {
+         "resetsAt": 1798800000.0,
+         "usedPercent": 34.0,
+         "windowDurationMinutes": 10080
+        },
+        "usageBlock": null
+       }
+      ]
+     }
+    },
+    "type": "snapshot"
+   }
+  },
+  {
+   "body": {
+    "plan_type": "plus",
+    "rate_limit": {
+     "allowed": true,
+     "limit_reached": false,
+     "primary_window": {
+      "limit_window_seconds": 18000,
+      "reset_after_seconds": 1200,
+      "reset_at": 1798300000,
+      "used_percent": 100
+     },
+     "secondary_window": {
+      "limit_window_seconds": 604800,
+      "reset_after_seconds": 3600,
+      "reset_at": 1798800000,
+      "used_percent": 34
+     }
+    }
+   },
+   "name": "hundred",
+   "reply": {
+    "payload": {
+     "authMode": "chatGPT",
+     "errorCode": null,
+     "errorMessage": null,
+     "snapshot": {
+      "account": {
+       "authType": "chatGPT",
+       "email": "alpha@example.test",
+       "planType": "Plus",
+       "workspaceHash": "d7df5ef75804866cc8ce8709d9188ea9"
+      },
+      "limits": [
+       {
+        "bucket": "codex",
+        "credits": null,
+        "id": "codex",
+        "primary": {
+         "resetsAt": 1798300000.0,
+         "usedPercent": 100.0,
+         "windowDurationMinutes": 300
+        },
+        "rawLimitName": null,
+        "secondary": {
+         "resetsAt": 1798800000.0,
+         "usedPercent": 34.0,
+         "windowDurationMinutes": 10080
+        },
+        "usageBlock": null
+       }
+      ]
+     }
+    },
+    "type": "snapshot"
+   }
+  },
+  {
+   "body": {
+    "plan_type": "plus",
+    "rate_limit": {
+     "allowed": true,
+     "limit_reached": false,
+     "primary_window": {
+      "limit_window_seconds": 18000,
+      "reset_after_seconds": 1200,
+      "reset_at": 1798300000,
+      "used_percent": 130
+     },
+     "secondary_window": {
+      "limit_window_seconds": 604800,
+      "reset_after_seconds": 3600,
+      "reset_at": 1798800000,
+      "used_percent": 34
+     }
+    }
+   },
+   "name": "over hundred",
+   "reply": {
+    "payload": {
+     "authMode": "chatGPT",
+     "errorCode": null,
+     "errorMessage": null,
+     "snapshot": {
+      "account": {
+       "authType": "chatGPT",
+       "email": "alpha@example.test",
+       "planType": "Plus",
+       "workspaceHash": "d7df5ef75804866cc8ce8709d9188ea9"
+      },
+      "limits": [
+       {
+        "bucket": "codex",
+        "credits": null,
+        "id": "codex",
+        "primary": {
+         "resetsAt": 1798300000.0,
+         "usedPercent": 130.0,
+         "windowDurationMinutes": 300
+        },
+        "rawLimitName": null,
+        "secondary": {
+         "resetsAt": 1798800000.0,
+         "usedPercent": 34.0,
+         "windowDurationMinutes": 10080
+        },
+        "usageBlock": null
+       }
+      ]
+     }
+    },
+    "type": "snapshot"
+   }
+  },
+  {
+   "body": {
+    "plan_type": "plus",
+    "rate_limit": {
+     "allowed": true,
+     "limit_reached": false,
+     "primary_window": {
+      "limit_window_seconds": 18000,
+      "reset_after_seconds": 1200,
+      "reset_at": 1798300000,
+      "used_percent": -1
+     },
+     "secondary_window": {
+      "limit_window_seconds": 604800,
+      "reset_after_seconds": 3600,
+      "reset_at": 1798800000,
+      "used_percent": 34
+     }
+    }
+   },
+   "name": "negative percent",
+   "reply": {
+    "payload": {
+     "authMode": "chatGPT",
+     "errorCode": null,
+     "errorMessage": null,
+     "snapshot": {
+      "account": {
+       "authType": "chatGPT",
+       "email": "alpha@example.test",
+       "planType": "Plus",
+       "workspaceHash": "d7df5ef75804866cc8ce8709d9188ea9"
+      },
+      "limits": [
+       {
+        "bucket": "codex",
+        "credits": null,
+        "id": "codex",
+        "primary": null,
+        "rawLimitName": null,
+        "secondary": {
+         "resetsAt": 1798800000.0,
+         "usedPercent": 34.0,
+         "windowDurationMinutes": 10080
+        },
+        "usageBlock": null
+       }
+      ]
+     }
+    },
+    "type": "snapshot"
+   }
+  },
+  {
+   "body": {
+    "plan_type": "plus",
+    "rate_limit": {
+     "allowed": true,
+     "limit_reached": false,
+     "primary_window": {
+      "limit_window_seconds": 18000,
+      "reset_after_seconds": 1200,
+      "reset_at": 1798300000,
+      "used_percent": -1
+     },
+     "secondary_window": {
+      "limit_window_seconds": 604800,
+      "reset_after_seconds": 3600,
+      "reset_at": 1798800000,
+      "used_percent": -5
+     }
+    }
+   },
+   "name": "both negative",
+   "reply": {
+    "payload": {
+     "authMode": "chatGPT",
+     "errorCode": "noQuota",
+     "errorMessage": "Signed in, but no quota windows were returned for this account.",
+     "snapshot": null
+    },
+    "type": "snapshot"
+   }
+  },
+  {
+   "body": {
+    "plan_type": "plus",
+    "rate_limit": {
+     "allowed": true,
+     "limit_reached": false,
+     "primary_window": {
+      "limit_window_seconds": 18000,
+      "reset_after_seconds": 1200,
+      "reset_at": 0,
+      "used_percent": 12
+     },
+     "secondary_window": {
+      "limit_window_seconds": 604800,
+      "reset_after_seconds": 3600,
+      "reset_at": 1798800000,
+      "used_percent": 34
+     }
+    }
+   },
+   "name": "reset zero",
+   "reply": {
+    "payload": {
+     "authMode": "chatGPT",
+     "errorCode": null,
+     "errorMessage": null,
+     "snapshot": {
+      "account": {
+       "authType": "chatGPT",
+       "email": "alpha@example.test",
+       "planType": "Plus",
+       "workspaceHash": "d7df5ef75804866cc8ce8709d9188ea9"
+      },
+      "limits": [
+       {
+        "bucket": "codex",
+        "credits": null,
+        "id": "codex",
+        "primary": {
+         "resetsAt": null,
+         "usedPercent": 12.0,
+         "windowDurationMinutes": 300
+        },
+        "rawLimitName": null,
+        "secondary": {
+         "resetsAt": 1798800000.0,
+         "usedPercent": 34.0,
+         "windowDurationMinutes": 10080
+        },
+        "usageBlock": null
+       }
+      ]
+     }
+    },
+    "type": "snapshot"
+   }
+  },
+  {
+   "body": {
+    "plan_type": "plus",
+    "rate_limit": {
+     "allowed": true,
+     "limit_reached": false,
+     "primary_window": {
+      "limit_window_seconds": 18000,
+      "reset_after_seconds": 1200,
+      "reset_at": -5,
+      "used_percent": 12
+     },
+     "secondary_window": {
+      "limit_window_seconds": 604800,
+      "reset_after_seconds": 3600,
+      "reset_at": 1798800000,
+      "used_percent": 34
+     }
+    }
+   },
+   "name": "reset negative",
+   "reply": {
+    "payload": {
+     "authMode": "chatGPT",
+     "errorCode": null,
+     "errorMessage": null,
+     "snapshot": {
+      "account": {
+       "authType": "chatGPT",
+       "email": "alpha@example.test",
+       "planType": "Plus",
+       "workspaceHash": "d7df5ef75804866cc8ce8709d9188ea9"
+      },
+      "limits": [
+       {
+        "bucket": "codex",
+        "credits": null,
+        "id": "codex",
+        "primary": {
+         "resetsAt": null,
+         "usedPercent": 12.0,
+         "windowDurationMinutes": 300
+        },
+        "rawLimitName": null,
+        "secondary": {
+         "resetsAt": 1798800000.0,
+         "usedPercent": 34.0,
+         "windowDurationMinutes": 10080
+        },
+        "usageBlock": null
+       }
+      ]
+     }
+    },
+    "type": "snapshot"
+   }
+  },
+  {
+   "body": {
+    "plan_type": "plus",
+    "rate_limit": {
+     "allowed": true,
+     "limit_reached": false,
+     "primary_window": {
+      "limit_window_seconds": 18000,
+      "reset_after_seconds": 1200,
+      "reset_at": 1600000000,
+      "used_percent": 12
+     },
+     "secondary_window": {
+      "limit_window_seconds": 604800,
+      "reset_after_seconds": 3600,
+      "reset_at": 1798800000,
+      "used_percent": 34
+     }
+    }
+   },
+   "name": "reset in the past",
+   "reply": {
+    "payload": {
+     "authMode": "chatGPT",
+     "errorCode": null,
+     "errorMessage": null,
+     "snapshot": {
+      "account": {
+       "authType": "chatGPT",
+       "email": "alpha@example.test",
+       "planType": "Plus",
+       "workspaceHash": "d7df5ef75804866cc8ce8709d9188ea9"
+      },
+      "limits": [
+       {
+        "bucket": "codex",
+        "credits": null,
+        "id": "codex",
+        "primary": {
+         "resetsAt": 1600000000.0,
+         "usedPercent": 12.0,
+         "windowDurationMinutes": 300
+        },
+        "rawLimitName": null,
+        "secondary": {
+         "resetsAt": 1798800000.0,
+         "usedPercent": 34.0,
+         "windowDurationMinutes": 10080
+        },
+        "usageBlock": null
+       }
+      ]
+     }
+    },
+    "type": "snapshot"
+   }
+  },
+  {
+   "body": {
+    "plan_type": "plus",
+    "rate_limit": {
+     "allowed": true,
+     "limit_reached": false,
+     "primary_window": {
+      "limit_window_seconds": 2592000,
+      "reset_after_seconds": 1200,
+      "reset_at": 1798300000,
+      "used_percent": 12
+     },
+     "secondary_window": null
+    }
+   },
+   "name": "monthly",
+   "reply": {
+    "payload": {
+     "authMode": "chatGPT",
+     "errorCode": null,
+     "errorMessage": null,
+     "snapshot": {
+      "account": {
+       "authType": "chatGPT",
+       "email": "alpha@example.test",
+       "planType": "Plus",
+       "workspaceHash": "d7df5ef75804866cc8ce8709d9188ea9"
+      },
+      "limits": [
+       {
+        "bucket": "codex",
+        "credits": null,
+        "id": "codex",
+        "primary": {
+         "resetsAt": 1798300000.0,
+         "usedPercent": 12.0,
+         "windowDurationMinutes": 43200
+        },
+        "rawLimitName": null,
+        "secondary": null,
+        "usageBlock": null
+       }
+      ]
+     }
+    },
+    "type": "snapshot"
+   }
+  },
+  {
+   "body": {
+    "plan_type": "plus",
+    "rate_limit": {
+     "allowed": true,
+     "limit_reached": false,
+     "primary_window": {
+      "limit_window_seconds": 604800,
+      "reset_after_seconds": 3600,
+      "reset_at": 1798800000,
+      "used_percent": 34
+     },
+     "secondary_window": {
+      "limit_window_seconds": 18000,
+      "reset_after_seconds": 1200,
+      "reset_at": 1798300000,
+      "used_percent": 12
+     }
+    }
+   },
+   "name": "swapped",
+   "reply": {
+    "payload": {
+     "authMode": "chatGPT",
+     "errorCode": null,
+     "errorMessage": null,
+     "snapshot": {
+      "account": {
+       "authType": "chatGPT",
+       "email": "alpha@example.test",
+       "planType": "Plus",
+       "workspaceHash": "d7df5ef75804866cc8ce8709d9188ea9"
+      },
+      "limits": [
+       {
+        "bucket": "codex",
+        "credits": null,
+        "id": "codex",
+        "primary": {
+         "resetsAt": 1798800000.0,
+         "usedPercent": 34.0,
+         "windowDurationMinutes": 10080
+        },
+        "rawLimitName": null,
+        "secondary": {
+         "resetsAt": 1798300000.0,
+         "usedPercent": 12.0,
+         "windowDurationMinutes": 300
+        },
+        "usageBlock": null
+       }
+      ]
+     }
+    },
+    "type": "snapshot"
+   }
+  },
+  {
+   "body": {
+    "plan_type": "plus",
+    "rate_limit": {
+     "allowed": true,
+     "limit_reached": false,
+     "primary_window": {
+      "limit_window_seconds": 18001,
+      "reset_after_seconds": 1200,
+      "reset_at": 1798300000,
+      "used_percent": 12
+     },
+     "secondary_window": {
+      "limit_window_seconds": 604800,
+      "reset_after_seconds": 3600,
+      "reset_at": 1798800000,
+      "used_percent": 34
+     }
+    }
+   },
+   "name": "odd duration",
+   "reply": {
+    "payload": {
+     "authMode": "chatGPT",
+     "errorCode": null,
+     "errorMessage": null,
+     "snapshot": {
+      "account": {
+       "authType": "chatGPT",
+       "email": "alpha@example.test",
+       "planType": "Plus",
+       "workspaceHash": "d7df5ef75804866cc8ce8709d9188ea9"
+      },
+      "limits": [
+       {
+        "bucket": "codex",
+        "credits": null,
+        "id": "codex",
+        "primary": {
+         "resetsAt": 1798300000.0,
+         "usedPercent": 12.0,
+         "windowDurationMinutes": 301
+        },
+        "rawLimitName": null,
+        "secondary": {
+         "resetsAt": 1798800000.0,
+         "usedPercent": 34.0,
+         "windowDurationMinutes": 10080
+        },
+        "usageBlock": null
+       }
+      ]
+     }
+    },
+    "type": "snapshot"
+   }
+  },
+  {
+   "body": {
+    "plan_type": "plus",
+    "rate_limit": {
+     "allowed": true,
+     "limit_reached": false,
+     "primary_window": {
+      "limit_window_seconds": 0,
+      "reset_after_seconds": 1200,
+      "reset_at": 1798300000,
+      "used_percent": 12
+     },
+     "secondary_window": {
+      "limit_window_seconds": 604800,
+      "reset_after_seconds": 3600,
+      "reset_at": 1798800000,
+      "used_percent": 34
+     }
+    }
+   },
+   "name": "zero duration",
+   "reply": {
+    "payload": {
+     "authMode": "chatGPT",
+     "errorCode": null,
+     "errorMessage": null,
+     "snapshot": {
+      "account": {
+       "authType": "chatGPT",
+       "email": "alpha@example.test",
+       "planType": "Plus",
+       "workspaceHash": "d7df5ef75804866cc8ce8709d9188ea9"
+      },
+      "limits": [
+       {
+        "bucket": "codex",
+        "credits": null,
+        "id": "codex",
+        "primary": {
+         "resetsAt": 1798300000.0,
+         "usedPercent": 12.0,
+         "windowDurationMinutes": null
+        },
+        "rawLimitName": null,
+        "secondary": {
+         "resetsAt": 1798800000.0,
+         "usedPercent": 34.0,
+         "windowDurationMinutes": 10080
+        },
+        "usageBlock": null
+       }
+      ]
+     }
+    },
+    "type": "snapshot"
+   }
+  },
+  {
+   "body": {
+    "plan_type": "plus",
+    "rate_limit": {
+     "allowed": true,
+     "limit_reached": false,
+     "primary_window": {
+      "limit_window_seconds": 18000,
+      "reset_after_seconds": 1200,
+      "reset_at": 1798300000,
+      "used_percent": 12.5
+     },
+     "secondary_window": {
+      "limit_window_seconds": 604800,
+      "reset_after_seconds": 3600,
+      "reset_at": 1798800000,
+      "used_percent": 34
+     }
+    }
+   },
+   "name": "fraction percent",
+   "reply": {
+    "payload": {
+     "authMode": "chatGPT",
+     "errorCode": "invalidReply",
+     "errorMessage": "OpenAI sent an unexpected reply. Try again.",
+     "snapshot": null
+    },
+    "type": "snapshot"
+   }
+  },
+  {
+   "body": {
+    "plan_type": "plus",
+    "rate_limit": {
+     "allowed": true,
+     "limit_reached": false,
+     "primary_window": {
+      "limit_window_seconds": 18000,
+      "reset_after_seconds": 1200,
+      "reset_at": 1798300000,
+      "used_percent": "12"
+     },
+     "secondary_window": {
+      "limit_window_seconds": 604800,
+      "reset_after_seconds": 3600,
+      "reset_at": 1798800000,
+      "used_percent": 34
+     }
+    }
+   },
+   "name": "text percent",
+   "reply": {
+    "payload": {
+     "authMode": "chatGPT",
+     "errorCode": "invalidReply",
+     "errorMessage": "OpenAI sent an unexpected reply. Try again.",
+     "snapshot": null
+    },
+    "type": "snapshot"
+   }
+  },
+  {
+   "body": {
+    "plan_type": "plus",
+    "rate_limit": {
+     "allowed": true,
+     "limit_reached": false,
+     "primary_window": {
+      "limit_window_seconds": 18000,
+      "reset_after_seconds": 1200,
+      "reset_at": 1798300000
+     },
+     "secondary_window": {
+      "limit_window_seconds": 604800,
+      "reset_after_seconds": 3600,
+      "reset_at": 1798800000,
+      "used_percent": 34
+     }
+    }
+   },
+   "name": "missing percent",
+   "reply": {
+    "payload": {
+     "authMode": "chatGPT",
+     "errorCode": "invalidReply",
+     "errorMessage": "OpenAI sent an unexpected reply. Try again.",
+     "snapshot": null
+    },
+    "type": "snapshot"
+   }
+  },
+  {
+   "body": {
+    "plan_type": "plus",
+    "rate_limit": {
+     "allowed": true,
+     "limit_reached": false,
+     "primary_window": {
+      "limit_window_seconds": 18000,
+      "reset_after_seconds": 1200,
+      "used_percent": 12
+     },
+     "secondary_window": {
+      "limit_window_seconds": 604800,
+      "reset_after_seconds": 3600,
+      "reset_at": 1798800000,
+      "used_percent": 34
+     }
+    }
+   },
+   "name": "missing reset_at",
+   "reply": {
+    "payload": {
+     "authMode": "chatGPT",
+     "errorCode": "invalidReply",
+     "errorMessage": "OpenAI sent an unexpected reply. Try again.",
+     "snapshot": null
+    },
+    "type": "snapshot"
+   }
+  },
+  {
+   "body": {
+    "plan_type": "plus",
+    "rate_limit": {
+     "allowed": true,
+     "limit_reached": false,
+     "primary_window": {
+      "reset_after_seconds": 1200,
+      "reset_at": 1798300000,
+      "used_percent": 12
+     },
+     "secondary_window": {
+      "limit_window_seconds": 604800,
+      "reset_after_seconds": 3600,
+      "reset_at": 1798800000,
+      "used_percent": 34
+     }
+    }
+   },
+   "name": "missing duration",
+   "reply": {
+    "payload": {
+     "authMode": "chatGPT",
+     "errorCode": "invalidReply",
+     "errorMessage": "OpenAI sent an unexpected reply. Try again.",
+     "snapshot": null
+    },
+    "type": "snapshot"
+   }
+  },
+  {
+   "body": {
+    "credits": {
+     "balance": "9.99",
+     "has_credits": true,
+     "unlimited": false
+    },
+    "plan_type": "plus",
+    "rate_limit": {
+     "allowed": true,
+     "limit_reached": false,
+     "primary_window": {
+      "limit_window_seconds": 18000,
+      "reset_after_seconds": 1200,
+      "reset_at": 1798300000,
+      "used_percent": 12
+     },
+     "secondary_window": {
+      "limit_window_seconds": 604800,
+      "reset_after_seconds": 3600,
+      "reset_at": 1798800000,
+      "used_percent": 34
+     }
+    }
+   },
+   "name": "credits",
+   "reply": {
+    "payload": {
+     "authMode": "chatGPT",
+     "errorCode": null,
+     "errorMessage": null,
+     "snapshot": {
+      "account": {
+       "authType": "chatGPT",
+       "email": "alpha@example.test",
+       "planType": "Plus",
+       "workspaceHash": "d7df5ef75804866cc8ce8709d9188ea9"
+      },
+      "limits": [
+       {
+        "bucket": "codex",
+        "credits": {
+         "balance": "9.99",
+         "hasCredits": true,
+         "unlimited": false
+        },
+        "id": "codex",
+        "primary": {
+         "resetsAt": 1798300000.0,
+         "usedPercent": 12.0,
+         "windowDurationMinutes": 300
+        },
+        "rawLimitName": null,
+        "secondary": {
+         "resetsAt": 1798800000.0,
+         "usedPercent": 34.0,
+         "windowDurationMinutes": 10080
+        },
+        "usageBlock": null
+       }
+      ]
+     }
+    },
+    "type": "snapshot"
+   }
+  },
+  {
+   "body": {
+    "credits": {
+     "balance": "9.99",
+     "has_credits": true,
+     "unlimited": false
+    },
+    "plan_type": "plus",
+    "rate_limit": {
+     "allowed": true,
+     "limit_reached": false,
+     "primary_window": null,
+     "secondary_window": null
+    }
+   },
+   "name": "credits only",
+   "reply": {
+    "payload": {
+     "authMode": "chatGPT",
+     "errorCode": null,
+     "errorMessage": null,
+     "snapshot": {
+      "account": {
+       "authType": "chatGPT",
+       "email": "alpha@example.test",
+       "planType": "Plus",
+       "workspaceHash": "d7df5ef75804866cc8ce8709d9188ea9"
+      },
+      "limits": [
+       {
+        "bucket": "codex",
+        "credits": {
+         "balance": "9.99",
+         "hasCredits": true,
+         "unlimited": false
+        },
+        "id": "codex",
+        "primary": null,
+        "rawLimitName": null,
+        "secondary": null,
+        "usageBlock": null
+       }
+      ]
+     }
+    },
+    "type": "snapshot"
+   }
+  },
+  {
+   "body": {
+    "credits": {
+     "balance": "0",
+     "has_credits": false,
+     "unlimited": false
+    },
+    "plan_type": "plus",
+    "rate_limit": {
+     "allowed": true,
+     "limit_reached": false,
+     "primary_window": null,
+     "secondary_window": null
+    }
+   },
+   "name": "credits zero only",
+   "reply": {
+    "payload": {
+     "authMode": "chatGPT",
+     "errorCode": null,
+     "errorMessage": null,
+     "snapshot": {
+      "account": {
+       "authType": "chatGPT",
+       "email": "alpha@example.test",
+       "planType": "Plus",
+       "workspaceHash": "d7df5ef75804866cc8ce8709d9188ea9"
+      },
+      "limits": [
+       {
+        "bucket": "codex",
+        "credits": {
+         "balance": "0",
+         "hasCredits": false,
+         "unlimited": false
+        },
+        "id": "codex",
+        "primary": null,
+        "rawLimitName": null,
+        "secondary": null,
+        "usageBlock": null
+       }
+      ]
+     }
+    },
+    "type": "snapshot"
+   }
+  },
+  {
+   "body": {
+    "credits": {
+     "balance": null,
+     "has_credits": true,
+     "unlimited": true
+    },
+    "plan_type": "plus",
+    "rate_limit": {
+     "allowed": true,
+     "limit_reached": false,
+     "primary_window": null,
+     "secondary_window": null
+    }
+   },
+   "name": "credits unlimited only",
+   "reply": {
+    "payload": {
+     "authMode": "chatGPT",
+     "errorCode": null,
+     "errorMessage": null,
+     "snapshot": {
+      "account": {
+       "authType": "chatGPT",
+       "email": "alpha@example.test",
+       "planType": "Plus",
+       "workspaceHash": "d7df5ef75804866cc8ce8709d9188ea9"
+      },
+      "limits": [
+       {
+        "bucket": "codex",
+        "credits": {
+         "balance": null,
+         "hasCredits": true,
+         "unlimited": true
+        },
+        "id": "codex",
+        "primary": null,
+        "rawLimitName": null,
+        "secondary": null,
+        "usageBlock": null
+       }
+      ]
+     }
+    },
+    "type": "snapshot"
+   }
+  },
+  {
+   "body": {
+    "credits": {
+     "balance": null,
+     "has_credits": true,
+     "unlimited": false
+    },
+    "plan_type": "plus",
+    "rate_limit": {
+     "allowed": true,
+     "limit_reached": false,
+     "primary_window": null,
+     "secondary_window": null
+    }
+   },
+   "name": "credits no balance only",
+   "reply": {
+    "payload": {
+     "authMode": "chatGPT",
+     "errorCode": "noQuota",
+     "errorMessage": "Signed in, but no quota windows were returned for this account.",
+     "snapshot": null
+    },
+    "type": "snapshot"
+   }
+  },
+  {
+   "body": {
+    "credits": {
+     "balance": "many",
+     "has_credits": true,
+     "unlimited": false
+    },
+    "plan_type": "plus",
+    "rate_limit": {
+     "allowed": true,
+     "limit_reached": false,
+     "primary_window": null,
+     "secondary_window": null
+    }
+   },
+   "name": "credits text balance only",
+   "reply": {
+    "payload": {
+     "authMode": "chatGPT",
+     "errorCode": "noQuota",
+     "errorMessage": "Signed in, but no quota windows were returned for this account.",
+     "snapshot": null
+    },
+    "type": "snapshot"
+   }
+  },
+  {
+   "body": {
+    "credits": {
+     "balance": 9.99,
+     "has_credits": true,
+     "unlimited": false
+    },
+    "plan_type": "plus",
+    "rate_limit": {
+     "allowed": true,
+     "limit_reached": false,
+     "primary_window": {
+      "limit_window_seconds": 18000,
+      "reset_after_seconds": 1200,
+      "reset_at": 1798300000,
+      "used_percent": 12
+     },
+     "secondary_window": {
+      "limit_window_seconds": 604800,
+      "reset_after_seconds": 3600,
+      "reset_at": 1798800000,
+      "used_percent": 34
+     }
+    }
+   },
+   "name": "credits number balance",
+   "reply": {
+    "payload": {
+     "authMode": "chatGPT",
+     "errorCode": "invalidReply",
+     "errorMessage": "OpenAI sent an unexpected reply. Try again.",
+     "snapshot": null
+    },
+    "type": "snapshot"
+   }
+  },
+  {
+   "body": {
+    "credits": null,
+    "plan_type": "plus",
+    "rate_limit": {
+     "allowed": true,
+     "limit_reached": false,
+     "primary_window": {
+      "limit_window_seconds": 18000,
+      "reset_after_seconds": 1200,
+      "reset_at": 1798300000,
+      "used_percent": 12
+     },
+     "secondary_window": {
+      "limit_window_seconds": 604800,
+      "reset_after_seconds": 3600,
+      "reset_at": 1798800000,
+      "used_percent": 34
+     }
+    }
+   },
+   "name": "credits null",
+   "reply": {
+    "payload": {
+     "authMode": "chatGPT",
+     "errorCode": null,
+     "errorMessage": null,
+     "snapshot": {
+      "account": {
+       "authType": "chatGPT",
+       "email": "alpha@example.test",
+       "planType": "Plus",
+       "workspaceHash": "d7df5ef75804866cc8ce8709d9188ea9"
+      },
+      "limits": [
+       {
+        "bucket": "codex",
+        "credits": null,
+        "id": "codex",
+        "primary": {
+         "resetsAt": 1798300000.0,
+         "usedPercent": 12.0,
+         "windowDurationMinutes": 300
+        },
+        "rawLimitName": null,
+        "secondary": {
+         "resetsAt": 1798800000.0,
+         "usedPercent": 34.0,
+         "windowDurationMinutes": 10080
+        },
+        "usageBlock": null
+       }
+      ]
+     }
+    },
+    "type": "snapshot"
+   }
+  },
+  {
+   "body": {
+    "plan_type": "plus",
+    "rate_limit": {
+     "allowed": true,
+     "limit_reached": false,
+     "primary_window": {
+      "limit_window_seconds": 18000,
+      "reset_after_seconds": 1200,
+      "reset_at": 1798300000,
+      "used_percent": 12
+     },
+     "secondary_window": {
+      "limit_window_seconds": 604800,
+      "reset_after_seconds": 3600,
+      "reset_at": 1798800000,
+      "used_percent": 34
+     }
+    },
+    "spend_control": {
+     "reached": true
+    }
+   },
+   "name": "spend reached",
+   "reply": {
+    "payload": {
+     "authMode": "chatGPT",
+     "errorCode": null,
+     "errorMessage": null,
+     "snapshot": {
+      "account": {
+       "authType": "chatGPT",
+       "email": "alpha@example.test",
+       "planType": "Plus",
+       "workspaceHash": "d7df5ef75804866cc8ce8709d9188ea9"
+      },
+      "limits": [
+       {
+        "bucket": "codex",
+        "credits": null,
+        "id": "codex",
+        "primary": {
+         "resetsAt": 1798300000.0,
+         "usedPercent": 12.0,
+         "windowDurationMinutes": 300
+        },
+        "rawLimitName": null,
+        "secondary": {
+         "resetsAt": 1798800000.0,
+         "usedPercent": 34.0,
+         "windowDurationMinutes": 10080
+        },
+        "usageBlock": "spendLimit"
+       }
+      ]
+     }
+    },
+    "type": "snapshot"
+   }
+  },
+  {
+   "body": {
+    "plan_type": "plus",
+    "rate_limit": {
+     "allowed": true,
+     "limit_reached": false,
+     "primary_window": {
+      "limit_window_seconds": 18000,
+      "reset_after_seconds": 1200,
+      "reset_at": 1798300000,
+      "used_percent": 12
+     },
+     "secondary_window": {
+      "limit_window_seconds": 604800,
+      "reset_after_seconds": 3600,
+      "reset_at": 1798800000,
+      "used_percent": 34
+     }
+    },
+    "spend_control": {
+     "reached": false
+    }
+   },
+   "name": "spend not reached",
+   "reply": {
+    "payload": {
+     "authMode": "chatGPT",
+     "errorCode": null,
+     "errorMessage": null,
+     "snapshot": {
+      "account": {
+       "authType": "chatGPT",
+       "email": "alpha@example.test",
+       "planType": "Plus",
+       "workspaceHash": "d7df5ef75804866cc8ce8709d9188ea9"
+      },
+      "limits": [
+       {
+        "bucket": "codex",
+        "credits": null,
+        "id": "codex",
+        "primary": {
+         "resetsAt": 1798300000.0,
+         "usedPercent": 12.0,
+         "windowDurationMinutes": 300
+        },
+        "rawLimitName": null,
+        "secondary": {
+         "resetsAt": 1798800000.0,
+         "usedPercent": 34.0,
+         "windowDurationMinutes": 10080
+        },
+        "usageBlock": null
+       }
+      ]
+     }
+    },
+    "type": "snapshot"
+   }
+  },
+  {
+   "body": {
+    "additional_rate_limits": [
+     {
+      "limit_name": "Other",
+      "metered_feature": "other",
+      "rate_limit": {
+       "allowed": true,
+       "limit_reached": false,
+       "primary_window": {
+        "limit_window_seconds": 604800,
+        "reset_after_seconds": 3600,
+        "reset_at": 1798800000,
+        "used_percent": 34
+       }
+      }
+     }
+    ],
+    "plan_type": "plus",
+    "rate_limit": {
+     "allowed": true,
+     "limit_reached": false,
+     "primary_window": {
+      "limit_window_seconds": 18000,
+      "reset_after_seconds": 1200,
+      "reset_at": 1798300000,
+      "used_percent": 12
+     },
+     "secondary_window": {
+      "limit_window_seconds": 604800,
+      "reset_after_seconds": 3600,
+      "reset_at": 1798800000,
+      "used_percent": 34
+     }
+    }
+   },
+   "name": "additional limits",
+   "reply": {
+    "payload": {
+     "authMode": "chatGPT",
+     "errorCode": null,
+     "errorMessage": null,
+     "snapshot": {
+      "account": {
+       "authType": "chatGPT",
+       "email": "alpha@example.test",
+       "planType": "Plus",
+       "workspaceHash": "d7df5ef75804866cc8ce8709d9188ea9"
+      },
+      "limits": [
+       {
+        "bucket": "codex",
+        "credits": null,
+        "id": "codex",
+        "primary": {
+         "resetsAt": 1798300000.0,
+         "usedPercent": 12.0,
+         "windowDurationMinutes": 300
+        },
+        "rawLimitName": null,
+        "secondary": {
+         "resetsAt": 1798800000.0,
+         "usedPercent": 34.0,
+         "windowDurationMinutes": 10080
+        },
+        "usageBlock": null
+       }
+      ]
+     }
+    },
+    "type": "snapshot"
+   }
+  },
+  {
+   "body": {
+    "plan_type": "plus",
+    "rate_limit": {
+     "allowed": true,
+     "limit_reached": false,
+     "primary_window": {
+      "limit_window_seconds": 18000,
+      "reset_after_seconds": 1200,
+      "reset_at": 1798300000,
+      "used_percent": 12
+     },
+     "secondary_window": {
+      "limit_window_seconds": 604800,
+      "reset_after_seconds": 3600,
+      "reset_at": 1798800000,
+      "used_percent": 34
+     }
+    },
+    "something": {
+     "a": 1
+    }
+   },
+   "name": "unknown extra keys",
+   "reply": {
+    "payload": {
+     "authMode": "chatGPT",
+     "errorCode": null,
+     "errorMessage": null,
+     "snapshot": {
+      "account": {
+       "authType": "chatGPT",
+       "email": "alpha@example.test",
+       "planType": "Plus",
+       "workspaceHash": "d7df5ef75804866cc8ce8709d9188ea9"
+      },
+      "limits": [
+       {
+        "bucket": "codex",
+        "credits": null,
+        "id": "codex",
+        "primary": {
+         "resetsAt": 1798300000.0,
+         "usedPercent": 12.0,
+         "windowDurationMinutes": 300
+        },
+        "rawLimitName": null,
+        "secondary": {
+         "resetsAt": 1798800000.0,
+         "usedPercent": 34.0,
+         "windowDurationMinutes": 10080
+        },
+        "usageBlock": null
+       }
+      ]
+     }
+    },
+    "type": "snapshot"
+   }
+  },
+  {
+   "body": {
+    "plan_type": "plus",
+    "rate_limit": {
+     "allowed": true,
+     "limit_reached": false,
+     "primary_window": {
+      "limit_window_seconds": 18000,
+      "reset_after_seconds": 1200,
+      "reset_at": 1798300000,
+      "used_percent": 12
+     },
+     "secondary_window": {
+      "limit_window_seconds": 604800,
+      "reset_after_seconds": 3600,
+      "reset_at": 1798800000,
+      "used_percent": 34
+     }
+    },
+    "rate_limit_reached_type": {
+     "type": "rate_limit_reached"
+    }
+   },
+   "name": "block rate_limit_reached",
+   "reply": {
+    "payload": {
+     "authMode": "chatGPT",
+     "errorCode": null,
+     "errorMessage": null,
+     "snapshot": {
+      "account": {
+       "authType": "chatGPT",
+       "email": "alpha@example.test",
+       "planType": "Plus",
+       "workspaceHash": "d7df5ef75804866cc8ce8709d9188ea9"
+      },
+      "limits": [
+       {
+        "bucket": "codex",
+        "credits": null,
+        "id": "codex",
+        "primary": {
+         "resetsAt": 1798300000.0,
+         "usedPercent": 12.0,
+         "windowDurationMinutes": 300
+        },
+        "rawLimitName": null,
+        "secondary": {
+         "resetsAt": 1798800000.0,
+         "usedPercent": 34.0,
+         "windowDurationMinutes": 10080
+        },
+        "usageBlock": "rateLimit"
+       }
+      ]
+     }
+    },
+    "type": "snapshot"
+   }
+  },
+  {
+   "body": {
+    "plan_type": "plus",
+    "rate_limit": {
+     "allowed": true,
+     "limit_reached": false,
+     "primary_window": null,
+     "secondary_window": null
+    },
+    "rate_limit_reached_type": {
+     "type": "rate_limit_reached"
+    }
+   },
+   "name": "block only rate_limit_reached",
+   "reply": {
+    "payload": {
+     "authMode": "chatGPT",
+     "errorCode": "noQuota",
+     "errorMessage": "You have reached your usage limit.",
+     "snapshot": null
+    },
+    "type": "snapshot"
+   }
+  },
+  {
+   "body": {
+    "plan_type": "plus",
+    "rate_limit": {
+     "allowed": true,
+     "limit_reached": false,
+     "primary_window": {
+      "limit_window_seconds": 18000,
+      "reset_after_seconds": 1200,
+      "reset_at": 1798300000,
+      "used_percent": 12
+     },
+     "secondary_window": {
+      "limit_window_seconds": 604800,
+      "reset_after_seconds": 3600,
+      "reset_at": 1798800000,
+      "used_percent": 34
+     }
+    },
+    "rate_limit_reached_type": {
+     "type": "workspace_owner_credits_depleted"
+    }
+   },
+   "name": "block workspace_owner_credits_depleted",
+   "reply": {
+    "payload": {
+     "authMode": "chatGPT",
+     "errorCode": null,
+     "errorMessage": null,
+     "snapshot": {
+      "account": {
+       "authType": "chatGPT",
+       "email": "alpha@example.test",
+       "planType": "Plus",
+       "workspaceHash": "d7df5ef75804866cc8ce8709d9188ea9"
+      },
+      "limits": [
+       {
+        "bucket": "codex",
+        "credits": null,
+        "id": "codex",
+        "primary": {
+         "resetsAt": 1798300000.0,
+         "usedPercent": 12.0,
+         "windowDurationMinutes": 300
+        },
+        "rawLimitName": null,
+        "secondary": {
+         "resetsAt": 1798800000.0,
+         "usedPercent": 34.0,
+         "windowDurationMinutes": 10080
+        },
+        "usageBlock": "workspaceCredits"
+       }
+      ]
+     }
+    },
+    "type": "snapshot"
+   }
+  },
+  {
+   "body": {
+    "plan_type": "plus",
+    "rate_limit": {
+     "allowed": true,
+     "limit_reached": false,
+     "primary_window": null,
+     "secondary_window": null
+    },
+    "rate_limit_reached_type": {
+     "type": "workspace_owner_credits_depleted"
+    }
+   },
+   "name": "block only workspace_owner_credits_depleted",
+   "reply": {
+    "payload": {
+     "authMode": "chatGPT",
+     "errorCode": "noQuota",
+     "errorMessage": "Your workspace has no credits left.",
+     "snapshot": null
+    },
+    "type": "snapshot"
+   }
+  },
+  {
+   "body": {
+    "plan_type": "plus",
+    "rate_limit": {
+     "allowed": true,
+     "limit_reached": false,
+     "primary_window": {
+      "limit_window_seconds": 18000,
+      "reset_after_seconds": 1200,
+      "reset_at": 1798300000,
+      "used_percent": 12
+     },
+     "secondary_window": {
+      "limit_window_seconds": 604800,
+      "reset_after_seconds": 3600,
+      "reset_at": 1798800000,
+      "used_percent": 34
+     }
+    },
+    "rate_limit_reached_type": {
+     "type": "workspace_member_credits_depleted"
+    }
+   },
+   "name": "block workspace_member_credits_depleted",
+   "reply": {
+    "payload": {
+     "authMode": "chatGPT",
+     "errorCode": null,
+     "errorMessage": null,
+     "snapshot": {
+      "account": {
+       "authType": "chatGPT",
+       "email": "alpha@example.test",
+       "planType": "Plus",
+       "workspaceHash": "d7df5ef75804866cc8ce8709d9188ea9"
+      },
+      "limits": [
+       {
+        "bucket": "codex",
+        "credits": null,
+        "id": "codex",
+        "primary": {
+         "resetsAt": 1798300000.0,
+         "usedPercent": 12.0,
+         "windowDurationMinutes": 300
+        },
+        "rawLimitName": null,
+        "secondary": {
+         "resetsAt": 1798800000.0,
+         "usedPercent": 34.0,
+         "windowDurationMinutes": 10080
+        },
+        "usageBlock": "workspaceCredits"
+       }
+      ]
+     }
+    },
+    "type": "snapshot"
+   }
+  },
+  {
+   "body": {
+    "plan_type": "plus",
+    "rate_limit": {
+     "allowed": true,
+     "limit_reached": false,
+     "primary_window": null,
+     "secondary_window": null
+    },
+    "rate_limit_reached_type": {
+     "type": "workspace_member_credits_depleted"
+    }
+   },
+   "name": "block only workspace_member_credits_depleted",
+   "reply": {
+    "payload": {
+     "authMode": "chatGPT",
+     "errorCode": "noQuota",
+     "errorMessage": "Your workspace has no credits left.",
+     "snapshot": null
+    },
+    "type": "snapshot"
+   }
+  },
+  {
+   "body": {
+    "plan_type": "plus",
+    "rate_limit": {
+     "allowed": true,
+     "limit_reached": false,
+     "primary_window": {
+      "limit_window_seconds": 18000,
+      "reset_after_seconds": 1200,
+      "reset_at": 1798300000,
+      "used_percent": 12
+     },
+     "secondary_window": {
+      "limit_window_seconds": 604800,
+      "reset_after_seconds": 3600,
+      "reset_at": 1798800000,
+      "used_percent": 34
+     }
+    },
+    "rate_limit_reached_type": {
+     "type": "workspace_owner_usage_limit_reached"
+    }
+   },
+   "name": "block workspace_owner_usage_limit_reached",
+   "reply": {
+    "payload": {
+     "authMode": "chatGPT",
+     "errorCode": null,
+     "errorMessage": null,
+     "snapshot": {
+      "account": {
+       "authType": "chatGPT",
+       "email": "alpha@example.test",
+       "planType": "Plus",
+       "workspaceHash": "d7df5ef75804866cc8ce8709d9188ea9"
+      },
+      "limits": [
+       {
+        "bucket": "codex",
+        "credits": null,
+        "id": "codex",
+        "primary": {
+         "resetsAt": 1798300000.0,
+         "usedPercent": 12.0,
+         "windowDurationMinutes": 300
+        },
+        "rawLimitName": null,
+        "secondary": {
+         "resetsAt": 1798800000.0,
+         "usedPercent": 34.0,
+         "windowDurationMinutes": 10080
+        },
+        "usageBlock": "workspaceLimit"
+       }
+      ]
+     }
+    },
+    "type": "snapshot"
+   }
+  },
+  {
+   "body": {
+    "plan_type": "plus",
+    "rate_limit": {
+     "allowed": true,
+     "limit_reached": false,
+     "primary_window": null,
+     "secondary_window": null
+    },
+    "rate_limit_reached_type": {
+     "type": "workspace_owner_usage_limit_reached"
+    }
+   },
+   "name": "block only workspace_owner_usage_limit_reached",
+   "reply": {
+    "payload": {
+     "authMode": "chatGPT",
+     "errorCode": "noQuota",
+     "errorMessage": "You have reached the usage limit set in your workspace.",
+     "snapshot": null
+    },
+    "type": "snapshot"
+   }
+  },
+  {
+   "body": {
+    "plan_type": "plus",
+    "rate_limit": {
+     "allowed": true,
+     "limit_reached": false,
+     "primary_window": {
+      "limit_window_seconds": 18000,
+      "reset_after_seconds": 1200,
+      "reset_at": 1798300000,
+      "used_percent": 12
+     },
+     "secondary_window": {
+      "limit_window_seconds": 604800,
+      "reset_after_seconds": 3600,
+      "reset_at": 1798800000,
+      "used_percent": 34
+     }
+    },
+    "rate_limit_reached_type": {
+     "type": "workspace_member_usage_limit_reached"
+    }
+   },
+   "name": "block workspace_member_usage_limit_reached",
+   "reply": {
+    "payload": {
+     "authMode": "chatGPT",
+     "errorCode": null,
+     "errorMessage": null,
+     "snapshot": {
+      "account": {
+       "authType": "chatGPT",
+       "email": "alpha@example.test",
+       "planType": "Plus",
+       "workspaceHash": "d7df5ef75804866cc8ce8709d9188ea9"
+      },
+      "limits": [
+       {
+        "bucket": "codex",
+        "credits": null,
+        "id": "codex",
+        "primary": {
+         "resetsAt": 1798300000.0,
+         "usedPercent": 12.0,
+         "windowDurationMinutes": 300
+        },
+        "rawLimitName": null,
+        "secondary": {
+         "resetsAt": 1798800000.0,
+         "usedPercent": 34.0,
+         "windowDurationMinutes": 10080
+        },
+        "usageBlock": "workspaceLimit"
+       }
+      ]
+     }
+    },
+    "type": "snapshot"
+   }
+  },
+  {
+   "body": {
+    "plan_type": "plus",
+    "rate_limit": {
+     "allowed": true,
+     "limit_reached": false,
+     "primary_window": null,
+     "secondary_window": null
+    },
+    "rate_limit_reached_type": {
+     "type": "workspace_member_usage_limit_reached"
+    }
+   },
+   "name": "block only workspace_member_usage_limit_reached",
+   "reply": {
+    "payload": {
+     "authMode": "chatGPT",
+     "errorCode": "noQuota",
+     "errorMessage": "You have reached the usage limit set in your workspace.",
+     "snapshot": null
+    },
+    "type": "snapshot"
+   }
+  },
+  {
+   "body": {
+    "plan_type": "plus",
+    "rate_limit": {
+     "allowed": true,
+     "limit_reached": false,
+     "primary_window": {
+      "limit_window_seconds": 18000,
+      "reset_after_seconds": 1200,
+      "reset_at": 1798300000,
+      "used_percent": 12
+     },
+     "secondary_window": {
+      "limit_window_seconds": 604800,
+      "reset_after_seconds": 3600,
+      "reset_at": 1798800000,
+      "used_percent": 34
+     }
+    },
+    "rate_limit_reached_type": {
+     "type": "something_new"
+    }
+   },
+   "name": "block something_new",
+   "reply": {
+    "payload": {
+     "authMode": "chatGPT",
+     "errorCode": null,
+     "errorMessage": null,
+     "snapshot": {
+      "account": {
+       "authType": "chatGPT",
+       "email": "alpha@example.test",
+       "planType": "Plus",
+       "workspaceHash": "d7df5ef75804866cc8ce8709d9188ea9"
+      },
+      "limits": [
+       {
+        "bucket": "codex",
+        "credits": null,
+        "id": "codex",
+        "primary": {
+         "resetsAt": 1798300000.0,
+         "usedPercent": 12.0,
+         "windowDurationMinutes": 300
+        },
+        "rawLimitName": null,
+        "secondary": {
+         "resetsAt": 1798800000.0,
+         "usedPercent": 34.0,
+         "windowDurationMinutes": 10080
+        },
+        "usageBlock": null
+       }
+      ]
+     }
+    },
+    "type": "snapshot"
+   }
+  },
+  {
+   "body": {
+    "plan_type": "plus",
+    "rate_limit": {
+     "allowed": true,
+     "limit_reached": false,
+     "primary_window": null,
+     "secondary_window": null
+    },
+    "rate_limit_reached_type": {
+     "type": "something_new"
+    }
+   },
+   "name": "block only something_new",
+   "reply": {
+    "payload": {
+     "authMode": "chatGPT",
+     "errorCode": "noQuota",
+     "errorMessage": "Signed in, but no quota windows were returned for this account.",
+     "snapshot": null
+    },
+    "type": "snapshot"
+   }
+  },
+  {
+   "body": {
+    "plan_type": "plus",
+    "rate_limit": {
+     "allowed": true,
+     "limit_reached": false,
+     "primary_window": null,
+     "secondary_window": null
+    },
+    "spend_control": {
+     "reached": true
+    }
+   },
+   "name": "block only spend",
+   "reply": {
+    "payload": {
+     "authMode": "chatGPT",
+     "errorCode": "noQuota",
+     "errorMessage": "The spending limit for this account has been reached.",
+     "snapshot": null
+    },
+    "type": "snapshot"
+   }
+  },
+  {
+   "body": {
+    "plan_type": "free",
+    "rate_limit": {
+     "allowed": true,
+     "limit_reached": false,
+     "primary_window": {
+      "limit_window_seconds": 18000,
+      "reset_after_seconds": 1200,
+      "reset_at": 1798300000,
+      "used_percent": 12
+     },
+     "secondary_window": {
+      "limit_window_seconds": 604800,
+      "reset_after_seconds": 3600,
+      "reset_at": 1798800000,
+      "used_percent": 34
+     }
+    }
+   },
+   "name": "plan free",
+   "reply": {
+    "payload": {
+     "authMode": "chatGPT",
+     "errorCode": null,
+     "errorMessage": null,
+     "snapshot": {
+      "account": {
+       "authType": "chatGPT",
+       "email": "alpha@example.test",
+       "planType": "Free",
+       "workspaceHash": "d7df5ef75804866cc8ce8709d9188ea9"
+      },
+      "limits": [
+       {
+        "bucket": "codex",
+        "credits": null,
+        "id": "codex",
+        "primary": {
+         "resetsAt": 1798300000.0,
+         "usedPercent": 12.0,
+         "windowDurationMinutes": 300
+        },
+        "rawLimitName": null,
+        "secondary": {
+         "resetsAt": 1798800000.0,
+         "usedPercent": 34.0,
+         "windowDurationMinutes": 10080
+        },
+        "usageBlock": null
+       }
+      ]
+     }
+    },
+    "type": "snapshot"
+   }
+  },
+  {
+   "body": {
+    "plan_type": "go",
+    "rate_limit": {
+     "allowed": true,
+     "limit_reached": false,
+     "primary_window": {
+      "limit_window_seconds": 18000,
+      "reset_after_seconds": 1200,
+      "reset_at": 1798300000,
+      "used_percent": 12
+     },
+     "secondary_window": {
+      "limit_window_seconds": 604800,
+      "reset_after_seconds": 3600,
+      "reset_at": 1798800000,
+      "used_percent": 34
+     }
+    }
+   },
+   "name": "plan go",
+   "reply": {
+    "payload": {
+     "authMode": "chatGPT",
+     "errorCode": null,
+     "errorMessage": null,
+     "snapshot": {
+      "account": {
+       "authType": "chatGPT",
+       "email": "alpha@example.test",
+       "planType": "Go",
+       "workspaceHash": "d7df5ef75804866cc8ce8709d9188ea9"
+      },
+      "limits": [
+       {
+        "bucket": "codex",
+        "credits": null,
+        "id": "codex",
+        "primary": {
+         "resetsAt": 1798300000.0,
+         "usedPercent": 12.0,
+         "windowDurationMinutes": 300
+        },
+        "rawLimitName": null,
+        "secondary": {
+         "resetsAt": 1798800000.0,
+         "usedPercent": 34.0,
+         "windowDurationMinutes": 10080
+        },
+        "usageBlock": null
+       }
+      ]
+     }
+    },
+    "type": "snapshot"
+   }
+  },
+  {
+   "body": {
+    "plan_type": "plus",
+    "rate_limit": {
+     "allowed": true,
+     "limit_reached": false,
+     "primary_window": {
+      "limit_window_seconds": 18000,
+      "reset_after_seconds": 1200,
+      "reset_at": 1798300000,
+      "used_percent": 12
+     },
+     "secondary_window": {
+      "limit_window_seconds": 604800,
+      "reset_after_seconds": 3600,
+      "reset_at": 1798800000,
+      "used_percent": 34
+     }
+    }
+   },
+   "name": "plan plus",
+   "reply": {
+    "payload": {
+     "authMode": "chatGPT",
+     "errorCode": null,
+     "errorMessage": null,
+     "snapshot": {
+      "account": {
+       "authType": "chatGPT",
+       "email": "alpha@example.test",
+       "planType": "Plus",
+       "workspaceHash": "d7df5ef75804866cc8ce8709d9188ea9"
+      },
+      "limits": [
+       {
+        "bucket": "codex",
+        "credits": null,
+        "id": "codex",
+        "primary": {
+         "resetsAt": 1798300000.0,
+         "usedPercent": 12.0,
+         "windowDurationMinutes": 300
+        },
+        "rawLimitName": null,
+        "secondary": {
+         "resetsAt": 1798800000.0,
+         "usedPercent": 34.0,
+         "windowDurationMinutes": 10080
+        },
+        "usageBlock": null
+       }
+      ]
+     }
+    },
+    "type": "snapshot"
+   }
+  },
+  {
+   "body": {
+    "plan_type": "pro",
+    "rate_limit": {
+     "allowed": true,
+     "limit_reached": false,
+     "primary_window": {
+      "limit_window_seconds": 18000,
+      "reset_after_seconds": 1200,
+      "reset_at": 1798300000,
+      "used_percent": 12
+     },
+     "secondary_window": {
+      "limit_window_seconds": 604800,
+      "reset_after_seconds": 3600,
+      "reset_at": 1798800000,
+      "used_percent": 34
+     }
+    }
+   },
+   "name": "plan pro",
+   "reply": {
+    "payload": {
+     "authMode": "chatGPT",
+     "errorCode": null,
+     "errorMessage": null,
+     "snapshot": {
+      "account": {
+       "authType": "chatGPT",
+       "email": "alpha@example.test",
+       "planType": "Pro",
+       "workspaceHash": "d7df5ef75804866cc8ce8709d9188ea9"
+      },
+      "limits": [
+       {
+        "bucket": "codex",
+        "credits": null,
+        "id": "codex",
+        "primary": {
+         "resetsAt": 1798300000.0,
+         "usedPercent": 12.0,
+         "windowDurationMinutes": 300
+        },
+        "rawLimitName": null,
+        "secondary": {
+         "resetsAt": 1798800000.0,
+         "usedPercent": 34.0,
+         "windowDurationMinutes": 10080
+        },
+        "usageBlock": null
+       }
+      ]
+     }
+    },
+    "type": "snapshot"
+   }
+  },
+  {
+   "body": {
+    "plan_type": "prolite",
+    "rate_limit": {
+     "allowed": true,
+     "limit_reached": false,
+     "primary_window": {
+      "limit_window_seconds": 18000,
+      "reset_after_seconds": 1200,
+      "reset_at": 1798300000,
+      "used_percent": 12
+     },
+     "secondary_window": {
+      "limit_window_seconds": 604800,
+      "reset_after_seconds": 3600,
+      "reset_at": 1798800000,
+      "used_percent": 34
+     }
+    }
+   },
+   "name": "plan prolite",
+   "reply": {
+    "payload": {
+     "authMode": "chatGPT",
+     "errorCode": null,
+     "errorMessage": null,
+     "snapshot": {
+      "account": {
+       "authType": "chatGPT",
+       "email": "alpha@example.test",
+       "planType": "ProLite",
+       "workspaceHash": "d7df5ef75804866cc8ce8709d9188ea9"
+      },
+      "limits": [
+       {
+        "bucket": "codex",
+        "credits": null,
+        "id": "codex",
+        "primary": {
+         "resetsAt": 1798300000.0,
+         "usedPercent": 12.0,
+         "windowDurationMinutes": 300
+        },
+        "rawLimitName": null,
+        "secondary": {
+         "resetsAt": 1798800000.0,
+         "usedPercent": 34.0,
+         "windowDurationMinutes": 10080
+        },
+        "usageBlock": null
+       }
+      ]
+     }
+    },
+    "type": "snapshot"
+   }
+  },
+  {
+   "body": {
+    "plan_type": "team",
+    "rate_limit": {
+     "allowed": true,
+     "limit_reached": false,
+     "primary_window": {
+      "limit_window_seconds": 18000,
+      "reset_after_seconds": 1200,
+      "reset_at": 1798300000,
+      "used_percent": 12
+     },
+     "secondary_window": {
+      "limit_window_seconds": 604800,
+      "reset_after_seconds": 3600,
+      "reset_at": 1798800000,
+      "used_percent": 34
+     }
+    }
+   },
+   "name": "plan team",
+   "reply": {
+    "payload": {
+     "authMode": "chatGPT",
+     "errorCode": null,
+     "errorMessage": null,
+     "snapshot": {
+      "account": {
+       "authType": "chatGPT",
+       "email": "alpha@example.test",
+       "planType": "Team",
+       "workspaceHash": "d7df5ef75804866cc8ce8709d9188ea9"
+      },
+      "limits": [
+       {
+        "bucket": "codex",
+        "credits": null,
+        "id": "codex",
+        "primary": {
+         "resetsAt": 1798300000.0,
+         "usedPercent": 12.0,
+         "windowDurationMinutes": 300
+        },
+        "rawLimitName": null,
+        "secondary": {
+         "resetsAt": 1798800000.0,
+         "usedPercent": 34.0,
+         "windowDurationMinutes": 10080
+        },
+        "usageBlock": null
+       }
+      ]
+     }
+    },
+    "type": "snapshot"
+   }
+  },
+  {
+   "body": {
+    "plan_type": "business",
+    "rate_limit": {
+     "allowed": true,
+     "limit_reached": false,
+     "primary_window": {
+      "limit_window_seconds": 18000,
+      "reset_after_seconds": 1200,
+      "reset_at": 1798300000,
+      "used_percent": 12
+     },
+     "secondary_window": {
+      "limit_window_seconds": 604800,
+      "reset_after_seconds": 3600,
+      "reset_at": 1798800000,
+      "used_percent": 34
+     }
+    }
+   },
+   "name": "plan business",
+   "reply": {
+    "payload": {
+     "authMode": "chatGPT",
+     "errorCode": null,
+     "errorMessage": null,
+     "snapshot": {
+      "account": {
+       "authType": "chatGPT",
+       "email": "alpha@example.test",
+       "planType": "Business",
+       "workspaceHash": "d7df5ef75804866cc8ce8709d9188ea9"
+      },
+      "limits": [
+       {
+        "bucket": "codex",
+        "credits": null,
+        "id": "codex",
+        "primary": {
+         "resetsAt": 1798300000.0,
+         "usedPercent": 12.0,
+         "windowDurationMinutes": 300
+        },
+        "rawLimitName": null,
+        "secondary": {
+         "resetsAt": 1798800000.0,
+         "usedPercent": 34.0,
+         "windowDurationMinutes": 10080
+        },
+        "usageBlock": null
+       }
+      ]
+     }
+    },
+    "type": "snapshot"
+   }
+  },
+  {
+   "body": {
+    "plan_type": "self_serve_business_usage_based",
+    "rate_limit": {
+     "allowed": true,
+     "limit_reached": false,
+     "primary_window": {
+      "limit_window_seconds": 18000,
+      "reset_after_seconds": 1200,
+      "reset_at": 1798300000,
+      "used_percent": 12
+     },
+     "secondary_window": {
+      "limit_window_seconds": 604800,
+      "reset_after_seconds": 3600,
+      "reset_at": 1798800000,
+      "used_percent": 34
+     }
+    }
+   },
+   "name": "plan self_serve_business_usage_based",
+   "reply": {
+    "payload": {
+     "authMode": "chatGPT",
+     "errorCode": null,
+     "errorMessage": null,
+     "snapshot": {
+      "account": {
+       "authType": "chatGPT",
+       "email": "alpha@example.test",
+       "planType": "SelfServeBusinessUsageBased",
+       "workspaceHash": "d7df5ef75804866cc8ce8709d9188ea9"
+      },
+      "limits": [
+       {
+        "bucket": "codex",
+        "credits": null,
+        "id": "codex",
+        "primary": {
+         "resetsAt": 1798300000.0,
+         "usedPercent": 12.0,
+         "windowDurationMinutes": 300
+        },
+        "rawLimitName": null,
+        "secondary": {
+         "resetsAt": 1798800000.0,
+         "usedPercent": 34.0,
+         "windowDurationMinutes": 10080
+        },
+        "usageBlock": null
+       }
+      ]
+     }
+    },
+    "type": "snapshot"
+   }
+  },
+  {
+   "body": {
+    "plan_type": "enterprise",
+    "rate_limit": {
+     "allowed": true,
+     "limit_reached": false,
+     "primary_window": {
+      "limit_window_seconds": 18000,
+      "reset_after_seconds": 1200,
+      "reset_at": 1798300000,
+      "used_percent": 12
+     },
+     "secondary_window": {
+      "limit_window_seconds": 604800,
+      "reset_after_seconds": 3600,
+      "reset_at": 1798800000,
+      "used_percent": 34
+     }
+    }
+   },
+   "name": "plan enterprise",
+   "reply": {
+    "payload": {
+     "authMode": "chatGPT",
+     "errorCode": null,
+     "errorMessage": null,
+     "snapshot": {
+      "account": {
+       "authType": "chatGPT",
+       "email": "alpha@example.test",
+       "planType": "Enterprise",
+       "workspaceHash": "d7df5ef75804866cc8ce8709d9188ea9"
+      },
+      "limits": [
+       {
+        "bucket": "codex",
+        "credits": null,
+        "id": "codex",
+        "primary": {
+         "resetsAt": 1798300000.0,
+         "usedPercent": 12.0,
+         "windowDurationMinutes": 300
+        },
+        "rawLimitName": null,
+        "secondary": {
+         "resetsAt": 1798800000.0,
+         "usedPercent": 34.0,
+         "windowDurationMinutes": 10080
+        },
+        "usageBlock": null
+       }
+      ]
+     }
+    },
+    "type": "snapshot"
+   }
+  },
+  {
+   "body": {
+    "plan_type": "enterprise_cbp_usage_based",
+    "rate_limit": {
+     "allowed": true,
+     "limit_reached": false,
+     "primary_window": {
+      "limit_window_seconds": 18000,
+      "reset_after_seconds": 1200,
+      "reset_at": 1798300000,
+      "used_percent": 12
+     },
+     "secondary_window": {
+      "limit_window_seconds": 604800,
+      "reset_after_seconds": 3600,
+      "reset_at": 1798800000,
+      "used_percent": 34
+     }
+    }
+   },
+   "name": "plan enterprise_cbp_usage_based",
+   "reply": {
+    "payload": {
+     "authMode": "chatGPT",
+     "errorCode": null,
+     "errorMessage": null,
+     "snapshot": {
+      "account": {
+       "authType": "chatGPT",
+       "email": "alpha@example.test",
+       "planType": "EnterpriseCbpUsageBased",
+       "workspaceHash": "d7df5ef75804866cc8ce8709d9188ea9"
+      },
+      "limits": [
+       {
+        "bucket": "codex",
+        "credits": null,
+        "id": "codex",
+        "primary": {
+         "resetsAt": 1798300000.0,
+         "usedPercent": 12.0,
+         "windowDurationMinutes": 300
+        },
+        "rawLimitName": null,
+        "secondary": {
+         "resetsAt": 1798800000.0,
+         "usedPercent": 34.0,
+         "windowDurationMinutes": 10080
+        },
+        "usageBlock": null
+       }
+      ]
+     }
+    },
+    "type": "snapshot"
+   }
+  },
+  {
+   "body": {
+    "plan_type": "edu",
+    "rate_limit": {
+     "allowed": true,
+     "limit_reached": false,
+     "primary_window": {
+      "limit_window_seconds": 18000,
+      "reset_after_seconds": 1200,
+      "reset_at": 1798300000,
+      "used_percent": 12
+     },
+     "secondary_window": {
+      "limit_window_seconds": 604800,
+      "reset_after_seconds": 3600,
+      "reset_at": 1798800000,
+      "used_percent": 34
+     }
+    }
+   },
+   "name": "plan edu",
+   "reply": {
+    "payload": {
+     "authMode": "chatGPT",
+     "errorCode": null,
+     "errorMessage": null,
+     "snapshot": {
+      "account": {
+       "authType": "chatGPT",
+       "email": "alpha@example.test",
+       "planType": "Edu",
+       "workspaceHash": "d7df5ef75804866cc8ce8709d9188ea9"
+      },
+      "limits": [
+       {
+        "bucket": "codex",
+        "credits": null,
+        "id": "codex",
+        "primary": {
+         "resetsAt": 1798300000.0,
+         "usedPercent": 12.0,
+         "windowDurationMinutes": 300
+        },
+        "rawLimitName": null,
+        "secondary": {
+         "resetsAt": 1798800000.0,
+         "usedPercent": 34.0,
+         "windowDurationMinutes": 10080
+        },
+        "usageBlock": null
+       }
+      ]
+     }
+    },
+    "type": "snapshot"
+   }
+  },
+  {
+   "body": {
+    "plan_type": "education",
+    "rate_limit": {
+     "allowed": true,
+     "limit_reached": false,
+     "primary_window": {
+      "limit_window_seconds": 18000,
+      "reset_after_seconds": 1200,
+      "reset_at": 1798300000,
+      "used_percent": 12
+     },
+     "secondary_window": {
+      "limit_window_seconds": 604800,
+      "reset_after_seconds": 3600,
+      "reset_at": 1798800000,
+      "used_percent": 34
+     }
+    }
+   },
+   "name": "plan education",
+   "reply": {
+    "payload": {
+     "authMode": "chatGPT",
+     "errorCode": null,
+     "errorMessage": null,
+     "snapshot": {
+      "account": {
+       "authType": "chatGPT",
+       "email": "alpha@example.test",
+       "planType": "Edu",
+       "workspaceHash": "d7df5ef75804866cc8ce8709d9188ea9"
+      },
+      "limits": [
+       {
+        "bucket": "codex",
+        "credits": null,
+        "id": "codex",
+        "primary": {
+         "resetsAt": 1798300000.0,
+         "usedPercent": 12.0,
+         "windowDurationMinutes": 300
+        },
+        "rawLimitName": null,
+        "secondary": {
+         "resetsAt": 1798800000.0,
+         "usedPercent": 34.0,
+         "windowDurationMinutes": 10080
+        },
+        "usageBlock": null
+       }
+      ]
+     }
+    },
+    "type": "snapshot"
+   }
+  },
+  {
+   "body": {
+    "plan_type": "hc",
+    "rate_limit": {
+     "allowed": true,
+     "limit_reached": false,
+     "primary_window": {
+      "limit_window_seconds": 18000,
+      "reset_after_seconds": 1200,
+      "reset_at": 1798300000,
+      "used_percent": 12
+     },
+     "secondary_window": {
+      "limit_window_seconds": 604800,
+      "reset_after_seconds": 3600,
+      "reset_at": 1798800000,
+      "used_percent": 34
+     }
+    }
+   },
+   "name": "plan hc",
+   "reply": {
+    "payload": {
+     "authMode": "chatGPT",
+     "errorCode": null,
+     "errorMessage": null,
+     "snapshot": {
+      "account": {
+       "authType": "chatGPT",
+       "email": "alpha@example.test",
+       "planType": "Plus",
+       "workspaceHash": "d7df5ef75804866cc8ce8709d9188ea9"
+      },
+      "limits": [
+       {
+        "bucket": "codex",
+        "credits": null,
+        "id": "codex",
+        "primary": {
+         "resetsAt": 1798300000.0,
+         "usedPercent": 12.0,
+         "windowDurationMinutes": 300
+        },
+        "rawLimitName": null,
+        "secondary": {
+         "resetsAt": 1798800000.0,
+         "usedPercent": 34.0,
+         "windowDurationMinutes": 10080
+        },
+        "usageBlock": null
+       }
+      ]
+     }
+    },
+    "type": "snapshot"
+   }
+  },
+  {
+   "body": {
+    "plan_type": "guest",
+    "rate_limit": {
+     "allowed": true,
+     "limit_reached": false,
+     "primary_window": {
+      "limit_window_seconds": 18000,
+      "reset_after_seconds": 1200,
+      "reset_at": 1798300000,
+      "used_percent": 12
+     },
+     "secondary_window": {
+      "limit_window_seconds": 604800,
+      "reset_after_seconds": 3600,
+      "reset_at": 1798800000,
+      "used_percent": 34
+     }
+    }
+   },
+   "name": "plan guest",
+   "reply": {
+    "payload": {
+     "authMode": "chatGPT",
+     "errorCode": null,
+     "errorMessage": null,
+     "snapshot": {
+      "account": {
+       "authType": "chatGPT",
+       "email": "alpha@example.test",
+       "planType": "Plus",
+       "workspaceHash": "d7df5ef75804866cc8ce8709d9188ea9"
+      },
+      "limits": [
+       {
+        "bucket": "codex",
+        "credits": null,
+        "id": "codex",
+        "primary": {
+         "resetsAt": 1798300000.0,
+         "usedPercent": 12.0,
+         "windowDurationMinutes": 300
+        },
+        "rawLimitName": null,
+        "secondary": {
+         "resetsAt": 1798800000.0,
+         "usedPercent": 34.0,
+         "windowDurationMinutes": 10080
+        },
+        "usageBlock": null
+       }
+      ]
+     }
+    },
+    "type": "snapshot"
+   }
+  },
+  {
+   "body": {
+    "plan_type": "free_workspace",
+    "rate_limit": {
+     "allowed": true,
+     "limit_reached": false,
+     "primary_window": {
+      "limit_window_seconds": 18000,
+      "reset_after_seconds": 1200,
+      "reset_at": 1798300000,
+      "used_percent": 12
+     },
+     "secondary_window": {
+      "limit_window_seconds": 604800,
+      "reset_after_seconds": 3600,
+      "reset_at": 1798800000,
+      "used_percent": 34
+     }
+    }
+   },
+   "name": "plan free_workspace",
+   "reply": {
+    "payload": {
+     "authMode": "chatGPT",
+     "errorCode": null,
+     "errorMessage": null,
+     "snapshot": {
+      "account": {
+       "authType": "chatGPT",
+       "email": "alpha@example.test",
+       "planType": "Plus",
+       "workspaceHash": "d7df5ef75804866cc8ce8709d9188ea9"
+      },
+      "limits": [
+       {
+        "bucket": "codex",
+        "credits": null,
+        "id": "codex",
+        "primary": {
+         "resetsAt": 1798300000.0,
+         "usedPercent": 12.0,
+         "windowDurationMinutes": 300
+        },
+        "rawLimitName": null,
+        "secondary": {
+         "resetsAt": 1798800000.0,
+         "usedPercent": 34.0,
+         "windowDurationMinutes": 10080
+        },
+        "usageBlock": null
+       }
+      ]
+     }
+    },
+    "type": "snapshot"
+   }
+  },
+  {
+   "body": {
+    "plan_type": "quorum",
+    "rate_limit": {
+     "allowed": true,
+     "limit_reached": false,
+     "primary_window": {
+      "limit_window_seconds": 18000,
+      "reset_after_seconds": 1200,
+      "reset_at": 1798300000,
+      "used_percent": 12
+     },
+     "secondary_window": {
+      "limit_window_seconds": 604800,
+      "reset_after_seconds": 3600,
+      "reset_at": 1798800000,
+      "used_percent": 34
+     }
+    }
+   },
+   "name": "plan quorum",
+   "reply": {
+    "payload": {
+     "authMode": "chatGPT",
+     "errorCode": null,
+     "errorMessage": null,
+     "snapshot": {
+      "account": {
+       "authType": "chatGPT",
+       "email": "alpha@example.test",
+       "planType": "Plus",
+       "workspaceHash": "d7df5ef75804866cc8ce8709d9188ea9"
+      },
+      "limits": [
+       {
+        "bucket": "codex",
+        "credits": null,
+        "id": "codex",
+        "primary": {
+         "resetsAt": 1798300000.0,
+         "usedPercent": 12.0,
+         "windowDurationMinutes": 300
+        },
+        "rawLimitName": null,
+        "secondary": {
+         "resetsAt": 1798800000.0,
+         "usedPercent": 34.0,
+         "windowDurationMinutes": 10080
+        },
+        "usageBlock": null
+       }
+      ]
+     }
+    },
+    "type": "snapshot"
+   }
+  },
+  {
+   "body": {
+    "plan_type": "k12",
+    "rate_limit": {
+     "allowed": true,
+     "limit_reached": false,
+     "primary_window": {
+      "limit_window_seconds": 18000,
+      "reset_after_seconds": 1200,
+      "reset_at": 1798300000,
+      "used_percent": 12
+     },
+     "secondary_window": {
+      "limit_window_seconds": 604800,
+      "reset_after_seconds": 3600,
+      "reset_at": 1798800000,
+      "used_percent": 34
+     }
+    }
+   },
+   "name": "plan k12",
+   "reply": {
+    "payload": {
+     "authMode": "chatGPT",
+     "errorCode": null,
+     "errorMessage": null,
+     "snapshot": {
+      "account": {
+       "authType": "chatGPT",
+       "email": "alpha@example.test",
+       "planType": "Plus",
+       "workspaceHash": "d7df5ef75804866cc8ce8709d9188ea9"
+      },
+      "limits": [
+       {
+        "bucket": "codex",
+        "credits": null,
+        "id": "codex",
+        "primary": {
+         "resetsAt": 1798300000.0,
+         "usedPercent": 12.0,
+         "windowDurationMinutes": 300
+        },
+        "rawLimitName": null,
+        "secondary": {
+         "resetsAt": 1798800000.0,
+         "usedPercent": 34.0,
+         "windowDurationMinutes": 10080
+        },
+        "usageBlock": null
+       }
+      ]
+     }
+    },
+    "type": "snapshot"
+   }
+  },
+  {
+   "body": {
+    "plan_type": "unknown",
+    "rate_limit": {
+     "allowed": true,
+     "limit_reached": false,
+     "primary_window": {
+      "limit_window_seconds": 18000,
+      "reset_after_seconds": 1200,
+      "reset_at": 1798300000,
+      "used_percent": 12
+     },
+     "secondary_window": {
+      "limit_window_seconds": 604800,
+      "reset_after_seconds": 3600,
+      "reset_at": 1798800000,
+      "used_percent": 34
+     }
+    }
+   },
+   "name": "plan unknown",
+   "reply": {
+    "payload": {
+     "authMode": "chatGPT",
+     "errorCode": null,
+     "errorMessage": null,
+     "snapshot": {
+      "account": {
+       "authType": "chatGPT",
+       "email": "alpha@example.test",
+       "planType": "Plus",
+       "workspaceHash": "d7df5ef75804866cc8ce8709d9188ea9"
+      },
+      "limits": [
+       {
+        "bucket": "codex",
+        "credits": null,
+        "id": "codex",
+        "primary": {
+         "resetsAt": 1798300000.0,
+         "usedPercent": 12.0,
+         "windowDurationMinutes": 300
+        },
+        "rawLimitName": null,
+        "secondary": {
+         "resetsAt": 1798800000.0,
+         "usedPercent": 34.0,
+         "windowDurationMinutes": 10080
+        },
+        "usageBlock": null
+       }
+      ]
+     }
+    },
+    "type": "snapshot"
+   }
+  },
+  {
+   "body": {
+    "plan_type": "something_new",
+    "rate_limit": {
+     "allowed": true,
+     "limit_reached": false,
+     "primary_window": {
+      "limit_window_seconds": 18000,
+      "reset_after_seconds": 1200,
+      "reset_at": 1798300000,
+      "used_percent": 12
+     },
+     "secondary_window": {
+      "limit_window_seconds": 604800,
+      "reset_after_seconds": 3600,
+      "reset_at": 1798800000,
+      "used_percent": 34
+     }
+    }
+   },
+   "name": "plan something_new",
+   "reply": {
+    "payload": {
+     "authMode": "chatGPT",
+     "errorCode": null,
+     "errorMessage": null,
+     "snapshot": {
+      "account": {
+       "authType": "chatGPT",
+       "email": "alpha@example.test",
+       "planType": "Plus",
+       "workspaceHash": "d7df5ef75804866cc8ce8709d9188ea9"
+      },
+      "limits": [
+       {
+        "bucket": "codex",
+        "credits": null,
+        "id": "codex",
+        "primary": {
+         "resetsAt": 1798300000.0,
+         "usedPercent": 12.0,
+         "windowDurationMinutes": 300
+        },
+        "rawLimitName": null,
+        "secondary": {
+         "resetsAt": 1798800000.0,
+         "usedPercent": 34.0,
+         "windowDurationMinutes": 10080
+        },
+        "usageBlock": null
+       }
+      ]
+     }
+    },
+    "type": "snapshot"
+   }
+  },
+  {
+   "body": {
+    "plan_type": "",
+    "rate_limit": {
+     "allowed": true,
+     "limit_reached": false,
+     "primary_window": {
+      "limit_window_seconds": 18000,
+      "reset_after_seconds": 1200,
+      "reset_at": 1798300000,
+      "used_percent": 12
+     },
+     "secondary_window": {
+      "limit_window_seconds": 604800,
+      "reset_after_seconds": 3600,
+      "reset_at": 1798800000,
+      "used_percent": 34
+     }
+    }
+   },
+   "name": "plan ",
+   "reply": {
+    "payload": {
+     "authMode": "chatGPT",
+     "errorCode": null,
+     "errorMessage": null,
+     "snapshot": {
+      "account": {
+       "authType": "chatGPT",
+       "email": "alpha@example.test",
+       "planType": "Plus",
+       "workspaceHash": "d7df5ef75804866cc8ce8709d9188ea9"
+      },
+      "limits": [
+       {
+        "bucket": "codex",
+        "credits": null,
+        "id": "codex",
+        "primary": {
+         "resetsAt": 1798300000.0,
+         "usedPercent": 12.0,
+         "windowDurationMinutes": 300
+        },
+        "rawLimitName": null,
+        "secondary": {
+         "resetsAt": 1798800000.0,
+         "usedPercent": 34.0,
+         "windowDurationMinutes": 10080
+        },
+        "usageBlock": null
+       }
+      ]
+     }
+    },
+    "type": "snapshot"
+   }
+  },
+  {
+   "body": {
+    "plan_type": null,
+    "rate_limit": {
+     "allowed": true,
+     "limit_reached": false,
+     "primary_window": {
+      "limit_window_seconds": 18000,
+      "reset_after_seconds": 1200,
+      "reset_at": 1798300000,
+      "used_percent": 12
+     },
+     "secondary_window": {
+      "limit_window_seconds": 604800,
+      "reset_after_seconds": 3600,
+      "reset_at": 1798800000,
+      "used_percent": 34
+     }
+    }
+   },
+   "name": "plan None",
+   "reply": {
+    "payload": {
+     "authMode": "chatGPT",
+     "errorCode": "invalidReply",
+     "errorMessage": "OpenAI sent an unexpected reply. Try again.",
+     "snapshot": null
+    },
+    "type": "snapshot"
+   }
+  }
+ ]
+}

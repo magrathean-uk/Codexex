@@ -43,7 +43,19 @@ public enum CodexAccountTier: String, Sendable, Codable, Equatable {
     }
 }
 
-/// OpenAI's own plan labels, keyed by the server value and the Mac helper's variant name alike.
+/// The form in which two spellings of one plan compare as equal, such as the server's
+/// "self_serve_business_usage_based" and "SelfServeBusinessUsageBased", which earlier Mac versions stored.
+public enum CodexPlanMark {
+    /// Server values that earlier Mac versions stored under the name of another variant.
+    private static let earlierNames = ["hc": "enterprise", "education": "edu"]
+
+    public static func normalized(_ planType: String?) -> String? {
+        let key = CodexPlan.key(planType)
+        return key.isEmpty ? nil : earlierNames[key] ?? key
+    }
+}
+
+/// OpenAI's own plan labels, keyed by the server value and the earlier Mac helper's variant name alike.
 private enum CodexPlan {
     static let table: [String: (label: String, tier: CodexAccountTier)] = [
         "free": ("Free", .other),
