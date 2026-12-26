@@ -3,7 +3,7 @@ Open-source notices
 Codexex for iPhone and iPad contains the software named below. Each part is used under the licence that follows its name.
 
 ==============================================================================
-sentry-cocoa 9.37.1
+sentry-cocoa 9.38.0
 ==============================================================================
 
 The MIT License (MIT)
@@ -29,7 +29,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
 ==============================================================================
-sentry-cocoa 9.37.1
+sentry-cocoa 9.38.0
 ==============================================================================
 
 # Third-Party Software Notices and Information
