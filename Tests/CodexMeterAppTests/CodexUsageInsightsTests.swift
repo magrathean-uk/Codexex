@@ -675,8 +675,8 @@ final class CodexUsageInsightsTests: XCTestCase {
     func testPreviewDataMatchesReferenceQuotaCards() throws {
         let snapshot = CodexPreviewData.snapshot(now: Date(timeIntervalSince1970: 1_800_000_000))
         let codex = try XCTUnwrap(snapshot.codexLimit)
-        XCTAssertEqual(codex.fiveHourWindow?.remainingPercentText, "92%")
-        XCTAssertEqual(codex.weeklyWindow?.remainingPercentText, "95%")
+        XCTAssertEqual(codex.fiveHourWindow?.percentText(.left), "92%")
+        XCTAssertEqual(codex.weeklyWindow?.percentText(.left), "95%")
     }
 
     func testPreviewLocalUsageMatchesReferenceEmptyState() {

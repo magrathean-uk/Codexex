@@ -64,22 +64,6 @@ public enum CodexFormatting {
         return "\(days)d \(remHours)h"
     }
 
-    public static func absoluteResetText(
-        _ date: Date?,
-        timeZone: TimeZone = .current
-    ) -> String {
-        guard let date else {
-            return "Reset unknown"
-        }
-
-        let formatter = DateFormatter()
-        formatter.timeZone = timeZone
-        formatter.locale = Locale.autoupdatingCurrent
-        formatter.dateStyle = .medium
-        formatter.timeStyle = .short
-        return formatter.string(from: date)
-    }
-
     public static func percent(_ value: Double) -> String {
         "\(Int(value.rounded()))%"
     }

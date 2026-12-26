@@ -136,8 +136,8 @@ final class CodexRateLimitPayloadMapperTests: XCTestCase {
             account: CodexAccount(authType: "chatGPT", email: nil, planType: nil)
         )
 
-        XCTAssertEqual(snapshot.codexLimit?.fiveHourWindow?.remainingPercentText, "0%")
-        XCTAssertEqual(snapshot.codexLimit?.weeklyWindow?.remainingPercentText, "100%")
+        XCTAssertEqual(snapshot.codexLimit?.fiveHourWindow?.percentText(.left), "0%")
+        XCTAssertEqual(snapshot.codexLimit?.weeklyWindow?.percentText(.left), "100%")
     }
 
     func testResetTimeOutsideTheCalendarIsUnavailable() throws {
@@ -152,7 +152,7 @@ final class CodexRateLimitPayloadMapperTests: XCTestCase {
 
             let window = try XCTUnwrap(snapshot.codexLimit?.fiveHourWindow)
             XCTAssertNil(window.resetsAt, resetAt)
-            XCTAssertEqual(window.remainingPercentText, "90%")
+            XCTAssertEqual(window.percentText(.left), "90%")
         }
     }
 

@@ -183,14 +183,6 @@ public struct CodexCredits: Sendable, Equatable, Codable {
         return "None"
     }
 
-    /// Display text with its unit, so a bare number is never read as dollars.
-    public func unitText(locale: Locale = .current) -> String {
-        let text = displayText(locale: locale)
-        if unlimited { return "Unlimited credit" }
-        guard balanceAmount != nil else { return text }
-        return isNegativeBalance ? "\(text) credits (negative)" : "\(text) credits"
-    }
-
     public var isNegativeBalance: Bool {
         balance?.trimmingCharacters(in: .whitespacesAndNewlines).hasPrefix("-") == true
     }
@@ -415,16 +407,8 @@ public struct CodexQuotaWindow: Sendable, Equatable, Codable {
         usedPercent.clamped(to: 0 ... 100)
     }
 
-    public var remainingPercent: Double {
-        (100 - clampedUsedPercent).clamped(to: 0 ... 100)
-    }
-
     public var usedPercentText: String {
         CodexQuotaPercentFormatter.text(usedPercent: usedPercent, direction: .used)
-    }
-
-    public var remainingPercentText: String {
-        CodexQuotaPercentFormatter.text(usedPercent: usedPercent, direction: .left)
     }
 
     public func displayPercent(_ direction: CodexQuotaDisplayDirection) -> Double {

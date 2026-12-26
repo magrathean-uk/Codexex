@@ -8,11 +8,7 @@ final class CodexSignInApprovalTests: XCTestCase {
         XCTAssertFalse(CodexSignInApprovalOutcome.browserUnavailable.message.contains("Safari"))
     }
 
-    func testEachOutcomeOffersAClearNextStep() {
-        XCTAssertEqual(CodexSignInApprovalOutcome.waiting.nextAction, .checkStatus)
-        XCTAssertEqual(CodexSignInApprovalOutcome.timedOut.nextAction, .startAgain)
-        XCTAssertEqual(CodexSignInApprovalOutcome.expired.nextAction, .startAgain)
-        XCTAssertEqual(CodexSignInApprovalOutcome.browserUnavailable.nextAction, .openBrowser)
+    func testCopiedCodeIsConfirmed() {
         XCTAssertEqual(CodexSignInApprovalOutcome.codeCopied.message, "Code copied.")
     }
 

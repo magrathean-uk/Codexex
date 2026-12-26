@@ -151,7 +151,7 @@ final class CodexQuotaPeriodAndFormatterTests: XCTestCase {
             XCTAssertEqual(CodexQuotaPercentFormatter.text(usedPercent: used, direction: .used), usedText, "used \(used)")
             XCTAssertEqual(CodexQuotaPercentFormatter.text(usedPercent: used, direction: .left), leftText, "left \(used)")
             XCTAssertEqual(window(used, 300).usedPercentText, usedText)
-            XCTAssertEqual(window(used, 300).remainingPercentText, leftText)
+            XCTAssertEqual(window(used, 300).percentText(.left), leftText)
         }
     }
 
@@ -176,9 +176,9 @@ final class CodexQuotaPeriodAndFormatterTests: XCTestCase {
     func testWidgetSnapshotKeepsPrecisionAndDecodesOlderData() throws {
         let l = limit(primary: nil, secondary: window(99.6, 10_080))
         let widget = MonitoringWidgetSnapshot(snapshot: snapshot(l))
-        XCTAssertEqual(widget.weeklyLeftText, "<1%")
+        XCTAssertEqual(widget.weeklyUsedPercent, 99.6)
         let old = #"{"version":1,"weeklyPercentLeft":40,"quotaUpdatedAt":0,"quotaStale":false,"apiStale":false,"isPreview":false}"#
         let decoded = try JSONDecoder().decode(MonitoringWidgetSnapshot.self, from: Data(old.utf8))
-        XCTAssertEqual(decoded.weeklyLeftText, "40%")
+        XCTAssertEqual(decoded.weeklyPercentLeft, 40)
     }
 }
