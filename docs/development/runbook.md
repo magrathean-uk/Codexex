@@ -67,15 +67,27 @@ package. No standalone formatter or linter configuration is supplied.
 
 The workflow also lists advisories in its log, including those for unmaintained and
 yanked crates, but they do not fail it. The security alerts open on GitHub in
-December 2026 are in crates that the pinned Codex revision brings in and that the
-helper does not use. Codex 0.179.0 and 0.180.0 still require the affected versions,
-so only a later Codex release can clear them:
+December 2026 are in crates that the pinned Codex revision brings in. Codex
+0.180.0 still requires the affected versions and no lockfile change or patch
+override can replace them, so only a later release of Codex or of its
+dependencies can clear them:
 
 - `hickory-proto` and `hickory-resolver` come only through the network proxy crate
   (`codex-network-proxy`), whose Rama `0.3.0-alpha.4` needs hickory `0.25`.
 - `tar` comes only through the feedback crate (`codex-feedback`), which pins `=0.4.45`.
 - `opentelemetry_sdk` belongs to telemetry exporters that the helper never starts.
 - `jsonwebtoken` serves agent-identity sign-in and the network proxy.
+- `crypto-bigint` `0.5` comes with `p256` `0.13` from the `age` and `hpke` crates.
+- `curve25519-dalek` `4.1.3` is flagged for its AVX-512 backend, which a build
+  with the stable toolchain does not compile.
+- `heapless` comes through the Git libraries (`gix`), and `basic-toml` through
+  the translation macros of `age`.
+- `zbus_names` and `zvariant` serve the Linux keyring and are not in the Mac build.
+- `chrono` is marked unmaintained. The helper also uses it directly, and Codex
+  requires it either way.
+
+The helper does not use the network proxy, the feedback upload or the telemetry
+exporters.
 
 Look into an alert for any other crate, above all for the TLS and HTTP crates.
 

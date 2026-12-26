@@ -10,13 +10,13 @@ Rust helper (macOS app only)
 
 The helper embedded in the macOS app is built from Helper/CodexexHelper. It includes:
 
-- 56 crates from openai/codex at commit def35dcf1e9d26e96d542cbe87d9db15d088cb6b
-  (version 0.179.0), including codex-protocol, codex-backend-client, codex-client and
+- 57 crates from openai/codex at commit cc8ab2ea5654c15673ca3095fee461c88429a0c3
+  (version 0.180.0), including codex-protocol, codex-backend-client, codex-client and
   codex-login — Apache License, Version 2.0
   (http://www.apache.org/licenses/LICENSE-2.0).
 - tokio-tungstenite 0.28.0 (MIT) and tungstenite 0.27.0 (MIT OR Apache-2.0), from the
   openai-oss-forks repositories.
-- 653 further Rust crates, including tokio, reqwest, rustls, serde and chrono, under MIT,
+- 671 further Rust crates, including tokio, reqwest, rustls, serde and chrono, under MIT,
   Apache-2.0, BSD-2-Clause, BSD-3-Clause, ISC, Zlib, Unicode-3.0, CDLA-Permissive-2.0
   and other permissive licences, and three of them under MPL-2.0 (below), as listed in
   docs/legal/third-party-notices.md.
