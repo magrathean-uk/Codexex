@@ -1,5 +1,6 @@
 #if os(macOS)
 import Foundation
+import Security
 import XCTest
 @testable import CodexMeterCore
 
@@ -247,6 +248,69 @@ final class CodexMacAccountSessionTests: XCTestCase {
         XCTAssertEqual(response.errorCode, .signInUnreadable)
         XCTAssertEqual(requests.values, [])
         XCTAssertEqual(try harness.tokenStore.load()?.refreshToken, "refresh-a")
+    }
+
+    func testARefusingKeychainKeepsThePersonSignedIn() async throws {
+        try harness.saveSignIn(.a)
+        MacAccountURLProtocolStub.handler = { _ in .init(status: 200, body: MacSignInHarness.usage) }
+        let session = harness.session()
+        harness.backend.refusal = CodexKeychainRefusal(message: "Injected refusal.")
+
+        let refused = try await session.fetchSnapshot()
+        XCTAssertEqual(refused.errorCode, .signInUnreadable)
+        XCTAssertEqual(refused.authMode, .chatGPT, "Without it the app clears the reading and its reminder.")
+        XCTAssertNil(refused.snapshot)
+
+        harness.backend.refusal = nil
+        let response = try await session.fetchSnapshot()
+        XCTAssertNotNil(response.snapshot)
+    }
+
+    func testARefusalIsToldFromADamagedKeychain() {
+        for status in [errSecInteractionNotAllowed, errSecAuthFailed, errSecUserCanceled] {
+            XCTAssertTrue(CodexKeychainRefusal.error(for: status, message: "") is CodexKeychainRefusal)
+        }
+        XCTAssertFalse(CodexKeychainRefusal.error(for: errSecDecode, message: "") is CodexKeychainRefusal)
+    }
+
+    func testOnlyASignInMayAskAboutTheKeychain() async throws {
+        MacAccountURLProtocolStub.handler = { request in
+            switch request.url?.path {
+            case "/api/accounts/deviceauth/usercode": return .init(status: 200, body: MacSignInHarness.userCode)
+            case "/api/accounts/deviceauth/token": return .init(status: 200, body: MacSignInHarness.approved)
+            case "/oauth/token": return .init(status: 200, body: MacSignInHarness.tokenReply(.a))
+            default: return .init(status: 200, body: MacSignInHarness.usage)
+            }
+        }
+        let session = harness.session()
+        let start = try await session.beginSignIn()
+        _ = try await session.pollSignIn(flowID: start.flowID)
+        XCTAssertEqual(Set(harness.backend.questions.values), [true])
+
+        let before = harness.backend.questions.values.count
+        _ = try await session.fetchSnapshot()
+        try await session.signOut()
+        XCTAssertEqual(Set(harness.backend.questions.values.dropFirst(before)), [false])
+    }
+
+    func testTheSettingIsMadeBeforeEachCallAndTakenBack() {
+        var settings: [Bool] = []
+        let call = { () -> OSStatus in
+            _ = CodexKeychainQuestions.perform(setAllowed: { settings.append($0) }, { errSecSuccess })
+            return errSecSuccess
+        }
+        _ = call()
+        CodexKeychainQuestions.$areAllowed.withValue(true) { _ = call() }
+        XCTAssertEqual(settings, [false, false, true, false])
+    }
+
+    /// Without this key macOS starts the service in a session of its own, where the login Keychain is locked.
+    func testTheServiceJoinsTheSessionOfTheApp() throws {
+        let plist = URL(filePath: #filePath).deletingLastPathComponent()
+            .appending(path: "../../Sources/CodexexXPCService/Info.plist")
+        let object = try PropertyListSerialization.propertyList(from: Data(contentsOf: plist), format: nil)
+        let service = try XCTUnwrap((object as? [String: Any])?["XPCService"] as? [String: Any])
+        XCTAssertEqual(service["JoinExistingSession"] as? Bool, true)
     }
 
     func testARefusedTokenDoesNotRemoveTheOneThatReplacedIt() throws {
@@ -594,6 +658,9 @@ final class MacMemoryKeychain: CodexSecureDataStoring, @unchecked Sendable {
     /// Counted down by each call; the call that finds zero fails.
     private var loadsBeforeFailure: Int?
     var failsSave = false
+    var refusal: CodexKeychainRefusal?
+    /// Whether each call could have asked the person.
+    let questions = MacLockedValues<Bool>()
 
     func failLoad(after successfulLoads: Int) {
         lock.withLock { loadsBeforeFailure = successfulLoads }
@@ -607,7 +674,9 @@ final class MacMemoryKeychain: CodexSecureDataStoring, @unchecked Sendable {
     }
 
     func load(service: String, account: String) throws -> Data? {
-        try lock.withLock {
+        questions.append(CodexKeychainQuestions.areAllowed)
+        return try lock.withLock {
+            if let refusal { throw refusal }
             if let remaining = loadsBeforeFailure {
                 guard remaining > 0 else { throw CodexSignInError.secureStoreFailure("Injected load failure.") }
                 loadsBeforeFailure = remaining - 1
@@ -617,13 +686,16 @@ final class MacMemoryKeychain: CodexSecureDataStoring, @unchecked Sendable {
     }
 
     func save(_ data: Data, service: String, account: String, accessibility: CodexSecureAccessibility) throws {
+        questions.append(CodexKeychainQuestions.areAllowed)
         try lock.withLock {
+            if let refusal { throw refusal }
             if failsSave { throw CodexSignInError.secureStoreFailure("Injected save failure.") }
             values["\(service)|\(account)"] = data
         }
     }
 
     func remove(service: String, account: String) throws {
+        questions.append(CodexKeychainQuestions.areAllowed)
         lock.withLock { _ = values.removeValue(forKey: "\(service)|\(account)") }
     }
 }

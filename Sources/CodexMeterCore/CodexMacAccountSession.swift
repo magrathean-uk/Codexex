@@ -126,7 +126,9 @@ public final class CodexMacAccountSession: CodexAccountSession {
 
     public func beginSignIn() async throws -> CodexDeviceAuthStart {
         do {
-            let start = try await service.requestSignIn()
+            let start = try await CodexKeychainQuestions.$areAllowed.withValue(true) {
+                try await service.requestSignIn()
+            }
             finished.flowID = nil
             return start
         } catch {
@@ -136,6 +138,10 @@ public final class CodexMacAccountSession: CodexAccountSession {
     }
 
     public func pollSignIn(flowID: String) async throws -> CodexDeviceAuthPollResult {
+        try await CodexKeychainQuestions.$areAllowed.withValue(true) { try await checkSignIn(flowID: flowID) }
+    }
+
+    private func checkSignIn(flowID: String) async throws -> CodexDeviceAuthPollResult {
         do {
             if finished.flowID == flowID, try savedTokens() != nil {
                 return CodexDeviceAuthPollResult(status: .signedIn)
@@ -208,6 +214,13 @@ public final class CodexMacAccountSession: CodexAccountSession {
 
     private static func response(for failure: CodexQuotaFailure) -> CodexServiceSnapshotResponse {
         switch (failure.stage, failure.kind) {
+        case (_, .storageRefused):
+            // Still signed in, so the app keeps the last reading and its reminder.
+            return failed(
+                .signInUnreadable,
+                "macOS did not give access to your saved sign-in. Unlock the login Keychain and refresh, "
+                    + "or sign out and sign in again."
+            )
         case (.storage, _), (_, .storage):
             return failed(
                 .signInUnreadable,

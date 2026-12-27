@@ -40,6 +40,48 @@ public protocol CodexSecureDataStoring: Sendable {
     func remove(service: String, account: String) throws
 }
 
+#if os(macOS)
+/// Whether macOS may ask the person about the login Keychain. Only a sign-in may: nobody may be there to
+/// answer a background check, and an open question would hold up every later call.
+public enum CodexKeychainQuestions {
+    @TaskLocal public static var areAllowed = false
+    /// The system setting counts for the whole process, so one Keychain call runs at a time.
+    private static let lock = NSLock()
+
+    static func perform(
+        setAllowed: (Bool) -> Void = { _ = SecKeychainSetUserInteractionAllowed($0) },
+        _ call: () -> OSStatus
+    ) -> OSStatus {
+        lock.withLock {
+            setAllowed(areAllowed)
+            defer { setAllowed(false) }
+            return call()
+        }
+    }
+}
+#endif
+
+/// The login Keychain holds the sign-in or could take it, but is locked or did not give access.
+public struct CodexKeychainRefusal: LocalizedError, Equatable {
+    public let message: String
+    public var errorDescription: String? { message }
+
+    public init(message: String) {
+        self.message = message
+    }
+
+    /// The iPhone has no such question, and its errors stay as they were.
+    static func error(for status: OSStatus, message: String) -> Error {
+        #if os(macOS)
+        let refusals = [
+            errSecInteractionNotAllowed, errSecInteractionRequired, errSecAuthFailed, errSecUserCanceled
+        ]
+        if refusals.contains(status) { return CodexKeychainRefusal(message: message) }
+        #endif
+        return CodexSignInError.secureStoreFailure(message)
+    }
+}
+
 public struct CodexKeychainDataStore: CodexSecureDataStoring, Sendable {
     private let namesNoSynchronisation: Bool
 
@@ -53,11 +95,11 @@ public struct CodexKeychainDataStore: CodexSecureDataStoring, Sendable {
         query[kSecReturnData as String] = true
         query[kSecMatchLimit as String] = kSecMatchLimitOne
         var item: CFTypeRef?
-        let status = SecItemCopyMatching(query as CFDictionary, &item)
+        let status = Self.perform { SecItemCopyMatching(query as CFDictionary, &item) }
         if status == errSecItemNotFound { return nil }
         guard status == errSecSuccess, let data = item as? Data else {
             codexKeychainLog.error("Read failed with status \(status, privacy: .public)")
-            throw CodexSignInError.secureStoreFailure("Could not read saved sign-in.")
+            throw CodexKeychainRefusal.error(for: status, message: "Could not read saved sign-in.")
         }
         return data
     }
@@ -77,18 +119,27 @@ public struct CodexKeychainDataStore: CodexSecureDataStoring, Sendable {
         var addQuery = query
         attributes.forEach { addQuery[$0.key] = $0.value }
         try CodexKeychainSaveStateMachine.perform(
-            update: { SecItemUpdate(query as CFDictionary, attributes as CFDictionary) },
-            add: { SecItemAdd(addQuery as CFDictionary, nil) },
-            retryUpdate: { SecItemUpdate(query as CFDictionary, attributes as CFDictionary) }
+            update: { Self.perform { SecItemUpdate(query as CFDictionary, attributes as CFDictionary) } },
+            add: { Self.perform { SecItemAdd(addQuery as CFDictionary, nil) } },
+            retryUpdate: { Self.perform { SecItemUpdate(query as CFDictionary, attributes as CFDictionary) } }
         )
     }
 
     public func remove(service: String, account: String) throws {
-        let status = SecItemDelete(baseQuery(service: service, account: account) as CFDictionary)
+        let query = baseQuery(service: service, account: account)
+        let status = Self.perform { SecItemDelete(query as CFDictionary) }
         guard status == errSecSuccess || status == errSecItemNotFound else {
             codexKeychainLog.error("Delete failed with status \(status, privacy: .public)")
-            throw CodexSignInError.secureStoreFailure("Could not delete saved sign-in.")
+            throw CodexKeychainRefusal.error(for: status, message: "Could not delete saved sign-in.")
         }
+    }
+
+    private static func perform(_ call: () -> OSStatus) -> OSStatus {
+        #if os(macOS)
+        return CodexKeychainQuestions.perform(call)
+        #else
+        return call()
+        #endif
     }
 
     private func baseQuery(service: String, account: String) -> [String: Any] {
@@ -121,7 +172,7 @@ public enum CodexKeychainSaveStateMachine {
         if updateStatus == errSecSuccess { return }
         guard updateStatus == errSecItemNotFound else {
             codexKeychainLog.error("Update failed with status \(updateStatus, privacy: .public)")
-            throw CodexSignInError.secureStoreFailure("Could not update saved sign-in.")
+            throw CodexKeychainRefusal.error(for: updateStatus, message: "Could not update saved sign-in.")
         }
 
         let addStatus = add()
@@ -129,7 +180,7 @@ public enum CodexKeychainSaveStateMachine {
         let retryStatus = addStatus == errSecDuplicateItem ? retryUpdate() : addStatus
         guard retryStatus == errSecSuccess else {
             codexKeychainLog.error("Add failed with status \(retryStatus, privacy: .public)")
-            throw CodexSignInError.secureStoreFailure("Could not save sign-in.")
+            throw CodexKeychainRefusal.error(for: retryStatus, message: "Could not save sign-in.")
         }
     }
 }

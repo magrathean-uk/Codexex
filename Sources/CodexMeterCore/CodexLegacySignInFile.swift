@@ -92,10 +92,9 @@ public struct CodexLegacySignInFile: CodexEarlierSignIn {
             return try keychainOnly(saved)
         }
         guard let data else {
-            let tokens = try saved().usableTokens()
-            // A run that stopped after the sign-in file was deleted can have left the rest.
-            if tokens != nil { files.removeRemains() }
-            return tokens
+            // A run that stopped after the sign-in file was deleted can have left the rest, tokens included.
+            files.removeRemains()
+            return try saved().usableTokens()
         }
 
         switch Self.content(of: data) {
@@ -107,13 +106,21 @@ public struct CodexLegacySignInFile: CodexEarlierSignIn {
             return tokens
         case .signIn(let earlier):
             // Newer in the file means that the person went back to an earlier version and signed in there.
-            if case .tokens(let current) = try saved(), current.createdAt >= earlier.createdAt {
+            // A date later than now comes from a clock that was ahead, and says nothing about the order.
+            if case .tokens(let current) = try saved(),
+               current == earlier || (current.createdAt >= earlier.createdAt && current.createdAt <= Date()) {
                 try? remove()
                 return current
             }
-            try save(earlier)
-            guard case .tokens(let stored) = try saved(), stored == earlier else {
-                throw CodexSignInError.secureStoreFailure("Could not save sign-in.")
+            do {
+                try save(earlier)
+                guard case .tokens(let stored) = try saved(), stored == earlier else {
+                    throw CodexSignInError.secureStoreFailure("Could not save sign-in.")
+                }
+            } catch {
+                // The file still holds this sign-in. A renewal would use up its refresh token, so it has to wait.
+                guard earlier.shouldRefresh == false else { throw error }
+                return earlier
             }
             try? remove()
             return earlier

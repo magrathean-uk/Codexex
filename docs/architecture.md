@@ -21,6 +21,8 @@ system's proxy settings apply to the connection and proxy environment variables 
 
 On the Mac this code runs inside the sandboxed XPC service
 `com.magrathean.CodexexApp.CodexexXPCService`, which accepts only the signed app.
+Its `Info.plist` sets `JoinExistingSession`, because a service in a session of its own finds the login
+Keychain locked. macOS may ask about the Keychain only during a sign-in; a background check fails instead.
 `CodexMacAccountSession.swift` maps the results for the Mac app. The sign-in is kept in the
 login Keychain under the service `com.magrathean.CodexexApp.macOS` and is not synchronised.
 Earlier versions kept it in `auth.json` inside the sandbox container; the first check after

@@ -70,6 +70,8 @@ public struct CodexQuotaFailure: Equatable, Sendable {
         case invalidReply
         case noQuota(CodexUsageBlock?)
         case storage
+        /// The Mac's login Keychain is locked or did not give access. The sign-in is still there.
+        case storageRefused
         case other
     }
 
@@ -809,7 +811,7 @@ public actor CodexSignInService {
                 hasStoredCredentials: true,
                 retry: CodexRetryMetadata(retryAfter: retryAfter, isTransient: transient)
             ),
-            failure: CodexQuotaFailure(stage: stage, kind: stage == .storage ? .storage : Self.kind(of: error))
+            failure: CodexQuotaFailure(stage: stage, kind: error is CodexKeychainRefusal || stage != .storage ? Self.kind(of: error) : .storage)
         )
     }
 
@@ -832,6 +834,7 @@ public actor CodexSignInService {
         if let failure = error as? CodexSignInHTTPFailure { return .http(status: failure.status) }
         if isUnreadableReply(error) { return .invalidReply }
         if case .secureStoreFailure? = error as? CodexSignInError { return .storage }
+        if error is CodexKeychainRefusal { return .storageRefused }
         return .other
     }
 

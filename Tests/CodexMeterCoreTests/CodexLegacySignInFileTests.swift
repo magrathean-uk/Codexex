@@ -159,7 +159,7 @@ final class CodexLegacySignInFileTests: XCTestCase {
         // The Keychain cannot be saved: the file stays.
         try writeSignIn()
         keychain.failsSave = true
-        XCTAssertThrowsError(try store().load())
+        XCTAssertEqual(try store().load()?.refreshToken, "file-refresh")
         XCTAssertTrue(exists(signInFile))
         keychain.recover()
         XCTAssertEqual(try store().load()?.refreshToken, "file-refresh")
@@ -169,7 +169,7 @@ final class CodexLegacySignInFileTests: XCTestCase {
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         try writeSignIn()
         keychain.failLoad(after: 1)
-        XCTAssertThrowsError(try store().load())
+        XCTAssertEqual(try store().load()?.refreshToken, "file-refresh")
         XCTAssertTrue(exists(signInFile))
         keychain.recover()
         XCTAssertEqual(try store().load()?.refreshToken, "file-refresh")
@@ -192,6 +192,35 @@ final class CodexLegacySignInFileTests: XCTestCase {
         let pending = folder.appending(path: "pending-device-auth.json")
         try Data("x".utf8).write(to: pending)
         XCTAssertEqual(try store().load()?.refreshToken, "renewed")
+        XCTAssertFalse(exists(pending))
+    }
+
+    func testARefusedSaveUsesTheFileUntilItNeedsARenewal() throws {
+        try writeSignIn()
+        keychain.failsSave = true
+        XCTAssertEqual(try store().load()?.refreshToken, "file-refresh")
+        XCTAssertTrue(exists(signInFile))
+        XCTAssertNil(try plainStore.load())
+
+        try writeSignIn(accessToken: MacSignInHarness.jwt(["exp": 1_000]))
+        XCTAssertThrowsError(try store().load())
+        XCTAssertTrue(exists(signInFile))
+    }
+
+    func testAKeychainDateLaterThanNowIsNotNewer() throws {
+        try plainStore.save(tokens(refreshToken: "clock-ahead", createdAt: Date().addingTimeInterval(86_400)))
+        try writeSignIn()
+
+        XCTAssertEqual(try store().load()?.refreshToken, "file-refresh")
+        XCTAssertEqual(try plainStore.load()?.refreshToken, "file-refresh")
+        XCTAssertFalse(exists(signInFile))
+    }
+
+    func testAPendingFileGoesWithoutAnySignIn() throws {
+        let pending = folder.appending(path: "pending-device-auth.json")
+        try Data("x".utf8).write(to: pending)
+
+        XCTAssertNil(try store().load())
         XCTAssertFalse(exists(pending))
     }
 

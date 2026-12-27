@@ -62,6 +62,7 @@ require_count "ENABLE_HARDENED_RUNTIME: YES" 2 project.yml
 reject_text "codexex-helper" project.yml
 require_text "com.apple.security.app-sandbox" AppStore/Codexex.entitlements
 require_text "com.apple.security.app-sandbox" AppStore/CodexexXPCService.entitlements
+require_text "<key>JoinExistingSession</key>" Sources/CodexexXPCService/Info.plist
 require_text "ChatGPT/OpenAI sign-in" PRIVACY.md
 require_file Sources/CodexMeterApp/ThirdPartyNotices.txt
 require_file Sources/CodexMeteriOS/ThirdPartyNotices.txt
