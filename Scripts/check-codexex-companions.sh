@@ -174,6 +174,29 @@ assert {row["id"]: row["totalTokens"] for row in status["sessionAutopsies"]} == 
 assert status["resetWindows"]["primary"]["usedPercent"] == 8, status
 PY
 
+# At the file limit, newer wins, then larger, then the later path.
+python3 - "$repo_root/Scripts/codexex-status.sh" "$tmp_dir/ranked" <<'PY'
+import json
+import os
+import subprocess
+import sys
+from pathlib import Path
+
+script, sessions = sys.argv[1], Path(sys.argv[2])
+sessions.mkdir()
+for name, modified, padding, count in [("z", 1, 3, 1), ("y", 2, 1, 2), ("a", 2, 2, 3), ("b", 2, 2, 4)]:
+    path = sessions / f"{name}.jsonl"
+    usage = {"total_tokens": count}
+    payload = {"type": "token_count", "info": {"last_token_usage": usage}}
+    path.write_text(json.dumps({"payload": payload}) + " " * padding)
+    os.utime(path, (modified, modified))
+
+for limit, expected in [(1, 4), (2, 7), (3, 9), (4, 10)]:
+    env = {**os.environ, "CODEXEX_SESSIONS_DIR": str(sessions), "CODEXEX_STATUS_MAX_FILES": str(limit)}
+    status = json.loads(subprocess.check_output([script], env=env))
+    assert status["totalTokens"] == expected, status
+PY
+
 checkout="$tmp_dir/check out"
 codex_home="$tmp_dir/codex home"
 mkdir -p "$checkout" "$codex_home"
