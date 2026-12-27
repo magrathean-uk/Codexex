@@ -29,26 +29,22 @@ enum CodexPreviewData {
     }
 
     static func history(now: Date = Date()) -> [CodexUsageHistorySample] {
-        let days: [Int] = Array<Int>(unsafeUninitializedCapacity: 30) { buffer, count in
-            for index in 0..<30 { buffer[index] = index }
-            count = 30
-        }
+        let weeklyReference: [Double] = [
+            56, 64, 68, 10, 26, 44, 61, 14, 62, 69,
+            8, 18, 22, 24, 52, 21, 30, 34, 18, 35,
+            72, 76, 4, 11, 22, 27, 36, 58, 70, 5
+        ]
+        let fiveHourReference: [Double] = [
+            18, 10, 9, 14, 72, 76, 8, 16, 18, 12,
+            14, 15, 7, 18, 16, 18, 21, 16, 18, 22,
+            60, 59, 5, 14, 38, 7, 9, 33, 29, 8
+        ]
 
-        return days.compactMap { day -> CodexUsageHistorySample? in
+        return (0..<30).compactMap { day -> CodexUsageHistorySample? in
             guard let date = Calendar.current.date(byAdding: .day, value: -29 + day, to: now) else {
                 return nil
             }
 
-            let weeklyReference: [Double] = [
-                56, 64, 68, 10, 26, 44, 61, 14, 62, 69,
-                8, 18, 22, 24, 52, 21, 30, 34, 18, 35,
-                72, 76, 4, 11, 22, 27, 36, 58, 70, 5
-            ]
-            let fiveHourReference: [Double] = [
-                18, 10, 9, 14, 72, 76, 8, 16, 18, 12,
-                14, 15, 7, 18, 16, 18, 21, 16, 18, 22,
-                60, 59, 5, 14, 38, 7, 9, 33, 29, 8
-            ]
             let weekly = weeklyReference[day]
             let fiveHour = fiveHourReference[day]
 
