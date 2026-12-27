@@ -251,7 +251,7 @@ public enum CodexLocalUsageDirectoryReader {
         let configReport = CodexLocalConfigDoctor.report(
             hasSessionData: index.entries.isEmpty == false,
             sessionsPath: rootURL.path,
-            latestSessionActivityAt: index.entries.map(\.timestamp).max(),
+            latestSessionActivityAt: index.entries.lazy.map(\.timestamp).max(),
             now: capturedAt
         )
         return CodexLocalUsageAggregator.snapshot(

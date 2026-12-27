@@ -1235,6 +1235,24 @@ final class CodexLocalUsageCoreTests: XCTestCase {
         )
     }
 
+    func testUnchangedSessionsBecomeStaleOnlyAfterTwentyFourHours() throws {
+        let root = try makeTemporaryDirectory(prefix: "LocalSessionAge")
+        defer { try? FileManager.default.removeItem(at: root) }
+        try makePayload(session: "sample", total: 42).write(to: root.appending(path: "sample.jsonl"))
+        let first = try CodexLocalUsageDirectoryReader.incrementalSummary(in: root, previous: nil)
+        let timestamp = try XCTUnwrap(first.index.entries.first?.timestamp)
+
+        for age in [86_400.0, 86_401.0] {
+            let next = try CodexLocalUsageDirectoryReader.incrementalSummary(
+                in: root, previous: first.index, previousSummary: first.summary,
+                capturedAt: timestamp.addingTimeInterval(age)
+            )
+            XCTAssertEqual(next.summary.coverage.bytesRead, 0)
+            XCTAssertEqual(next.summary.total.totalTokens, 42)
+            XCTAssertEqual(next.summary.configReport.issues.map(\.kind), age > 86_400 ? [.staleSessionData] : [])
+        }
+    }
+
     func testConfigDoctorFlagsMissingSessionData() {
         let report = CodexLocalConfigDoctor.report(
             hasSessionData: false,
