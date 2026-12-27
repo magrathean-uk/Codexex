@@ -196,6 +196,13 @@ final class CodexiOSPresentationTests: XCTestCase {
         }
     }
 
+    func testMonthlyHistoryDistinguishesZeroFromMissingWeeklyUsage() {
+        let date = Date(timeIntervalSince1970: 1_800_000_000)
+        let zero = historySample(at: date, used: 0)
+        XCTAssertNil(emptyMessage(samples: [zero], mode: .monthly, showFiveHour: true, now: date))
+        XCTAssertNotNil(emptyMessage(samples: [], mode: .monthly, showFiveHour: true, now: date))
+    }
+
     func testHistoryEmptyStateMatchesVisibleSeriesAndMonthWindow() {
         let now = Date()
         let fiveHourOnly = CodexUsageHistorySample(
