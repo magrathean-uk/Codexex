@@ -703,9 +703,6 @@ private struct PixelSample {
     let chromaticPixels: Int
     let labelAccentBluePixels: Int
     let lowerAccentBluePixels: Int
-    let footerPrimaryAccentBluePixels: Int
-    let lowerAccentGreenPixels: Int
-    let footerPrimaryAccentGreenPixels: Int
 
     init(bitmap: NSBitmapImageRep) {
         let width = bitmap.pixelsWide
@@ -717,9 +714,6 @@ private struct PixelSample {
         var chromatic = 0
         var labelAccentBlue = 0
         var lowerAccentBlue = 0
-        var footerPrimaryAccentBlue = 0
-        var lowerAccentGreen = 0
-        var footerPrimaryAccentGreen = 0
         var total = 0
         let step = 8
         let labelBandXStart = Int(Double(width) * 0.24)
@@ -727,8 +721,6 @@ private struct PixelSample {
         let labelBandYStart = Int(Double(height) * 0.32)
         let labelBandYEnd = Int(Double(height) * 0.68)
         let lowerBandStart = Int(Double(height) * 0.68)
-        let footerBandXStart = Int(Double(width) * 0.65)
-        let footerBandYStart = Int(Double(height) * 0.84)
 
         for y in 0..<height {
             for x in 0..<width {
@@ -750,19 +742,10 @@ private struct PixelSample {
                     if y >= lowerBandStart {
                         lowerAccentBlue += 1
                     }
-                    if x >= footerBandXStart, y >= footerBandYStart {
-                        footerPrimaryAccentBlue += 1
-                    }
                 }
 
                 if green > 0.55 && green - red > 0.15 && green - blue > 0.05 {
                     accentGreen += 1
-                    if y >= lowerBandStart {
-                        lowerAccentGreen += 1
-                    }
-                    if x >= footerBandXStart, y >= footerBandYStart {
-                        footerPrimaryAccentGreen += 1
-                    }
                 }
 
                 let highestChannel = max(red, green, blue)
@@ -793,8 +776,5 @@ private struct PixelSample {
         chromaticPixels = chromatic
         labelAccentBluePixels = labelAccentBlue
         lowerAccentBluePixels = lowerAccentBlue
-        footerPrimaryAccentBluePixels = footerPrimaryAccentBlue
-        lowerAccentGreenPixels = lowerAccentGreen
-        footerPrimaryAccentGreenPixels = footerPrimaryAccentGreen
     }
 }
