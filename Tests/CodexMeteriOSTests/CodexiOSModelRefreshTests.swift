@@ -273,6 +273,42 @@ final class CodexiOSModelRefreshTests: XCTestCase {
         }
     }
 
+    /// The reminder was planned earlier, and its window is now inside the last minutes before the reset.
+    func testDiscreetTextDuringANoticeStillAnnouncesTheResetThatIsNear() async throws {
+        let center = LateNotificationCenter { $0.fireDate == nil }
+        let defaults = makeDefaults()
+        defaults.set(true, forKey: CodexiOSSettingsKeys.quotaNotificationsEnabled)
+        let reset = start.addingTimeInterval(2 * 3_600)
+        let scheduler = CodexiOSQuotaNotificationScheduler(center: center, defaults: defaults)
+        await scheduler.update(snapshot: reading(at: start, used: 80), insights: nil, now: start)
+        XCTAssertNotNil(center.pending[reminderID])
+
+        // The weekly allowance is used up as well, so this check has a notice to hand over.
+        let near = reset.addingTimeInterval(-600)
+        let snapshot = CodexSnapshot(
+            capturedAt: near, executablePath: "Codexex iOS Tests",
+            account: CodexAccount(authType: "chatGPT", email: "person@example.invalid", planType: "plus"),
+            limits: [CodexLimit(
+                id: "codex", rawLimitName: "Codex", bucket: .codex,
+                primary: CodexQuotaWindow(usedPercent: 80, windowDurationMinutes: 300, resetsAt: reset),
+                secondary: CodexQuotaWindow(usedPercent: 100, windowDurationMinutes: 10_080, resetsAt: start.addingTimeInterval(4 * 86_400))
+            )]
+        )
+        let check = Task { await scheduler.update(snapshot: snapshot, insights: nil, now: near) }
+        try await waitUntil { center.isHolding }
+        CodexDiscreetPreference.set(true, in: defaults)
+        let change = Task {
+            await scheduler.discreetPreferenceChanged(discreet: true, snapshot: snapshot, insights: nil, now: near)
+        }
+        try await Task.sleep(for: .milliseconds(20))
+        center.release()
+        await check.value
+        await change.value
+
+        XCTAssertNil(center.pending[reminderID])
+        XCTAssertEqual(center.delivered[reminderID]?.title, "Codexex: 5-hour reset ahead")
+    }
+
     func testALateRequestOfThePreviousAccountDoesNotReplaceTheNewOne() async throws {
         for holdsReminder in [false, true] {
             let center = LateNotificationCenter { ($0.fireDate != nil) == holdsReminder }

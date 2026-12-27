@@ -220,12 +220,12 @@ final class CodexiOSQuotaNotificationScheduler {
             receipts: scopedReceipts,
             now: now
         )
-        var updated = scopedReceipts
+        // Read for each step: turning a kind off or the discreet text on removes a receipt at any moment.
+        func currentReceipts() -> CodexQuotaNotificationReceipts { receipts.scoped(to: snapshot.accountScope) }
         for notification in plan.notifications {
             if await submit(notification, fireDate: nil, discreet: planned.discreet, isWanted: isWanted) {
-                updated = updated.recording(notification)
                 // Saved at once, so that another account finds whose notice this is even if this update ends here.
-                receipts = updated
+                receipts = currentReceipts().recording(notification)
             }
             guard isWanted() else { return }
         }
@@ -237,6 +237,7 @@ final class CodexiOSQuotaNotificationScheduler {
             now: now
         )
         // A reset time that shifts a little just after the reminder arrived must not send it again.
+        var updated = currentReceipts()
         let alreadyAnnounced = scheduled.map { updated.hasDelivered($0.notification) } == true
             && CodexQuotaNotificationPlanner.resetReminderWasDue(receipts: updated, now: now)
         var isScheduled = false
@@ -245,6 +246,7 @@ final class CodexiOSQuotaNotificationScheduler {
                 scheduled.notification, fireDate: scheduled.fireDate, discreet: latest.discreet, isWanted: isWanted
             )
             guard isWanted() else { return }
+            updated = currentReceipts()
         }
         if let scheduled, isScheduled {
             // Recorded at scheduling time so the in-window plan after delivery
