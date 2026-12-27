@@ -696,7 +696,7 @@ private struct CodexiOSHistoryGraph: View {
         name: String, points: [CodexUsageHistoryPoint], latest: CodexUsageHistoryPoint?
     ) -> String {
         guard let latest else { return "\(name) data unavailable" }
-        let peak = points.map(\.usedPercent).max() ?? latest.usedPercent
+        let peak = points.lazy.map(\.usedPercent).max() ?? latest.usedPercent
         let range: String
         // A daily point sits at the start of its day, the latest reading at its own instant.
         if let first = points.first,

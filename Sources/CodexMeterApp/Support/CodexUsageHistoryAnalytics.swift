@@ -1105,7 +1105,7 @@ enum CodexUsageHistoryAnalytics {
     }
 
     private static func historicalProjection(from cycles: [[Observation]]) -> HistoricalProjection? {
-        let priorCyclePeaks = cycles.compactMap { $0.map(\.usedPercent).max() }
+        let priorCyclePeaks = cycles.compactMap { $0.lazy.map(\.usedPercent).max() }
 
         guard priorCyclePeaks.count >= 2 else {
             return nil
@@ -1354,7 +1354,7 @@ enum CodexUsageHistoryAnalytics {
                       abs($0.date.timeIntervalSince(sameMoment)) < abs($1.date.timeIntervalSince(sameMoment))
                   }),
                   abs(closest.date.timeIntervalSince(sameMoment)) <= 2 * 60 * 60,
-                  let peak = cycle.map(\.usedPercent).max() else {
+                  let peak = cycle.lazy.map(\.usedPercent).max() else {
                 return nil
             }
             return peak - closest.usedPercent
@@ -1484,12 +1484,12 @@ enum CodexUsageHistoryAnalytics {
         let fiveHourCutoff = now.addingTimeInterval(-(24 * 60 * 60))
         let weeklyCutoff = now.addingTimeInterval(-(7 * 24 * 60 * 60))
 
-        let fiveHourPeak = samples
+        let fiveHourPeak = samples.lazy
             .filter { $0.capturedAt >= fiveHourCutoff }
             .compactMap(\.fiveHour?.usedPercent)
             .max()
 
-        let weeklyPeak = samples
+        let weeklyPeak = samples.lazy
             .filter { $0.capturedAt >= weeklyCutoff }
             .compactMap(\.weekly?.usedPercent)
             .max()
@@ -1615,8 +1615,8 @@ struct CodexHistoryChart: Equatable {
     let latestFiveHour: CodexUsageHistoryPoint?
     let latestWeekly: CodexUsageHistoryPoint?
 
-    var weeklyPeak: Double? { weeklyPoints.map(\.usedPercent).max() }
-    var fiveHourPeak: Double? { fiveHourPoints.map(\.usedPercent).max() }
+    var weeklyPeak: Double? { weeklyPoints.lazy.map(\.usedPercent).max() }
+    var fiveHourPeak: Double? { fiveHourPoints.lazy.map(\.usedPercent).max() }
     var isEmpty: Bool { fiveHourPoints.isEmpty && weeklyPoints.isEmpty }
 }
 
