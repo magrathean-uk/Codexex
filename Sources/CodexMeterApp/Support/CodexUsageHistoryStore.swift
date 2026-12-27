@@ -193,13 +193,15 @@ actor CodexUsageHistoryStore {
                 removeExpiredDamagedCopyLocked()
                 let stored = try readSamplesLocked()
                 let known = addingUnsaved(to: stored)
-                let samples = trim(assigningEarlierReadings(in: known, to: scope), now: now)
+                let assigned = assigningEarlierReadings(in: known, to: scope)
+                let samples = trim(assigned, now: now)
                 // Readings from the future mean that the clock is behind, so this is no moment to delete any.
                 let clockIsBehind = stored.contains { $0.capturedAt > now.addingTimeInterval(futureTolerance) }
-                if samples != stored {
+                let kept = clockIsBehind ? assigned : samples
+                if kept != stored {
                     // Without a save the file still offers the earlier readings to every workspace, so none gets them.
-                    guard clockIsBehind == false, saveLocked(samples) else { return trim(known, now: now) }
-                } else if clockIsBehind == false {
+                    guard saveLocked(kept) else { return trim(known, now: now) }
+                } else {
                     unsavedSamples.removeAll()
                     persistenceFailureDescription = nil
                 }

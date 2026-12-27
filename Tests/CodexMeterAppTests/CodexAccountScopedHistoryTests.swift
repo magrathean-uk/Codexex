@@ -209,6 +209,27 @@ final class CodexAccountScopedHistoryTests: XCTestCase {
         }
     }
 
+    func testALoadWithTheClockBehindStillSavesTheNewMarkAndDeletesNothing() async throws {
+        let url = fileURL()
+        defer { try? FileManager.default.removeItem(at: url.deletingLastPathComponent()) }
+        let store = CodexUsageHistoryStore(fileURL: url)
+        let behind = now.addingTimeInterval(-3_600)
+        for (date, used) in [(behind, 40.0), (now, 60)] {
+            _ = await store.append(snapshot: snapshot(email: "a@example.test", at: date, used: used), now: date)
+        }
+        let scopes = ["workspace-1", "workspace-2"].map {
+            snapshot(email: "a@example.test", at: now, used: 0, workspace: $0).accountScope
+        }
+
+        let first = await store.load(now: behind, scope: scopes[0])
+        XCTAssertEqual(first.map { $0.weekly?.usedPercent }, [40])
+        let relaunched = CodexUsageHistoryStore(fileURL: url)
+        let second = await relaunched.load(now: now, scope: scopes[1])
+        XCTAssertTrue(second.isEmpty)
+        let firstAgain = await relaunched.load(now: now, scope: scopes[0])
+        XCTAssertEqual(firstAgain.map { $0.weekly?.usedPercent }, [40, 60])
+    }
+
     func testAnUnreadableFolderGivesNoEarlierReadingsToAWorkspace() async throws {
         // The store cannot even take the lock, so it answers from its copy of the file.
         for appending in [false, true] {
