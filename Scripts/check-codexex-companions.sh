@@ -32,6 +32,27 @@ assert event["cwd"] == "/tmp/Codexex"
 assert event["tool"] == "Bash"
 PY
 
+# A payload that is not an object gets the same fallback as one that is not JSON.
+mkdir "$tmp_dir/hook-fallback"
+for payload in '[]' '[1]' 'null' '"text"' '3' 'not json' '' '{}' "$sample"; do
+  printf '%s' "$payload" | CODEXEX_HOOK_LOG_DIR="$tmp_dir/hook-fallback" "$repo_root/Scripts/codexex-hook-event.sh" Stop
+done
+python3 - "$tmp_dir/hook-fallback" <<'PY'
+import json
+import pathlib
+import sys
+
+# The test can run across midnight, which starts a second file.
+files = sorted(pathlib.Path(sys.argv[1]).glob("*.jsonl"))
+events = [json.loads(line) for path in files for line in path.read_text(encoding="utf-8").splitlines()]
+fields = ("event", "cwd", "tool", "session_id", "turn_id", "status")
+assert all(set(event) == {"captured_at", *fields} for event in events), events
+rows = [tuple(event[name] for name in fields) for event in events]
+assert rows == [("Stop", None, None, None, None, None)] * 8 + [
+    ("Stop", "/tmp/Codexex", "Bash", "s", "t", "completed")
+], rows
+PY
+
 mkdir -p "$tmp_dir/sessions"
 cat >"$tmp_dir/sessions/session-1.jsonl" <<'JSONL'
 {"timestamp":"2026-05-06T09:00:00.000Z","type":"session_meta","payload":{"id":"session-1","cwd":"/tmp/Codexex"}}
@@ -172,6 +193,109 @@ status = json.loads(subprocess.run(
 assert {row["id"]: row["totalTokens"] for row in status["sessionAutopsies"]} == {"parent": 200, "fork": 30}, status
 # The repeated row carries the newer limits, and a copied row carries old ones with a new time.
 assert status["resetWindows"]["primary"]["usedPercent"] == 8, status
+PY
+
+# A row with a malformed part is left out and counted, and the rows around it stay.
+python3 - "$repo_root/Scripts/codexex-status.sh" "$tmp_dir/malformed" <<'PY'
+import json
+import os
+import subprocess
+import sys
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+
+script, root = sys.argv[1], Path(sys.argv[2])
+
+
+def row(kind, minute, limits=None, **payload):
+    stamp = f"2020-05-06T09:{minute:02}:00.000Z"
+    return {"timestamp": stamp, "type": kind, "payload": payload, "rate_limits": limits}
+
+
+def tokens(minute, info, limits=None, **payload):
+    return row("event_msg", minute, limits, type="token_count", info=info, **payload)
+
+
+def usage(total, cumulative=None, **counts):
+    info = {"last_token_usage": {"input_tokens": total, "output_tokens": 0, "total_tokens": total, **counts}}
+    return {**info, "total_token_usage": {"total_tokens": cumulative}} if cumulative else info
+
+
+def read(name, rows):
+    folder = root / name
+    folder.mkdir(parents=True)
+    (folder / "file.jsonl").write_text("\n".join(json.dumps(item) for item in rows))
+    result = subprocess.run([script], stdout=subprocess.PIPE, env={**os.environ, "CODEXEX_SESSIONS_DIR": str(folder)})
+    assert result.returncode == 0, name
+    return json.loads(result.stdout)
+
+
+header = row("session_meta", 0, id="demo", cwd="/tmp/App", model="demo-model")
+limits = {"primary": {"used_percent": 0, "window_minutes": 300, "resets_at": 1778079600}, "plan_type": "pro"}
+before, after = tokens(1, usage(100, 100), limits), tokens(9, usage(20, 120))
+malformed = [[1], "text", 7, {"last_token_usage": [1]}, {"last_token_usage": "text"}]
+malformed += [
+    {"last_token_usage": {"total_tokens": 5, name: value}}
+    for name in ("total_tokens", "input_tokens", "cached_input_tokens", "output_tokens")
+    for value in ("?", [1], True)
+]
+malformed += [usage(value) for value in ("5", {}, -1, 1.5, float("nan"), float("inf"), 10 ** 400)]
+malformed += [{**usage(5), "total_token_usage": value} for value in ([1], {"total_tokens": [1]})]
+
+
+def check_malformed(index):
+    info = malformed[index]
+    status = read(f"counts-{index}", [header, before, tokens(5, info), after])
+    assert (status["entries"], status["unreadableEntries"], status["totalTokens"]) == (2, 1, 120), (info, status)
+    assert status["resetWindows"]["primary"]["usedPercent"] == 0, (info, status)
+    assert status["limitsObservedAt"] == "2020-05-06T09:01:00.000Z", (info, status)
+
+
+with ThreadPoolExecutor(4) as pool:
+    list(pool.map(check_malformed, range(len(malformed))))
+
+# With nothing readable left the reading is unavailable, which differs from an empty folder.
+status = read("only-malformed", [header, tokens(5, [1])])
+assert (status["entries"], status["unreadableEntries"]) == (0, 1), status
+assert status["cacheReadPressure"]["level"] == "unknown", status
+assert status["cacheReadPressure"]["detail"] == "No token row could be read.", status
+assert status["resetWindows"]["primary"] is None, status
+
+# A missing or null part is not malformed, and neither is the row after a compaction.
+status = read("missing", [
+    header, before, tokens(2, None), tokens(3, {}), tokens(4, {"last_token_usage": None}),
+    row("event_msg", 5, type="token_count"), tokens(6, {"last_token_usage": {"total_tokens": 20}}),
+    tokens(7, {**usage(500, 120, input_tokens=0), "model_context_window": 1000}),
+])
+assert (status["entries"], status["unreadableEntries"], status["totalTokens"]) == (3, 0, 120), status
+assert status["contextWindowPercent"] == 50, status
+
+# A malformed row between a row and its copy does not make the copy count again.
+status = read("copied", [header, before, tokens(5, [1]), tokens(6, usage(100, 100))])
+assert (status["entries"], status["unreadableEntries"], status["totalTokens"]) == (1, 1, 100), status
+
+# Fields that name or group a row fall back to the last usable value and keep its counts.
+for index, value in enumerate(([1], {"a": 1}, True)):
+    window = {"used_percent": [value], "window_minutes": "300", "resets_at": [value]}
+    status = read(f"names-{index}", [
+        header, row("turn_context", 2, turn_id="turn", cwd=value, model=value), row("turn_context", 2, turn_id=value),
+        row("event_msg", 3, type="exec_command_end", turn_id=value),
+        {**tokens(4, {**usage(100), "model_context_window": value}, turn_id=value), "timestamp": value},
+        tokens(5, usage(20), {"primary": window, "plan_type": value}),
+    ])
+    session = status["sessionAutopsies"][0]
+    assert (session["id"], session["project"], session["model"]) == ("demo", "App", "demo-model"), status
+    assert (session["commandCount"], status["totalTokens"], status["unreadableEntries"]) == (1, 120, 0), status
+    assert status["contextWindowPercent"] is None, status
+    unavailable = {"usedPercent": None, "windowMinutes": None, "resetsAt": None}
+    assert (status["resetWindows"]["primary"], status["planType"]) == (unavailable, None), status
+
+    status = read(f"header-{index}", [
+        row("session_meta", 0, id=value, forked_from_id=value, cwd=value, model=value), after
+    ])
+    session = status["sessionAutopsies"][0]
+    assert (session["id"], session["project"], session["model"]) == ("file", None, "unknown"), status
+    assert status["totalTokens"] == 20, status
 PY
 
 checkout="$tmp_dir/check out"
