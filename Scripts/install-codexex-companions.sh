@@ -33,7 +33,7 @@ config_path = codex_home / "config.toml"
 hook_script = codex_home / "codexex-hook-event.sh"
 feature = "\n[features]\ncodex_hooks = true\n"
 # An appended key would belong to the last table, and a second features table is invalid.
-sets_features = re.compile(rb'^[ \t]*(\[[ \t]*"?features"?[ \t]*[].]|"?features"?[ \t]*[.=])', re.MULTILINE)
+sets_features = re.compile(rb"""^[ \t]*(\[[ \t]*["']?features["']?[ \t]*[].]|["']?features["']?[ \t]*[.=])""", re.MULTILINE)
 
 
 def new_hooks(original):
@@ -64,10 +64,14 @@ def new_config(original):
 def write(path, content, mode):
     # The mode "x" never replaces a file that is already there.
     with open(path, "xb", opener=lambda name, flags: os.open(name, flags, 0o600)) as handle:
-        handle.write(content)
-        handle.flush()
-        os.fsync(handle.fileno())
-    os.chmod(path, mode)
+        try:
+            handle.write(content)
+            handle.flush()
+            os.fsync(handle.fileno())
+            os.chmod(path, mode)
+        except BaseException:
+            os.unlink(path)
+            raise
 
 
 class Change:
@@ -99,10 +103,13 @@ def back_up(path, content):
     stamp = datetime.now().strftime("%Y%m%d%H%M%S")
     for attempt in itertools.count():
         backup = Path(f"{path}.codexex-backup-{stamp}" + (f"-{attempt}" if attempt else ""))
-        if not os.path.lexists(backup):
-            backups.append(backup)
+        try:
             write(backup, content, path.stat().st_mode & 0o7777)
-            return backup
+        except FileExistsError:
+            continue
+        # Only now is the file known to come from this run, and not from another one in the same second.
+        backups.append(backup)
+        return backup
 
 
 changes, switched, backups = [], [], []
@@ -138,8 +145,7 @@ except BaseException as error:
         kept = ", ".join(str(old) for old in (change.folder / "old" for change in switched) if os.path.lexists(old))
         sys.exit(f"The install failed ({error}) and could not be undone ({failure}). Previous versions: {kept}")
     for backup in backups:
-        if os.path.lexists(backup):
-            os.unlink(backup)
+        os.unlink(backup)
     for change in changes:
         shutil.rmtree(change.folder, ignore_errors=True)
     if isinstance(error, OSError):

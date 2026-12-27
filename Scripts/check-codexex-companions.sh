@@ -202,7 +202,7 @@ for entries in hooks.values():
     assert Path(shlex.split(command)[0]).is_file(), command
 PY
 
-for config in $'[features]\nother = true\n\n[mcp_servers.demo]\ncommand = "demo"' 'features.other = true'; do
+for config in $'[features]\nother = true\n\n[mcp_servers.demo]\ncommand = "demo"' 'features.other = true' $'[\'features\']\ncodex_hooks = true' "'features'.other = true"; do
   printf '%s\n' "$config" >"$codex_home/config.toml"
   install_companions >/dev/null
   diff <(printf '%s\n' "$config") "$codex_home/config.toml"
@@ -243,6 +243,7 @@ import shutil
 import stat
 import subprocess
 import sys
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 scripts, root = Path(sys.argv[1]), Path(sys.argv[2])
@@ -359,6 +360,14 @@ assert sorted(path.name for path in (base / "dotfiles").iterdir()) == ["config.t
 command = base / "home" / "codexex-hook-event.sh"
 assert command.read_bytes() == (scripts / "codexex-hook-event.sh").read_bytes()
 assert stat.S_IMODE(command.stat().st_mode) == 0o755
+
+# Attempts at the same time do not take or remove each other's backups.
+base = home("parallel")
+with ThreadPoolExecutor(6) as pool:
+    results = list(pool.map(lambda _: install(base), range(6)))
+assert all(result.returncode == 0 for result in results), results
+kept = [path.read_text() for path in (base / "home").glob("hooks.json.codexex-backup-*")]
+assert len(kept) == 6 and hooks_text in kept, kept
 
 # A command that is a link is replaced itself, so the file it led to stays as it was.
 base = home("linked-command")
