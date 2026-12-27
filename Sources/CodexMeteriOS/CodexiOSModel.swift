@@ -143,6 +143,10 @@ final class CodexiOSModel {
     /// The waiting time that OpenAI asked for, so that a background wake and the open app both keep to it.
     nonisolated static let retryDeadlineKey = "ios.quotaRetryNotBefore"
     private static let longestRetryWait: TimeInterval = 24 * 60 * 60
+    /// Whose allowance the widget and the Live Activity hold, as the opaque local mark. It stays in the app's
+    /// own defaults, because the reading in the App Group names no account.
+    nonisolated static let widgetQuotaOwnerKey = "ios.widgetQuotaOwner"
+    nonisolated static let liveActivityOwnerKey = "ios.liveActivityOwner"
 
     init(
         service: any CodexiOSServiceProtocol = CodexiOSService(),
@@ -344,6 +348,7 @@ final class CodexiOSModel {
             await restoreLastReading(accountGeneration: accountGeneration)
         }
         await recoverLiveActivity()
+        await endLiveActivityOfAnotherAccount()
         await synchronizeWidgetAvailability()
         guard startupIsCurrent(
             accountGeneration: accountGeneration,
@@ -1048,6 +1053,7 @@ final class CodexiOSModel {
                 return
             }
             applyLiveActivityState(state)
+            if state.isRunning { recordOwner(snapshot.accountScope, forKey: Self.liveActivityOwnerKey) }
             isLiveActivityStale = false
             liveActivityMessage = nil
             statusMessage = state.isRunning
@@ -1065,6 +1071,7 @@ final class CodexiOSModel {
         beginLiveActivityOperation()
         defer { endLiveActivityOperation() }
         let state = await liveActivityManager.stop()
+        defaults.removeObject(forKey: Self.liveActivityOwnerKey)
         guard generation == liveActivityGeneration else { return }
         applyLiveActivityState(state)
         isLiveActivityStale = false
@@ -1311,6 +1318,7 @@ final class CodexiOSModel {
 
     private func markLiveActivityStale(checkStartedAt: Date) async {
         guard previewModeEnabled == false, snapshot != nil || isLiveActivityRunning else { return }
+        if await endLiveActivityOfAnotherAccount() { return }
         let generation = liveActivityGeneration
         beginLiveActivityOperation()
         defer { endLiveActivityOperation() }
@@ -1360,6 +1368,12 @@ final class CodexiOSModel {
     private func updateLiveActivity(with snapshot: CodexSnapshot?) async {
         // Sample readings must never reach a live activity.
         guard previewModeEnabled == false, let snapshot else { return }
+        let showsAllowance = CodexLiveActivityPresentation.state(snapshot: snapshot, showFiveHour: false) != nil
+        if showsAllowance == false, belongsToOther(than: snapshot.accountScope, key: Self.liveActivityOwnerKey) {
+            // The activity could only keep its last reading, and that is another account's.
+            await stopLiveActivity(announce: false)
+            return
+        }
         let generation = liveActivityGeneration
         beginLiveActivityOperation()
         defer { endLiveActivityOperation() }
@@ -1371,10 +1385,34 @@ final class CodexiOSModel {
         )
         guard generation == liveActivityGeneration else { return }
         applyLiveActivityState(state)
+        if state.isRunning, showsAllowance { recordOwner(snapshot.accountScope, forKey: Self.liveActivityOwnerKey) }
         // Without a weekly period the activity keeps its previous reading, marked as old.
-        isLiveActivityStale = state.isRunning
-            && CodexLiveActivityPresentation.state(snapshot: snapshot, showFiveHour: false) == nil
+        isLiveActivityStale = state.isRunning && showsAllowance == false
         scheduleBackgroundLiveActivityRefreshIfNeeded()
+    }
+
+    /// Ends an activity that shows another account than the saved one, as after a launch or a wake that
+    /// follows a change of account. Returns false when it may stay.
+    @discardableResult
+    private func endLiveActivityOfAnotherAccount() async -> Bool {
+        guard defaults.string(forKey: Self.liveActivityOwnerKey) != nil else { return false }
+        var scope = activeAccountScope
+        if scope == nil { scope = await service.savedAccount().flatMap { CodexAccountScope(account: $0) } }
+        guard let scope, belongsToOther(than: scope, key: Self.liveActivityOwnerKey) else { return false }
+        await stopLiveActivity(announce: false)
+        return true
+    }
+
+    /// True when the held allowance was recorded for another account, or for one that has no mark. An
+    /// allowance without a record is from a version that kept none, and a sign-out would have removed it.
+    private func belongsToOther(than scope: CodexAccountScope?, key: String) -> Bool {
+        guard let owner = defaults.string(forKey: key) else { return false }
+        return scope?.rawValue != owner
+    }
+
+    /// Kept as an empty text for an account without a mark, so no other account is taken for it.
+    private func recordOwner(_ scope: CodexAccountScope?, forKey key: String) {
+        defaults.set(scope?.rawValue ?? "", forKey: key)
     }
 
     private func invalidateLiveActivityOperations() {
@@ -1436,7 +1474,22 @@ final class CodexiOSModel {
     }
 
     private func publishWidgetData() {
-        widgetPublisher.publish(widgetUpdate())
+        let update = widgetUpdate()
+        switch update.quota {
+        case .updated where update.isPreview:
+            defaults.removeObject(forKey: Self.widgetQuotaOwnerKey)
+        case .updated:
+            if belongsToOther(than: snapshot?.accountScope, key: Self.widgetQuotaOwnerKey) {
+                // The merge keeps the newer of two readings, which is right only within one account.
+                widgetPublisher.publish(MonitoringWidgetUpdate(quota: .cleared))
+            }
+            recordOwner(snapshot?.accountScope, forKey: Self.widgetQuotaOwnerKey)
+        case .cleared:
+            defaults.removeObject(forKey: Self.widgetQuotaOwnerKey)
+        case .unchanged, .markedStale:
+            break
+        }
+        widgetPublisher.publish(update)
     }
 
     /// Per-source change for the widgets. A source this run did not check stays `.unchanged`,
@@ -1454,9 +1507,12 @@ final class CodexiOSModel {
         }
 
         // Still connected, but without a new allowance reading: the widget keeps the one it holds,
-        // with its own check time, instead of asking the person to connect.
+        // with its own check time, instead of asking the person to connect. Another account's reading goes.
+        let knownScope = checkedSnapshot?.accountScope ?? activeAccountScope
+        let holdsOtherAccount = (checkedSnapshot != nil || knownScope != nil)
+            && belongsToOther(than: knownScope, key: Self.widgetQuotaOwnerKey)
         let retained: MonitoringWidgetSourceChange<MonitoringWidgetQuotaReading> =
-            errorMessage != nil ? .markedStale : .unchanged
+            holdsOtherAccount ? .cleared : errorMessage != nil ? .markedStale : .unchanged
         let quota: MonitoringWidgetSourceChange<MonitoringWidgetQuotaReading>
         if checkedSnapshot != nil, readingIsCurrent() == false {
             // Another model signed out or changed the account and has published that already.

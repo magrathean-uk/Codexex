@@ -33,6 +33,8 @@ enum CodexiOSSettingsKeys {
         discreetExternalSummary,
         CodexiOSSignInExpiryMarker.key,
         CodexiOSModel.retryDeadlineKey,
+        CodexiOSModel.widgetQuotaOwnerKey,
+        CodexiOSModel.liveActivityOwnerKey,
         // Written by earlier versions; a reset still deletes them.
         "ios.resetDisplayStyle",
         "ios.showPaceConfidence",

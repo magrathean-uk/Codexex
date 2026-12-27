@@ -767,7 +767,7 @@ final class CodexiOSModelTests: XCTestCase {
         let fiveHourOnly = CodexSnapshot(
             capturedAt: Date(),
             executablePath: "Codexex iOS Tests",
-            account: CodexAccount(authType: "chatgpt", email: nil, planType: "pro"),
+            account: CodexiOSPreviewData.snapshot().account,
             limits: [
                 CodexLimit(
                     id: "codex",
