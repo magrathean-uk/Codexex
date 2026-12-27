@@ -192,11 +192,13 @@ actor CodexUsageHistoryStore {
             return try withExclusiveFileLock {
                 removeExpiredDamagedCopyLocked()
                 let stored = try readSamplesLocked()
-                let samples = trim(assigningEarlierReadings(in: addingUnsaved(to: stored), to: scope), now: now)
+                let known = addingUnsaved(to: stored)
+                let samples = trim(assigningEarlierReadings(in: known, to: scope), now: now)
                 // Readings from the future mean that the clock is behind, so this is no moment to delete any.
                 let clockIsBehind = stored.contains { $0.capturedAt > now.addingTimeInterval(futureTolerance) }
-                if samples != stored, clockIsBehind == false {
-                    saveLocked(samples)
+                if samples != stored {
+                    // Without a save the file still offers the earlier readings to every workspace, so none gets them.
+                    guard clockIsBehind == false, saveLocked(samples) else { return trim(known, now: now) }
                 } else if clockIsBehind == false {
                     unsavedSamples.removeAll()
                     persistenceFailureDescription = nil
@@ -205,7 +207,7 @@ actor CodexUsageHistoryStore {
             }
         } catch {
             recordPersistenceFailure(error, operation: "load")
-            return trim(assigningEarlierReadings(in: addingUnsaved(to: cached?.samples ?? []), to: scope), now: now)
+            return trim(addingUnsaved(to: cached?.samples ?? []), now: now)
         }
     }
 
@@ -229,7 +231,8 @@ actor CodexUsageHistoryStore {
 
         do {
             return try withExclusiveFileLock {
-                let known = addingUnsaved(to: try readSamplesLocked())
+                let stored = try readSamplesLocked()
+                let known = addingUnsaved(to: stored)
                 let takesOverReadings = holdsEarlierReadings(known, of: scope)
                 var samples = trim(assigningEarlierReadings(in: known, to: scope), now: now)
                 let existing = samples.last { $0.accountScope == newSample.accountScope }
@@ -238,7 +241,7 @@ actor CodexUsageHistoryStore {
                     samples = trim(samples + [newSample], now: now)
                 }
                 if takesOverReadings || unsavedSamples.isEmpty == false {
-                    saveLocked(samples)
+                    guard saveLocked(samples) else { return appendWithoutSaving(newSample, to: stored, now: now) }
                 } else {
                     persistenceFailureDescription = nil
                 }
@@ -246,14 +249,23 @@ actor CodexUsageHistoryStore {
             }
         } catch {
             recordPersistenceFailure(error, operation: "add to")
-            var samples = assigningEarlierReadings(in: addingUnsaved(to: cached?.samples ?? []), to: scope)
-                .filter { $0.accountScope == newSample.accountScope }
-            if shouldSkipAppend(existing: samples.last, incoming: newSample) == false {
-                keepUntilSaved(newSample)
-                samples.append(newSample)
-            }
-            return trim(samples, now: now)
+            return appendWithoutSaving(newSample, to: cached?.samples ?? [], now: now)
         }
+    }
+
+    /// The series of the new reading's account when it could not be saved. Earlier readings stay unassigned:
+    /// the file may still offer them to another workspace.
+    private func appendWithoutSaving(
+        _ newSample: CodexUsageHistorySample,
+        to stored: [CodexUsageHistorySample],
+        now: Date
+    ) -> [CodexUsageHistorySample] {
+        var samples = addingUnsaved(to: stored).filter { $0.accountScope == newSample.accountScope }
+        if shouldSkipAppend(existing: samples.last, incoming: newSample) == false {
+            keepUntilSaved(newSample)
+            samples.append(newSample)
+        }
+        return trim(samples, now: now)
     }
 
     func persistenceFailure() -> String? {
@@ -306,7 +318,8 @@ actor CodexUsageHistoryStore {
     }
 
     /// Readings from before workspaces were told apart belong to the first workspace that is seen
-    /// with the same email address. They change their mark, so no later workspace can take them.
+    /// with the same email address. They change their mark, so no later workspace can take them. Use the
+    /// result only once it is saved: until then another workspace, store or launch still finds the old mark.
     private func assigningEarlierReadings(
         in samples: [CodexUsageHistorySample],
         to scope: CodexAccountScope?
@@ -380,13 +393,16 @@ actor CodexUsageHistoryStore {
         try? fileManager.removeItem(at: damagedFileURL)
     }
 
-    private func saveLocked(_ samples: [CodexUsageHistorySample]) {
+    /// False when the samples may not have been stored.
+    private func saveLocked(_ samples: [CodexUsageHistorySample]) -> Bool {
         do {
             try writeLocked(samples)
             unsavedSamples.removeAll()
             persistenceFailureDescription = nil
+            return true
         } catch {
             recordPersistenceFailure(error, operation: "save")
+            return false
         }
     }
 
