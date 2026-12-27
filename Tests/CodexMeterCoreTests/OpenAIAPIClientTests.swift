@@ -91,6 +91,31 @@ struct OpenAIAPIClientTests {
         #expect(report.usage.byModel == ["example": 4])
         #expect(report.costsByCurrency == ["USD": Decimal(string: "0.5")!])
     }
+    @Test func reportSkipsEmptyBucketsAndKeepsPartialCountersAndCostAdjustments() async throws {
+        let client = OpenAIAPIClient { request in
+            let body = request.url!.path.contains("usage")
+                ? #"""
+                {"data":[{"results":[]},
+                  {"results":[{"input_tokens":3,"output_tokens":2,"num_model_requests":1}]},
+                  {"results":[{"input_tokens":6,"output_tokens":4,"input_cached_tokens":0,"num_model_requests":2,"model":"m"}]}],
+                 "has_more":false}
+                """#
+                : #"""
+                {"data":[{"results":[{"amount":{"currency":"usd","value":2}}]},
+                  {"results":[]},
+                  {"results":[{"amount":{"currency":"EUR","value":4}},{"amount":{"currency":"USD","value":-1}}]}],
+                 "has_more":false}
+                """#
+            return (Data(body.utf8), Self.response(request))
+        }
+        let report = try await client.report(key: "sk-test-fixture", now: Date(timeIntervalSince1970: 1_800_000_000))
+        #expect(report.usage.byModel == ["Unspecified": 1, "m": 2])
+        #expect(report.usage.inputTokens == 9)
+        #expect(report.usage.outputTokens == 6)
+        #expect(report.usage.cachedInputCoverage == .partial(reported: 1, of: 2))
+        #expect(report.costsByCurrency == ["USD": 1, "EUR": 4])
+    }
+
     @Test func pageMarkerWithAPlusSignIsEscaped() async throws {
         let client = OpenAIAPIClient { request in
             let query = request.url!.query(percentEncoded: true)!
