@@ -243,7 +243,6 @@ import shutil
 import stat
 import subprocess
 import sys
-from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 scripts, root = Path(sys.argv[1]), Path(sys.argv[2])
@@ -251,7 +250,8 @@ feature = "\n[features]\ncodex_hooks = true\n"
 hooks_text = '{"hooks": {"Stop": [], "Other": [1]}, "mine": true}'
 config_text = 'model = "demo"\n\n[mcp_servers.demo]\ncommand = "demo"'
 
-# Stands in for python3 and lets the change of one active file fail, as on a disk with an error.
+# Stands in for python3. It lets the change of one active file fail, as on a disk with an error, or
+# plays a second install that creates each backup file a moment earlier.
 shim = root / "bin" / "python3"
 shim.parent.mkdir(parents=True)
 shim.write_text(f"""#!{sys.executable} -I
@@ -262,6 +262,15 @@ def failing(source, target):
         raise OSError("simulated failure")
     replace(source, target)
 os.replace = failing
+create, taken = os.open, set()
+def rivalled(path, flags, *rest, **options):
+    name = os.path.basename(path).split("-backup-")
+    if "RIVAL" in os.environ and len(name) == 2 and name[0] not in taken:
+        taken.add(name[0])
+        with open(path, "x") as handle:
+            handle.write("rival")
+    return create(path, flags, *rest, **options)
+os.open = rivalled
 sys.argv = sys.argv[2:]
 exec(compile(sys.stdin.read(), "installer", "exec"))
 """)
@@ -361,13 +370,13 @@ command = base / "home" / "codexex-hook-event.sh"
 assert command.read_bytes() == (scripts / "codexex-hook-event.sh").read_bytes()
 assert stat.S_IMODE(command.stat().st_mode) == 0o755
 
-# Attempts at the same time do not take or remove each other's backups.
+# Another install can take the name of a backup just before this one does. It keeps that file.
 base = home("parallel")
-with ThreadPoolExecutor(6) as pool:
-    results = list(pool.map(lambda _: install(base), range(6)))
-assert all(result.returncode == 0 for result in results), results
-kept = [path.read_text() for path in (base / "home").glob("hooks.json.codexex-backup-*")]
-assert len(kept) == 6 and hooks_text in kept, kept
+result = install(base, PATH=f"{shim.parent}{os.pathsep}{os.environ['PATH']}", FAIL_AT="", RIVAL="yes")
+assert result.returncode == 0, result
+for name, content in (("hooks.json", hooks_text), ("config.toml", config_text)):
+    kept = sorted(path.read_text() for path in (base / "home").glob(f"{name}.codexex-backup-*"))
+    assert kept == sorted([content, "rival"]), kept
 
 # A command that is a link is replaced itself, so the file it led to stays as it was.
 base = home("linked-command")
