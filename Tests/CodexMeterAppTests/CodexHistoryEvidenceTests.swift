@@ -57,6 +57,37 @@ final class CodexHistoryEvidenceTests: XCTestCase {
         )
     }
 
+    func testClearingAReadingAlwaysDropsItsDisplayedHistoryAndCanKeepLocalActivity() {
+        let reading = snapshot(weeklyUsed: 42, weeklyReset: now.addingTimeInterval(3600))
+        let rows = [sample(daysAgo: 0, weekly: 42, scope: reading.accountScope?.rawValue)]
+        let history = CodexHistoryRepositoryState(
+            samples: rows, forecastSamples: rows,
+            insights: CodexUsageHistoryAnalytics.insights(snapshot: reading, samples: rows, now: now),
+            failure: "Incomplete", unassignedCount: 3
+        )
+        for keepLocal in [true, false] {
+            var state = CodexDashboardState()
+            state.applyLocalUsageResult(.available(LocalUsageFixtures.summary()), source: "local")
+            state.applySnapshot(reading, historyState: history)
+            XCTAssertEqual(state.lastUpdatedAt, reading.capturedAt)
+            XCTAssertEqual(state.usageHistory, rows)
+            XCTAssertEqual(state.usageHistoryFailure, "Incomplete")
+            XCTAssertEqual(state.unassignedHistoryCount, 3)
+            XCTAssertEqual(state.usageInsights, history.insights)
+
+            if keepLocal { state.clearSnapshot() } else { state.clearSnapshot(keepLocalUsage: false) }
+            XCTAssertNil(state.snapshot)
+            XCTAssertNil(state.lastUpdatedAt)
+            XCTAssertTrue(state.usageHistory.isEmpty)
+            XCTAssertNil(state.usageHistoryFailure)
+            XCTAssertEqual(state.unassignedHistoryCount, 0)
+            XCTAssertNil(state.usageInsights)
+            XCTAssertEqual(state.localUsageSummary != nil, keepLocal)
+            XCTAssertEqual(state.localUsageSourceKey, keepLocal ? "local" : nil)
+            XCTAssertEqual(state.localUsageLoadState, keepLocal ? .available : .idle)
+        }
+    }
+
     // MARK: #32 evidence
 
     func testMissingProjectionOrCurrentValueIsNeverNoPressure() {

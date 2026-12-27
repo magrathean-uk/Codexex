@@ -742,7 +742,7 @@ final class CodexMenuBarModel {
         previewModeEnabled = false
         apiMonitor.setPreview(false)
         authSession.apply(.previewDisabled)
-        dashboard.clearSnapshot(keepHistory: false, keepLocalUsage: false)
+        dashboard.clearSnapshot(keepLocalUsage: false)
         restartRefreshLoop()
         scheduleStaleDeadline()
 
@@ -784,7 +784,7 @@ final class CodexMenuBarModel {
                 guard self.refreshCoordinator.isCurrent(generation), self.isSigningOut else { return }
                 CodexLog.auth.log("signOut complete")
                 // The active subscription series leaves the display; it stays on disk under its own scope.
-                dashboard.clearSnapshot(keepHistory: false)
+                dashboard.clearSnapshot()
                 settingsStore.setLastAccountScope(nil)
                 cancelResetReminder()
                 authSession.apply(.signedOut("Signed out."))
@@ -853,7 +853,7 @@ final class CodexMenuBarModel {
         summarySnoozeFingerprint = settings.summarySnoozeFingerprint
         summarySnoozeExpiresAt = settings.summarySnoozeExpiresAt
         guard previewModeEnabled == false else { return }
-        dashboard.clearSnapshot(keepHistory: false, keepLocalUsage: false)
+        dashboard.clearSnapshot(keepLocalUsage: false)
         authSession.apply(.signedOut("Signed out."))
         // Leaving sample data makes the monitor read again what is saved, which can be nothing.
         apiMonitor.setPreview(true)
@@ -909,7 +909,7 @@ final class CodexMenuBarModel {
                 dashboard.setError(nil)
                 return
             }
-            dashboard.clearSnapshot(keepHistory: false)
+            dashboard.clearSnapshot()
             dashboard.setError(nil)
             cancelResetReminder()
             authSession.apply(CodexAuthFlow.signedOutEvent(for: response))
@@ -1307,7 +1307,7 @@ final class CodexMenuBarModel {
             lifecycle.deviceAuthPollTask = nil
             // Only the next reading names this account; what is shown or remembered can belong to another one.
             settingsStore.setLastAccountScope(nil)
-            dashboard.clearSnapshot(keepHistory: false)
+            dashboard.clearSnapshot()
             authSession.apply(.signedIn)
             completeOnboarding()
             CodexLog.auth.log("sign-in complete; refreshing snapshot")
