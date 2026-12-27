@@ -35,7 +35,6 @@ struct OpenAIAPIPresentationTests {
         let s = status(kind: .admin, report: true)
         #expect(s.headline == "Admin usage and costs")
         let labels = [OpenAIConnectionStatus.Capability.standardAccess, .adminReporting, .balance, .balanceOff, .balanceUnavailable].map(\.label)
-            + [OpenAIConnectionStatus.subscriptionCreditsLabel]
         #expect(Set(labels).count == labels.count)
     }
     @Test func phasesAreDistinct() {
@@ -142,14 +141,11 @@ struct OpenAIAPIPresentationTests {
             #expect(OpenAIAPIFormatting.balance(usedUp, locale: locale) == OpenAIAPIFormatting.currency(0, code: "USD", locale: locale))
         }
     }
-    @Test func creditsAreGroupedSignedAndUnitLabelled() {
+    @Test func creditsAreGroupedAndSigned() {
         let large = CodexCredits(hasCredits: true, unlimited: false, balance: "1234567.891")
         #expect(large.displayText(locale: locale) == "1,234,567.89")
-        #expect(large.unitText(locale: locale) == "1,234,567.89 credits")
         let negative = CodexCredits(hasCredits: true, unlimited: false, balance: "-12500.5")
         #expect(negative.displayText(locale: locale) == "-12,500.50")
-        #expect(negative.unitText(locale: locale) == "-12,500.50 credits (negative)")
-        #expect(CodexCredits(hasCredits: true, unlimited: true, balance: nil).unitText(locale: locale) == "Unlimited credit")
-        #expect(CodexCredits(hasCredits: true, unlimited: false, balance: nil).unitText(locale: locale) == "Unavailable")
+        #expect(negative.isNegativeBalance)
     }
 }

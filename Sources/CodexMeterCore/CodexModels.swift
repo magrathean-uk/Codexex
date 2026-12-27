@@ -43,7 +43,19 @@ public enum CodexAccountTier: String, Sendable, Codable, Equatable {
     }
 }
 
-/// OpenAI's own plan labels, keyed by the server value and the Mac helper's variant name alike.
+/// The form in which two spellings of one plan compare as equal, such as the server's
+/// "self_serve_business_usage_based" and "SelfServeBusinessUsageBased", which earlier Mac versions stored.
+public enum CodexPlanMark {
+    /// Server values that earlier Mac versions stored under the name of another variant.
+    private static let earlierNames = ["hc": "enterprise", "education": "edu"]
+
+    public static func normalized(_ planType: String?) -> String? {
+        let key = CodexPlan.key(planType)
+        return key.isEmpty ? nil : earlierNames[key] ?? key
+    }
+}
+
+/// OpenAI's own plan labels, keyed by the server value and the earlier Mac helper's variant name alike.
 private enum CodexPlan {
     static let table: [String: (label: String, tier: CodexAccountTier)] = [
         "free": ("Free", .other),
@@ -169,14 +181,6 @@ public struct CodexCredits: Sendable, Equatable, Codable {
             return "Unavailable"
         }
         return "None"
-    }
-
-    /// Display text with its unit, so a bare number is never read as dollars.
-    public func unitText(locale: Locale = .current) -> String {
-        let text = displayText(locale: locale)
-        if unlimited { return "Unlimited credit" }
-        guard balanceAmount != nil else { return text }
-        return isNegativeBalance ? "\(text) credits (negative)" : "\(text) credits"
     }
 
     public var isNegativeBalance: Bool {
@@ -403,16 +407,8 @@ public struct CodexQuotaWindow: Sendable, Equatable, Codable {
         usedPercent.clamped(to: 0 ... 100)
     }
 
-    public var remainingPercent: Double {
-        (100 - clampedUsedPercent).clamped(to: 0 ... 100)
-    }
-
     public var usedPercentText: String {
         CodexQuotaPercentFormatter.text(usedPercent: usedPercent, direction: .used)
-    }
-
-    public var remainingPercentText: String {
-        CodexQuotaPercentFormatter.text(usedPercent: usedPercent, direction: .left)
     }
 
     public func displayPercent(_ direction: CodexQuotaDisplayDirection) -> Double {

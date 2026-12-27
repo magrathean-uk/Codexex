@@ -74,14 +74,22 @@ public enum CodexChatGPTAuthParsing {
             ?? payload["chatgpt_plan_type"] as? String
             ?? payload["plan_type"] as? String
 
+        let profile = payload["https://api.openai.com/profile"] as? [String: Any]
+
         return CodexChatGPTJWTClaims(
-            email: payload["email"] as? String,
+            email: payload["email"] as? String ?? profile?["email"] as? String,
             accountID: accountID,
             planType: planType
         )
     }
 
-    private static func jwtPayload(_ token: String) -> [String: Any]? {
+    /// The Codex client sends the requests of such a workspace through a separate entry of OpenAI.
+    static func usesFedRAMPRouting(idToken: String) -> Bool {
+        let auth = jwtPayload(idToken)?["https://api.openai.com/auth"] as? [String: Any]
+        return auth?["chatgpt_account_is_fedramp"] as? Bool ?? false
+    }
+
+    static func jwtPayload(_ token: String) -> [String: Any]? {
         let parts = token.split(separator: ".")
         guard parts.count >= 2 else { return nil }
         var base64 = String(parts[1]).replacingOccurrences(of: "-", with: "+").replacingOccurrences(of: "_", with: "/")

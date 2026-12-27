@@ -4,7 +4,7 @@
   what stays on the device.
 - [Architecture](architecture.md) — repository map, widgets and the build commands.
 - [Runbook](development/runbook.md) — architecture, build loop, release checks and the
-  helper/XPC flow.
+  XPC flow.
 - [Trademarks](legal/trademarks.md) — Codexex's own and third-party names.
 - [Third-party notices](legal/third-party-notices.md) — the dependency inventory behind
   [NOTICE](../NOTICE).

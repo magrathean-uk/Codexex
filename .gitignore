@@ -17,8 +17,6 @@ AppStore/Releases/
 *.ipa
 .asc_out/
 
-# Rust helper build artefacts
-Helper/CodexexHelper/target/
 # --- secrets (clean-development) ---
 .env
 .env.*

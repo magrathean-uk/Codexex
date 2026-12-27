@@ -1,6 +1,6 @@
 # Codexex Privacy Policy
 
-Last updated: 24 December 2026
+Last updated: 26 December 2026
 
 Codexex is a local-first macOS and iOS companion for viewing Codex quota state, reset windows, local usage history, session burn, and forecasts.
 
@@ -22,13 +22,13 @@ Codexex may store or process the following on your device:
 - local Codex session usage data, project/model/session burn, cache-read pressure, tool-loop signals, model-overkill signals, and forecasts;
 - preview-mode settings and sample preview data;
 - appearance, onboarding, menu-bar, window, notification, and app preferences;
-- local helper/XPC state needed by the macOS app and bundled helper;
+- local XPC service state needed by the macOS app;
 - error messages and local logs visible on your machine;
 - optional OpenAI API keys, billing-session credentials and selected organization identifiers;
 - API validation results, usage and cost reports, and prepaid balance observations;
 - optional billing sign-in cookies and website data in the app's own browser storage.
 
-On iPhone and iPad, OAuth tokens are stored in the Apple Keychain for that device only. On the Mac, they are stored in a file inside the app's sandbox container that only your user account may read, and that Time Machine leaves out of backups. Local history and preferences are stored in the app sandbox. Backups of your iPhone, iPad or Mac, including iCloud Backup on iPhone and iPad, include history and preferences.
+On iPhone and iPad, OAuth tokens are stored in the Apple Keychain for that device only. On the Mac, they are stored in your login Keychain, which is not synchronised but can move to another Mac with Migration Assistant or a restored login Keychain. Local history and preferences are stored in the app sandbox. Backups of your iPhone, iPad or Mac, including iCloud Backup on iPhone and iPad, include history and preferences.
 
 Each reading in the history carries a hash of the account's email address and, where OpenAI names one, its workspace, so that the readings of different accounts stay apart. The hash is not secret: someone who has the file and guesses the address can confirm the guess.
 
@@ -106,7 +106,7 @@ Signing out keeps the usage history on your device. Readings older than 90 days 
 
 OAuth tokens remain on the device until you sign out, use Reset App or sign in again. On iPhone and iPad they are also removed when OpenAI no longer accepts them. A saved API credential remains until you replace it, disconnect monitoring or use Reset App.
 
-Deleting the app does not remove everything. Before you delete it, sign out and disconnect monitoring, or use Reset App. Deleting the app from an iPhone or iPad removes its history and settings, but the ChatGPT sign-in and a saved API credential can stay in the Keychain, and a new installation would use them again. On a Mac, the history, the settings and the sign-in stay in the folders `com.magrathean.CodexexApp` and `com.magrathean.CodexexApp.CodexexXPCService` in `~/Library/Containers`, and a saved API credential stays in the login Keychain. If you have already deleted the Mac app, you can delete these two folders.
+Deleting the app does not remove everything. Before you delete it, sign out and disconnect monitoring, or use Reset App. Deleting the app from an iPhone or iPad removes its history and settings, but the ChatGPT sign-in and a saved API credential can stay in the Keychain, and a new installation would use them again. On a Mac, the history and the settings stay in the folders `com.magrathean.CodexexApp` and `com.magrathean.CodexexApp.CodexexXPCService` in `~/Library/Containers`, and the sign-in and a saved API credential stay in the login Keychain. If you have already deleted the Mac app, you can delete these two folders.
 
 ChatGPT Sign out removes the subscription sign-in from the device and asks OpenAI to revoke its refresh token. If that request fails, for example without a connection, the sign-in is still removed from the device, but the token can stay valid at OpenAI until it expires there. API monitoring is managed separately. Disable automatic balance stops monitoring and retains browser sign-in. Disconnect monitoring attempts to remove the API credential and clears its browser data. This removes Codexex's own copy only: an API key stays valid until you delete it at OpenAI, and a billing session can stay valid there until it ends. Remove saved browser sign-in clears browser website data, and Reset App attempts to clear both. Browser sign-in can persist across retries and restarts until cleared.
 
@@ -117,7 +117,7 @@ We keep support, security, legal, business, and communication records only for a
 For controller records we hold, retention depends on the type of record and the risk involved. Support and customer communications are kept only while needed to answer the request, maintain the relationship, handle disputes, or preserve auditability. Security records are kept for investigation, defence, and abuse-prevention periods. Accounting, tax, company, contract, licensing, and business records are kept for the period required by law or for ordinary limitation periods, normally up to six years where relevant. We delete or anonymise records when they are no longer needed.
 ## Security
 
-Codexex is designed around local storage, Apple sandboxing, Apple Keychain, a bundled helper/XPC model on macOS, no Magrathean account or quota relay, encrypted APNs-token storage for optional Live Activity wakes, and no advertising or third-party analytics service. No method of storage or transmission is completely secure. You remain responsible for securing your device, Apple ID, OpenAI account, local logs, local history, backups, and any support material you send.
+Codexex is designed around local storage, Apple sandboxing, Apple Keychain, a bundled XPC service on macOS, no Magrathean account or quota relay, encrypted APNs-token storage for optional Live Activity wakes, and no advertising or third-party analytics service. No method of storage or transmission is completely secure. You remain responsible for securing your device, Apple ID, OpenAI account, local logs, local history, backups, and any support material you send.
 
 ## App Tracking Transparency
 

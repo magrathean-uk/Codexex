@@ -55,8 +55,9 @@ from that date.
 
 - First-use choice of ChatGPT subscription sign-in or OpenAI API access. Public API mode
   checks model access and organization Admin usage/cost reports.
-- ChatGPT sign-in uses an OAuth device-code flow; the macOS app uses a bundled Rust
-  helper behind a sandboxed XPC service.
+- ChatGPT sign-in uses an OAuth device-code flow. Both apps run the same Swift code; on the
+  Mac it runs inside a sandboxed XPC service. The system's proxy settings apply to the
+  connection; proxy environment variables do not.
 - An optional unofficial credit-balance reader is disabled until the user accepts a
   warning about account restriction, suspension or ban risk. It is not an official or
   provider-approved method. Validated credentials stay in the Keychain. On iPhone and
@@ -80,6 +81,16 @@ Activity wake path. The runbook records
 the [13 October 2026 background refresh receipt](development/runbook.md#ios-live-activity)
 and its locked-device limitation.
 
+### Where the sign-in is kept
+
+On iPhone and iPad the ChatGPT sign-in is in the Keychain of that device only. On the Mac it
+is in the login Keychain, like a saved API credential: it is not synchronised, but it can
+move to another Mac with Migration Assistant or a restored login Keychain. Earlier versions
+of the Mac app kept it in `auth.json` inside the sandbox container. At the first check after
+the update the app moves that sign-in to the Keychain and deletes the file. An older version
+of the app does not find the moved sign-in. A sign-in that OpenAI no longer accepts is
+removed from the iPhone or iPad; the Mac keeps it until you sign in again or sign out.
+
 ### Signing out and removing the app
 
 Signing out removes the ChatGPT sign-in from the device and asks OpenAI to revoke it. It
@@ -88,11 +99,11 @@ keeps the usage history on the device, stored apart for each account. Readings o
 Reset App deletes the history together with the settings, the sign-in and the API connection.
 
 Deleting the app does not remove everything. On a Mac, sign out and disconnect the API
-connection, or use Reset App, before you delete the app; otherwise the ChatGPT sign-in and
-the history stay in the app's container folders, and a saved API credential stays in the
-login Keychain. If you have already deleted it, the sign-in is in
-`~/Library/Containers/com.magrathean.CodexexApp.CodexexXPCService`. On iPhone and iPad,
-the ChatGPT sign-in and a saved API credential can stay in the Keychain, and a new
+connection, or use Reset App, before you delete the app; otherwise the history stays in the
+app's container folders, and the ChatGPT sign-in and a saved API credential stay in the
+login Keychain. If an earlier version was deleted without an update in between, its sign-in
+file is in `~/Library/Containers/com.magrathean.CodexexApp.CodexexXPCService`. On iPhone and
+iPad, the ChatGPT sign-in and a saved API credential can stay in the Keychain, and a new
 installation would use them again; sign out and disconnect monitoring, or use Reset App,
 before you delete the app.
 

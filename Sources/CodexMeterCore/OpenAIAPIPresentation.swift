@@ -104,8 +104,6 @@ public struct OpenAIConnectionStatus: Equatable, Sendable {
             self.hasError = hasError; self.lastSuccessfulCheck = lastSuccessfulCheck
         }
     }
-    /// The separate Codex subscription credit figure never shares a label with API balance or reports.
-    public static let subscriptionCreditsLabel = "ChatGPT subscription credits"
 
     public let phase: Phase
     public let capabilities: [Capability]

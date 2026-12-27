@@ -283,8 +283,7 @@ actor CodexUsageHistoryStore {
     }
 
     private static func planMark(_ planType: String?) -> String? {
-        let mark = (planType ?? "").trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        return mark.isEmpty ? nil : mark
+        CodexPlanMark.normalized(planType)
     }
 
     private func keepUntilSaved(_ sample: CodexUsageHistorySample) {
@@ -327,7 +326,7 @@ actor CodexUsageHistoryStore {
         guard let existing else { return false }
         guard existing.fiveHour == incoming.fiveHour,
               existing.weekly == incoming.weekly,
-              existing.planType == incoming.planType,
+              Self.planMark(existing.planType) == Self.planMark(incoming.planType),
               existing.codexCreditsBalance == incoming.codexCreditsBalance else {
             return false
         }

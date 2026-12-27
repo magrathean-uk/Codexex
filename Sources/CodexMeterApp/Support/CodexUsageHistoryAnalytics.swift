@@ -343,7 +343,7 @@ enum CodexUsageHistoryAnalytics {
                     usedPercent: window.usedPercent,
                     resetsAt: window.resetsAt,
                     windowDurationMinutes: window.windowDurationMinutes,
-                    planType: sample.planType
+                    planType: CodexPlanMark.normalized(sample.planType)
                 ))
             }
             if let window = sample.weekly {
@@ -352,7 +352,7 @@ enum CodexUsageHistoryAnalytics {
                     usedPercent: window.usedPercent,
                     resetsAt: window.resetsAt,
                     windowDurationMinutes: window.windowDurationMinutes,
-                    planType: sample.planType
+                    planType: CodexPlanMark.normalized(sample.planType)
                 ))
             }
         }
@@ -987,7 +987,7 @@ enum CodexUsageHistoryAnalytics {
                 usedPercent: window.usedPercent,
                 resetsAt: window.resetsAt,
                 windowDurationMinutes: window.windowDurationMinutes,
-                planType: sample.planType
+                planType: CodexPlanMark.normalized(sample.planType)
             )
         }
         .sorted { $0.date < $1.date }

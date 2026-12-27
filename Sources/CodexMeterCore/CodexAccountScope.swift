@@ -32,7 +32,7 @@ public struct CodexAccountScope: Sendable, Hashable, Codable {
         legacyRawValue = emailMark
     }
 
-    /// The only form in which the provider's account identifier leaves the sign-in code. Matches the Mac helper.
+    /// The only form in which the provider's account identifier leaves the sign-in code. The earlier Mac helper used the same form.
     public static func workspaceHash(accountID: String?) -> String? {
         guard let accountID, accountID.isEmpty == false else { return nil }
         return mark("codexex.workspace.v1|\(accountID)")

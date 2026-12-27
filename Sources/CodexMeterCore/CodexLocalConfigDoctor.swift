@@ -3,8 +3,6 @@ import Foundation
 public enum CodexLocalConfigDoctor {
     public static func report(
         hasSessionData: Bool,
-        hooksInstalled: Bool,
-        configPath: String,
         sessionsPath: String,
         latestSessionActivityAt: Date? = nil,
         now: Date = Date(),
@@ -30,16 +28,6 @@ public enum CodexLocalConfigDoctor {
                     kind: .staleSessionData,
                     title: "Stale local sessions",
                     detail: "No Codex token row has been seen in the last 24 hours."
-                )
-            )
-        }
-
-        if hooksInstalled == false {
-            issues.append(
-                CodexLocalConfigIssue(
-                    kind: .hooksNotInstalled,
-                    title: "Hooks not installed",
-                    detail: "Install local Codexex hooks in \(configPath) for live tool and approval events."
                 )
             )
         }

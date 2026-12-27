@@ -190,6 +190,23 @@ final class CodexAccountScopedHistoryTests: XCTestCase {
         XCTAssertEqual(samples.map(\.planType), ["plus", "pro"])
     }
 
+    func testTwoSpellingsOfOnePlanAreNoPlanChange() async throws {
+        let url = fileURL()
+        defer { try? FileManager.default.removeItem(at: url.deletingLastPathComponent()) }
+        let store = CodexUsageHistoryStore(fileURL: url)
+        _ = await store.append(
+            snapshot: snapshot(email: "a@example.test", at: now, used: 20, plan: "SelfServeBusinessUsageBased"),
+            now: now
+        )
+        let later = now.addingTimeInterval(60)
+        let samples = await store.append(
+            snapshot: snapshot(email: "a@example.test", at: later, used: 20, plan: "SELF_SERVE_BUSINESS_USAGE_BASED"),
+            now: later
+        )
+
+        XCTAssertEqual(samples.map(\.planType), ["selfservebusinessusagebased"], "The second reading repeats the first.")
+    }
+
     func testLegacyHistoryIsKeptApartAndNotAssignedToTheNextAccount() async throws {
         let url = fileURL()
         defer { try? FileManager.default.removeItem(at: url.deletingLastPathComponent()) }

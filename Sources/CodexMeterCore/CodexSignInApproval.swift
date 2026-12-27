@@ -43,15 +43,6 @@ public enum CodexSignInApprovalOutcome: Sendable, Equatable {
         }
     }
 
-    /// The action that moves the person forward, or nil when there is nothing left to do here.
-    public var nextAction: CodexSignInApprovalAction? {
-        switch self {
-        case .waiting, .stillPending, .codeCopied: .checkStatus
-        case .browserUnavailable: .openBrowser
-        case .timedOut, .expired, .cancelled: .startAgain
-        }
-    }
-
     /// A failure whose code can no longer be used, so only a new code helps.
     public static func isTerminalFailure(_ message: String) -> Bool {
         let normalized = message.lowercased()

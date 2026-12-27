@@ -252,7 +252,6 @@ public enum CodexLocalConfigSeverity: String, Codable, Sendable, Equatable {
 
 public enum CodexLocalConfigIssueKind: String, Codable, Sendable, Equatable {
     case missingSessionData
-    case hooksNotInstalled
     case staleSessionData
 }
 

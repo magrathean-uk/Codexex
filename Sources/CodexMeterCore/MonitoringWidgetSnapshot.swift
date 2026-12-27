@@ -60,15 +60,6 @@ public struct MonitoringWidgetSnapshot: Codable, Equatable, Sendable {
 
     public static let empty = Self()
 
-    /// The widget quota is always shown as left; text keeps sub-1% remainders distinct from exhaustion.
-    public var weeklyLeftText: String? { Self.leftText(used: weeklyUsedPercent, left: weeklyPercentLeft) }
-    public var fiveHourLeftText: String? { Self.leftText(used: fiveHourUsedPercent, left: fiveHourPercentLeft) }
-
-    private static func leftText(used: Double?, left: Int?) -> String? {
-        if let used { return CodexQuotaPercentFormatter.text(usedPercent: used, direction: .left) }
-        return left.map { "\($0)%" }
-    }
-
     /// Earliest-deadline staleness shared with the other presentations: failure, observation age, or a passed reset.
     public func quotaIsStale(at now: Date) -> Bool {
         quotaUpdatedAt == nil

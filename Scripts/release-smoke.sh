@@ -38,22 +38,11 @@ require_count() {
 
 require_file project.yml
 require_file AppStore/Codexex.entitlements
-require_file AppStore/CodexexHelper.entitlements
 require_file AppStore/CodexexXPCService.entitlements
-require_file Scripts/build-codexex-helper.sh
-require_file Scripts/embed-codexex-helper.sh
 require_file Scripts/check-codexex-companions.sh
-require_file Helper/CodexexHelper/Cargo.toml
-require_file Helper/CodexexHelper/src/auth.rs
-require_file Helper/CodexexHelper/src/connection.rs
-require_file Helper/CodexexHelper/src/flow_registry.rs
-require_file Helper/CodexexHelper/src/lib.rs
-require_file Helper/CodexexHelper/src/main.rs
-require_file Helper/CodexexHelper/src/protocol.rs
-require_file Helper/CodexexHelper/src/quota.rs
-require_file Helper/CodexexHelper/src/release_environment_gating.rs
-require_file Helper/CodexexHelper/src/secure_file_permissions.rs
-require_file Helper/CodexexHelper/src/state.rs
+require_file Sources/CodexMeterCore/CodexSignInService.swift
+require_file Sources/CodexMeterCore/CodexCredentialStore.swift
+require_file Sources/CodexMeterCore/CodexMacAccountSession.swift
 require_file Sources/CodexexXPCService/Info.plist
 require_file Sources/CodexMeteriOS/Info.plist
 require_file Sources/CodexMeterApp/PrivacyInfo.xcprivacy
@@ -70,35 +59,10 @@ reject_text "35F4.1" Sources/CodexMeterApp/PrivacyInfo.xcprivacy
 reject_text "35F4.1" Sources/CodexMeteriOS/PrivacyInfo.xcprivacy
 require_text "CodexexXPCService" project.yml
 require_count "ENABLE_HARDENED_RUNTIME: YES" 2 project.yml
-require_text "--options runtime" Scripts/embed-codexex-helper.sh
-require_count "Build Codexex Helper" 2 project.yml
-require_count "Embed Codexex Helper" 2 project.yml
-# These are literal Xcode build-setting expressions, not shell expansions.
-# shellcheck disable=SC2016
-require_count '- $(PROJECT_DIR)/Scripts/build-codexex-helper.sh' 2 project.yml
-# shellcheck disable=SC2016
-require_count '- $(PROJECT_DIR)/Scripts/embed-codexex-helper.sh' 2 project.yml
-require_count 'Helper/CodexexHelper/src/connection.rs' 2 project.yml
-require_count 'Helper/CodexexHelper/src/flow_registry.rs' 2 project.yml
-require_count 'Helper/CodexexHelper/src/release_environment_gating.rs' 2 project.yml
-require_count 'Helper/CodexexHelper/src/secure_file_permissions.rs' 2 project.yml
-# These are literal Xcode build-setting expressions, not shell expansions.
-# shellcheck disable=SC2016
-require_count '$(TARGET_BUILD_DIR)/$(CONTENTS_FOLDER_PATH)/Helpers/codexex-helper' 1 project.yml
-# shellcheck disable=SC2016
-require_text '$(TARGET_BUILD_DIR)/$(CONTENTS_FOLDER_PATH)/XPCServices/CodexexXPCService.xpc/Contents/Helpers/codexex-helper' project.yml
-require_text 'x86_64-apple-darwin' Scripts/build-codexex-helper.sh
-require_text 'CODEXEX_RUSTUP_TOOLCHAIN' Scripts/build-codexex-helper.sh
-require_text 'CODEXEX_HELPER_PREFLIGHT_ONLY' Scripts/build-codexex-helper.sh
-require_text 'CODEXEX_STRIP_BIN' Scripts/build-codexex-helper.sh
-require_text 'CARGO_PROFILE_RELEASE_STRIP=false' Scripts/build-codexex-helper.sh
-require_text "protocolVersion" Sources/CodexMeterCore/CodexServiceContracts.swift
-require_text "requestId" Sources/CodexMeterCore/CodexServiceContracts.swift
-require_text "CODEXEX_ENABLE_LEGACY_PROBE" Sources/CodexMeterCore/CodexAppServerProbe.swift
-require_text "Helpers/codexex-helper" Sources/CodexexXPCService/CodexHelperProcess.swift
+reject_text "codexex-helper" project.yml
 require_text "com.apple.security.app-sandbox" AppStore/Codexex.entitlements
 require_text "com.apple.security.app-sandbox" AppStore/CodexexXPCService.entitlements
-require_text "com.apple.security.inherit" AppStore/CodexexHelper.entitlements
+require_text "<key>JoinExistingSession</key>" Sources/CodexexXPCService/Info.plist
 require_text "ChatGPT/OpenAI sign-in" PRIVACY.md
 require_file Sources/CodexMeterApp/ThirdPartyNotices.txt
 require_file Sources/CodexMeteriOS/ThirdPartyNotices.txt
@@ -134,33 +98,6 @@ if git grep -n -i -F -- "$legacy_bucket_term" -- . ':(exclude)fastlane/metadata'
 fi
 
 bash Scripts/check-codexex-companions.sh
-bash -n Scripts/build-codexex-helper.sh
-bash -n Scripts/embed-codexex-helper.sh
-
-ARCHS="arm64 x86_64" CODEXEX_HELPER_PREFLIGHT_ONLY=YES \
-  bash Scripts/build-codexex-helper.sh
-
-configured_rustup="${CODEXEX_RUSTUP_BIN:-rustup}"
-rustup_bin="$(command -v "$configured_rustup" || true)"
-[[ -n "$rustup_bin" ]] || fail "rustup not found: $configured_rustup"
-rustup_toolchain="${CODEXEX_RUSTUP_TOOLCHAIN:-stable}"
-if ! cargo_bin="$("$rustup_bin" which --toolchain "$rustup_toolchain" cargo 2>/dev/null)"; then
-  fail "cargo is unavailable for rustup toolchain '$rustup_toolchain'"
-fi
-if ! rustc_bin="$("$rustup_bin" which --toolchain "$rustup_toolchain" rustc 2>/dev/null)"; then
-  fail "rustc is unavailable for rustup toolchain '$rustup_toolchain'"
-fi
-if ! rustdoc_bin="$("$rustup_bin" which --toolchain "$rustup_toolchain" rustdoc 2>/dev/null)"; then
-  fail "rustdoc is unavailable for rustup toolchain '$rustup_toolchain'"
-fi
-(
-  cd "$repo_root/Helper/CodexexHelper"
-  # Pin the selected toolchain and keep test output outside the checkout.
-  release_cargo_directory="$(dirname "$cargo_bin")"
-  PATH="$release_cargo_directory:$PATH" RUSTC="$rustc_bin" RUSTDOC="$rustdoc_bin" \
-    CARGO_TARGET_DIR="${CLEAN_DEV_BUILDS:-${TMPDIR:-/tmp}}/codexex-release-smoke-cargo" \
-    cargo test --locked --manifest-path Cargo.toml
-)
 
 if command -v xcodebuild >/dev/null 2>&1; then
   # An archive takes its numbers from the generated project, which can be older than project.yml.

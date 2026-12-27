@@ -10,10 +10,6 @@ public enum CodexSensitiveRedactor: Sendable {
         return output
     }
 
-    public static func redactedOptional(_ value: String?) -> String? {
-        value.map(redacted(_:))
-    }
-
     public static func safeErrorDescription(_ error: Error) -> String {
         redacted(error.localizedDescription)
     }

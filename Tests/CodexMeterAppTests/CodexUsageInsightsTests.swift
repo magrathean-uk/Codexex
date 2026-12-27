@@ -457,6 +457,23 @@ final class CodexUsageInsightsTests: XCTestCase {
         XCTAssertNil(projection(earlierPlans: ["plus", nil, nil]))
     }
 
+    func testStoredReadingsOfEitherPlanSpellingFeedTheEstimate() {
+        func week(_ weeksAgo: Int, plan: String, end: Double, through lastHour: Double = 167.5) -> [CodexUsageHistorySample] {
+            makeWeek(weeksAgo: weeksAgo, through: lastHour) { end * $0 / lastHour }.map {
+                CodexUsageHistorySample(capturedAt: $0.capturedAt, fiveHour: $0.fiveHour, weekly: $0.weekly, planType: plan)
+            }
+        }
+        let earlier = week(1, plan: "selfservebusinessusagebased", end: 90)
+            + week(2, plan: "self_serve_business_usage_based", end: 90)
+
+        let projection = CodexUsageHistoryAnalytics.forecast(
+            from: earlier + week(0, plan: "selfservebusinessusagebased", end: 2, through: 10),
+            series: .weekly
+        ).projectedPercentAtReset
+
+        XCTAssertEqual(projection ?? -1, 90, accuracy: 0.001)
+    }
+
     func testEarlierWeeksDoNotReplaceTheOwnPaceLateInTheWeek() {
         let earlier = makeEarlierWeeks(finals: [70, 70]) { end, hour in end * hour / 168 }
         let current = makeWeek(from: 71.5, through: 72) { 140 * $0 / 168 }
@@ -658,8 +675,8 @@ final class CodexUsageInsightsTests: XCTestCase {
     func testPreviewDataMatchesReferenceQuotaCards() throws {
         let snapshot = CodexPreviewData.snapshot(now: Date(timeIntervalSince1970: 1_800_000_000))
         let codex = try XCTUnwrap(snapshot.codexLimit)
-        XCTAssertEqual(codex.fiveHourWindow?.remainingPercentText, "92%")
-        XCTAssertEqual(codex.weeklyWindow?.remainingPercentText, "95%")
+        XCTAssertEqual(codex.fiveHourWindow?.percentText(.left), "92%")
+        XCTAssertEqual(codex.weeklyWindow?.percentText(.left), "95%")
     }
 
     func testPreviewLocalUsageMatchesReferenceEmptyState() {

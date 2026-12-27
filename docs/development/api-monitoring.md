@@ -29,7 +29,7 @@ Focused API/client lifecycle tests cover read-only public requests, precise repo
 
 Two inherited Codexex footer-render tests failed on a clean HEAD baseline because their bright-green pixel assertions inherited the light system theme. Fixtures use isolated settings and explicitly request dark appearance; the original assertions are preserved.
 
-The existing Codexex release-smoke preflight reports a missing `x86_64-apple-darwin` Rust target in the pre-existing stable toolchain. No toolchain changes were made. Local checks do not establish signed device behavior, App Store acceptance or provider approval.
+Local checks do not establish signed device behavior, App Store acceptance or provider approval.
 
 Sources: [OpenAI Models](https://developers.openai.com/api/reference/resources/models/methods/list), [OpenAI usage](https://developers.openai.com/api/reference/resources/admin/subresources/organization/subresources/usage/methods/completions), [OpenAI costs](https://developers.openai.com/api/reference/resources/admin/subresources/organization/subresources/usage/methods/costs), [Anthropic Models](https://platform.claude.com/docs/en/api/models/list), [Claude Code CLI authentication](https://code.claude.com/docs/en/cli-reference), [Claude authentication boundaries](https://code.claude.com/docs/en/legal-and-compliance).
 

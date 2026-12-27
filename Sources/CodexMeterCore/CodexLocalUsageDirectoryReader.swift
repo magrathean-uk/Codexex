@@ -250,9 +250,6 @@ public enum CodexLocalUsageDirectoryReader {
     ) -> CodexLocalUsageSummary {
         let configReport = CodexLocalConfigDoctor.report(
             hasSessionData: index.entries.isEmpty == false,
-            // Never claim that hooks are missing: the sandbox hides the hooks file, and the app reads no hook events.
-            hooksInstalled: true,
-            configPath: defaultConfigURL().path,
             sessionsPath: rootURL.path,
             latestSessionActivityAt: index.entries.map(\.timestamp).max(),
             now: capturedAt
@@ -720,16 +717,6 @@ public enum CodexLocalUsageDirectoryReader {
         return defaultCodexHomeURL()
             .appending(path: ".codex", directoryHint: .isDirectory)
             .appending(path: "sessions", directoryHint: .isDirectory)
-    }
-
-    public static func defaultConfigURL() -> URL {
-        if let codexHome = ProcessInfo.processInfo.environment["CODEX_HOME"],
-           codexHome.isEmpty == false {
-            return URL(fileURLWithPath: codexHome).appending(path: "config.toml")
-        }
-        return defaultCodexHomeURL()
-            .appending(path: ".codex", directoryHint: .isDirectory)
-            .appending(path: "config.toml")
     }
 
     private static func defaultCodexHomeURL() -> URL {

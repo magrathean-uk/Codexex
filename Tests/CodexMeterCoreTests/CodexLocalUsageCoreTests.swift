@@ -1235,23 +1235,19 @@ final class CodexLocalUsageCoreTests: XCTestCase {
         )
     }
 
-    func testConfigDoctorFlagsMissingHooksAndSessionData() {
+    func testConfigDoctorFlagsMissingSessionData() {
         let report = CodexLocalConfigDoctor.report(
             hasSessionData: false,
-            hooksInstalled: false,
-            configPath: "/Users/me/.codex/config.toml",
             sessionsPath: "/Users/me/.codex/sessions"
         )
 
-        XCTAssertEqual(report.issues.map(\.kind), [.missingSessionData, .hooksNotInstalled])
+        XCTAssertEqual(report.issues.map(\.kind), [.missingSessionData])
         XCTAssertEqual(report.severity, .warning)
     }
 
     func testConfigDoctorFlagsStaleSessionData() {
         let report = CodexLocalConfigDoctor.report(
             hasSessionData: true,
-            hooksInstalled: true,
-            configPath: "/Users/me/.codex/config.toml",
             sessionsPath: "/Users/me/.codex/sessions",
             latestSessionActivityAt: Date(timeIntervalSince1970: 1_000),
             now: Date(timeIntervalSince1970: 200_000)

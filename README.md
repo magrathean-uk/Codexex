@@ -14,9 +14,9 @@
 </p>
 
 - Native **macOS** menu bar app with an iPhone and iPad companion, written in Swift and SwiftUI.
-- A bundled **Rust** helper handles sign-in and quota requests behind a sandboxed XPC service.
-- Sign-in, quota history and local session analysis run and are stored on the device. The Keychain holds saved API credentials and the iPhone and iPad sign-in; the Mac app keeps its ChatGPT sign-in in an owner-only file inside its sandbox container.
-- Backups of an iPhone or iPad include the usage history and settings. The sign-in and the saved API credentials cannot move to another device with a backup.
+- Both apps sign in and read quota with the same Swift code, which on the Mac runs inside a sandboxed XPC service.
+- Sign-in, quota history and local session analysis run and are stored on the device. The Keychain holds saved API credentials and the ChatGPT sign-in.
+- Backups of an iPhone or iPad include the usage history and settings. The sign-in and the saved API credentials cannot move to another device with such a backup. On a Mac, both are in the login Keychain, which is not synchronised but can move to another Mac with Migration Assistant or a restored login Keychain.
 - Talks to ChatGPT and the OpenAI API. The optional iOS Live Activity registers the device's push token with `push.magrathean.uk`, which encrypts the token for storage and receives no account, quota or usage data.
 - Sends crash reports and daily anonymous usage counts to Magrathean's own servers, `crash.magrathean.uk` and `data.magrathean.uk`. The app has no setting for this; [PRIVACY.md](PRIVACY.md) describes what is sent.
 
@@ -36,7 +36,6 @@ To test the code and regenerate the Xcode project, run from the repository root:
 
 ```bash
 swift test
-cargo test --manifest-path Helper/CodexexHelper/Cargo.toml
 xcodegen generate --spec project.yml
 ```
 
@@ -69,6 +68,6 @@ is independent from OpenAI, Anthropic and Apple.
 
 ## Credits
 
-Built by [Magrathean UK](https://magrathean.uk). The helper uses crates from
-[openai/codex](https://github.com/openai/codex) under Apache-2.0; the full inventory is in
+Built by [Magrathean UK](https://magrathean.uk). Crash reports use
+[sentry-cocoa](https://github.com/getsentry/sentry-cocoa); the licences are in the
 [third-party notices](docs/legal/third-party-notices.md).

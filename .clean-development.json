@@ -8,16 +8,6 @@
   ],
   "depDirs": [],
   "lanes": {
-    "helper-tests": {
-      "host": "linux",
-      "cmd": "cargo test --locked --manifest-path Helper/CodexexHelper/Cargo.toml",
-      "reason": "Rust device-auth helper; CI runs this on ubuntu-latest"
-    },
-    "cargo-deny": {
-      "host": "linux",
-      "cmd": "cargo deny --manifest-path Helper/CodexexHelper/Cargo.toml check licenses bans sources",
-      "reason": "CI runs this on ubuntu-latest"
-    },
     "swift-test": {
       "host": "mac",
       "cmd": "swift test",
@@ -26,7 +16,7 @@
     "xcode-test": {
       "host": "mac",
       "cmd": "xcodegen generate --spec project.yml && xcodebuild -project CodexMeter.xcodeproj -scheme CodexMeterApp test",
-      "reason": "Xcode project, macOS app, XPC and signing settings"
+      "reason": "Xcode project, macOS app, XPC service and signing settings; no CI workflow builds these"
     },
     "companions-check": {
       "host": "mac",

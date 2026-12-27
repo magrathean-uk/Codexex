@@ -2,16 +2,32 @@
 
 ## Repository map
 
-- `Sources/CodexMeterCore/` contains shared quota models, formatting, local usage parsing, and service contracts.
+- `Sources/CodexMeterCore/` contains shared quota models, formatting, local usage parsing, service contracts, and the ChatGPT sign-in, token renewal and quota requests of both apps.
 - `Sources/CodexMeterApp/` contains the macOS menu bar app, onboarding, Settings, history, and local diagnostics.
 - `Sources/CodexMeteriOS/` contains the iPhone and iPad app.
 - `Sources/CodexMeterWidgets/` contains small/medium Home Screen quota and API-balance widgets, Lock Screen quota widgets and the Live Activity presentation.
-- `Sources/CodexexXPCService/` contains the sandbox bridge to the helper.
-- `Helper/CodexexHelper/` contains the Rust authentication and quota helper.
-- `Scripts/` contains helper packaging and optional local companion scripts.
+- `Sources/CodexexXPCService/` contains the sandboxed XPC service that runs the sign-in and quota code for the Mac app.
+- `Scripts/` contains release checks and optional local companion scripts.
 - `Tests/` contains Swift and XPC tests.
 - `project.yml` is the Xcode project source of truth. `Package.swift` is the Swift Package Manager adapter for local package tests.
 - `fastlane/metadata/` contains App Store metadata inputs.
+
+## Sign-in and quota
+
+The Mac app and the iPhone and iPad app use the same Swift code in `Sources/CodexMeterCore/`,
+mainly `CodexSignInService.swift` and `CodexCredentialStore.swift`, to sign in with a device
+code, renew tokens and read quota. It uses `URLSession` and no third-party package, so the
+system's proxy settings apply to the connection and proxy environment variables do not.
+
+On the Mac this code runs inside the sandboxed XPC service
+`com.magrathean.CodexexApp.CodexexXPCService`, which accepts only the signed app.
+Its `Info.plist` sets `JoinExistingSession`, because a service in a session of its own finds the login
+Keychain locked. macOS may ask about the Keychain only during a sign-in; a background check fails instead.
+`CodexMacAccountSession.swift` maps the results for the Mac app. The sign-in is kept in the
+login Keychain under the service `com.magrathean.CodexexApp.macOS` and is not synchronised.
+Earlier versions kept it in `auth.json` inside the sandbox container; the first check after
+the update moves it to the Keychain and deletes the file (`CodexLegacySignInFile.swift`).
+A sign-in that OpenAI no longer accepts is removed from the iPhone or iPad; the Mac keeps it until a new sign-in or a sign-out.
 
 ## Widgets
 
@@ -39,9 +55,8 @@ Run commands from the repository root:
 
 ```bash
 swift test
-cargo test --manifest-path Helper/CodexexHelper/Cargo.toml
 xcodegen generate --spec project.yml
 ```
 
 See the [runbook](development/runbook.md) for the full build loop, release checks,
-and the helper/XPC flow.
+and the XPC flow.
