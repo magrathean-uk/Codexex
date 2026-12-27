@@ -220,6 +220,126 @@ final class CodexiOSModelRefreshTests: XCTestCase {
         XCTAssertTrue(model.canAutoRefresh)
     }
 
+    // MARK: Notices that arrive late
+
+    private let pressureID = CodexiOSQuotaNotificationIdentifier.identifier(for: .fiveHourPressure)
+    private let reminderID = CodexiOSQuotaNotificationIdentifier.identifier(for: .fiveHourResetSoon)
+
+    /// The notification centre gets a request only after the person has done something that makes it obsolete.
+    func testARequestThatReachesTheCentreTooLateIsTakenBack() async throws {
+        enum Step: CaseIterable { case kindOff, allOff, discreet, reset, preview, signOut }
+        for holdsReminder in [false, true] {
+            for step in Step.allCases {
+                let name = "\(step), \(holdsReminder ? "reminder" : "notice")"
+                let center = LateNotificationCenter { ($0.fireDate != nil) == holdsReminder }
+                let defaults = makeDefaults()
+                defaults.set(true, forKey: CodexiOSSettingsKeys.quotaNotificationsEnabled)
+                let model = makeModel(
+                    service: ScriptedService([.loaded(reading(at: start, used: 92))]), defaults: defaults, center: center
+                )
+                let check = Task { await model.refresh() }
+                try await waitUntil { center.isHolding }
+
+                var change: Task<Void, Never>?
+                switch step {
+                case .kindOff: model.setQuotaNotification(holdsReminder ? .fiveHourResetSoon : .fiveHourPressure, enabled: false)
+                case .allOff: await model.setQuotaNotificationsEnabled(false)
+                case .discreet: change = Task { await model.discreetExternalSummaryDidChange(true) }
+                case .reset: await model.resetApp()
+                case .preview: model.enablePreviewMode()
+                case .signOut: await model.signOut()
+                }
+                try await Task.sleep(for: .milliseconds(20))
+                center.release()
+                await check.value
+                await change?.value
+                try await waitUntil { center.isIdle }
+                try await Task.sleep(for: .milliseconds(20))
+
+                let shown = center.delivered.merging(center.pending) { first, _ in first }
+                let recorded = Set((defaults.dictionary(forKey: CodexiOSSettingsKeys.quotaNotificationFingerprints) ?? [:]).keys)
+                switch step {
+                case .kindOff:
+                    XCTAssertEqual(Array(shown.keys), [holdsReminder ? pressureID : reminderID], name)
+                    XCTAssertEqual(recorded, ["account", holdsReminder ? "fiveHourPressure" : "fiveHourResetSoon"], name)
+                case .discreet:
+                    XCTAssertFalse(shown.isEmpty, name)
+                    XCTAssertFalse(shown.values.contains { $0.body.contains("92%") }, name)
+                case .allOff, .reset, .preview, .signOut:
+                    XCTAssertTrue(shown.isEmpty, name)
+                    XCTAssertTrue(recorded.isEmpty, name)
+                }
+            }
+        }
+    }
+
+    func testALateRequestOfThePreviousAccountDoesNotReplaceTheNewOne() async throws {
+        for holdsReminder in [false, true] {
+            let center = LateNotificationCenter { ($0.fireDate != nil) == holdsReminder }
+            let defaults = makeDefaults()
+            defaults.set(true, forKey: CodexiOSSettingsKeys.quotaNotificationsEnabled)
+            let signIn = SignInFlag()
+            let first = makeModel(
+                service: ScriptedService(
+                    [.loaded(reading(email: "first@example.invalid", at: start, used: 92))], signIn: signIn
+                ), defaults: defaults, center: center
+            )
+            let second = reading(email: "second@example.invalid", at: start, used: 95)
+            let other = makeModel(service: ScriptedService([.loaded(second)]), defaults: defaults, center: center)
+
+            let firstCheck = Task { await first.refresh() }
+            try await waitUntil { center.isHolding }
+            signIn.isCurrent = false
+            let secondCheck = Task { await other.refresh() }
+            try await waitUntil { other.isSignedIn }
+            try await Task.sleep(for: .milliseconds(20))
+            center.release()
+            await firstCheck.value
+            await secondCheck.value
+
+            XCTAssertTrue(center.delivered[pressureID]?.body.contains("95%") == true)
+            XCTAssertTrue(center.pending[reminderID]?.body.contains("95%") == true)
+            let recorded = defaults.dictionary(forKey: CodexiOSSettingsKeys.quotaNotificationFingerprints)
+            XCTAssertEqual(recorded?["account"] as? String, second.accountScope?.rawValue)
+
+            // Each notice still comes once for each window.
+            let sent = center.accepted.filter { $0.fireDate == nil }.count
+            let relaunched = makeModel(service: ScriptedService([.loaded(second)]), defaults: defaults, center: center)
+            await relaunched.refresh()
+            XCTAssertEqual(center.accepted.filter { $0.fireDate == nil }.count, sent)
+        }
+    }
+
+    func testARefusedReplacementLeavesNoReminderForAnotherTime() async {
+        let center = LateNotificationCenter { _ in false }
+        let defaults = makeDefaults()
+        defaults.set(true, forKey: CodexiOSSettingsKeys.quotaNotificationsEnabled)
+        func check(at time: TimeInterval, resetDelay: TimeInterval) async {
+            let window = CodexQuotaWindow(
+                usedPercent: 80, windowDurationMinutes: 300, resetsAt: start.addingTimeInterval(2 * 3_600 + resetDelay)
+            )
+            let snapshot = CodexSnapshot(
+                capturedAt: start.addingTimeInterval(time), executablePath: "Codexex iOS Tests",
+                account: CodexAccount(authType: "chatGPT", email: "person@example.invalid", planType: "plus"),
+                limits: [CodexLimit(id: "codex", rawLimitName: "Codex", bucket: .codex, primary: window, secondary: nil)]
+            )
+            await makeModel(service: ScriptedService([.loaded(snapshot)]), defaults: defaults, center: center).refresh()
+        }
+        await check(at: 0, resetDelay: 0)
+        let planned = center.pending[reminderID]
+        XCTAssertNotNil(planned)
+
+        center.refuses = true
+        await check(at: 60, resetDelay: 0)
+        XCTAssertEqual(center.pending[reminderID], planned, "The reminder for this very reset is still right.")
+        await check(at: 120, resetDelay: 3_600)
+        XCTAssertNil(center.pending[reminderID], "It would name a reset that has moved.")
+
+        center.refuses = false
+        await check(at: 180, resetDelay: 3_600)
+        XCTAssertEqual(center.pending[reminderID]?.fireDate, planned?.fireDate?.addingTimeInterval(3_600))
+    }
+
     // MARK: Expiry and reset
 
     func testASignInThatExpiredInABackgroundWakeIsNamedLaterUntilAReset() async throws {
@@ -263,7 +383,7 @@ final class CodexiOSModelRefreshTests: XCTestCase {
         history: CodexUsageHistoryStore? = nil,
         widgets: WidgetStoreStandIn? = nil,
         activity: any CodexiOSLiveActivityManaging = RecordingLiveActivity(),
-        center: RecordingNotificationCenter? = nil,
+        center: (any CodexiOSNotificationCenter)? = nil,
         push: PushStandIn? = nil,
         api: OpenAIMonitorModel? = nil,
         clock: SteppedTestClock? = nil
@@ -332,6 +452,44 @@ private final class SignInFlag: @unchecked Sendable {
         get { lock.withLock { value } }
         set { lock.withLock { value = newValue } }
     }
+}
+
+/// Holds the first matching request before it takes effect, as when the system answers late.
+@MainActor private final class LateNotificationCenter: CodexiOSNotificationCenter {
+    private(set) var pending: [String: CodexiOSNotificationRequest] = [:]
+    private(set) var delivered: [String: CodexiOSNotificationRequest] = [:]
+    private(set) var accepted: [CodexiOSNotificationRequest] = []
+    var refuses = false
+    private let holds: (CodexiOSNotificationRequest) -> Bool
+    private var held: CheckedContinuation<Void, Never>?
+    private var hasHeld = false
+    private var running = 0
+    var isHolding: Bool { held != nil }
+    var isIdle: Bool { running == 0 }
+
+    init(holds: @escaping (CodexiOSNotificationRequest) -> Bool) { self.holds = holds }
+
+    func release() { held?.resume(); held = nil }
+    func authorizationState(requestIfNeeded: Bool) async -> CodexNotificationAuthorizationState { .authorized }
+    func add(_ request: CodexiOSNotificationRequest) async -> Bool {
+        running += 1
+        defer { running -= 1 }
+        if hasHeld == false, holds(request) {
+            hasHeld = true
+            await withCheckedContinuation { held = $0 }
+        }
+        if refuses { return false }
+        accepted.append(request)
+        if request.fireDate == nil {
+            pending[request.identifier] = nil
+            delivered[request.identifier] = request
+        } else {
+            pending[request.identifier] = request
+        }
+        return true
+    }
+    func removePending(identifiers: [String]) { identifiers.forEach { pending[$0] = nil } }
+    func removeDelivered(identifiers: [String]) { identifiers.forEach { delivered[$0] = nil } }
 }
 
 private extension CodexiOSSnapshotOutcome {

@@ -92,24 +92,69 @@ final class CodexiOSNotificationPresenter: NSObject, UNUserNotificationCenterDel
     }
 }
 
+/// Puts the updates of every scheduler that shares one set of preferences, such as those of the open app and of
+/// a background check, one after the other. A request can reach the notification centre long after it was handed
+/// over, and it replaces any other one of its kind. So the next update starts once the previous one has settled.
+@MainActor
+final class CodexiOSQuotaNotificationUpdates {
+    private struct Shared {
+        weak var defaults: UserDefaults?
+        let updates: CodexiOSQuotaNotificationUpdates
+    }
+
+    private static var shared: [Shared] = []
+
+    static func of(_ defaults: UserDefaults) -> CodexiOSQuotaNotificationUpdates {
+        shared.removeAll { $0.defaults == nil }
+        if let known = shared.first(where: { $0.defaults === defaults }) { return known.updates }
+        let updates = CodexiOSQuotaNotificationUpdates()
+        shared.append(Shared(defaults: defaults, updates: updates))
+        return updates
+    }
+
+    /// Bumped when everything is cleared, so an update that was suspended or waiting cannot add requests
+    /// after a sign-out or reset.
+    private(set) var epoch = 0
+    private var isRunning = false
+    private var waiting: [CheckedContinuation<Void, Never>] = []
+
+    func invalidate() { epoch += 1 }
+
+    func begin() async {
+        guard isRunning else {
+            isRunning = true
+            return
+        }
+        await withCheckedContinuation { waiting.append($0) }
+    }
+
+    func end() {
+        if waiting.isEmpty { isRunning = false } else { waiting.removeFirst().resume() }
+    }
+}
+
 /// Plans quota notifications after a refresh and hands them to the notification
 /// centre. All computation is local; nothing leaves the device.
 @MainActor
 final class CodexiOSQuotaNotificationScheduler {
     private let center: any CodexiOSNotificationCenter
     private let defaults: UserDefaults
-    /// Bumped by `clear()` so an update that was suspended mid-flight cannot
-    /// add requests after a sign-out or reset.
-    private var epoch = 0
+    private let updates: CodexiOSQuotaNotificationUpdates
 
     init(center: any CodexiOSNotificationCenter, defaults: UserDefaults) {
         self.center = center
         self.defaults = defaults
+        updates = .of(defaults)
     }
 
     var isEnabled: Bool {
         get { defaults.bool(forKey: CodexiOSSettingsKeys.quotaNotificationsEnabled) }
         set { defaults.set(newValue, forKey: CodexiOSSettingsKeys.quotaNotificationsEnabled) }
+    }
+
+    /// The choices as they are now. They can change while a request is handed over.
+    private var preferences: CodexQuotaNotificationPreferences {
+        CodexQuotaNotificationPreferences(choicesIn: defaults, discreet: CodexDiscreetPreference.isEnabled(defaults))
     }
 
     private var receipts: CodexQuotaNotificationReceipts {
@@ -139,9 +184,13 @@ final class CodexiOSQuotaNotificationScheduler {
         isCurrent: () -> Bool = { true }
     ) async {
         guard isEnabled else { return }
-        let startEpoch = epoch
+        let startEpoch = updates.epoch
+        await updates.begin()
+        defer { updates.end() }
+        func isWanted() -> Bool { isEnabled && startEpoch == updates.epoch && isCurrent() }
+        guard isWanted() else { return }
         let authorization = await center.authorizationState(requestIfNeeded: false)
-        guard startEpoch == epoch, isCurrent() else { return }
+        guard isWanted() else { return }
         guard authorization == .authorized else {
             // Permission was withdrawn: nothing pending may still fire.
             center.removePending(identifiers: CodexiOSQuotaNotificationIdentifier.all)
@@ -149,10 +198,6 @@ final class CodexiOSQuotaNotificationScheduler {
             return
         }
 
-        let preferences = CodexQuotaNotificationPreferences(
-            choicesIn: defaults,
-            discreet: CodexDiscreetPreference.isEnabled(defaults)
-        )
         let stored = receipts
         if stored.belongsToOtherAccount(than: snapshot.accountScope) {
             // Notices announced for another account must neither fire nor linger.
@@ -167,26 +212,25 @@ final class CodexiOSQuotaNotificationScheduler {
         if outdated.isEmpty == false {
             center.removeDelivered(identifiers: outdated.keys.map(CodexiOSQuotaNotificationIdentifier.identifier(for:)))
         }
+        let planned = preferences
         let plan = CodexQuotaNotificationPlanner.plan(
             snapshot: snapshot,
             insights: insights,
-            preferences: preferences,
+            preferences: planned,
             receipts: scopedReceipts,
             now: now
         )
         var updated = scopedReceipts
         for notification in plan.notifications {
-            guard startEpoch == epoch, isCurrent() else { return }
-            if await center.add(request(for: notification, fireDate: nil)) {
+            if await submit(notification, fireDate: nil, discreet: planned.discreet, isWanted: isWanted) {
                 updated = updated.recording(notification)
+                // Saved at once, so that another account finds whose notice this is even if this update ends here.
+                receipts = updated
             }
+            guard isWanted() else { return }
         }
-        guard startEpoch == epoch, isCurrent() else { return }
         // Read again: a switch can have changed while the notices above were handed over.
-        let latest = CodexQuotaNotificationPreferences(
-            choicesIn: defaults,
-            discreet: CodexDiscreetPreference.isEnabled(defaults)
-        )
+        let latest = preferences
         let scheduled = CodexQuotaNotificationPlanner.scheduledResetSoon(
             snapshot: snapshot,
             preferences: latest,
@@ -195,24 +239,46 @@ final class CodexiOSQuotaNotificationScheduler {
         // A reset time that shifts a little just after the reminder arrived must not send it again.
         let alreadyAnnounced = scheduled.map { updated.hasDelivered($0.notification) } == true
             && CodexQuotaNotificationPlanner.resetReminderWasDue(receipts: updated, now: now)
+        var isScheduled = false
         if let scheduled, alreadyAnnounced == false {
+            isScheduled = await submit(
+                scheduled.notification, fireDate: scheduled.fireDate, discreet: latest.discreet, isWanted: isWanted
+            )
+            guard isWanted() else { return }
+        }
+        if let scheduled, isScheduled {
             // Recorded at scheduling time so the in-window plan after delivery
             // does not announce the same reset a second time.
-            if await center.add(request(for: scheduled.notification, fireDate: scheduled.fireDate)) {
-                updated = updated.recording(scheduled.notification)
-            }
+            updated = updated.recording(scheduled.notification)
         } else if CodexQuotaNotificationPlanner.pendingResetReminderIsCurrent(
-            snapshot: snapshot, preferences: latest, receipts: updated, now: now
+            snapshot: snapshot, preferences: preferences, receipts: updated, now: now
         ) == false {
-            // Only an obsolete pending reminder is removed. One scheduled for this very reset stays,
-            // even inside the lead interval, so a refresh neither duplicates nor drops it.
+            // Only an obsolete pending reminder is removed, also when its replacement was refused. One scheduled
+            // for this very reset stays, even inside the lead interval, so a refresh neither duplicates nor drops it.
             center.removePending(
                 identifiers: [CodexiOSQuotaNotificationIdentifier.identifier(for: .fiveHourResetSoon)]
             )
             updated = forgettingUndeliveredReminder(in: updated, now: now)
         }
-        guard startEpoch == epoch, isCurrent() else { return }
         receipts = updated
+    }
+
+    /// Hands one request over and takes it back when nobody wants it any more by the time the centre has it:
+    /// after a sign-out, for another account, or when its switch or its wording has changed. No newer request of
+    /// the same kind can be removed with it, because the next update waits for this one.
+    private func submit(
+        _ notification: CodexQuotaNotification, fireDate: Date?, discreet: Bool, isWanted: () -> Bool
+    ) async -> Bool {
+        func isStillWanted() -> Bool {
+            isWanted() && preferences.isOn(notification.kind) && preferences.discreet == discreet
+        }
+        guard isStillWanted() else { return false }
+        let request = request(for: notification, fireDate: fireDate)
+        guard await center.add(request) else { return false }
+        if isStillWanted() { return true }
+        center.removePending(identifiers: [request.identifier])
+        center.removeDelivered(identifiers: [request.identifier])
+        return false
     }
 
     /// A reminder removed before it was due announced nothing, so a later reading may plan it again.
@@ -254,7 +320,7 @@ final class CodexiOSQuotaNotificationScheduler {
     /// Removes every pending and delivered Codexex quota notification and
     /// forgets what was announced.
     func clear() {
-        epoch += 1
+        updates.invalidate()
         center.removePending(identifiers: CodexiOSQuotaNotificationIdentifier.all)
         center.removeDelivered(identifiers: CodexiOSQuotaNotificationIdentifier.all)
         defaults.removeObject(forKey: CodexiOSSettingsKeys.quotaNotificationFingerprints)
