@@ -1071,8 +1071,9 @@ final class CodexiOSModel {
         beginLiveActivityOperation()
         defer { endLiveActivityOperation() }
         let state = await liveActivityManager.stop()
-        defaults.removeObject(forKey: Self.liveActivityOwnerKey)
         guard generation == liveActivityGeneration else { return }
+        // A cancelled stop leaves the activity, and a newer call can have recorded its own owner.
+        if state.isRunning == false { defaults.removeObject(forKey: Self.liveActivityOwnerKey) }
         applyLiveActivityState(state)
         isLiveActivityStale = false
         if announce {
@@ -1091,7 +1092,7 @@ final class CodexiOSModel {
     }
 
     func updateLiveActivityPresentation(showFiveHour: Bool, showUsedQuota: Bool) async {
-        let reading = isSignedIn ? snapshot : nil
+        let reading = isSignedIn && readingIsCurrent() ? snapshot : nil
         guard previewModeEnabled == false, reading != nil || isLiveActivityRunning else { return }
         let generation = liveActivityGeneration
         beginLiveActivityOperation()
@@ -1318,6 +1319,8 @@ final class CodexiOSModel {
 
     private func markLiveActivityStale(checkStartedAt: Date) async {
         guard previewModeEnabled == false, snapshot != nil || isLiveActivityRunning else { return }
+        // The sign-in of this model's reading is gone, so its failed check says nothing about the activity.
+        guard readingIsCurrent() else { return }
         if await endLiveActivityOfAnotherAccount() { return }
         let generation = liveActivityGeneration
         beginLiveActivityOperation()
@@ -1396,9 +1399,8 @@ final class CodexiOSModel {
     @discardableResult
     private func endLiveActivityOfAnotherAccount() async -> Bool {
         guard defaults.string(forKey: Self.liveActivityOwnerKey) != nil else { return false }
-        var scope = activeAccountScope
-        if scope == nil { scope = await service.savedAccount().flatMap { CodexAccountScope(account: $0) } }
-        guard let scope, belongsToOther(than: scope, key: Self.liveActivityOwnerKey) else { return false }
+        let saved = await service.savedAccount().flatMap { CodexAccountScope(account: $0) }
+        guard let scope = saved ?? activeAccountScope, belongsToOther(than: scope, key: Self.liveActivityOwnerKey) else { return false }
         await stopLiveActivity(announce: false)
         return true
     }

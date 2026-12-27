@@ -108,6 +108,8 @@ final class CodexiOSModelRefreshTests: XCTestCase {
             XCTAssertEqual([widgets.last?.weeklyPercentLeft, widgets.last?.fiveHourPercentLeft], widget, "\(periods)")
             XCTAssertEqual(widgets.last?.quotaUpdatedAt, widget == [nil, nil] ? nil : second.capturedAt, "\(periods)")
             XCTAssertEqual(model.isLiveActivityRunning, activityStays, "\(periods)")
+            let shown = await activity.shown
+            XCTAssertEqual(shown.last?.accountScope, activityStays ? second.accountScope : first.accountScope, "\(periods)")
 
             // A failed check, and then a new launch, still know whose reading is held.
             await model.refresh()
@@ -183,8 +185,12 @@ final class CodexiOSModelRefreshTests: XCTestCase {
 
         signIn.isCurrent = false
         late.refreshIntervalDidChange()
+        // This check fails, and the sign-in that it was for is gone.
         await late.refresh()
+        await late.updateLiveActivityPresentation(showFiveHour: true, showUsedQuota: true)
 
+        XCTAssertTrue(late.isLiveActivityRunning, "It belongs to the second account.")
+        XCTAssertEqual(defaults.string(forKey: CodexiOSModel.liveActivityOwnerKey), second.accountScope?.rawValue)
         XCTAssertEqual(widgets.last?.weeklyPercentLeft, 80)
         let shown = await activity.shown
         XCTAssertEqual(shown.last?.accountScope, second.accountScope)
