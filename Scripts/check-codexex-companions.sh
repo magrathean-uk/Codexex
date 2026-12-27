@@ -256,6 +256,7 @@ shim = root / "bin" / "python3"
 shim.parent.mkdir(parents=True)
 shim.write_text(f"""#!{sys.executable} -I
 import os, sys
+import pathlib  # Python 3.9 keeps its own reference to os.open, so load this before the change below.
 replace = os.replace
 def failing(source, target):
     if os.path.basename(target) == os.environ["FAIL_AT"] and os.path.basename(source) == "new":
