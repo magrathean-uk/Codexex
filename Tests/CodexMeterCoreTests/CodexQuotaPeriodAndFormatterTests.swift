@@ -97,6 +97,24 @@ final class CodexQuotaPeriodAndFormatterTests: XCTestCase {
         XCTAssertEqual(periods.entries.map { $0.window.usedPercent }, [60])
     }
 
+    func testDuplicateTagsAndAmbiguousReadingsKeepTheirPrecedence() {
+        let first = window(0, 300)
+        let second = window(99.6, 300)
+        XCTAssertEqual(limit(primary: first, secondary: second).resolvedPeriods.fiveHour, first)
+        let untagged = window(0, nil)
+        let monthly = window(22, 43_200)
+        for pair in [(untagged, monthly), (monthly, untagged)] {
+            let periods = limit(primary: pair.0, secondary: pair.1, fallback: .positional).resolvedPeriods
+            XCTAssertNil(periods.fiveHour)
+            XCTAssertNil(periods.weekly)
+            XCTAssertEqual(periods.unknown, untagged)
+            XCTAssertFalse(periods.isEmpty)
+        }
+        let disabled = limit(primary: untagged, secondary: window(60, nil), fallback: .disabled)
+        XCTAssertEqual(disabled.resolvedPeriods.entries.map(\.window), [untagged])
+        XCTAssertTrue(limit(primary: nil, secondary: nil).resolvedPeriods.isEmpty)
+    }
+
     func testUnconfirmedWeeklyDoesNotDriveActivityButCreditsRemain() {
         let credits = CodexCredits(hasCredits: true, unlimited: false, balance: "5")
         let l = limit(primary: window(0, nil), secondary: nil, credits: credits, fallback: .disabled)
