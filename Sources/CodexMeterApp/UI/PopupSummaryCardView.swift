@@ -6,6 +6,7 @@ struct PopupSummaryCardView: View {
     var onSnooze: (() -> Void)?
 
     var body: some View {
+        let header = summary.popupHeaderText
         HStack(alignment: .top, spacing: 10) {
             VStack(alignment: .leading, spacing: 3) {
                 HStack(alignment: .firstTextBaseline, spacing: 8) {
@@ -15,7 +16,7 @@ struct PopupSummaryCardView: View {
                         .lineLimit(1)
                         .minimumScaleFactor(0.82)
 
-                    Text(primaryMessage)
+                    Text(header.primary)
                         .font(.callout.weight(.medium))
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
@@ -23,8 +24,8 @@ struct PopupSummaryCardView: View {
                         .allowsTightening(true)
                 }
 
-                if secondaryLine.isEmpty == false {
-                    Text(secondaryLine)
+                if header.secondary.isEmpty == false {
+                    Text(header.secondary)
                         .font(.subheadline.weight(.medium))
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
@@ -62,19 +63,6 @@ struct PopupSummaryCardView: View {
             return .red
         }
     }
-
-    private var detailLine: String {
-        summary.popupHeaderText.secondary
-    }
-
-    private var primaryMessage: String {
-        summary.popupHeaderText.primary
-    }
-
-    private var secondaryLine: String {
-        detailLine
-    }
-
 }
 
 struct PopupSummaryHeaderText: Equatable {

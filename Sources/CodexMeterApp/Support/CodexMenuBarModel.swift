@@ -209,12 +209,6 @@ final class CodexMenuBarModel {
             return nil
         }
     }
-    var localIntelligenceSummary: CodexLocalIntelligenceSummary? {
-        CodexLocalIntelligence.summary(
-            insights: usageInsights,
-            localUsage: localUsageSummary
-        )
-    }
     var shouldDimStatusItem: Bool { lastError != nil || isDataStale }
     /// Observation age and reset expiry only; a refresh failure is reported separately by `lastError`.
     var quotaFreshness: CodexQuotaFreshness {

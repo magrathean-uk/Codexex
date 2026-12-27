@@ -165,7 +165,7 @@ struct CodexPopupSizingState: Equatable {
         hasLocalUsageCard = model.localUsageSummary != nil
         limitCount = model.snapshot?.limits.count ?? 0
         hasHistory = model.usageHistory.isEmpty == false
-        hasVisibleSummary = model.popupSummary != nil && model.isCurrentSummarySnoozed == false
+        hasVisibleSummary = model.popupSummary.map { !model.isSummarySnoozed($0) } ?? false
         hasError = model.lastError != nil || model.apiMonitor.error != nil
         hasHistoryFailure = model.usageHistoryFailure != nil
         appearance = model.appearanceMode
