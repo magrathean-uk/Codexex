@@ -521,6 +521,23 @@ final class CodexHistoryEvidenceTests: XCTestCase {
         )
     }
 
+    func testCycleSelectionUsesTheLastReportedResetEvenWithATrailingGap() {
+        let reset = now.addingTimeInterval(3_600)
+        func row(_ seconds: Double, resetAt: Date?) -> CodexUsageHistoryAnalytics.Observation {
+            .init(date: now.addingTimeInterval(seconds), usedPercent: 0, resetsAt: resetAt,
+                  windowDurationMinutes: 10_080, planType: nil)
+        }
+        let earlier = row(-180, resetAt: reset.addingTimeInterval(301))
+        let boundary = row(-120, resetAt: reset.addingTimeInterval(300))
+        let latest = row(-60, resetAt: reset)
+        let gap = row(0, resetAt: nil)
+        XCTAssertEqual(
+            CodexUsageHistoryAnalytics.currentCycleObservations(from: [earlier, boundary, latest, gap]),
+            [boundary, latest]
+        )
+        XCTAssertTrue(CodexUsageHistoryAnalytics.currentCycleObservations(from: [gap]).isEmpty)
+    }
+
     func testInsightsCountTheirEvaluations() {
         let before = CodexUsageHistoryAnalytics.diagnostics.insightEvaluationCount
         _ = CodexUsageHistoryAnalytics.insights(snapshot: snapshot(weeklyUsed: 1, weeklyReset: now.addingTimeInterval(3_600)), samples: [], now: now)
