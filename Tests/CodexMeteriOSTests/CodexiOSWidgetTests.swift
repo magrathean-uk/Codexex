@@ -337,6 +337,56 @@ import CodexMeterCore
         }
     }
 
+    /// A wake that ends while the person's own request runs, either a refresh or a new billing sign-in.
+    @Test(.timeLimit(.minutes(1))) func anExpiredWakeStopsOnlyTheRequestThatItStarted() async {
+        enum Starter { case foregroundRefresh, foregroundReplacement, wake }
+        for starter in [Starter.foregroundRefresh, .foregroundReplacement, .wake] {
+            let requests = LockedCounter(), released = LockedCounter(), cancelled = LockedCounter(), saved = LockedCounter()
+            let widgets = WidgetRecorder(installed: true, kinds: [MonitoringWidgetStore.apiKind])
+            let quotaChecks = LockedCounter()
+            let model = makeBalanceModel(
+                widgets: widgets, consent: true, persist: { _ in saved.increment() },
+                outcome: {
+                    quotaChecks.increment()
+                    if starter == .wake { #expect(requests.value == 0, "The quota comes first in a wake.") }
+                    return .signedOut
+                }
+            ) { request in
+                requests.increment()
+                // Like URLSession, it throws when its task is cancelled.
+                do { while released.value == 0 { try await Task.sleep(for: .milliseconds(2)) } } catch {
+                    cancelled.increment()
+                    throw error
+                }
+                return (Data(#"{"total_available":7.5,"total_granted":9}"#.utf8),
+                        HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!)
+            }
+            switch starter {
+            case .foregroundRefresh: model.apiMonitor.refresh()
+            case .foregroundReplacement: model.apiMonitor.saveKey("sess-test-replacement", kind: .billingSession)
+            case .wake: break
+            }
+
+            let wake = Task { await model.refreshLiveActivityInBackground() }
+            while quotaChecks.value == 0 || requests.value == 0 { try? await Task.sleep(for: .milliseconds(2)) }
+            // The wake waits for the request only after its quota check.
+            try? await Task.sleep(for: .milliseconds(50))
+            wake.cancel()
+            #expect(await wake.value == false)
+
+            #expect(cancelled.value == (starter == .wake ? 1 : 0), "\(starter)")
+            #expect(model.apiMonitor.isRefreshing == (starter != .wake), "\(starter)")
+            #expect((model.apiMonitor.lastTriedAt == nil) == (starter != .foregroundRefresh), "\(starter)")
+            released.increment()
+            await model.apiMonitor.waitForPendingRequest()
+            #expect(requests.value == 1)
+            #expect(quotaChecks.value == 1)
+            #expect(model.apiMonitor.balance?.remainingUSD == (starter == .wake ? nil : 7.5), "\(starter)")
+            #expect(saved.value == (starter == .foregroundReplacement ? 1 : 0))
+            if starter == .foregroundReplacement { #expect(model.apiMonitor.billingSignIn == .succeeded) }
+        }
+    }
+
     @Test func refreshIntervalReachesTheWidgetsAsTheirAgeLimit() async {
         let defaults = UserDefaults(suiteName: "WidgetAgeLimit.\(UUID().uuidString)")!
         let widgets = WidgetRecorder(installed: true)
@@ -353,12 +403,14 @@ import CodexMeterCore
 
     private func makeBalanceModel(
         widgets: WidgetRecorder, consent: Bool, defaults: UserDefaults? = nil,
+        persist: @escaping (OpenAIAPICredential) -> Void = { _ in },
+        outcome: @escaping @Sendable () -> CodexiOSSnapshotOutcome = { .signedOut },
         transport: @escaping OpenAIAPIClient.Transport
     ) -> CodexiOSModel {
         let api = OpenAIMonitorModel(client: OpenAIAPIClient(transport: transport),
             load: { .init(key: "sess-test-widget-only", kind: .billingSession) },
-            persist: { _ in }, delete: {}, loadConsent: { consent }, persistConsent: { _ in })
-        return CodexiOSModel.forTests(service: StubCodexiOSService(outcomeHandler: { .signedOut }),
+            persist: persist, delete: {}, loadConsent: { consent }, persistConsent: { _ in })
+        return CodexiOSModel.forTests(service: StubCodexiOSService(outcomeHandler: { outcome() }),
             defaults: defaults ?? UserDefaults(suiteName: "BalanceWidget.\(UUID().uuidString)")!,
             historyStore: CodexUsageHistoryStore(fileURL: URL.temporaryDirectory.appendingPathComponent(UUID().uuidString).appendingPathComponent("history.json")),
             liveActivityManager: StubCodexiOSLiveActivityManager(state: .init(isAvailable: true, activityID: nil)),

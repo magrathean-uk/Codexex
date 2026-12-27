@@ -195,9 +195,16 @@ final class OpenAIMonitorModel {
             }
         }
     }
-    /// Cancelling the caller also stops the request, so an expired background refresh ends at once.
-    func waitForPendingRequest() async {
+    /// Cancelling the caller also stops the request, so an expired background refresh ends at once. A caller
+    /// that found a request of somebody else passes false: cancelling it then ends only the wait.
+    func waitForPendingRequest(ownsRequest: Bool = true) async {
         guard let task = refreshTask else { return }
+        guard ownsRequest else {
+            let (requestEnd, end) = AsyncStream.makeStream(of: Never.self)
+            Task { await task.value; end.finish() }
+            for await _ in requestEnd {}
+            return
+        }
         let currentGeneration = generation
         await withTaskCancellationHandler { await task.value } onCancel: { task.cancel() }
         if Task.isCancelled, isRefreshing, generation == currentGeneration { cancelPendingRequest(); lastTriedAt = nil }
@@ -246,7 +253,9 @@ final class OpenAIMonitorModel {
         if deletionPending { persistDeletionPending(true) }
     }
     /// An automatic check that comes too early is skipped without a notice, because nobody asked for it.
-    func refresh(automatic: Bool = false) {
+    /// Returns whether this call started a request, and not one that was running already.
+    @discardableResult
+    func refresh(automatic: Bool = false) -> Bool {
         // A background launch can precede device unlock. Retry only the existing
         // saved credential; a pending disconnect must never resume access.
         if !preview, !deletionPending, !hasKey, error != nil {
@@ -254,13 +263,13 @@ final class OpenAIMonitorModel {
                 if let credential = try loadCredential() {
                     hasKey = true; keyKind = credential.kind; organizationID = credential.organizationID
                 }
-            } catch { return }
+            } catch { return false }
         }
-        guard !preview, hasKey, !isRefreshing else { return }
+        guard !preview, hasKey, !isRefreshing else { return false }
         let now = clock()
         // A negative interval means that the clock was set back, which must not block checks.
         if let last = lastAttempt, (0..<60).contains(now.timeIntervalSince(last)) {
-            guard !automatic else { return }
+            guard !automatic else { return false }
             let next = last.addingTimeInterval(60)
             nextCheckAt = next
             refreshNotice = "The last check was moments ago. Next check available at \(next.formatted(date: .omitted, time: .standard))."
@@ -269,23 +278,23 @@ final class OpenAIMonitorModel {
                 guard let self, self.nextCheckAt == next else { return }
                 self.nextCheckAt = nil; self.refreshNotice = nil
             }
-            return
+            return false
         }
         nextCheckAt = nil; refreshNotice = nil
         let credential: OpenAIAPICredential
         do {
-            guard let stored = try loadCredential() else { hasKey = false; return }
+            guard let stored = try loadCredential() else { hasKey = false; return false }
             guard stored.kind != .billingSession || unofficialBalanceEnabled else {
                 self.error = Self.balanceDisabledMessage
                 self.isValidated = false
                 lastTriedAt = now
-                return
+                return false
             }
             credential = stored
         } catch {
             self.error = error.localizedDescription
             if !keyIsLocked { lastTriedAt = now }
-            return
+            return false
         }
         lastAttempt = now; lastTriedAt = now
         isRefreshing = true
@@ -310,6 +319,7 @@ final class OpenAIMonitorModel {
                 }
             }
         }
+        return true
     }
     /// Part of every text that a person reads before the billing sign-in.
     static let sessionTokenNote = "Codexex copies the session token that the billing page uses. This token gives access to your OpenAI account and stays in the Keychain until you replace it or disconnect."
