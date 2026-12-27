@@ -24,22 +24,17 @@ struct CodexiOSResetDashboardView: View {
     @Bindable var model: CodexiOSModel
     let snapshot: CodexSnapshot
 
-    private var fiveHourWindow: CodexQuotaWindow? {
-        guard snapshot.showsFiveHourLimit, let limit = snapshot.codexLimit else { return nil }
-        return CodexiOSQuotaPresentation.fiveHourWindow(for: limit)
-    }
-
-    private var weeklyWindow: CodexQuotaWindow? {
-        guard let limit = snapshot.codexLimit else { return nil }
-        return CodexiOSQuotaPresentation.weeklyWindow(for: limit)
-    }
-
-    /// A valid reading that is neither 5-hour nor weekly; shown once, under its real length when it has one.
-    private var unknownPeriodWindow: CodexQuotaWindow? {
-        snapshot.codexLimit?.unknownPeriodWindow
+    static func periods(for limit: CodexLimit?) -> CodexResolvedQuotaPeriods {
+        limit?.resolvedPeriods ?? CodexResolvedQuotaPeriods(fiveHour: nil, weekly: nil, unknown: nil)
     }
 
     var body: some View {
+        let limit = snapshot.codexLimit
+        let periods = Self.periods(for: limit)
+        let fiveHourWindow = periods.fiveHour
+        let weeklyWindow = periods.weekly
+        let unknownPeriodWindow = periods.unknown
+
         TimelineView(DashboardTimelineSchedule(retryAvailableAt: model.retryAvailableAt)) { context in
             let staleMessage = Self.staleMessage(capturedAt: snapshot.capturedAt, resetDates: [fiveHourWindow?.resetsAt, weeklyWindow?.resetsAt, unknownPeriodWindow?.resetsAt], error: model.errorMessage, retryAvailableAt: model.retryAvailableAt, now: context.date, ageLimit: MonitoringWidgetSnapshot.ageLimit(refreshInterval: Double(refreshIntervalSeconds)))
 
@@ -51,7 +46,7 @@ struct CodexiOSResetDashboardView: View {
                         .padding(.bottom, 24)
                 }
 
-                if let usageBlock = snapshot.codexLimit?.usageBlock {
+                if let usageBlock = limit?.usageBlock {
                     Label(usageBlock.message, systemImage: "nosign")
                         .font(CodexiOSTheme.dashboardBody)
                         .fixedSize(horizontal: false, vertical: true)
@@ -70,7 +65,7 @@ struct CodexiOSResetDashboardView: View {
                     allowancePeriod(unknownPeriodWindow, name: Self.unknownPeriodName(for: unknownPeriodWindow), now: context.date)
                         .padding(.top, fiveHourWindow == nil && weeklyWindow == nil ? 0 : CodexiOSTheme.dashboardSectionSpacing)
                 }
-                if fiveHourWindow == nil && weeklyWindow == nil && unknownPeriodWindow == nil {
+                if periods.isEmpty {
                     missingAllowance
                 }
 
@@ -81,7 +76,7 @@ struct CodexiOSResetDashboardView: View {
                         .padding(.top, CodexiOSTheme.dashboardSectionSpacing)
                 }
 
-                if let credits = CodexQuotaPresentationRules.visibleCredits(snapshot.codexLimit?.credits) {
+                if let credits = CodexQuotaPresentationRules.visibleCredits(limit?.credits) {
                     creditsRow(credits)
                         .padding(.top, CodexiOSTheme.dashboardSectionSpacing)
                 }
