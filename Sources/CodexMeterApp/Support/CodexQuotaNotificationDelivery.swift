@@ -11,6 +11,8 @@ struct CodexQuotaNotificationDeliveryResult: Sendable, Equatable {
 protocol CodexQuotaNotificationDelivering: Sendable {
     func deliver(_ notifications: [CodexQuotaNotification]) async -> [CodexQuotaNotificationDeliveryResult]
     func authorizationState(requestIfNeeded: Bool) async -> CodexNotificationAuthorizationState
+    /// Takes back one notice that was handed over but is no longer wanted.
+    func remove(_ notification: CodexQuotaNotification)
     /// Notices describe one account, so they leave Notification Centre with it.
     func removeAllDelivered()
     /// Removes the notices of windows that are over, so none is left beside the one of the next window.
@@ -24,6 +26,7 @@ extension CodexQuotaNotificationDelivering {
         .authorized
     }
 
+    func remove(_ notification: CodexQuotaNotification) {}
     func removeAllDelivered() {}
     func removeOutdated(snapshot: CodexSnapshot, receipts: CodexQuotaNotificationReceipts, now: Date) async {}
     func removeAll() { removeAllDelivered() }
@@ -75,6 +78,12 @@ final class CodexUserNotificationDelivery: CodexQuotaNotificationDelivering, @un
         @unknown default:
             return .unknown
         }
+    }
+
+    func remove(_ notification: CodexQuotaNotification) {
+        let center = centerProvider()
+        center.removePendingNotificationRequests(withIdentifiers: [notification.id])
+        center.removeDeliveredNotifications(withIdentifiers: [notification.id])
     }
 
     func removeAllDelivered() {
