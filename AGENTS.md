@@ -42,7 +42,7 @@ xcodebuild -project CodexMeter.xcodeproj -scheme CodexMeteriOS -destination 'pla
 bash Scripts/check-codexex-companions.sh
 ```
 
-There is no linter or formatter configuration. CI covers code scanning only, so a green pull request does not show that the apps build or that their tests pass.
+There is no linter or formatter configuration. CI covers code scanning and the companion scripts only, so a green pull request does not show that the apps build or that their tests pass.
 
 ## What must stay true
 

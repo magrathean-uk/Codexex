@@ -39,9 +39,9 @@ xcodegen generate --spec project.yml
 
 `Package.swift` is a local development and package-test adapter. Keep Xcode target wiring in `project.yml`.
 
-Use builds and tests as the Swift typecheck gate. CI covers code scanning only; no
-workflow in the repository builds or tests the apps or the Swift package. No standalone
-formatter or linter configuration is supplied.
+Use builds and tests as the Swift typecheck gate. CI covers code scanning and the
+companion scripts only; no workflow in the repository builds or tests the apps or the
+Swift package. No standalone formatter or linter configuration is supplied.
 
 ## Local Codex usage path
 

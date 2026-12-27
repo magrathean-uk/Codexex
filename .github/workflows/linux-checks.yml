@@ -1,0 +1,26 @@
+name: Linux checks
+
+on:
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: linux-checks-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  companions:
+    name: Companion scripts
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      # The repository is public, so plain Git fetches the merge commit without an action or a token.
+      - name: Check out the pull request
+        run: |
+          git init --quiet .
+          git fetch --quiet --depth 1 "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY.git" "$GITHUB_SHA"
+          git -c advice.detachedHead=false checkout --quiet FETCH_HEAD
+      - name: Check the companion scripts
+        run: bash Scripts/check-codexex-companions.sh
