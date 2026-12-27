@@ -1,5 +1,4 @@
 import Foundation
-import CodexMeterCore
 
 enum CodexSummarySnooze {
     /// Names the warning and its account. The forecast text is left out, because its figures move
@@ -23,7 +22,7 @@ enum CodexSummarySnooze {
         return storedFingerprint == fingerprint(for: summary)
     }
 
-    static func expiryDate(snapshot: CodexSnapshot?, now: Date = Date()) -> Date? {
+    static func expiryDate(now: Date = Date()) -> Date {
         now.addingTimeInterval(24 * 60 * 60)
     }
 }
