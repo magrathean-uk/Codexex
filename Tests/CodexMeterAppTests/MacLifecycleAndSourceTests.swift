@@ -628,7 +628,6 @@ final class MacLifecycleAndSourceTests: XCTestCase {
     }
 }
 
-/// Keeps a permission prompt open until the test answers it. A read without a prompt says that macOS blocks alerts.
 /// Holds the thread that uses the history file until the test releases it.
 private final class HeldFileManager: FileManager, @unchecked Sendable {
     /// Before the folder is created, or in the middle of a write.
@@ -678,6 +677,7 @@ private struct LockedSignOutService: CodexServiceClient {
     func signOut() async throws { throw SyntheticFailure() }
 }
 
+/// Keeps a permission prompt open until the test answers it. A read without a prompt says that macOS blocks alerts.
 @MainActor
 private final class PromptingNotificationDelivery: CodexQuotaNotificationDelivering {
     private(set) var requests: [Bool] = []
