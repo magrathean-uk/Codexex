@@ -1700,7 +1700,8 @@ final class CodexHistoryViewCache {
             calendarIdentifier: inputs.calendar.identifier,
             timeZoneIdentifier: inputs.calendar.timeZone.identifier
         )
-        // An unchanged array is the same storage, so this compares single readings only after a change.
+        // An unchanged array shares its storage, which compares at once. Readings are compared one by one
+        // only for another array, such as after a reload.
         if newPreparedKey != preparedKey || samples != preparedSamples || prepared == nil {
             let fresh = CodexUsageHistoryAnalytics.prepare(samples: samples)
             preparationCount += 1
@@ -1710,6 +1711,9 @@ final class CodexHistoryViewCache {
             preparedSamples = samples
             resultKey = nil
             result = nil
+        } else {
+            // Equal readings can come in another array. The next comparison is then with this one.
+            preparedSamples = samples
         }
         guard let prepared else {
             preconditionFailure("prepared history is set above")
