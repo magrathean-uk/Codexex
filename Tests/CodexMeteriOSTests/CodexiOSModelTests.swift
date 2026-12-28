@@ -5,11 +5,12 @@ import CodexMeterCore
 
 @MainActor
 private final class RecordingWakeRegistration: CodexiOSPushRegistering {
+    private(set) var enableCount = 0
     private(set) var disableCount = 0
     private let relay: LiveActivityCallGate?
     /// `relay` keeps a removal waiting for its answer.
     init(relay: LiveActivityCallGate? = nil) { self.relay = relay }
-    func enable() async {}
+    func enable() async { enableCount += 1 }
     func disable() async {
         disableCount += 1
         await relay?.wait()
@@ -626,6 +627,77 @@ final class CodexiOSModelTests: XCTestCase {
         XCTAssertEqual(model.liveAccountState, .signedOut)
         let calls = await liveActivity.recordedCalls()
         XCTAssertTrue(calls.contains(.stop))
+    }
+
+    /// The start is held before it reaches the serial manager, so the sign-out finishes first and its stop
+    /// finds nothing to end. Only the stop of the late start itself can then remove the new activity.
+    func testStartThatOutlivesACompletedSignOutStopsItsOwnActivity() async {
+        let startGate = LiveActivityCallGate()
+        let liveActivity = StubCodexiOSLiveActivityManager(
+            state: .init(isAvailable: true, activityID: nil),
+            startState: .init(isAvailable: true, activityID: "orphan")
+        )
+        let coordinator = DelayedStartLiveActivityManager(
+            manager: CodexiOSLiveActivitySerialManager(manager: liveActivity),
+            startGate: startGate
+        )
+        let push = RecordingWakeRegistration()
+        let model = CodexiOSModel.forTests(
+            service: makeSignedInService(),
+            liveActivityCoordinator: coordinator,
+            pushRegistrationManager: push
+        )
+        await model.start()
+        await liveActivity.resetCalls()
+
+        let start = Task { @MainActor in await model.startLiveActivity() }
+        await waitUntil { await coordinator.heldStartCount == 1 }
+        await model.signOut()
+        let callsAtSignOut = await liveActivity.recordedCalls()
+        XCTAssertEqual(callsAtSignOut, [.stop])
+        XCTAssertEqual(model.statusMessage, "Signed out.")
+
+        await startGate.release()
+        await start.value
+
+        let calls = await liveActivity.recordedCalls()
+        XCTAssertEqual(calls, [.stop, .start(showFiveHour: true), .stop])
+        let remaining = await liveActivity.currentState()
+        XCTAssertNil(remaining.activityID, "No activity of the signed-out account may stay on the Lock Screen")
+        XCTAssertFalse(model.isLiveActivityRunning)
+        XCTAssertNil(model.liveActivityID)
+        XCTAssertFalse(model.isLiveActivityTransitioning)
+        XCTAssertEqual(model.liveAccountState, .signedOut)
+        XCTAssertEqual(model.statusMessage, "Signed out.")
+        XCTAssertEqual(push.enableCount, 0)
+    }
+
+    func testSignOutEndsTheActivityThatARefreshIsStillUpdating() async {
+        let updateGate = LiveActivityCallGate()
+        let liveActivity = StubCodexiOSLiveActivityManager(
+            state: .init(isAvailable: true, activityID: "existing"),
+            updateGate: updateGate
+        )
+        let service = makeSignedInService()
+        let model = CodexiOSModel.forTests(service: service, liveActivityManager: liveActivity)
+
+        let refresh = Task { @MainActor in await model.refresh() }
+        await waitUntil { await liveActivity.recordedCalls().contains(.update(showFiveHour: true)) }
+        let signOut = Task { @MainActor in await model.signOut() }
+        await waitUntil { await service.signOutCallCount() == 1 }
+        await updateGate.release()
+        await refresh.value
+        await signOut.value
+
+        let calls = await liveActivity.recordedCalls()
+        XCTAssertEqual(calls, [.update(showFiveHour: true), .stop])
+        let remaining = await liveActivity.currentState()
+        XCTAssertNil(remaining.activityID)
+        XCTAssertFalse(model.isLiveActivityRunning)
+        XCTAssertNil(model.liveActivityID)
+        XCTAssertNil(model.snapshot)
+        XCTAssertFalse(model.isLiveActivityTransitioning)
+        XCTAssertEqual(model.liveAccountState, .signedOut)
     }
 
     func testDisablingPreviewEndsExistingActivityBeforeRefreshing() async {
@@ -1633,7 +1705,7 @@ extension CodexiOSModel {
         liveActivityManager: any CodexiOSLiveActivityManaging = StubCodexiOSLiveActivityManager(
             state: .init(isAvailable: true, activityID: nil)
         ),
-        liveActivityCoordinator: CodexiOSLiveActivitySerialManager? = nil,
+        liveActivityCoordinator: (any CodexiOSLiveActivityManaging)? = nil,
         backgroundRefreshScheduler: any CodexiOSBackgroundRefreshScheduling = StubBackgroundRefreshScheduler(),
         pushRegistrationManager: any CodexiOSPushRegistering = RecordingWakeRegistration(),
         widgetPublisher: any CodexiOSWidgetPublishing = ResetTestWidgetPublisher(),
@@ -1910,6 +1982,11 @@ actor StubCodexiOSLiveActivityManager: CodexiOSLiveActivityManaging {
         return state
     }
 
+    /// What the system would still show.
+    func currentState() -> CodexiOSLiveActivityRuntimeState {
+        state
+    }
+
     func resetCalls() {
         calls = []
         readings = []
@@ -1928,6 +2005,61 @@ actor StubCodexiOSLiveActivityManager: CodexiOSLiveActivityManaging {
     func recordedShowUsedQuota() -> [Bool] {
         showUsedQuotaValues
     }
+}
+
+/// Holds a start back before it reaches `manager`, while every other call passes.
+private actor DelayedStartLiveActivityManager: CodexiOSLiveActivityManaging {
+    private let manager: any CodexiOSLiveActivityManaging
+    private let startGate: LiveActivityCallGate
+    private(set) var heldStartCount = 0
+
+    init(manager: any CodexiOSLiveActivityManaging, startGate: LiveActivityCallGate) {
+        self.manager = manager
+        self.startGate = startGate
+    }
+
+    func start(
+        snapshot: CodexSnapshot,
+        showFiveHour: Bool,
+        showUsedQuota: Bool,
+        cadence: TimeInterval
+    ) async throws -> CodexiOSLiveActivityRuntimeState {
+        heldStartCount += 1
+        await startGate.wait()
+        return try await manager.start(
+            snapshot: snapshot, showFiveHour: showFiveHour, showUsedQuota: showUsedQuota, cadence: cadence
+        )
+    }
+
+    func update(
+        snapshot: CodexSnapshot,
+        showFiveHour: Bool,
+        showUsedQuota: Bool,
+        cadence: TimeInterval
+    ) async -> CodexiOSLiveActivityRuntimeState {
+        await manager.update(
+            snapshot: snapshot, showFiveHour: showFiveHour, showUsedQuota: showUsedQuota, cadence: cadence
+        )
+    }
+
+    func markStale(
+        snapshot: CodexSnapshot,
+        showFiveHour: Bool,
+        showUsedQuota: Bool,
+        cadence: TimeInterval
+    ) async -> CodexiOSLiveActivityRuntimeState {
+        await manager.markStale(
+            snapshot: snapshot, showFiveHour: showFiveHour, showUsedQuota: showUsedQuota, cadence: cadence
+        )
+    }
+
+    func recover() async -> CodexiOSLiveActivityRuntimeState { await manager.recover() }
+
+    func redraw(showUsedQuota: Bool, failedCheckStartedAt: Date?) async -> CodexiOSLiveActivityRuntimeState {
+        await manager.redraw(showUsedQuota: showUsedQuota, failedCheckStartedAt: failedCheckStartedAt)
+    }
+
+    func stop() async -> CodexiOSLiveActivityRuntimeState { await manager.stop() }
 }
 
 actor StubCodexiOSService: CodexiOSServiceProtocol {
