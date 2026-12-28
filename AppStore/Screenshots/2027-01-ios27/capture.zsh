@@ -36,9 +36,13 @@ clean_up() {
   fi
   # Only a replacement that stopped halfway leaves names here. The previous pictures go back.
   for folder in $replacing; do
-    [[ -d "$staging/previous/$folder" ]] || continue
-    rm -rf "$here/$folder"
-    mv "$staging/previous/$folder" "$here/$folder"
+    if [[ -d "$staging/previous/$folder" ]]; then
+      rm -rf "$here/$folder"
+      mv "$staging/previous/$folder" "$here/$folder"
+    elif [[ ! -e "$staging/$folder" ]]; then
+      # It had no previous set, and the new one is in place already.
+      rm -rf "$here/$folder"
+    fi
   done
   replacing=()
   [[ -z $staging ]] || rm -rf "$staging"
@@ -49,6 +53,14 @@ trap clean_up EXIT
 trap 'clean_up; exit 1' ZERR
 trap 'exit 130' INT
 trap 'exit 143' TERM
+
+# fail_with_log <log>: the end of the log, and where the whole log stays after the staging folder is gone.
+fail_with_log() {
+  local kept; kept=$(mktemp "${TMPDIR:-/tmp}/codexex-${1:t:r}-log.XXXXXX")
+  cp "$1" "$kept"
+  tail -30 "$1"
+  fail "The build failed. The whole log is in $kept"
+}
 
 require_tools() {
   local tool
@@ -102,7 +114,7 @@ capture_ios() {
     -only-testing:CodexMeteriOSTests/CodexiOSStoreRenderTests/testCaptureAppStoreScreenshots \
     -parallel-testing-enabled NO -collect-test-diagnostics never \
     CODEXEX_STORE_APPEARANCE=dark CODEXEX_STORE_FAMILY=all CODEXEX_STORE_IPHONE_SIZE=large \
-    CODE_SIGNING_ALLOWED=NO test > "$staging/ios.log" 2>&1 || { tail -30 "$staging/ios.log"; exit 1; }
+    CODE_SIGNING_ALLOWED=NO test > "$staging/ios.log" 2>&1 || fail_with_log "$staging/ios.log"
   local family f
   for family in iphone ipad; do
     for f in "$staging/raw/$family"/*.png(N); do magick "$f" -alpha off PNG24:"$f"; done
@@ -136,8 +148,8 @@ capture_mac() {
   ) &
   watcher=$!
   CODEXEX_MAC_STORE_CAPTURE=1 CODEXEX_MAC_STORE_OUTPUT="$shots" \
-    swift test -j 4 --scratch-path "$derived/spm" --filter MacStoreCaptureTests > "$staging/mac.log" 2>&1 || {
-      tail -30 "$staging/mac.log"; exit 1; }
+    swift test -j 4 --scratch-path "$derived/spm" --filter MacStoreCaptureTests > "$staging/mac.log" 2>&1 ||
+    fail_with_log "$staging/mac.log"
   touch "$shots/finished"; wait $watcher || fail "The window captures stopped early."
   watcher=""
   mkdir -p "$staging/raw/mac"

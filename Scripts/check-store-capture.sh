@@ -10,7 +10,7 @@ zsh -n "$source_dir/capture.zsh"
 tmp_dir="$(mktemp -d)"
 trap 'rm -rf "$tmp_dir"' EXIT
 set_dir="$tmp_dir/repo/AppStore/Screenshots/2027-01-ios27"
-mkdir -p "$set_dir" "$tmp_dir/bin"
+mkdir -p "$set_dir" "$tmp_dir/bin" "$tmp_dir/logs"
 cp "$source_dir/capture.zsh" "$set_dir/"
 cp -R "$source_dir/copy" "$set_dir/"
 
@@ -48,10 +48,12 @@ if name == "xcodebuild":
         for scene in scenes(family)[1 if fail == "ipad-scene" and family == "ipad" else 0:]:
             write(raw / family / scene, (10, 10) if fail == "ipad-size" and family == "ipad" else sizes[family])
         if fail == "ios-build":
+            print("the first error\n" + "more output\n" * 100)
             sys.exit("the build failed")
 elif name == "swift":
     shots = Path(os.environ["CODEXEX_MAC_STORE_OUTPUT"])
     if fail == "mac-build":
+        print("the first error\n" + "more output\n" * 100)
         sys.exit("the build failed")
     if fail == "stop":
         # The parent is the capture script itself.
@@ -97,8 +99,10 @@ PY
 chmod +x "$tmp_dir/bin/tool"
 for tool in xcodebuild swift screencapture magick asc-screens mv; do ln -s tool "$tmp_dir/bin/$tool"; done
 
+# The variables that the script reads could name a real tool, so none is taken over from outside.
 capture() {
-  PATH="$tmp_dir/bin:$PATH" COPY="$set_dir/copy" SIMULATOR=demo TMPDIR="$tmp_dir" \
+  env -u ASC_SCREENS -u ASC_SCREENS_FRAMES_BIN -u BUILD_WRAPPER -u DERIVED_DATA ${asc_screens:+ASC_SCREENS="$asc_screens"} \
+    PATH="$tmp_dir/bin:$PATH" COPY="$set_dir/copy" SIMULATOR=demo TMPDIR="$tmp_dir/logs" \
     zsh "$set_dir/capture.zsh" "$1" >"$tmp_dir/log" 2>&1
 }
 
@@ -132,11 +136,17 @@ show_log_and_fail() {
 # Each case: the phase, what goes wrong, and a part of the message that tells the reason.
 while IFS='|' read -r phase wrong message; do
   put_old_sets
+  rm -f "$tmp_dir/logs/"*
   started=$SECONDS
   if FAIL="$wrong" OLD_RAW=1 capture "$phase"; then show_log_and_fail "$phase succeeded despite $wrong"; fi
   rm -f "$set_dir/copy/moved"
   diff -r "$tmp_dir/before" "$set_dir" >&2 || show_log_and_fail "$phase changed the old pictures after $wrong"
   test -z "$message" || grep -qF -- "$message" "$tmp_dir/log" || show_log_and_fail "$phase did not say why it failed after $wrong"
+  if [[ $wrong == *-build ]]; then
+    # Only the end is shown, and the rest must not be lost with the staging folder.
+    log="$(sed -n 's/.*The whole log is in //p' "$tmp_dir/log")"
+    grep -qF "the first error" "$log" || show_log_and_fail "$phase lost the log after $wrong"
+  fi
   # The watcher of the window captures would keep the script running.
   ((SECONDS - started < 20)) || show_log_and_fail "$phase did not end after $wrong"
   test -z "$(pgrep -f "$set_dir/capture.zsh" || true)" || show_log_and_fail "$phase left a process after $wrong"
@@ -156,10 +166,17 @@ all|mac-build|the build failed
 all|last-check|the check failed
 CASES
 
+# A set that did not exist before does not stay behind either.
+put_old_sets
+rm -r "$set_dir/raw/mac" "$tmp_dir/before/raw/mac"
+if FAIL=replace capture all; then show_log_and_fail "all succeeded despite a failed move"; fi
+rm -f "$set_dir/copy/moved"
+diff -r "$tmp_dir/before" "$set_dir" >&2 || show_log_and_fail "a failed move left new pictures behind"
+
 # A missing tool stops the run before the first build.
 put_old_sets
 rm "$tmp_dir/bin/asc-screens"
-if ASC_SCREENS="$tmp_dir/bin/asc-screens" capture all; then show_log_and_fail "a missing tool was accepted"; fi
+if asc_screens="$tmp_dir/bin/asc-screens" capture all; then show_log_and_fail "a missing tool was accepted"; fi
 grep -qF "asc-screens is missing" "$tmp_dir/log" || show_log_and_fail "the missing tool was not named"
 diff -r "$tmp_dir/before" "$set_dir"
 ln -s tool "$tmp_dir/bin/asc-screens"
