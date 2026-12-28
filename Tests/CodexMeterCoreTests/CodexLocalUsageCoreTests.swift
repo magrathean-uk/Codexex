@@ -138,6 +138,44 @@ final class CodexLocalUsageCoreTests: XCTestCase {
         XCTAssertEqual(limits.map { $0?.contextWindowPercent }, [50, 50, 50, 50])
     }
 
+    func testZeroThatVersion7StoredForAMissingPercentageIsReadAgain() async throws {
+        let root = try makeTemporaryDirectory(prefix: "CodexLocalUsageStoredZero")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let sessions = root.appending(path: "Sessions", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: sessions, withIntermediateDirectories: true)
+        let row = #"{"timestamp":"2026-05-06T09:00:00.000Z","type":"event_msg","payload":{"type":"token_count","info":{"last_token_usage":{"total_tokens":50}},"rate_limits":{"primary":{"window_minutes":300}}}}"#
+        try Data(row.utf8).write(to: sessions.appending(path: "session.jsonl"))
+        let current = try CodexLocalUsageDirectoryReader.incrementalSummary(in: sessions, previous: nil).index
+        // The same scan as version 7 saved it. The number stays 7 when the current version moves on.
+        let stored = CodexLocalUsageIndexSnapshot(
+            version: 7,
+            capturedAt: current.capturedAt,
+            rootPath: sessions.path,
+            files: current.files,
+            parserStates: current.parserStates,
+            entries: current.entries.map {
+                CodexLocalUsageEntry(
+                    id: $0.id, timestamp: $0.timestamp, sessionID: $0.sessionID, turnID: $0.turnID,
+                    projectPath: $0.projectPath, model: $0.model, tokens: $0.tokens, sourcePath: $0.sourcePath,
+                    commandCount: $0.commandCount,
+                    rateLimits: CodexLocalRateLimits(
+                        primary: CodexLocalRateLimitWindow(usedPercent: 0, windowMinutes: 300, resetsAt: nil),
+                        secondary: nil, planType: nil
+                    ),
+                    cumulativeTotalTokens: $0.cumulativeTotalTokens
+                )
+            }
+        )
+        let indexURL = root.appending(path: "index.json")
+        try await CodexLocalUsageIndexStore(fileURL: indexURL).save(stored)
+
+        let store = CodexLocalUsageIndexStore(fileURL: indexURL)
+        _ = try await store.summary(in: sessions)
+        let window = await store.load()?.entries.first?.rateLimits?.primary
+        XCTAssertEqual(window?.windowMinutes, 300)
+        XCTAssertNil(window?.usedPercent)
+    }
+
     func testForkedSessionKeepsItsOwnHeader() throws {
         let entries = try CodexLocalUsageTranscriptParser.entries(
             from: Data("""
