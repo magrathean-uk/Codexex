@@ -274,6 +274,20 @@ for last, total, context in (
 # Cumulative counts that are all missing are unknown, so two such rows are not taken for a repeat.
 status, _ = summary(single=[header(id="single"), row(1, counts(90, 10, True), {}, 1), row(2, counts(90, 10, True), {}, 2)])
 assert status["totalTokens"] == 200, status
+
+# A count that is not a whole number leaves the missing total unknown, and the other rows stay.
+for bad in ("1,500", "", [1], [], {"a": 1}, 1.5, True, float("nan")):
+    for name in ("input_tokens", "cached_input_tokens", "output_tokens"):
+        broken = {**counts(90, 10, True), name: bad}
+        status, _ = summary(single=[header(id="single"), older, row(2, broken, None, 2)])
+        assert (status["totalTokens"], status["contextWindowPercent"]) == (400, 40), (broken, status)
+        status, _ = summary(single=[header(id="single"), older, row(2, counts(90, 10, False), broken, 2)])
+        assert (status["totalTokens"], status["contextWindowPercent"]) == (500, 10), (broken, status)
+for parent in ([1], {"a": 1}):
+    status, totals = summary(single=[header(id="single"), older], other=[header(id="other", forked_from_id=parent), older])
+    assert totals == {"single": 400, "other": 400}, status
+    status, _ = summary(single=[header(id="single"), older], empty=[header(id="empty", forked_from_id=parent)])
+    assert status["totalTokens"] == 400, status
 PY
 
 checkout="$tmp_dir/check out"

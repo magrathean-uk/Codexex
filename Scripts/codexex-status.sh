@@ -64,11 +64,17 @@ def uncached_tokens(usage):
     return max(0, usage["inputTokens"] - usage["cachedInputTokens"]) + usage["outputTokens"]
 
 def reported_total(usage):
-    # Without a total, the input and the output add up to it. With none of the three it stays unknown.
+    # Without a total, the input and the output add up to it. With none of the three, or with a count
+    # that is not a whole number, it stays unknown.
     if usage.get("total_tokens") is not None:
         return usage["total_tokens"]
-    parts = [usage[name] for name in ("input_tokens", "output_tokens") if usage.get(name) is not None]
-    return sum(max(0, int(part)) for part in parts) if parts else None
+    parts = [usage.get(name) for name in ("input_tokens", "cached_input_tokens", "output_tokens")]
+    if any(part is not None and type(part) is not int for part in parts):
+        return None
+    given, _, output = parts
+    if given is None and output is None:
+        return None
+    return max(0, given or 0) + max(0, output or 0)
 
 rows = []
 parent_of = {}
@@ -99,7 +105,7 @@ for _, _, path in paths[:max_files]:
                 if event.get("type") == "session_meta" and not has_session_header:
                     has_session_header = True
                     session_id = payload.get("id") or session_id
-                    if payload.get("forked_from_id"):
+                    if payload.get("forked_from_id") and isinstance(payload["forked_from_id"], str):
                         parent_of[path] = payload["forked_from_id"]
                     cwd = payload.get("cwd") or cwd
                     model = payload.get("model") or model
