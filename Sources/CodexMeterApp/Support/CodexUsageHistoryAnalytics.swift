@@ -109,6 +109,8 @@ enum CodexForecastEvidence: Equatable {
     /// No reading for the active cycle: the window is absent, its reset is missing or
     /// passed, or the stored readings belong to an older cycle.
     case noCurrentCycle
+    /// History could not be read or saved, so readings can be missing and nothing is estimated.
+    case historyUnavailable
 }
 
 struct CodexUsageForecast: Equatable {
@@ -457,7 +459,7 @@ enum CodexUsageHistoryAnalytics {
             resetAt: resetAt,
             detail: "Usage history could not be read or saved.",
             modelReadiness: nil,
-            evidence: .noCurrentCycle
+            evidence: .historyUnavailable
         )
     }
 

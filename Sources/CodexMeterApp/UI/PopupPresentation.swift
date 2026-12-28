@@ -182,12 +182,15 @@ enum PopupPresentation {
 
         if weekly.confidence == .tooEarly || weekly.confidence == .learning,
            fiveHourSeverity.rawValue < CodexQuotaSeverity.watch.rawValue {
+            let isPaused = weekly.evidence == .historyUnavailable
             return PopupSummaryPresentation(
                 severity: .tooEarly,
-                title: CodexQuotaSeverity.tooEarly.title,
-                message: weekly.confidence == .tooEarly
-                    ? "Not enough cycle data yet."
-                    : "Still learning this cycle.",
+                title: isPaused ? "Paused" : CodexQuotaSeverity.tooEarly.title,
+                message: isPaused
+                    ? "Usage history is unavailable."
+                    : weekly.confidence == .tooEarly
+                        ? "Not enough cycle data yet."
+                        : "Still learning this cycle.",
                 supportingLabel: "Weekly pace",
                 supportingValue: weekly.message,
                 supportingDetail: weekly.detail,
