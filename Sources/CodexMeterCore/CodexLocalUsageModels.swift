@@ -59,11 +59,12 @@ func codexSaturatingNonnegativeAdd(_ lhs: Int, _ rhs: Int) -> Int {
 }
 
 public struct CodexLocalRateLimitWindow: Codable, Sendable, Equatable {
-    public let usedPercent: Double
+    /// Nil when the session file names a window without its percentage. That is not zero usage.
+    public let usedPercent: Double?
     public let windowMinutes: Int?
     public let resetsAt: Date?
 
-    public init(usedPercent: Double, windowMinutes: Int?, resetsAt: Date?) {
+    public init(usedPercent: Double?, windowMinutes: Int?, resetsAt: Date?) {
         self.usedPercent = usedPercent
         self.windowMinutes = windowMinutes
         self.resetsAt = resetsAt

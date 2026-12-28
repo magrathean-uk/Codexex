@@ -293,7 +293,7 @@ private struct RawRateLimitWindow: Decodable {
 
     var summary: CodexLocalRateLimitWindow {
         CodexLocalRateLimitWindow(
-            usedPercent: usedPercent ?? 0,
+            usedPercent: usedPercent,
             windowMinutes: windowMinutes,
             resetsAt: resetsAt.map(Date.init(timeIntervalSince1970:))
         )
