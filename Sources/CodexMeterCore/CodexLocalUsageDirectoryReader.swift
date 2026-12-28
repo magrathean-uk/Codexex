@@ -28,7 +28,11 @@ public enum CodexLocalUsageDirectoryReader {
         maximumRetainedEntries: Int = defaultMaximumRetainedEntries
     ) throws -> IncrementalResult {
         let previous = previous?.version == CodexLocalUsageIndex.currentVersion ? previous : nil
-        let selection = try sessionFileSelection(in: rootURL, maximumFiles: maximumFiles)
+        let selection = try sessionFileSelection(
+            in: rootURL,
+            maximumFiles: maximumFiles,
+            previousFiles: previous?.files ?? [:]
+        )
         let selected = selection.selected
         if let previous,
            let previousSummary,
@@ -225,7 +229,8 @@ public enum CodexLocalUsageDirectoryReader {
             discoveredFileCount: selection.discoveredFileCount,
             bytesRead: bytesRead,
             retainedEntryCount: nextEntries.count,
-            omittedEntryCount: nextOmittedEntryCounts.values.reduce(0, codexSaturatingNonnegativeAdd)
+            omittedEntryCount: nextOmittedEntryCounts.values.reduce(0, codexSaturatingNonnegativeAdd),
+            hasUnlistedFolder: selection.folderError != nil
         )
         let index = CodexLocalUsageIndexSnapshot(
             capturedAt: capturedAt,
@@ -304,21 +309,28 @@ public enum CodexLocalUsageDirectoryReader {
         }
     }
 
+    /// `previousFiles` are the files of the last scan. Those in a folder that cannot be listed now
+    /// count as unchanged, because the failure does not show that they are gone.
     static func sessionFileSelection(
         in rootURL: URL,
-        maximumFiles: Int
+        maximumFiles: Int,
+        previousFiles: [String: CodexLocalUsageFileState] = [:]
     ) throws -> SessionFileSelection {
         let fileManager = FileManager.default
         // The enumerator passes over a folder that it cannot list, which would look like an empty one.
         _ = try fileManager.contentsOfDirectory(atPath: rootURL.path)
         var folderError: (any Error)?
+        var unlistedPaths: [String] = []
         guard let enumerator = fileManager.enumerator(
             at: rootURL,
             includingPropertiesForKeys: [.isRegularFileKey, .contentModificationDateKey, .fileSizeKey],
             options: [.skipsHiddenFiles],
-            errorHandler: { _, error in
-                // The other folders are still listed.
-                folderError = error
+            errorHandler: { url, error in
+                // The other folders are still listed. A folder deleted during the scan is just gone.
+                if (error as? CocoaError)?.code != .fileReadNoSuchFile {
+                    folderError = error
+                    unlistedPaths.append(url.path)
+                }
                 return true
             }
         ) else {
@@ -348,6 +360,11 @@ public enum CodexLocalUsageDirectoryReader {
             )
             discoveredFileCount = codexSaturatingNonnegativeAdd(discoveredFileCount, 1)
             candidates.insert(SessionFileCandidate(url: fileURL, state: state))
+        }
+        for state in previousFiles.values
+        where unlistedPaths.contains(where: { state.path == $0 || state.path.hasPrefix($0 + "/") }) {
+            discoveredFileCount = codexSaturatingNonnegativeAdd(discoveredFileCount, 1)
+            candidates.insert(SessionFileCandidate(url: URL(fileURLWithPath: state.path), state: state))
         }
 
         return SessionFileSelection(

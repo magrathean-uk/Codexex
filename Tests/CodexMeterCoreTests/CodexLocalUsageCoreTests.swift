@@ -28,6 +28,28 @@ final class CodexLocalUsageCoreTests: XCTestCase {
         XCTAssertEqual(decoded.retainedEntryCount, 0)
         XCTAssertEqual(decoded.omittedEntryCount, 0)
         XCTAssertEqual(decoded.label, "Indexing 1 of latest 2 files")
+        XCTAssertFalse(decoded.hasUnlistedFolder)
+    }
+
+    func testCoverageWithAnUnlistedFolderIsNeverComplete() {
+        func coverage(indexed: Int, selected: Int, discovered: Int) -> CodexLocalUsageCoverage {
+            CodexLocalUsageCoverage(
+                indexedFileCount: indexed,
+                selectedFileCount: selected,
+                discoveredFileCount: discovered,
+                bytesRead: 0,
+                hasUnlistedFolder: true
+            )
+        }
+        for (coverage, label) in [
+            (coverage(indexed: 1, selected: 1, discovered: 1), "1 file · a folder could not be read"),
+            (coverage(indexed: 3, selected: 3, discovered: 3), "3 files · a folder could not be read"),
+            (coverage(indexed: 2, selected: 2, discovered: 3), "Latest 2 of 3 files · a folder could not be read"),
+            (coverage(indexed: 1, selected: 2, discovered: 3), "Indexing 1 of latest 2 files · a folder could not be read")
+        ] {
+            XCTAssertFalse(coverage.isComplete)
+            XCTAssertEqual(coverage.label, label)
+        }
     }
 
     func testParserExtractsTokenCountEntriesWithProjectAndModelContext() throws {
@@ -556,6 +578,80 @@ final class CodexLocalUsageCoreTests: XCTestCase {
         XCTAssertEqual(completed.summary.total.totalTokens, 35)
         XCTAssertEqual(completed.summary.total.entryCount, 3)
         XCTAssertTrue(completed.summary.coverage.isComplete)
+    }
+
+    func testSubfolderThatCannotBeListedMakesTheScanPartial() throws {
+        let root = try makeTemporaryDirectory(prefix: "CodexLocalUsageUnlistedFolder")
+        let blocked = root.appending(path: "blocked", directoryHint: .isDirectory)
+        defer {
+            try? setPermissions(0o700, at: blocked)
+            try? FileManager.default.removeItem(at: root)
+        }
+        try makeSession("readable", total: 10, in: root.appending(path: "open", directoryHint: .isDirectory))
+        try makeSession("hidden", total: 20, in: blocked)
+        try setPermissions(0o000, at: blocked)
+
+        let partial = try CodexLocalUsageDirectoryReader.incrementalSummary(in: root, previous: nil)
+        XCTAssertEqual(partial.summary.total.totalTokens, 10)
+        XCTAssertFalse(partial.summary.coverage.isComplete)
+        XCTAssertEqual(partial.summary.coverage.label, "1 file · a folder could not be read")
+
+        try setPermissions(0o700, at: blocked)
+        let completed = try CodexLocalUsageDirectoryReader.incrementalSummary(
+            in: root,
+            previous: partial.index,
+            previousSummary: partial.summary
+        )
+        XCTAssertEqual(completed.summary.total.totalTokens, 30)
+        XCTAssertEqual(completed.summary.coverage.label, "All 2 files")
+
+        // With no other row, the usage is unavailable and not zero.
+        try FileManager.default.removeItem(at: root.appending(path: "open"))
+        try setPermissions(0o000, at: blocked)
+        XCTAssertThrowsError(try CodexLocalUsageDirectoryReader.incrementalSummary(in: root, previous: nil))
+    }
+
+    func testIndexedSubfolderKeepsItsRowsWhileItCannotBeListed() async throws {
+        let root = try makeTemporaryDirectory(prefix: "CodexLocalUsageLaterUnlisted")
+        let sessions = root.appending(path: "Sessions", directoryHint: .isDirectory)
+        let blocked = sessions.appending(path: "blocked", directoryHint: .isDirectory)
+        defer {
+            try? setPermissions(0o700, at: blocked)
+            try? FileManager.default.removeItem(at: root)
+        }
+        try makeSession("readable", total: 10, in: sessions.appending(path: "blocked-not", directoryHint: .isDirectory))
+        try makeSession("first", total: 20, in: blocked)
+        try makeSession("second", total: 40, in: blocked)
+        let indexURL = root.appending(path: "index.json")
+        var store = CodexLocalUsageIndexStore(fileURL: indexURL)
+        let first = try await store.summary(in: sessions)
+        XCTAssertEqual(first.coverage.label, "All 3 files")
+
+        // The next scan and the scan after a relaunch both keep the rows and say what is missing.
+        try setPermissions(0o000, at: blocked)
+        for _ in 0..<2 {
+            let partial = try await store.summary(in: sessions)
+            XCTAssertEqual(partial.total.totalTokens, 70)
+            XCTAssertFalse(partial.coverage.isComplete)
+            XCTAssertEqual(partial.coverage.label, "3 files · a folder could not be read")
+            store = CodexLocalUsageIndexStore(fileURL: indexURL)
+        }
+        let limited = try await store.summary(in: sessions, maximumFiles: 2)
+        XCTAssertEqual(limited.sessions.count, 2)
+        XCTAssertEqual(limited.coverage.label, "Latest 2 of 3 files · a folder could not be read")
+
+        // A file that is really gone leaves the figures once its folder can be listed again.
+        try setPermissions(0o700, at: blocked)
+        try FileManager.default.removeItem(at: blocked.appending(path: "first.jsonl"))
+        let restored = try await store.summary(in: sessions)
+        XCTAssertEqual(restored.total.totalTokens, 50)
+        XCTAssertEqual(restored.coverage.label, "All 2 files")
+
+        // So does a folder that is deleted.
+        try FileManager.default.removeItem(at: blocked)
+        let removed = try await store.summary(in: sessions)
+        XCTAssertEqual(removed.total.totalTokens, 10)
+        XCTAssertTrue(removed.coverage.isComplete)
     }
 
     func testCutOffLastLineCountsAsIndexedAndIsReadWhenItIsCompleted() throws {
@@ -1297,6 +1393,11 @@ final class CodexLocalUsageCoreTests: XCTestCase {
         {"timestamp":"2026-05-06T09:00:00.000Z","type":"session_meta","payload":{"id":"\(session)","cwd":"/Users/me/App"}}
         {"timestamp":"2026-05-06T09:01:10.000Z","type":"event_msg","payload":{"type":"token_count","info":{"last_token_usage":{"input_tokens":\(total),"cached_input_tokens":0,"output_tokens":0,"reasoning_output_tokens":0,"total_tokens":\(total)}}}}
         """.utf8)
+    }
+
+    private func makeSession(_ name: String, total: Int, in folder: URL) throws {
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        try makePayload(session: name, total: total).write(to: folder.appending(path: "\(name).jsonl"))
     }
 
     private func makeTemporaryDirectory(prefix: String) throws -> URL {
