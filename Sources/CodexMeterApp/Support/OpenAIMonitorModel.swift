@@ -22,6 +22,9 @@ final class OpenAIMonitorModel {
     /// When the saved connection was last tried, also when the check failed or could not send a request.
     /// A locked key or a cancelled check does not count, so the source stays due.
     private(set) var lastTriedAt: Date?
+    /// Checks in a row that ended because OpenAI could not be reached. A skipped, running or cancelled check
+    /// does not count, and any answer from OpenAI ends the row.
+    private(set) var unreachableChecks = 0
     private(set) var unofficialBalanceEnabled = false
     /// The kind being verified while a replacement is pending; the saved connection is unchanged until it succeeds.
     private(set) var pendingReplacementKind: OpenAIAPIKeyKind?
@@ -110,7 +113,7 @@ final class OpenAIMonitorModel {
         guard enabled != preview else { return }
         preview = enabled
         cancelPendingRequest()
-        lastAttempt = nil; lastTriedAt = nil
+        lastAttempt = nil; lastTriedAt = nil; unreachableChecks = 0
         isValidated = false
         wasRefused = false
         report = nil
@@ -178,7 +181,7 @@ final class OpenAIMonitorModel {
                 self.hasKey = true; self.keyKind = kind; self.organizationID = credential.organizationID; self.isValidated = true; self.report = result.report
                 self.wasRefused = false
                 self.balance = result.balance; self.balanceError = result.balanceError
-                self.validatedAt = now; self.lastAttempt = now; self.lastTriedAt = now; self.isRefreshing = false
+                self.validatedAt = now; self.lastAttempt = now; self.lastTriedAt = now; self.unreachableChecks = 0; self.isRefreshing = false
                 self.pendingReplacementKind = nil
                 if kind == .billingSession { self.billingSignIn = .succeeded }
                 onSaved()
@@ -212,7 +215,7 @@ final class OpenAIMonitorModel {
         cancelPendingRequest()
         balance = nil
         balanceError = enabled ? nil : Self.balanceDisabledMessage
-        lastAttempt = nil; lastTriedAt = nil
+        lastAttempt = nil; lastTriedAt = nil; unreachableChecks = 0
         if keyKind == .billingSession { isValidated = false; validatedAt = nil }
         do {
             try persistConsent(enabled)
@@ -228,7 +231,7 @@ final class OpenAIMonitorModel {
     func disconnect() {
         guard !preview else { return }
         cancelPendingRequest()
-        hasKey = false; isValidated = false; wasRefused = false; organizationID = nil; report = nil; balance = nil; balanceError = nil; error = nil; validatedAt = nil; lastAttempt = nil; lastTriedAt = nil
+        hasKey = false; isValidated = false; wasRefused = false; organizationID = nil; report = nil; balance = nil; balanceError = nil; error = nil; validatedAt = nil; lastAttempt = nil; lastTriedAt = nil; unreachableChecks = 0
         do { try deleteCredential(); setDeletionPending(false) }
         catch {
             setDeletionPending(true)
@@ -297,13 +300,14 @@ final class OpenAIMonitorModel {
                 let result = try await Self.fetch(client: client, credential: credential, now: now, allowUnofficial: allowUnofficial)
                 guard let self, self.generation == currentGeneration, !Task.isCancelled else { return }
                 self.report = result.report; self.balance = result.balance; self.balanceError = result.balanceError
-                self.isValidated = true; self.validatedAt = now; self.isRefreshing = false
+                self.isValidated = true; self.validatedAt = now; self.unreachableChecks = 0; self.isRefreshing = false
                 self.wasRefused = false
             } catch {
                 guard let self, self.generation == currentGeneration, !Task.isCancelled else { return }
                 self.error = (error as? OpenAIAPIError)?.localizedDescription ?? "The read-only API check failed. Try again later."
                 // The previous report and balance stay (with their own check times) so they are visibly retained, not silently dropped.
                 self.isValidated = false; self.balanceError = nil; self.isRefreshing = false
+                self.unreachableChecks = error as? OpenAIAPIError == .unavailable ? self.unreachableChecks + 1 : 0
                 switch error as? OpenAIAPIError {
                 case .unauthorized, .permissionDenied: self.balance = nil; self.wasRefused = true
                 default: break
