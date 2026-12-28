@@ -177,6 +177,17 @@ actor CodexUsageHistoryStore {
         )
     }
 
+    /// `loadResult` for the launch, before the first check. The report of a damaged file is handed out only
+    /// once, so it is left for that check.
+    func launchResult(now: Date = Date(), scope: CodexAccountScope?) async -> CodexUsageHistoryResult {
+        let samples = await load(now: now, scope: scope)
+        return CodexUsageHistoryResult(
+            samples: samples,
+            failure: scope == nil ? nil : persistenceFailure(),
+            unassignedCount: unassignedCount
+        )
+    }
+
     func appendResult(snapshot: CodexSnapshot, now: Date = Date()) async -> CodexUsageHistoryResult {
         let samples = await append(snapshot: snapshot, now: now)
         return CodexUsageHistoryResult(samples: samples, failure: takeFailure(), unassignedCount: unassignedCount)

@@ -47,12 +47,7 @@ actor CodexHistoryRepository {
         scope: CodexAccountScope?,
         now: Date = Date()
     ) async -> CodexHistoryRepositoryState {
-        let result = CodexUsageHistoryResult(
-            samples: await store.load(now: now, scope: scope),
-            // `loadResult` hands out the report of a damaged file only once. It is left for the first check.
-            failure: scope == nil ? nil : await store.persistenceFailure(),
-            unassignedCount: await store.loadResult(now: now, scope: nil).unassignedCount
-        )
+        let result = await store.launchResult(now: now, scope: scope)
         return state(snapshot: nil, result: result, now: now)
     }
 
