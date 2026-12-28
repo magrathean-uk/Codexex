@@ -126,7 +126,8 @@ actor CodexUsageHistoryStore {
     private let compactedBucketDuration: TimeInterval = 30 * 60
     private let duplicateSampleInterval: TimeInterval = 15 * 60
     private let hardSampleCap = 10_000
-    private let maximumHistoryFileBytes: UInt64 = 32 * 1_024 * 1_024
+    /// For reading and writing: a larger file would be set aside as damaged at the next start.
+    private let maximumHistoryFileBytes: UInt64
     private let unsavedSampleCap = 1_000
     private var persistenceFailureDescription: String?
     /// Set when a damaged file was replaced, and handed out once.
@@ -144,9 +145,11 @@ actor CodexUsageHistoryStore {
     init(
         fileManager: FileManager = .default,
         fileURL: URL? = nil,
-        secureParentDirectory: Bool? = nil
+        secureParentDirectory: Bool? = nil,
+        maximumFileBytes: UInt64 = 32 * 1_024 * 1_024
     ) {
         self.fileManager = fileManager
+        self.maximumHistoryFileBytes = maximumFileBytes
         self.secureParentDirectory = secureParentDirectory ?? (fileURL == nil)
         if let fileURL {
             self.fileURL = fileURL
@@ -393,6 +396,14 @@ actor CodexUsageHistoryStore {
     private func writeLocked(_ samples: [CodexUsageHistorySample]) throws {
         try? CodexSecureAtomicFile.removeUnfinishedWrites(to: fileURL)
         let data = try JSONEncoder.codexHistoryEncoder.encode(samples)
+        // The file stays as it is, and what is new waits for a save that fits.
+        guard UInt64(data.count) <= maximumHistoryFileBytes else {
+            throw NSError(
+                domain: "CodexUsageHistoryStore",
+                code: 2,
+                userInfo: [NSLocalizedDescriptionKey: "Usage history has reached its size limit."]
+            )
+        }
         try CodexSecureAtomicFile.write(
             data,
             to: fileURL,

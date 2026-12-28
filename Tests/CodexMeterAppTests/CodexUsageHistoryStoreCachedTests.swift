@@ -124,6 +124,53 @@ final class CodexUsageHistoryStorePersistenceTests: XCTestCase {
         XCTAssertNotNil(persistenceFailure)
     }
 
+    func testSaveThatTheReaderWouldRefuseKeepsTheFileAndTheNewReading() async throws {
+        let fileURL = try makeHistoryFolder()
+        let folder = fileURL.deletingLastPathComponent()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let start = Date(timeIntervalSince1970: 1_000_000)
+        let later = start.addingTimeInterval(3_600)
+        let old = makeSnapshot(now: start, used: 10, email: "history-b@example.test")
+        let new = makeSnapshot(now: later, used: 20)
+        // The size of a file with both readings, written by a store without a tight limit.
+        let measured = CodexUsageHistoryStore(fileURL: fileURL)
+        _ = await measured.append(snapshot: old, now: start)
+        let oldFile = try Data(contentsOf: fileURL)
+        _ = await measured.append(snapshot: new, now: later)
+        let fullSize = try UInt64(Data(contentsOf: fileURL).count)
+
+        // At the limit, the file is saved and read back.
+        try oldFile.write(to: fileURL)
+        let fitting = await CodexUsageHistoryStore(fileURL: fileURL, maximumFileBytes: fullSize)
+            .appendResult(snapshot: new, now: later)
+        XCTAssertNil(fitting.failure)
+        let reloaded = await CodexUsageHistoryStore(fileURL: fileURL, maximumFileBytes: fullSize).loadAll(now: later)
+        XCTAssertEqual(reloaded.map { $0.fiveHour?.usedPercent }, [10, 20])
+
+        // One byte over it, the readable file stays and the failure is reported.
+        try oldFile.write(to: fileURL)
+        let store = CodexUsageHistoryStore(fileURL: fileURL, maximumFileBytes: fullSize - 1)
+        let refused = await store.appendResult(snapshot: new, now: later)
+        XCTAssertEqual(refused.failure, "Usage history has reached its size limit.")
+        XCTAssertEqual(refused.samples.map { $0.fiveHour?.usedPercent }, [20])
+        XCTAssertEqual(try Data(contentsOf: fileURL), oldFile)
+        let stillFailing = await store.loadResult(now: later, scope: new.accountScope)
+        XCTAssertNotNil(stillFailing.failure)
+        XCTAssertEqual(stillFailing.samples.map { $0.fiveHour?.usedPercent }, [20])
+        let relaunched = CodexUsageHistoryStore(fileURL: fileURL, maximumFileBytes: fullSize - 1)
+        let otherOwner = await relaunched.loadResult(now: later, scope: old.accountScope)
+        XCTAssertNil(otherOwner.failure)
+        XCTAssertEqual(otherOwner.samples.map { $0.fiveHour?.usedPercent }, [10])
+        XCTAssertFalse(FileManager.default.fileExists(atPath: damagedCopy(of: fileURL).path))
+
+        // Once the older reading has expired there is room, and the waiting one is saved.
+        let expired = start.addingTimeInterval(90 * 86_400 + 1)
+        let recovered = await store.loadResult(now: expired, scope: new.accountScope)
+        XCTAssertNil(recovered.failure)
+        let saved = await CodexUsageHistoryStore(fileURL: fileURL, maximumFileBytes: fullSize - 1).loadAll(now: expired)
+        XCTAssertEqual(saved.map { $0.fiveHour?.usedPercent }, [20])
+    }
+
     func testDamagedCopyExpiresWithTheReadingsInIt() async throws {
         let fileURL = try makeHistoryFolder()
         let folder = fileURL.deletingLastPathComponent()
@@ -258,11 +305,15 @@ final class CodexUsageHistoryStorePersistenceTests: XCTestCase {
         try FileManager.default.setAttributes([.posixPermissions: NSNumber(value: permissions)], ofItemAtPath: url.path)
     }
 
-    private func makeSnapshot(now: Date, used: Double) -> CodexSnapshot {
+    private func makeSnapshot(
+        now: Date,
+        used: Double,
+        email: String = "history-a@example.test"
+    ) -> CodexSnapshot {
         CodexSnapshot(
             capturedAt: now,
             executablePath: "test",
-            account: CodexAccount(authType: "chatGPT", email: "history-a@example.test", planType: nil),
+            account: CodexAccount(authType: "chatGPT", email: email, planType: nil),
             limits: [
                 CodexLimit(
                     id: "codex",
