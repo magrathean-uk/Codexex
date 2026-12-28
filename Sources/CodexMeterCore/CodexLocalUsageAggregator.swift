@@ -3,6 +3,8 @@ import Foundation
 public enum CodexLocalUsageAggregator {
     /// Signals and the context percentage describe current work, so older rows do not count for them.
     private static let recentInterval: TimeInterval = 24 * 60 * 60
+    /// A clock may run a little ahead. A row from further ahead has a wrong time and is not recent.
+    private static let futureTolerance: TimeInterval = 5 * 60
 
     /// `summaryOfSameEntries` is an earlier summary of exactly these rows. Only what depends on the
     /// age of a row is then computed again.
@@ -17,7 +19,9 @@ public enum CodexLocalUsageAggregator {
         let latest = entries.max { $0.timestamp < $1.timestamp }
         let sessions = earlier?.sessions ?? sessionSummaries(from: entries)
         let total = earlier?.total ?? periodSummary(for: entries)
-        let recentEntries = entries.filter { capturedAt.timeIntervalSince($0.timestamp) <= recentInterval }
+        let recentEntries = entries.filter {
+            (-futureTolerance...recentInterval).contains(capturedAt.timeIntervalSince($0.timestamp))
+        }
         let latestContextWindowPercent = recentEntries
             .compactMap { entry -> (Date, Double)? in
                 guard let percent = entry.rateLimits?.contextWindowPercent else { return nil }

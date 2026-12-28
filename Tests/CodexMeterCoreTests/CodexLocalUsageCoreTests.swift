@@ -284,6 +284,70 @@ final class CodexLocalUsageCoreTests: XCTestCase {
         }
     }
 
+    func testRecentUsageEndsADayAgoAndAFewMinutesAhead() throws {
+        let now = Date(timeIntervalSince1970: 1_778_095_200)
+        let ages: [(age: TimeInterval, isRecent: Bool)] = [
+            (24 * 60 * 60 + 1, false),
+            (24 * 60 * 60, true),
+            (0, true),
+            (-5 * 60, true),
+            (-5 * 60 - 1, false),
+            (-24 * 60 * 60, false)
+        ]
+        for (age, isRecent) in ages {
+            let row = CodexLocalUsageEntry(
+                id: "row",
+                timestamp: now.addingTimeInterval(-age),
+                sessionID: "s1",
+                turnID: nil,
+                projectPath: "/Users/me/App",
+                model: "demo",
+                tokens: CodexLocalTokenUsage(
+                    inputTokens: 80_000, cachedInputTokens: 0, outputTokens: 1_000,
+                    reasoningOutputTokens: 0, totalTokens: 81_000
+                ),
+                sourcePath: "/tmp/s1.jsonl",
+                commandCount: 0,
+                rateLimits: CodexLocalRateLimits(primary: nil, secondary: nil, planType: nil, contextWindowPercent: 85)
+            )
+            let earlier = CodexLocalUsageAggregator.snapshot(entries: [row], dataPath: "/tmp", capturedAt: row.timestamp)
+            for reused in [nil, earlier] {
+                let summary = CodexLocalUsageAggregator.snapshot(
+                    entries: [row],
+                    dataPath: "/tmp",
+                    capturedAt: now,
+                    summaryOfSameEntries: reused
+                )
+                XCTAssertEqual(summary.contextWindowPercent, isRecent ? 85 : nil, "age \(age)")
+                XCTAssertEqual(summary.wasteSignals.map(\.kind), isRecent ? [.suddenSpike] : [], "age \(age)")
+                // The row stays in the figures that cover all time.
+                XCTAssertEqual(summary.total.totalTokens, 81_000)
+                XCTAssertEqual(summary.sessions.count, 1)
+            }
+        }
+    }
+
+    func testARowAheadOfTheClockDoesNotReplaceTheCurrentContext() throws {
+        let now = Date(timeIntervalSince1970: 1_778_095_200)
+        func row(_ stamp: String, tokens: Int) -> String {
+            #"{"timestamp":"\#(stamp)","type":"event_msg","payload":{"type":"token_count","info":{"last_token_usage":{"input_tokens":\#(tokens),"output_tokens":0,"total_tokens":\#(tokens)},"model_context_window":100}}}"#
+        }
+        // 21:00 with an offset of two hours is 19:00 UTC, so the row after it is newer.
+        let entries = try CodexLocalUsageTranscriptParser.entries(
+            from: Data([
+                row("2026-05-06T21:00:00+02:00", tokens: 10),
+                row("2026-05-06T19:20:00Z", tokens: 20),
+                row("2099-01-01T00:00:00.000Z", tokens: 30)
+            ].joined(separator: "\n").utf8),
+            sourcePath: "/tmp/offsets.jsonl"
+        )
+        XCTAssertEqual(entries.count, 3)
+
+        let summary = CodexLocalUsageAggregator.snapshot(entries: entries, dataPath: "/tmp", capturedAt: now)
+        XCTAssertEqual(summary.contextWindowPercent, 20)
+        XCTAssertEqual(summary.total.totalTokens, 60)
+    }
+
     func testAggregatorBuildsAllSessionsAutopsyAndHighAttributionConfidence() throws {
         let now = Date(timeIntervalSince1970: 1_778_095_200)
         let entries = [

@@ -135,6 +135,80 @@ for changed_at in (1, datetime.now().timestamp() + 60):
     assert status["contextWindowObservedAt"] == "2020-05-06T09:03:00.000Z", status
 PY
 
+# Rows are compared by the moment they name, and a row from ahead of the clock is not recent.
+TZ=Pacific/Kiritimati python3 - "$repo_root/Scripts/codexex-status.sh" "$tmp_dir/dated-sessions" <<'PY'
+import json
+import os
+import subprocess
+import sys
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+
+script, sessions = sys.argv[1], Path(sys.argv[2])
+sessions.mkdir()
+
+
+def status_of(*rows):
+    lines = []
+    for stamp, total in rows:
+        usage = {"input_tokens": total, "output_tokens": 0, "total_tokens": total}
+        info = {"last_token_usage": usage, "model_context_window": 100}
+        limits = {"primary": {"used_percent": total}}
+        payload = {"type": "token_count", "info": info, "rate_limits": limits}
+        lines.append(json.dumps({"timestamp": stamp, "type": "event_msg", "payload": payload}))
+    (sessions / "session.jsonl").write_text("\n".join(lines))
+    status = json.loads(subprocess.run(
+        [script], check=True, stdout=subprocess.PIPE, env={**os.environ, "CODEXEX_SESSIONS_DIR": str(sessions)}
+    ).stdout)
+    # No row leaves the figures that cover all time.
+    assert status["totalTokens"] == sum(total for _, total in rows), status
+    return status
+
+
+def assert_latest(percent, *rows):
+    for order in (rows, rows[::-1]):
+        status = status_of(*order)
+        stamp = next((stamp for stamp, total in rows if total == percent), None)
+        assert (status["resetWindows"]["primary"] or {}).get("usedPercent") == percent, (order, status)
+        assert status["contextWindowPercent"] == percent, (order, status)
+        # The text of the row is shown as it is.
+        assert status["limitsObservedAt"] == status["contextWindowObservedAt"] == stamp, (order, status)
+
+
+assert_latest(2, ("2020-05-06T12:00:00+02:00", 1), ("2020-05-06T11:00:00Z", 2))
+assert_latest(2, ("2020-05-06T23:30:00-03:00", 2), ("2020-05-07T01:00:00.5Z", 1))
+assert_latest(2, ("2020-05-06T11:00:00Z", 1), ("2020-05-06T11:00:00.123456789Z", 2))
+assert_latest(2, ("2020-05-06T11:00:00.25Z", 2), ("2020-05-06T11:00:00.100Z", 1))
+assert_latest(2, ("not a time", 1), ("2020-05-06T11:00:00Z", 2))
+assert_latest(2, ("2099-01-01T00:00:00Z", 1), ("2020-05-06T11:00:00Z", 2))
+assert_latest(None, ("2099-01-01T00:00:00Z", 1))
+
+# Of two rows of one moment, or without a time, the later one in the file counts.
+for first, second in (("2020-05-06T13:00:00+02:00", "2020-05-06T11:00:00.000Z"), ("not a time", "")):
+    status = status_of((first, 1), (second, 2))
+    assert (status["resetWindows"]["primary"]["usedPercent"], status["contextWindowPercent"]) == (2, 2), status
+
+
+def recent_tokens(moment):
+    status = status_of((moment.isoformat(), 30))
+    return status["todayTokens"], status["weekTokens"]
+
+
+midnight = datetime.now().replace(hour=0, minute=0, second=0, microsecond=0).astimezone(timezone.utc)
+now = datetime.now(timezone.utc)
+for moment, expected in (
+    (midnight, (30, 30)),
+    (midnight - timedelta(seconds=1), (0, 30)),
+    (midnight - timedelta(days=6), (0, 30)),
+    (midnight - timedelta(days=6, seconds=1), (0, 0)),
+    (now + timedelta(minutes=4), (30, 30)),
+    (now + timedelta(minutes=10), (0, 0)),
+    (now + timedelta(days=1), (0, 0)),
+    (datetime(2099, 1, 1, tzinfo=timezone.utc), (0, 0)),
+):
+    assert recent_tokens(moment) == expected, (moment, expected, recent_tokens(moment))
+PY
+
 # A row that Codex writes again, and the rows that a fork copies from its parent, count once.
 mkdir "$tmp_dir/copied-sessions"
 python3 - "$repo_root/Scripts/codexex-status.sh" "$tmp_dir/copied-sessions" <<'PY'
