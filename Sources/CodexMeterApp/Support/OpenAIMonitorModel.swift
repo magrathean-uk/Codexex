@@ -22,8 +22,8 @@ final class OpenAIMonitorModel {
     /// When the saved connection was last tried, also when the check failed or could not send a request.
     /// A locked key or a cancelled check does not count, so the source stays due.
     private(set) var lastTriedAt: Date?
-    /// Checks in a row that ended because OpenAI could not be reached. A skipped, running or cancelled check
-    /// does not count, and any answer from OpenAI ends the row.
+    /// Checks in a row that ended because OpenAI could not be reached or had a server error. A skipped, running
+    /// or cancelled check does not count. A success, a refusal and any other failed request end the row.
     private(set) var unreachableChecks = 0
     private(set) var unofficialBalanceEnabled = false
     /// The kind being verified while a replacement is pending; the saved connection is unchanged until it succeeds.

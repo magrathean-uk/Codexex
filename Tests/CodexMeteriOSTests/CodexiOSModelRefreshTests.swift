@@ -270,6 +270,29 @@ final class CodexiOSModelRefreshTests: XCTestCase {
         XCTAssertEqual(checks, 1, "The subscription keeps its own waiting time.")
     }
 
+    func testAKeyThatCannotBeReadKeepsTheChosenIntervalAfterAnUnreachableCheck() async {
+        let clock = SteppedTestClock(start)
+        let keychain = KeyRead()
+        let api = OpenAIMonitorModel(client: OpenAIAPIClient(transport: { _ in throw URLError(.notConnectedToInternet) }),
+            load: { try keychain.read() }, persist: { _ in }, delete: {},
+            loadConsent: { false }, persistConsent: { _ in }, clock: { MainActor.assumeIsolated { clock.date } })
+        let service = ScriptedService([.unavailable(
+            message: "Wait.", hasStoredCredentials: true,
+            retry: .init(retryAfter: start.addingTimeInterval(86_400), isTransient: true)
+        )])
+        let model = makeModel(service: service, api: api, clock: clock)
+        await model.refresh()
+        await api.waitForPendingRequest()
+        XCTAssertEqual(api.unreachableChecks, 1)
+
+        clock.date += 60
+        keychain.fails = true
+        await model.refreshDueSources()
+        XCTAssertEqual(api.lastTriedAt, clock.date)
+        XCTAssertFalse(model.isRefreshDue(interval: 300, now: clock.date.addingTimeInterval(299)))
+        XCTAssertTrue(model.isRefreshDue(interval: 300, now: clock.date.addingTimeInterval(300)))
+    }
+
     func testLeavingSampleDataDuringACheckAsksAgainOnceThatCheckHasEnded() async throws {
         let gate = SnapshotFetchGate()
         let answer = reading(at: start, used: 20)
@@ -491,6 +514,15 @@ private actor RecordingLiveActivity: CodexiOSLiveActivityManaging {
     func disable() async {}
     func didRegister(deviceToken: Data) async {}
     func clearLocalRecords() { clearCount += 1 }
+}
+
+/// A saved key whose read fails when a test asks for it.
+private final class KeyRead: @unchecked Sendable {
+    var fails = false
+    func read() throws -> OpenAIAPICredential? {
+        if fails { throw CocoaError(.fileReadUnknown) }
+        return .init(key: "sk-test-unreadable", kind: .regular)
+    }
 }
 
 /// The status that the API answers with, or nil without a connection. While held, a request waits.

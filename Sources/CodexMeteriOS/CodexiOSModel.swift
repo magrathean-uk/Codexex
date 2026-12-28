@@ -262,7 +262,9 @@ final class CodexiOSModel {
         guard hasAPIKey else { return false }
         // A rate limit names no waiting time here, so it keeps the chosen interval.
         // The monitor counts, because the connection view also starts checks and some calls start none.
-        let failures = apiMonitor.unreachableChecks
+        // After a try that sent nothing, such as a key that could not be read, the chosen interval applies.
+        let canPass = apiMonitor.error == OpenAIAPIError.unavailable.localizedDescription
+        let failures = canPass ? apiMonitor.unreachableChecks : 0
         return Self.isDue(
             after: failures == 0 ? interval : min(interval, Self.retryDelay(failures: failures)),
             lastTry: apiMonitor.lastTriedAt, now: now
