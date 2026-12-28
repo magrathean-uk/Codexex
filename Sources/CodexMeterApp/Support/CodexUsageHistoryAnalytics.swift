@@ -1666,10 +1666,6 @@ final class CodexHistoryViewCache {
 
     private struct PreparedKey: Hashable {
         let accountScope: String?
-        let sampleCount: Int
-        let firstID: UUID?
-        let lastID: UUID?
-        let lastDate: Date?
         let calendarIdentifier: Calendar.Identifier
         let timeZoneIdentifier: String
     }
@@ -1681,12 +1677,17 @@ final class CodexHistoryViewCache {
         let expectedResetAt: Date?
         let day: Date
         let cycleEnded: Bool
+        /// The newest readings that `now` has reached. The store keeps readings from a few minutes ahead,
+        /// and one of them becomes the latest without a change of the samples.
+        let latestWeekly: Date?
+        let latestFiveHour: Date?
     }
 
     private(set) var preparationCount = 0
     private(set) var derivationCount = 0
 
     private var preparedKey: PreparedKey?
+    private var preparedSamples: [CodexUsageHistorySample] = []
     private var prepared: CodexUsageHistoryAnalytics.PreparedHistory?
     private var latestWeeklyReset: Date?
     private var resultKey: ResultKey?
@@ -1696,19 +1697,17 @@ final class CodexHistoryViewCache {
         let samples = inputs.samples
         let newPreparedKey = PreparedKey(
             accountScope: inputs.accountScope,
-            sampleCount: samples.count,
-            firstID: samples.first?.id,
-            lastID: samples.last?.id,
-            lastDate: samples.last?.capturedAt,
             calendarIdentifier: inputs.calendar.identifier,
             timeZoneIdentifier: inputs.calendar.timeZone.identifier
         )
-        if newPreparedKey != preparedKey || prepared == nil {
+        // An unchanged array is the same storage, so this compares single readings only after a change.
+        if newPreparedKey != preparedKey || samples != preparedSamples || prepared == nil {
             let fresh = CodexUsageHistoryAnalytics.prepare(samples: samples)
             preparationCount += 1
             prepared = fresh
             latestWeeklyReset = CodexUsageHistoryAnalytics.currentCycleObservations(from: fresh.weekly).last?.resetsAt
             preparedKey = newPreparedKey
+            preparedSamples = samples
             resultKey = nil
             result = nil
         }
@@ -1722,7 +1721,9 @@ final class CodexHistoryViewCache {
             showFiveHour: inputs.showFiveHour,
             expectedResetAt: inputs.expectedResetAt,
             day: inputs.calendar.startOfDay(for: inputs.now),
-            cycleEnded: latestWeeklyReset.map { $0 <= inputs.now } ?? false
+            cycleEnded: latestWeeklyReset.map { $0 <= inputs.now } ?? false,
+            latestWeekly: prepared.weekly.last { $0.date <= inputs.now }?.date,
+            latestFiveHour: prepared.fiveHour.last { $0.date <= inputs.now }?.date
         )
         if let result, newResultKey == resultKey { return result }
 
