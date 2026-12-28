@@ -324,6 +324,65 @@ final class CodexAccountScopedHistoryTests: XCTestCase {
         XCTAssertEqual(saved.map { $0.fiveHour?.usedPercent }, [20])
     }
 
+    func testExpiredReadingsLeaveTheFileWhileANewOneDoesNotFit() async throws {
+        let url = fileURL()
+        defer { try? FileManager.default.removeItem(at: url.deletingLastPathComponent()) }
+        let oldest = now.addingTimeInterval(-89 * 86_400)
+        let seed = CodexUsageHistoryStore(fileURL: url)
+        _ = await seed.append(snapshot: snapshot(email: "b@example.test", at: oldest, used: 10), now: oldest)
+        _ = await seed.append(snapshot: snapshot(email: "a@example.test", at: now, used: 20), now: now)
+        let size = try UInt64(Data(contentsOf: url).count)
+
+        // Two readings fit, but not with a plan name of this length.
+        let later = now.addingTimeInterval(2 * 86_400)
+        let long = snapshot(email: "a@example.test", at: later, used: 30, plan: String(repeating: "x", count: 1_000))
+        let store = CodexUsageHistoryStore(fileURL: url, maximumFileBytes: size)
+        for _ in 0..<2 {
+            let refused = await store.appendResult(snapshot: long, now: later)
+            XCTAssertNotNil(refused.failure)
+            XCTAssertEqual(refused.samples.map { $0.fiveHour?.usedPercent }, [20, 30])
+        }
+
+        let stored = try String(contentsOf: url, encoding: .utf8)
+        XCTAssertFalse(stored.contains(#""usedPercent":10"#), "An expired reading is deleted at the next check.")
+        XCTAssertTrue(stored.contains(#""usedPercent":20"#))
+        XCTAssertFalse(stored.contains("xxx"))
+        // The waiting reading is still there for a store with room for it.
+        let loaded = await store.loadResult(now: later, scope: long.accountScope)
+        XCTAssertNotNil(loaded.failure)
+        XCTAssertEqual(loaded.samples.count, 2)
+    }
+
+    func testEarlierReadingsStayWithTheirWorkspaceWhenItsCheckDoesNotFit() async throws {
+        let url = fileURL()
+        defer { try? FileManager.default.removeItem(at: url.deletingLastPathComponent()) }
+        let earlier = now.addingTimeInterval(-3_600)
+        let first = snapshot(
+            email: "a@example.test", at: now, used: 20, plan: String(repeating: "x", count: 1_000), workspace: "workspace-1"
+        )
+        // A reading from before workspaces were told apart carries the mark of the email address alone.
+        let mark = try XCTUnwrap(first.accountScope?.legacyRawValue)
+        try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        let json = """
+        [{"id":"\(UUID().uuidString)","capturedAt":"\(earlier.formatted(.iso8601))","accountScope":"\(mark)",
+          "fiveHour":{"usedPercent":42}}]
+        """
+        try Data(json.utf8).write(to: url)
+
+        let store = CodexUsageHistoryStore(fileURL: url, maximumFileBytes: 700)
+        let refused = await store.appendResult(snapshot: first, now: now)
+        XCTAssertNotNil(refused.failure)
+        XCTAssertEqual(refused.samples.map { $0.fiveHour?.usedPercent }, [42, 20])
+
+        let second = snapshot(email: "a@example.test", at: now, used: 5, workspace: "workspace-2")
+        for reader in [store, CodexUsageHistoryStore(fileURL: url)] {
+            let other = await reader.load(now: now, scope: second.accountScope)
+            XCTAssertTrue(other.isEmpty)
+            let own = await reader.load(now: now, scope: first.accountScope)
+            XCTAssertEqual(own.first?.fiveHour?.usedPercent, 42)
+        }
+    }
+
     func testNotificationReceiptsDoNotCrossAccounts() throws {
         let a = try XCTUnwrap(snapshot(email: "a@example.test", at: now, used: 95).accountScope)
         let b = try XCTUnwrap(snapshot(email: "b@example.test", at: now, used: 95).accountScope)

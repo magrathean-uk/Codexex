@@ -396,8 +396,8 @@ actor CodexUsageHistoryStore {
     private func writeLocked(_ samples: [CodexUsageHistorySample]) throws {
         try? CodexSecureAtomicFile.removeUnfinishedWrites(to: fileURL)
         let data = try JSONEncoder.codexHistoryEncoder.encode(samples)
-        // The file stays as it is, and what is new waits for a save that fits.
         guard UInt64(data.count) <= maximumHistoryFileBytes else {
+            try writeWithoutWaitingLocked(samples)
             throw NSError(
                 domain: "CodexUsageHistoryStore",
                 code: 2,
@@ -410,6 +410,16 @@ actor CodexUsageHistoryStore {
             secureParentDirectory: secureParentDirectory
         )
         cached = (try? historyFileMark()).map { (mark: $0, samples: samples) }
+    }
+
+    /// The new readings wait for a save that fits. What was stored is saved without them, so that expired
+    /// readings leave the file and a workspace keeps the earlier readings that it took over.
+    private func writeWithoutWaitingLocked(_ samples: [CodexUsageHistorySample]) throws {
+        // A save can fail after it has replaced the file, so a waiting reading may be stored already.
+        let waiting = Set(unsavedSamples.map(\.id)).subtracting(cached?.samples.map(\.id) ?? [])
+        let stored = samples.filter { waiting.contains($0.id) == false }
+        guard stored.count < samples.count, stored != cached?.samples else { return }
+        try writeLocked(stored)
     }
 
     /// Nil when there is no file.
@@ -604,8 +614,10 @@ actor CodexUsageHistoryStore {
             bucket.removeAll(keepingCapacity: true)
         }
 
+        let waiting = Set(unsavedSamples.map(\.id))
         for sample in retained {
-            guard sample.capturedAt < fullResolutionCutoff else {
+            // A reading that no save has stored takes no other one's place yet.
+            guard sample.capturedAt < fullResolutionCutoff, waiting.contains(sample.id) == false else {
                 flushBucket()
                 bucketIndex = nil
                 compacted.append(sample)
