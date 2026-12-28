@@ -63,8 +63,4 @@ public enum CodexFormatting {
         }
         return "\(days)d \(remHours)h"
     }
-
-    public static func percent(_ value: Double) -> String {
-        "\(Int(value.rounded()))%"
-    }
 }
