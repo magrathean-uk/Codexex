@@ -540,19 +540,23 @@ public struct CodexLocalUsageFileState: Codable, Sendable, Equatable {
     public let size: UInt64
     public let modifiedAt: Date
     public let appendFingerprint: String?
+    /// True when the last scan that saw the file could not read all of it. Nil in the index of an earlier version.
+    public let isUnfinished: Bool?
 
     public init(
         path: String,
         inode: UInt64,
         size: UInt64,
         modifiedAt: Date,
-        appendFingerprint: String? = nil
+        appendFingerprint: String? = nil,
+        isUnfinished: Bool? = nil
     ) {
         self.path = path
         self.inode = inode
         self.size = size
         self.modifiedAt = modifiedAt
         self.appendFingerprint = appendFingerprint
+        self.isUnfinished = isUnfinished
     }
 }
 

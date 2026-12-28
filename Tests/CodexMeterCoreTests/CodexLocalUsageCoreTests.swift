@@ -654,6 +654,40 @@ final class CodexLocalUsageCoreTests: XCTestCase {
         XCTAssertTrue(removed.coverage.isComplete)
     }
 
+    func testUnreadBytesInAnUnlistedFolderDoNotCountAsIndexed() throws {
+        let root = try makeTemporaryDirectory(prefix: "CodexLocalUsageUnlistedUnread")
+        let blocked = root.appending(path: "blocked", directoryHint: .isDirectory)
+        defer {
+            try? setPermissions(0o700, at: blocked)
+            try? FileManager.default.removeItem(at: root)
+        }
+        try makeSession("cut", total: 20, in: blocked)
+        let file = blocked.appending(path: "cut.jsonl")
+        let handle = try FileHandle(forWritingTo: file)
+        try handle.seekToEnd()
+        try handle.write(contentsOf: Data(("\n" + tokenRow(last: 5, cumulative: 25) + "\n").utf8))
+        try handle.close()
+        let size = try UInt64(Data(contentsOf: file).count)
+
+        // The budget ends inside the last row.
+        var scan = try CodexLocalUsageDirectoryReader.incrementalSummary(in: root, previous: nil, maximumBytes: size - 10)
+        XCTAssertEqual(scan.summary.total.totalTokens, 20)
+        XCTAssertEqual(scan.summary.coverage.label, "Indexing 0 of latest 1 file")
+
+        try setPermissions(0o000, at: blocked)
+        for _ in 0..<2 {
+            scan = try CodexLocalUsageDirectoryReader.incrementalSummary(in: root, previous: scan.index)
+            XCTAssertEqual(scan.summary.total.totalTokens, 20)
+            XCTAssertEqual(scan.summary.coverage.label, "Indexing 0 of latest 1 file · a folder could not be read")
+        }
+
+        try setPermissions(0o700, at: blocked)
+        scan = try CodexLocalUsageDirectoryReader.incrementalSummary(in: root, previous: scan.index)
+        XCTAssertEqual(scan.summary.total.totalTokens, 25)
+        XCTAssertEqual(scan.summary.coverage.label, "1 file")
+        XCTAssertNil(scan.index.files.values.first?.isUnfinished)
+    }
+
     func testCutOffLastLineCountsAsIndexedAndIsReadWhenItIsCompleted() throws {
         let root = try makeTemporaryDirectory(prefix: "CodexLocalUsageCutOff")
         defer { try? FileManager.default.removeItem(at: root) }

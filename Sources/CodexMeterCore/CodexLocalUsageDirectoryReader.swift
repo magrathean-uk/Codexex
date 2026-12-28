@@ -212,17 +212,19 @@ public enum CodexLocalUsageDirectoryReader {
             selectedPaths.contains($0.key) && $0.value > 0
         }
 
-        let indexedFileCount = selected.reduce(into: 0) { count, candidate in
+        func isRead(_ candidate: SessionFileCandidate) -> Bool {
             let path = candidate.url.path
-            if pendingPaths.contains(path) == false,
-               let state = nextFiles[path],
-               let parserState = nextParserStates[path],
-               // An unfinished last line has been read as well, even if nothing ever completes it.
-               state.size + UInt64(max(0, parserState.pendingLineByteCount)) >= candidate.state.size,
-               parserState.isDiscardingOversizedLine == false {
-                count += 1
-            }
+            // Only a file of a folder that cannot be listed comes with the mark of an earlier scan.
+            guard pendingPaths.contains(path) == false,
+                  candidate.state.isUnfinished != true,
+                  let state = nextFiles[path],
+                  let parserState = nextParserStates[path] else { return false }
+            // An unfinished last line has been read as well, even if nothing ever completes it.
+            return state.size + UInt64(max(0, parserState.pendingLineByteCount))
+                >= candidate.state.size
+                && parserState.isDiscardingOversizedLine == false
         }
+        let indexedFileCount = selected.filter(isRead).count
         let coverage = CodexLocalUsageCoverage(
             indexedFileCount: indexedFileCount,
             selectedFileCount: selected.count,
@@ -232,6 +234,20 @@ public enum CodexLocalUsageDirectoryReader {
             omittedEntryCount: nextOmittedEntryCounts.values.reduce(0, codexSaturatingNonnegativeAdd),
             hasUnlistedFolder: selection.folderError != nil
         )
+        // Remembered for a later scan that cannot list the folder and so cannot see the size of the file.
+        for candidate in selected {
+            guard let state = nextFiles[candidate.url.path] else { continue }
+            let isUnfinished = isRead(candidate) ? nil : true
+            guard isUnfinished != state.isUnfinished else { continue }
+            nextFiles[state.path] = CodexLocalUsageFileState(
+                path: state.path,
+                inode: state.inode,
+                size: state.size,
+                modifiedAt: state.modifiedAt,
+                appendFingerprint: state.appendFingerprint,
+                isUnfinished: isUnfinished
+            )
+        }
         let index = CodexLocalUsageIndexSnapshot(
             capturedAt: capturedAt,
             rootPath: rootURL.path,
