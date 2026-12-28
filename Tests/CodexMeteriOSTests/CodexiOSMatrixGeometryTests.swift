@@ -130,10 +130,32 @@ final class CodexiOSMatrixGeometryTests: XCTestCase {
         XCTAssertEqual(changed.phase(at: 131) - before, 0.5 / matrixGIFDropInterval, accuracy: 0.0001)
     }
 
-    func testDiagonalDragPicksOneAxisAndKeepsIt() {
+    func testDragAxisIsTheOneWithTheLargerMovement() {
         XCTAssertEqual(MatrixDragAxis.dominant(for: CGSize(width: 6, height: 2)), .horizontal)
         XCTAssertEqual(MatrixDragAxis.dominant(for: CGSize(width: 2, height: 6)), .vertical)
         XCTAssertEqual(MatrixDragAxis.dominant(for: CGSize(width: 4, height: 4)), .vertical)
+    }
+
+    func testADragKeepsItsFirstAxisAcrossTheDiagonalUntilRelease() {
+        var lock = MatrixDragAxisLock()
+        // One gesture: it starts sideways, crosses the diagonal and ends mostly downwards.
+        for translation in [
+            CGSize(width: 6, height: 2), CGSize(width: 20, height: 20),
+            CGSize(width: 24, height: 90), CGSize(width: 0, height: 140)
+        ] {
+            XCTAssertEqual(lock.axis(for: translation), .horizontal, "\(translation)")
+        }
+        lock.release()
+
+        // The next gesture chooses again, and keeps its own axis the other way round.
+        for translation in [
+            CGSize(width: 2, height: 6), CGSize(width: -20, height: 20),
+            CGSize(width: -90, height: 24), CGSize(width: -140, height: 0)
+        ] {
+            XCTAssertEqual(lock.axis(for: translation), .vertical, "\(translation)")
+        }
+        lock.release()
+        XCTAssertEqual(lock.axis(for: CGSize(width: -6, height: 2)), .horizontal)
     }
 
     func testTiltFollowsInterfaceOrientation() {
