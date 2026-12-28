@@ -880,6 +880,84 @@ final class CodexiOSModelTests: XCTestCase {
         XCTAssertEqual(fetchCount, 3, "Nothing is asked during the cooldown.")
     }
 
+    func testSilentPushDoesNotTakeSampleDataForAReading() async {
+        let gate = SnapshotFetchGate()
+        let service = StubCodexiOSService(outcomeHandler: { await gate.wait() })
+        let model = CodexiOSModel.forTests(
+            service: service,
+            liveActivityManager: StubCodexiOSLiveActivityManager(state: .init(isAvailable: true, activityID: "running"))
+        )
+        let running = Task { await model.refresh() }
+        await waitUntil { await service.fetchCallCount() == 1 }
+        let wake = Task { await CodexiOSSilentPushQuotaCheck.run(on: model) }
+        await Task.yield()
+
+        model.enablePreviewMode()
+        XCTAssertNotNil(model.lastUpdatedAt)
+        await gate.release(snapshot: makeHistorySnapshot(capturedAt: Date(), usedPercent: 40))
+        await running.value
+
+        let result = await wake.value
+        XCTAssertEqual(result, .noData)
+        XCTAssertFalse(model.showsConfirmedReading)
+        let fetchCount = await service.fetchCallCount()
+        XCTAssertEqual(fetchCount, 1, "Sample data asks nothing.")
+    }
+
+    func testSilentPushDoesNotTakeARestoredReadingForACheck() async {
+        let history = makeTemporaryHistoryStore()
+        let stored = makeHistorySnapshot(capturedAt: Date().addingTimeInterval(-3_600), usedPercent: 34)
+        _ = await history.append(snapshot: stored)
+        let service = StubCodexiOSService(outcomeHandler: { .superseded }, storedAccount: stored.account)
+        let model = CodexiOSModel.forTests(
+            service: service,
+            historyStore: history,
+            liveActivityManager: StubCodexiOSLiveActivityManager(state: .init(isAvailable: true, activityID: "running"))
+        )
+        let start = Task { await model.start() }
+        // The wake arrives before the stored reading is on screen.
+        let result = await CodexiOSSilentPushQuotaCheck.run(on: model)
+        await start.value
+
+        XCTAssertEqual(model.lastUpdatedAt.map { $0.timeIntervalSince(stored.capturedAt).rounded() }, 0)
+        XCTAssertNotEqual(result, .newData)
+    }
+
+    func testSilentPushReportsNothingAfterASignOutTookTheReadingAway() async {
+        let gate = SnapshotFetchGate()
+        let service = StubCodexiOSService(outcomeHandler: { await gate.wait() })
+        let model = CodexiOSModel.forTests(
+            service: service,
+            liveActivityManager: StubCodexiOSLiveActivityManager(state: .init(isAvailable: true, activityID: "running"))
+        )
+        let running = Task { await model.refresh() }
+        await waitUntil { await service.fetchCallCount() == 1 }
+        let wake = Task { await CodexiOSSilentPushQuotaCheck.run(on: model) }
+        await Task.yield()
+        await gate.release(snapshot: makeHistorySnapshot(capturedAt: Date(), usedPercent: 40))
+        await running.value
+        XCTAssertEqual(model.confirmedReadingCount, 1)
+        await model.signOut()
+
+        let result = await wake.value
+        XCTAssertNotEqual(result, .newData)
+        XCTAssertNil(model.snapshot)
+    }
+
+    func testSilentPushCountsACheckThatReturnsTheSameTimeAgain() async {
+        let reading = makeHistorySnapshot(capturedAt: Date().addingTimeInterval(-60), usedPercent: 40)
+        let model = CodexiOSModel.forTests(
+            service: StubCodexiOSService(outcomeHandler: { .loaded(reading) }),
+            liveActivityManager: StubCodexiOSLiveActivityManager(state: .init(isAvailable: true, activityID: "running"))
+        )
+        await model.refresh()
+
+        let result = await CodexiOSSilentPushQuotaCheck.run(on: model)
+        XCTAssertEqual(result, .newData)
+        XCTAssertEqual(model.lastUpdatedAt, reading.capturedAt, "The time of the reading stays what it is.")
+        XCTAssertEqual(model.confirmedReadingCount, 2)
+    }
+
     func testSilentPushLeavesAPendingSignInAlone() async {
         let service = StubCodexiOSService(outcomeHandler: { .signedOut })
         let model = CodexiOSModel.forTests(
