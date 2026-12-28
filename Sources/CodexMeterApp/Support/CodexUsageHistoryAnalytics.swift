@@ -367,9 +367,12 @@ enum CodexUsageHistoryAnalytics {
     /// Weekly pace needs a stored reading for the active account's current weekly cycle, unless the
     /// snapshot itself shows a full allowance. Samples of other accounts are ignored, and stored
     /// readings of an older cycle never drive the result.
+    /// With a `historyFailure` readings can be missing, so the weekly estimate pauses everywhere, as the
+    /// history itself says. What the current reading alone shows stays: a full allowance and the 5-hour use.
     static func insights(
         snapshot: CodexSnapshot?,
         samples: [CodexUsageHistorySample],
+        historyFailure: String? = nil,
         now: Date = Date()
     ) -> CodexUsageInsights? {
         diagnostics.recordInsightEvaluation()
@@ -390,14 +393,18 @@ enum CodexUsageHistoryAnalytics {
                 expectedResetAt: resetAt
             )
             // The snapshot alone proves a full allowance, even when history lacks that reading.
-            weeklyPace = weeklyWindow.clampedUsedPercent >= 100 && historyPace.isUsedUp == false
-                ? usedUpForecast(
+            if weeklyWindow.clampedUsedPercent >= 100, historyFailure != nil || historyPace.isUsedUp == false {
+                weeklyPace = usedUpForecast(
                     paceVariancePercent: nil,
                     sampleCount: historyPace.sampleCount,
                     resetAt: resetAt,
                     modelReadiness: historyPace.modelReadiness
                 )
-                : historyPace
+            } else if historyFailure != nil {
+                weeklyPace = pausedForecast(currentPercent: weeklyWindow.clampedUsedPercent, resetAt: resetAt)
+            } else {
+                weeklyPace = historyPace
+            }
         } else {
             weeklyPace = noCurrentCycleForecast(
                 currentPercent: weeklyWindow?.clampedUsedPercent,
@@ -433,6 +440,23 @@ enum CodexUsageHistoryAnalytics {
             resetAt: resetAt,
             detail: nil,
             modelReadiness: modelReadiness,
+            evidence: .noCurrentCycle
+        )
+    }
+
+    /// Says that there is no estimate, and why. It carries no projection and no severity.
+    private static func pausedForecast(currentPercent: Double, resetAt: Date) -> CodexUsageForecast {
+        CodexUsageForecast(
+            message: "Estimates paused",
+            tone: .caution,
+            confidence: .tooEarly,
+            currentPercent: currentPercent,
+            projectedPercentAtReset: nil,
+            paceVariancePercent: nil,
+            sampleCount: 0,
+            resetAt: resetAt,
+            detail: "Usage history could not be read or saved.",
+            modelReadiness: nil,
             evidence: .noCurrentCycle
         )
     }

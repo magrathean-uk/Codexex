@@ -175,7 +175,9 @@ struct UsageHistoryCardView: View {
     @ViewBuilder
     private func cycleChips(_ model: CodexHistoryViewModel, now: Date) -> some View {
         let forecast = model.weeklyForecast
-        if let range = likelyRangeChipValue(for: forecast) {
+        if let range = PopupPresentation.historyLikelyRange(
+            forecast, availability: model.availability(failure: historyFailure)
+        ) {
             cycleChip(label: "Likely", value: "\(range) by reset")
         }
         if let latest = model.chart.latestWeekly {
@@ -199,17 +201,6 @@ struct UsageHistoryCardView: View {
         } else {
             cycleChip(label: "Data", value: "No weekly readings in 30 days")
         }
-    }
-
-    private func likelyRangeChipValue(for forecast: CodexUsageForecast) -> String? {
-        guard forecast.evidence == .currentCycle,
-              forecast.isMeasuredZeroPressure == false,
-              let lower = forecast.likelyLowerPercent,
-              let upper = forecast.likelyUpperPercent,
-              upper - lower >= 2 else {
-            return nil
-        }
-        return "\(Int(lower.rounded()))-\(Int(upper.rounded()))%"
     }
 
     private func legendItem(label: String, value: String, color: Color) -> some View {

@@ -78,6 +78,7 @@ actor CodexHistoryRepository {
             insights: CodexUsageHistoryAnalytics.insights(
                 snapshot: snapshot,
                 samples: forecastSamples,
+                historyFailure: result.failure,
                 now: snapshot?.capturedAt ?? now
             ),
             failure: result.failure,

@@ -128,6 +128,22 @@ enum PopupPresentation {
         }
     }
 
+    /// The range beside the cycle chart, or nil when there is none or the history has a gap.
+    static func historyLikelyRange(
+        _ forecast: CodexUsageForecast,
+        availability: CodexHistoryAvailability
+    ) -> String? {
+        guard availability != .unavailable,
+              forecast.evidence == .currentCycle,
+              forecast.isMeasuredZeroPressure == false,
+              let lower = forecast.likelyLowerPercent,
+              let upper = forecast.likelyUpperPercent,
+              upper - lower >= 2 else {
+            return nil
+        }
+        return "\(Int(lower.rounded()))-\(Int(upper.rounded()))%"
+    }
+
     private static func capitalized(_ text: String) -> String {
         text.prefix(1).uppercased() + text.dropFirst()
     }
