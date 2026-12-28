@@ -278,6 +278,52 @@ final class CodexAccountScopedHistoryTests: XCTestCase {
         XCTAssertEqual(samplesB.map { $0.fiveHour?.usedPercent }, [10])
     }
 
+    func testSaveThatTheReaderWouldRefuseKeepsTheFileAndTheNewReading() async throws {
+        let fileURL = fileURL()
+        let folder = fileURL.deletingLastPathComponent()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let start = now.addingTimeInterval(-3_600)
+        let old = snapshot(email: "b@example.test", at: start, used: 10)
+        let new = snapshot(email: "a@example.test", at: now, used: 20)
+        // The size of a file with both readings, written by a store without a tight limit.
+        let measured = CodexUsageHistoryStore(fileURL: fileURL)
+        _ = await measured.append(snapshot: old, now: start)
+        let oldFile = try Data(contentsOf: fileURL)
+        _ = await measured.append(snapshot: new, now: now)
+        let fullSize = try UInt64(Data(contentsOf: fileURL).count)
+
+        // At the limit, the file is saved and read back.
+        try oldFile.write(to: fileURL)
+        let fitting = await CodexUsageHistoryStore(fileURL: fileURL, maximumFileBytes: fullSize)
+            .appendResult(snapshot: new, now: now)
+        XCTAssertNil(fitting.failure)
+        let reloaded = await CodexUsageHistoryStore(fileURL: fileURL, maximumFileBytes: fullSize).loadAll(now: now)
+        XCTAssertEqual(reloaded.map { $0.fiveHour?.usedPercent }, [10, 20])
+
+        // One byte over it, the readable file stays and the failure is reported.
+        try oldFile.write(to: fileURL)
+        let store = CodexUsageHistoryStore(fileURL: fileURL, maximumFileBytes: fullSize - 1)
+        let refused = await store.appendResult(snapshot: new, now: now)
+        XCTAssertEqual(refused.failure, "Usage history has reached its size limit.")
+        XCTAssertEqual(refused.samples.map { $0.fiveHour?.usedPercent }, [20])
+        XCTAssertEqual(try Data(contentsOf: fileURL), oldFile)
+        let stillFailing = await store.loadResult(now: now, scope: new.accountScope)
+        XCTAssertNotNil(stillFailing.failure)
+        XCTAssertEqual(stillFailing.samples.map { $0.fiveHour?.usedPercent }, [20])
+        let relaunched = CodexUsageHistoryStore(fileURL: fileURL, maximumFileBytes: fullSize - 1)
+        let otherOwner = await relaunched.loadResult(now: now, scope: old.accountScope)
+        XCTAssertNil(otherOwner.failure)
+        XCTAssertEqual(otherOwner.samples.map { $0.fiveHour?.usedPercent }, [10])
+        XCTAssertFalse(FileManager.default.fileExists(atPath: folder.appendingPathComponent("usage-history.json.damaged").path))
+
+        // Once the older reading has expired there is room, and the waiting one is saved.
+        let expired = start.addingTimeInterval(90 * 86_400 + 1)
+        let recovered = await store.loadResult(now: expired, scope: new.accountScope)
+        XCTAssertNil(recovered.failure)
+        let saved = await CodexUsageHistoryStore(fileURL: fileURL, maximumFileBytes: fullSize - 1).loadAll(now: expired)
+        XCTAssertEqual(saved.map { $0.fiveHour?.usedPercent }, [20])
+    }
+
     func testNotificationReceiptsDoNotCrossAccounts() throws {
         let a = try XCTUnwrap(snapshot(email: "a@example.test", at: now, used: 95).accountScope)
         let b = try XCTUnwrap(snapshot(email: "b@example.test", at: now, used: 95).accountScope)
