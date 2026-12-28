@@ -148,7 +148,7 @@ script, sessions = sys.argv[1], Path(sys.argv[2])
 sessions.mkdir()
 
 
-def status_of(*rows):
+def status_of(*rows, zone=None):
     lines = []
     for stamp, total in rows:
         usage = {"input_tokens": total, "output_tokens": 0, "total_tokens": total}
@@ -158,7 +158,8 @@ def status_of(*rows):
         lines.append(json.dumps({"timestamp": stamp, "type": "event_msg", "payload": payload}))
     (sessions / "session.jsonl").write_text("\n".join(lines))
     status = json.loads(subprocess.run(
-        [script], check=True, stdout=subprocess.PIPE, env={**os.environ, "CODEXEX_SESSIONS_DIR": str(sessions)}
+        [script], check=True, stdout=subprocess.PIPE,
+        env={**os.environ, "CODEXEX_SESSIONS_DIR": str(sessions), "TZ": zone or os.environ["TZ"]}
     ).stdout)
     # No row leaves the figures that cover all time.
     assert status["totalTokens"] == sum(total for _, total in rows), status
@@ -189,8 +190,8 @@ for first, second in (("2020-05-06T13:00:00+02:00", "2020-05-06T11:00:00.000Z"),
     assert (status["resetWindows"]["primary"]["usedPercent"], status["contextWindowPercent"]) == (2, 2), status
 
 
-def recent_tokens(moment):
-    status = status_of((moment.isoformat(), 30))
+def recent_tokens(moment, zone=None):
+    status = status_of((moment.isoformat(), 30), zone=zone)
     return status["todayTokens"], status["weekTokens"]
 
 
@@ -201,12 +202,15 @@ for moment, expected in (
     (midnight - timedelta(seconds=1), (0, 30)),
     (midnight - timedelta(days=6), (0, 30)),
     (midnight - timedelta(days=6, seconds=1), (0, 0)),
+    (datetime(1, 1, 1, tzinfo=timezone.utc), (0, 0)),
     (now + timedelta(minutes=4), (30, 30)),
     (now + timedelta(minutes=10), (0, 0)),
     (now + timedelta(days=1), (0, 0)),
     (datetime(2099, 1, 1, tzinfo=timezone.utc), (0, 0)),
 ):
     assert recent_tokens(moment) == expected, (moment, expected, recent_tokens(moment))
+# West of Greenwich the first moment of the calendar has no local date.
+assert recent_tokens(datetime(1, 1, 1, tzinfo=timezone.utc), zone="America/New_York") == (0, 0)
 PY
 
 # A row that Codex writes again, and the rows that a fork copies from its parent, count once.

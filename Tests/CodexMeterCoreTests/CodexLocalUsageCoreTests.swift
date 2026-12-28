@@ -348,6 +348,23 @@ final class CodexLocalUsageCoreTests: XCTestCase {
         XCTAssertEqual(summary.total.totalTokens, 60)
     }
 
+    func testARowAheadOfTheClockDoesNotHideThatTheSessionsAreOld() throws {
+        let root = try makeTemporaryDirectory(prefix: "CodexLocalUsageFutureActivity")
+        defer { try? FileManager.default.removeItem(at: root) }
+        func scan(_ stamps: [String], at now: Date) throws -> [CodexLocalConfigIssueKind] {
+            let rows = stamps.map {
+                #"{"timestamp":"\#($0)","type":"event_msg","payload":{"type":"token_count","info":{"last_token_usage":{"input_tokens":5,"output_tokens":0,"total_tokens":5}}}}"#
+            }
+            try Data(rows.joined(separator: "\n").utf8).write(to: root.appending(path: "session.jsonl"))
+            return try CodexLocalUsageDirectoryReader.incrementalSummary(in: root, previous: nil, capturedAt: now)
+                .summary.configReport.issues.map(\.kind)
+        }
+        let last = Date(timeIntervalSince1970: 1_778_095_200)
+        let stamps = ["2026-05-06T19:20:00Z", "2099-01-01T00:00:00Z"]
+        XCTAssertEqual(try scan(stamps, at: last), [])
+        XCTAssertEqual(try scan(stamps, at: last.addingTimeInterval(3 * 86_400)), [.staleSessionData])
+    }
+
     func testAggregatorBuildsAllSessionsAutopsyAndHighAttributionConfidence() throws {
         let now = Date(timeIntervalSince1970: 1_778_095_200)
         let entries = [

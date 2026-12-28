@@ -214,7 +214,8 @@ for row in rows:
         session[name] += row[name]
     session["project"] = project or session["project"]
     session["model"] = model or session["model"]
-    if moment and not is_ahead:
+    # Only a recent moment is turned into a local day: the earliest dates have none in some zones.
+    if moment and not is_ahead and moment > now - timedelta(days=8):
         # Just after midnight on a clock that runs ahead is still today.
         day = min(moment, now).astimezone().date()
         if day == today:

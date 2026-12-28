@@ -4,7 +4,7 @@ public enum CodexLocalUsageAggregator {
     /// Signals and the context percentage describe current work, so older rows do not count for them.
     private static let recentInterval: TimeInterval = 24 * 60 * 60
     /// A clock may run a little ahead. A row from further ahead has a wrong time and is not recent.
-    private static let futureTolerance: TimeInterval = 5 * 60
+    static let futureTolerance: TimeInterval = 5 * 60
 
     /// `summaryOfSameEntries` is an earlier summary of exactly these rows. Only what depends on the
     /// age of a row is then computed again.
