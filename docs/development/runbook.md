@@ -320,7 +320,7 @@ Run the release guard before archiving:
 Scripts/release-smoke.sh
 ```
 
-This combines static checks and build-settings checks. It is not full UI proof and runs no tests. It checks the project source of truth, App Store entitlements, the shared sign-in files, `LSUIElement`, review metadata and privacy text, and that the versions in the generated Xcode project match `project.yml` when `xcodebuild` is available.
+This combines static checks and build-settings checks. It is not full UI proof and runs no app tests. It checks the project source of truth, App Store entitlements, the shared sign-in files, `LSUIElement`, review metadata and privacy text, and, when `xcodebuild` is available, that the Mac app, the iOS app and the widgets in the generated Xcode project all carry the shared version and build number of `project.yml`. `Scripts/check-release-versions.sh` tests that comparison with made-up numbers and needs no Xcode.
 
 ## Guardrails
 
