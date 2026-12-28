@@ -908,19 +908,29 @@ final class CodexiOSModelTests: XCTestCase {
         let history = makeTemporaryHistoryStore()
         let stored = makeHistorySnapshot(capturedAt: Date().addingTimeInterval(-3_600), usedPercent: 34)
         _ = await history.append(snapshot: stored)
-        let service = StubCodexiOSService(outcomeHandler: { .superseded }, storedAccount: stored.account)
-        let model = CodexiOSModel.forTests(
-            service: service,
-            historyStore: history,
-            liveActivityManager: StubCodexiOSLiveActivityManager(state: .init(isAvailable: true, activityID: "running"))
+        let launchGate = LiveActivityCallGate()
+        let service = StubCodexiOSService(
+            recoverHandler: { await launchGate.wait(); return nil }, storedAccount: stored.account
         )
-        let start = Task { await model.start() }
-        // The wake arrives before the stored reading is on screen.
-        let result = await CodexiOSSilentPushQuotaCheck.run(on: model)
-        await start.value
+        let activity = HeldRecoveryLiveActivity()
+        let model = CodexiOSModel.forTests(service: service, historyStore: history, liveActivityManager: activity)
 
-        XCTAssertEqual(model.lastUpdatedAt.map { $0.timeIntervalSince(stored.capturedAt).rounded() }, 0)
-        XCTAssertNotEqual(result, .newData)
+        // The wake begins before the launch has put the stored reading on screen, and ends after that.
+        let wake = Task { await CodexiOSSilentPushQuotaCheck.run(on: model) }
+        await waitUntil { await activity.isHolding }
+        XCTAssertNil(model.lastUpdatedAt)
+        let start = Task { await model.start() }
+        await waitUntil { model.lastUpdatedAt != nil }
+        await activity.release()
+
+        let result = await wake.value
+        XCTAssertEqual(result, .noData)
+        XCTAssertNotNil(model.snapshot)
+        XCTAssertFalse(model.showsConfirmedReading)
+        let fetchCount = await service.fetchCallCount()
+        XCTAssertEqual(fetchCount, 0)
+        await launchGate.release()
+        await start.value
     }
 
     func testSilentPushReportsNothingAfterASignOutTookTheReadingAway() async {
@@ -2144,4 +2154,29 @@ final class CopyRecorder {
     func record(_ value: String) {
         values.append(value)
     }
+}
+
+/// No activity runs. The first recovery waits until it is released.
+private actor HeldRecoveryLiveActivity: CodexiOSLiveActivityManaging {
+    private let gate = LiveActivityCallGate()
+    private(set) var isHolding = false
+    private let state = CodexiOSLiveActivityRuntimeState(isAvailable: true, activityID: nil)
+
+    func release() async { await gate.release() }
+    func recover() async -> CodexiOSLiveActivityRuntimeState {
+        isHolding = true
+        await gate.wait()
+        return state
+    }
+    func start(
+        snapshot: CodexSnapshot, showFiveHour: Bool, showUsedQuota: Bool, cadence: TimeInterval
+    ) async throws -> CodexiOSLiveActivityRuntimeState { state }
+    func update(
+        snapshot: CodexSnapshot, showFiveHour: Bool, showUsedQuota: Bool, cadence: TimeInterval
+    ) async -> CodexiOSLiveActivityRuntimeState { state }
+    func markStale(
+        snapshot: CodexSnapshot, showFiveHour: Bool, showUsedQuota: Bool, cadence: TimeInterval
+    ) async -> CodexiOSLiveActivityRuntimeState { state }
+    func redraw(showUsedQuota: Bool, failedCheckStartedAt: Date?) async -> CodexiOSLiveActivityRuntimeState { state }
+    func stop() async -> CodexiOSLiveActivityRuntimeState { state }
 }
