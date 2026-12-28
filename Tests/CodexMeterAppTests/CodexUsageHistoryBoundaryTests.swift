@@ -93,6 +93,31 @@ final class CodexUsageHistoryBoundaryTests: XCTestCase {
         XCTAssertEqual(later.map { $0.weekly?.usedPercent }, [60, 10])
     }
 
+    func testCompactionKeepsTheNewestReadingOnceWhenReadingsShareAnID() async throws {
+        let fileURL = folder.appendingPathComponent("usage-history.json")
+        let id = UUID()
+        // One peak each, then the newest reading, all with one ID.
+        let samples = [(0.0, 95.0, 10.0), (60, 20, 90), (120, 30, 15)].map { offset, fiveHour, weekly in
+            CodexUsageHistorySample(
+                id: id,
+                capturedAt: start.addingTimeInterval(offset),
+                fiveHour: .init(usedPercent: fiveHour, windowDurationMinutes: 300, resetsAt: nil),
+                weekly: .init(usedPercent: weekly, windowDurationMinutes: 10_080, resetsAt: nil)
+            )
+        }
+        let encoder = JSONEncoder()
+        encoder.dateEncodingStrategy = .iso8601
+        try encoder.encode(samples).write(to: fileURL)
+
+        let now = start.addingTimeInterval(8 * 86_400)
+        let compacted = await CodexUsageHistoryStore(fileURL: fileURL).loadAll(now: now)
+        let again = await CodexUsageHistoryStore(fileURL: fileURL).loadAll(now: now)
+
+        XCTAssertEqual(compacted.map { $0.weekly?.usedPercent }, [10, 90, 15])
+        XCTAssertEqual(Set(compacted.map(\.id)).count, 3)
+        XCTAssertEqual(again, compacted, "a second pass changes nothing")
+    }
+
     func testDuplicatesAreDecidedAlikeInMemoryAndAfterReopening() async throws {
         // Stored dates have whole seconds, so each fraction below is lost when the file is read again.
         for fraction in [0.0, 0.25, 0.5, 0.999] {

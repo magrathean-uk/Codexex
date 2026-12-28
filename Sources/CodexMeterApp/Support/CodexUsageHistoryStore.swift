@@ -604,17 +604,17 @@ actor CodexUsageHistoryStore {
                 peaks = [bucket[bucket.count - 1]]
             }
             peaks += bucket.filter(newest.contains)
-            var uniqueSamples: [CodexUsageHistorySample] = []
-            var seenIDs = Set<UUID>()
-            for sample in peaks.sorted(by: { $0.capturedAt < $1.capturedAt }) {
-                guard uniqueSamples.contains(sample) == false else { continue }
-                if seenIDs.insert(sample.id).inserted {
-                    uniqueSamples.append(sample)
-                } else {
-                    uniqueSamples.append(sample.copy(id: UUID(), accountScope: sample.accountScope))
-                }
+            var kept: [CodexUsageHistorySample] = []
+            for sample in peaks.sorted(by: { $0.capturedAt < $1.capturedAt }) where kept.contains(sample) == false {
+                kept.append(sample)
             }
-            compacted.append(contentsOf: uniqueSamples)
+            // Only now: a reading with a new ID would no longer equal its other copies.
+            var seenIDs = Set<UUID>()
+            compacted += kept.map { sample in
+                seenIDs.insert(sample.id).inserted
+                    ? sample
+                    : sample.copy(id: UUID(), accountScope: sample.accountScope)
+            }
             bucket.removeAll(keepingCapacity: true)
         }
 
