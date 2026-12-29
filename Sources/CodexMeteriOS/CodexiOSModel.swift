@@ -51,6 +51,8 @@ final class CodexiOSModel {
     private let defaults: UserDefaults
     private let openURLAction: CodexiOSOpenURLAction
     private let copyTextAction: CodexiOSCopyTextAction
+    /// Removes what the OpenAI billing page stored. Tests pass a stand-in, so they leave the saved website data alone.
+    private let clearWebsiteData: @MainActor () async -> Void
     let historyStore: CodexUsageHistoryStore
     let liveActivityManager: any CodexiOSLiveActivityManaging
     private let backgroundRefreshScheduler: any CodexiOSBackgroundRefreshScheduling
@@ -175,12 +177,14 @@ final class CodexiOSModel {
                 ]
             )
         },
+        clearWebsiteData: @escaping @MainActor () async -> Void = { await OpenAIBillingWebsiteData.clear() },
         now: @escaping @MainActor () -> Date = { Date() }
     ) {
         self.service = service
         self.defaults = defaults
         self.openURLAction = openURLAction
         self.copyTextAction = copyTextAction
+        self.clearWebsiteData = clearWebsiteData
         self.now = now
         self.historyStore = historyStore
         self.liveActivityManager = if let liveActivityManager {
@@ -836,7 +840,7 @@ final class CodexiOSModel {
             failures.append("API key could not be removed from Keychain.")
         }
         apiMonitor.setUnofficialBalanceEnabled(false)
-        await OpenAIBillingWebsiteData.clear()
+        await clearWebsiteData()
         do {
             try await historyStore.clear()
             unassignedHistoryCount = 0

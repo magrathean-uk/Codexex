@@ -691,6 +691,7 @@ final class CodexiOSQuotaNotificationTests: XCTestCase {
             apiMonitor: makeIsolatedMonitor(),
             openURLAction: openURLAction,
             copyTextAction: { _ in },
+            clearWebsiteData: {},
             now: clock ?? { capturedAt }
         )
         return (model, service, defaults)
