@@ -16,6 +16,7 @@ AppStore/Releases/
 *.xcresult
 *.ipa
 .asc_out/
+AppStore/Screenshots/*/.capture.*/
 
 # --- secrets (clean-development) ---
 .env
