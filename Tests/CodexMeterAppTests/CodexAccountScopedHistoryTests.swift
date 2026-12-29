@@ -140,6 +140,105 @@ final class CodexAccountScopedHistoryTests: XCTestCase {
         XCTAssertEqual(otherEmail.map { $0.fiveHour?.usedPercent }, [70])
     }
 
+    /// What each of two workspaces of one email address gets while and after the history cannot be saved.
+    private func assignAroundAFailedSave(
+        permissions: Int,
+        appending: Bool,
+        sameStore: Bool
+    ) async throws -> (first: CodexHistoryRepositoryState, second: CodexHistoryRepositoryState, retried: CodexHistoryRepositoryState) {
+        let url = fileURL()
+        let folder = url.deletingLastPathComponent()
+        func setPermissions(_ value: Int) throws {
+            try FileManager.default.setAttributes([.posixPermissions: NSNumber(value: value)], ofItemAtPath: folder.path)
+        }
+        defer {
+            try? setPermissions(0o700)
+            try? FileManager.default.removeItem(at: folder)
+        }
+        let earlier = now.addingTimeInterval(-3_600)
+        for (email, used) in [("a@example.test", 40.0), ("b@example.test", 70)] {
+            _ = await CodexUsageHistoryStore(fileURL: url).append(snapshot: snapshot(email: email, at: earlier, used: used), now: now)
+        }
+        // A store that has read the file falls back to its copy, and a new one has none.
+        let store = CodexUsageHistoryStore(fileURL: url)
+        _ = await store.load(now: now, scope: nil)
+        let repository = CodexHistoryRepository(store: store)
+        let one = snapshot(email: "a@example.test", at: now, used: 50, workspace: "workspace-1")
+        let two = snapshot(email: "a@example.test", at: now, used: 5, workspace: "workspace-2")
+
+        try setPermissions(permissions)
+        let first = appending
+            ? await repository.append(snapshot: one, now: now) : await repository.load(snapshot: one, now: now)
+        try setPermissions(0o700)
+        let other = sameStore ? repository : CodexHistoryRepository(store: CodexUsageHistoryStore(fileURL: url))
+        let second = await other.append(snapshot: two, now: now)
+        let retried = await repository.append(snapshot: one, now: now)
+
+        let relaunched = CodexUsageHistoryStore(fileURL: url)
+        let firstAgain = await relaunched.load(now: now, scope: one.accountScope)
+        let secondAgain = await relaunched.load(now: now, scope: two.accountScope)
+        XCTAssertEqual(firstAgain.map(\.id), retried.samples.map(\.id))
+        XCTAssertEqual(secondAgain.map(\.id), second.samples.map(\.id))
+        let otherEmail = await relaunched.load(now: now, scope: snapshot(email: "b@example.test", at: now, used: 0).accountScope)
+        XCTAssertEqual(otherEmail.map { $0.weekly?.usedPercent }, [70])
+        return (first, second, retried)
+    }
+
+    func testAWorkspaceGetsNoEarlierReadingsBeforeTheirNewMarkIsSaved() async throws {
+        for appending in [false, true] {
+            for sameStore in [false, true] {
+                let states = try await assignAroundAFailedSave(permissions: 0o500, appending: appending, sameStore: sameStore)
+                let used = [states.first, states.second, states.retried].map { $0.samples.map { $0.weekly?.usedPercent } }
+                XCTAssertEqual(used, [appending ? [50] : [], [40, 5], [50]], "appending \(appending), same store \(sameStore)")
+                XCTAssertNotNil(states.first.failure)
+                XCTAssertEqual(states.first.forecastSamples, states.first.samples)
+                XCTAssertNil(states.retried.failure)
+            }
+        }
+    }
+
+    func testAWorkspaceKeepsEarlierReadingsWhenTheSaveFailedAfterReplacingTheFile() async throws {
+        // Without the right to read the folder the file is replaced, and the sync of the folder fails after that.
+        for appending in [false, true] {
+            for sameStore in [false, true] {
+                let states = try await assignAroundAFailedSave(permissions: 0o300, appending: appending, sameStore: sameStore)
+                let used = [states.first, states.second, states.retried].map { $0.samples.map { $0.weekly?.usedPercent } }
+                XCTAssertEqual(used, [appending ? [50] : [], [5], [40, 50]], "appending \(appending), same store \(sameStore)")
+                XCTAssertNotNil(states.first.failure)
+            }
+        }
+    }
+
+    func testALoadWithTheClockBehindStillSavesTheNewMarkAndDeletesNothing() async throws {
+        let url = fileURL()
+        defer { try? FileManager.default.removeItem(at: url.deletingLastPathComponent()) }
+        let store = CodexUsageHistoryStore(fileURL: url)
+        let behind = now.addingTimeInterval(-3_600)
+        for (date, used) in [(behind, 40.0), (now, 60)] {
+            _ = await store.append(snapshot: snapshot(email: "a@example.test", at: date, used: used), now: date)
+        }
+        let scopes = ["workspace-1", "workspace-2"].map {
+            snapshot(email: "a@example.test", at: now, used: 0, workspace: $0).accountScope
+        }
+
+        let first = await store.load(now: behind, scope: scopes[0])
+        XCTAssertEqual(first.map { $0.weekly?.usedPercent }, [40])
+        let relaunched = CodexUsageHistoryStore(fileURL: url)
+        let second = await relaunched.load(now: now, scope: scopes[1])
+        XCTAssertTrue(second.isEmpty)
+        let firstAgain = await relaunched.load(now: now, scope: scopes[0])
+        XCTAssertEqual(firstAgain.map { $0.weekly?.usedPercent }, [40, 60])
+    }
+
+    func testAnUnreadableFolderGivesNoEarlierReadingsToAWorkspace() async throws {
+        // The store cannot even take the lock, so it answers from its copy of the file.
+        for appending in [false, true] {
+            let states = try await assignAroundAFailedSave(permissions: 0o000, appending: appending, sameStore: false)
+            let used = [states.first, states.second, states.retried].map { $0.samples.map { $0.weekly?.usedPercent } }
+            XCTAssertEqual(used, [appending ? [50] : [], [40, 5], [50]], "appending \(appending)")
+        }
+    }
+
     func testFileWithoutPlansIsReadAndANewerFileStaysReadableForEarlierVersions() async throws {
         /// The stored reading as version 2027.1.0 declares it.
         struct EarlierSample: Decodable {
