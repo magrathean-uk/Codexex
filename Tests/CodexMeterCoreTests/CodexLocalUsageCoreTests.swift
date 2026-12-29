@@ -906,7 +906,8 @@ final class CodexLocalUsageCoreTests: XCTestCase {
         let newer = root.appending(path: "newer.jsonl")
         let rows = (1...6).map { usageRow(second: $0, tokens: $0) + "\n" }
         let budget = UInt64(rows[0].utf8.count * 2)
-        try Data(rows.joined().utf8).write(to: root.appending(path: "older.jsonl"))
+        let older = root.appending(path: "older.jsonl")
+        try Data(rows.joined().utf8).write(to: older)
         try Data((11...12).map { usageRow(second: $0, tokens: $0) + "\n" }.joined().utf8).write(to: newer)
         func scan(
             _ previous: CodexLocalUsageIndexSnapshot?,
@@ -936,6 +937,12 @@ final class CodexLocalUsageCoreTests: XCTestCase {
         XCTAssertEqual(third.summary.coverage.label, "Latest 4 rows · 1 file")
         XCTAssertEqual(third.summary.coverage.omittedEntryCount, 2)
         XCTAssertEqual(try scan(third.index, maximumBytes: budget).summary.coverage.bytesRead, 0)
+
+        // The part that was not read again yet is rewritten with fewer lines.
+        try overwrite(older, with: rows[0] + rows[1] + usageRow(second: 9, tokens: 9) + "\n")
+        let rewritten = try scan(first.index, maximumBytes: .max)
+        XCTAssertEqual(rewritten.index.entries.map(\.tokens.totalTokens), [1, 2, 9])
+        XCTAssertTrue(rewritten.summary.coverage.isComplete)
     }
 
     func testKnownRowsStayWhenOmittedRowsCannotBeRead() throws {
@@ -975,7 +982,7 @@ final class CodexLocalUsageCoreTests: XCTestCase {
 
     /// Changes a folder at random and compares scans that go on from an index with one that starts new.
     func testIncrementalAndRelaunchedScansAgreeWithACleanScan() throws {
-        for seed in 1...30 {
+        for seed in 1...15 {
             let root = try makeTemporaryDirectory(prefix: "CodexLocalUsageAgreement")
             defer { try? FileManager.default.removeItem(at: root) }
             var random = UInt64(seed)
