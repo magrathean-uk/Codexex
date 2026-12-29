@@ -501,7 +501,7 @@ final class CodexMenuBarModel {
         launchAtLoginNeedsApproval = result.requiresApproval
 
         if result.requiresApproval {
-            launchAtLoginStatusMessage = "Allow Codexex under Login Items in System Settings."
+            launchAtLoginStatusMessage = Self.launchAtLoginApprovalMessage
         } else if let errorMessage = result.errorMessage, result.isEnabled != enabled {
             launchAtLoginStatusMessage = "Could not update launch at login. \(errorMessage)"
         } else {
@@ -518,12 +518,17 @@ final class CodexMenuBarModel {
 
     func refreshLaunchAtLoginStatus(isEnabled: Bool, requiresApproval: Bool) {
         launchAtLoginEnabled = isEnabled
+        let wasWaitingForApproval = launchAtLoginNeedsApproval
+        launchAtLoginNeedsApproval = requiresApproval
         // An update failure stays visible; an approval instruction ends when no approval is pending.
-        if isEnabled || (launchAtLoginNeedsApproval && requiresApproval == false) {
-            launchAtLoginNeedsApproval = false
+        if requiresApproval {
+            launchAtLoginStatusMessage = Self.launchAtLoginApprovalMessage
+        } else if isEnabled || wasWaitingForApproval {
             launchAtLoginStatusMessage = nil
         }
     }
+
+    private static let launchAtLoginApprovalMessage = "Allow Codexex under Login Items in System Settings."
 
     func setAutoRefreshEnabled(_ enabled: Bool) {
         autoRefreshEnabled = enabled
