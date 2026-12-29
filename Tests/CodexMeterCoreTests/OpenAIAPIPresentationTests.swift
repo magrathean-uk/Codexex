@@ -89,6 +89,32 @@ struct OpenAIAPIPresentationTests {
         #expect(OpenAIReportIntervals.zoneLabel(TimeZone(identifier: "Asia/Kolkata")!, at: winter) == "UTC+5:30")
     }
 
+    @Test func aClockChangeWithinTheUsageWindowLabelsBothEnds() {
+        let hours: TimeInterval = 3_600
+        func usage(endingAt end: Double, in zone: String) -> String {
+            let end = Date(timeIntervalSince1970: end)
+            let start = end.addingTimeInterval(-24 * hours)
+            let report = OpenAIAPIReport(
+                fetchedAt: end, usageStart: start, costStart: start, end: end, usage: OpenAIAPIUsage(), costsByCurrency: [:])
+            return OpenAIReportIntervals(report: report, timeZone: TimeZone(identifier: zone)!, locale: locale).usage
+                .replacingOccurrences(of: "\u{202F}", with: " ")
+        }
+        // Noon UTC on 8 March, 1 November and 10 March 2026.
+        let spring = 1_772_971_200.0, autumn = 1_793_534_400.0, ordinary = 1_773_144_000.0
+        // Only the date style belongs to the system; the times and the labels are fixed here.
+        for (end, zone, startText, endText) in [
+            (spring, "America/New_York", "7:00 AM (UTC-5) – ", "8:00 AM (UTC-4), rolling 24 hours"),
+            (autumn, "America/New_York", "8:00 AM (UTC-4) – ", "7:00 AM (UTC-5), rolling 24 hours"),
+            // Without a change there is one label, as before.
+            (ordinary, "America/New_York", "8:00 AM – ", "8:00 AM (UTC-4), rolling 24 hours"),
+            (spring, "Asia/Kolkata", "5:30 PM – ", "5:30 PM (UTC+5:30), rolling 24 hours"),
+        ] {
+            let text = usage(endingAt: end, in: zone)
+            #expect(text.contains(startText), "\(text)")
+            #expect(text.hasSuffix(endText), "\(text)")
+        }
+    }
+
     // MARK: cached counters
     @Test func missingPartialAndZeroCachedInputAreDistinct() {
         var missing = OpenAIAPIUsage(); missing.resultCount = 3
