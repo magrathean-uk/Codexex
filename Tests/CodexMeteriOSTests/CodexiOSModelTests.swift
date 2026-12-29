@@ -285,7 +285,7 @@ final class CodexiOSModelTests: XCTestCase {
         XCTAssertEqual(model.lastUpdatedAt, fresh.capturedAt)
     }
 
-    func testColdStartKeepsAMissingOrEndedPeriodApartFromTheOtherOne() async throws {
+    func testColdStartKeepsAMissingOrEndedPeriodApartFromTheOtherOne() async {
         let now = Date(timeIntervalSince1970: floor(Date().timeIntervalSince1970))
         let fiveHour = fiveHourWindow(used: 0, resetsAt: now.addingTimeInterval(5_400))
         let weekly = weeklyWindow(used: 34, resetsAt: now.addingTimeInterval(3 * 86_400))
@@ -309,7 +309,7 @@ final class CodexiOSModelTests: XCTestCase {
         XCTAssertNotEqual(CodexiOSResetDashboardView.resetText(for: weekly.resetsAt, now: now), CodexTimeText.resetPassed)
     }
 
-    func testColdStartShowsNothingOfAnotherAccountWhileTheCheckRuns() async throws {
+    func testColdStartShowsNothingOfAnotherAccountWhileTheCheckRuns() async {
         let stored = makeHistorySnapshot(capturedAt: Date(), usedPercent: 34)
         let saved = CodexAccount(authType: "chatgpt", email: "history-b@example.test", planType: "pro")
         await holdingTheLaunchCheck(stored: stored, account: saved) { model in
