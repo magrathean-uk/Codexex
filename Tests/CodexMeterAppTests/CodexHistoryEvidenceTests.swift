@@ -470,7 +470,7 @@ final class CodexHistoryEvidenceTests: XCTestCase {
         try Data("not json".utf8).write(to: url)
         let model = makeIsolatedModel(
             service: ScriptedService(snapshot: SyntheticSnapshots.snapshot()),
-            provider: QueuedLocalUsageProvider(),
+            provider: IdleLocalUsageProvider(),
             suite: suite
         )
 
@@ -494,7 +494,7 @@ final class CodexHistoryEvidenceTests: XCTestCase {
                 capturedAt: SyntheticSnapshots.now, executablePath: "",
                 account: CodexAccount(authType: "chatGPT", email: "person@example.invalid", planType: "PRO"),
                 limits: [limit])),
-            provider: QueuedLocalUsageProvider()
+            provider: IdleLocalUsageProvider()
         )
 
         await model.refreshNow(manual: true)

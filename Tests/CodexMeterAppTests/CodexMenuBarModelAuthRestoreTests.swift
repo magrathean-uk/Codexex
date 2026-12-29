@@ -226,7 +226,7 @@ final class CodexMenuBarModelAuthRestoreTests: XCTestCase {
     }
 
     func testSlowLocalUsageDoesNotBlockRemoteSnapshot() async throws {
-        let provider = SuspendedLocalUsageProvider()
+        let provider = makeQueuedProvider()
         let model = makeIsolatedModel(
             service: SnapshotService(snapshot: makeRiskSnapshot()),
             provider: provider
@@ -237,9 +237,9 @@ final class CodexMenuBarModelAuthRestoreTests: XCTestCase {
         XCTAssertNotNil(model.snapshot)
         XCTAssertFalse(model.isRefreshing)
         XCTAssertNil(model.localUsageSummary)
-        try await waitUntil(timeout: 1) { await provider.hasStarted }
+        try await waitUntil(timeout: 1) { await provider.startedCount == 1 }
 
-        await provider.finish(with: .available(makeLocalUsageSummary()))
+        await provider.finish(0, with: .available(makeLocalUsageSummary()))
         try await waitUntil(timeout: 1) { model.localUsageSummary?.total.totalTokens == 42_000 }
     }
 
@@ -1180,23 +1180,6 @@ private struct StaticLocalUsageProvider: CodexLocalUsageProviding {
     func fetchLocalUsageSummary() async -> CodexLocalUsageFetchResult {
         summary.map(CodexLocalUsageFetchResult.available)
             ?? .unavailable("Local usage unavailable in test.")
-    }
-}
-
-private actor SuspendedLocalUsageProvider: CodexLocalUsageProviding {
-    private var continuation: CheckedContinuation<CodexLocalUsageFetchResult, Never>?
-    private(set) var hasStarted = false
-
-    func fetchLocalUsageSummary() async -> CodexLocalUsageFetchResult {
-        hasStarted = true
-        return await withCheckedContinuation { continuation in
-            self.continuation = continuation
-        }
-    }
-
-    func finish(with result: CodexLocalUsageFetchResult) {
-        continuation?.resume(returning: result)
-        continuation = nil
     }
 }
 

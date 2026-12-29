@@ -61,7 +61,7 @@ final class CodexAppSettingsTests: XCTestCase {
         let store = CodexAppSettingsStore(defaults: makeDefaults())
         store.setHasCompletedOnboarding(true)
 
-        let model = makeIsolatedModel(provider: QueuedLocalUsageProvider(), settingsStore: store)
+        let model = makeIsolatedModel(provider: IdleLocalUsageProvider(), settingsStore: store)
 
         XCTAssertEqual(model.menuBarDisplayMode, .used)
     }

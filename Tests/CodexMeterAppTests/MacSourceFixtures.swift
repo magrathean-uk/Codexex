@@ -1,4 +1,5 @@
 import Foundation
+import XCTest
 import CodexMeterCore
 @testable import CodexMeterApp
 
@@ -59,20 +60,56 @@ struct SyntheticFailure: LocalizedError {
     var errorDescription: String? { "synthetic failure" }
 }
 
-/// Each scan waits until the test finishes it, so scans can complete out of order.
+/// Finds no local activity and answers at once, for tests in which scans play no part.
+struct IdleLocalUsageProvider: CodexLocalUsageProviding {
+    static let result = CodexLocalUsageFetchResult.unavailable("No local activity in this test.")
+
+    func fetchLocalUsageSummary() async -> CodexLocalUsageFetchResult { Self.result }
+}
+
+/// Each scan waits until the test finishes it, so scans can complete out of order. A cancelled scan waits as well,
+/// because a real one can still answer late. `XCTestCase.makeQueuedProvider()` creates it and ends what is left.
 actor QueuedLocalUsageProvider: CodexLocalUsageProviding {
-    private var continuations: [CheckedContinuation<CodexLocalUsageFetchResult, Never>] = []
-    var startedCount: Int { continuations.count }
+    private var held: [Int: CheckedContinuation<CodexLocalUsageFetchResult, Never>] = [:]
+    private var isDrained = false
+    private(set) var startedCount = 0
     private(set) var deletionCount = 0
+    var heldCount: Int { held.count }
 
     func deleteLocalUsageIndex() async throws { deletionCount += 1 }
 
     func fetchLocalUsageSummary() async -> CodexLocalUsageFetchResult {
-        await withCheckedContinuation { continuations.append($0) }
+        let index = startedCount
+        startedCount += 1
+        guard isDrained == false else { return IdleLocalUsageProvider.result }
+        return await withCheckedContinuation { held[index] = $0 }
     }
 
     func finish(_ index: Int, with result: CodexLocalUsageFetchResult) {
-        continuations[index].resume(returning: result)
+        guard let scan = held.removeValue(forKey: index) else {
+            return XCTFail("Scan \(index) is not waiting. \(startedCount) have started.")
+        }
+        scan.resume(returning: result)
+    }
+
+    /// Ends every scan that still waits, and any that starts later.
+    func drain() {
+        isDrained = true
+        for scan in held.values { scan.resume(returning: IdleLocalUsageProvider.result) }
+        held = [:]
+    }
+}
+
+extension XCTestCase {
+    /// The scans that a test holds end with the test, also when it fails or throws.
+    func makeQueuedProvider() -> QueuedLocalUsageProvider {
+        let provider = QueuedLocalUsageProvider()
+        addTeardownBlock {
+            await provider.drain()
+            let left = await provider.heldCount
+            XCTAssertEqual(left, 0)
+        }
+        return provider
     }
 }
 
