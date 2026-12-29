@@ -170,14 +170,14 @@ final class CodexiOSSilentPushWakeThrottle {
 }
 
 /// Checks quota for a silent push on a model that may already hold a reading or
-/// be refreshing. Only a reading newer than the wake counts as new data.
+/// be refreshing. Only a reading that a check brought since the wake counts as new data.
 @MainActor
 enum CodexiOSSilentPushQuotaCheck {
     static func run(on model: CodexiOSModel) async -> UIBackgroundFetchResult {
-        let previousReading = model.lastUpdatedAt
+        let earlierReadings = model.confirmedReadingCount
         // The model ignores a refresh while another one runs, so use that one's result.
         await waitForRunningRefresh(of: model)
-        if hasNewReading(model, since: previousReading) { return .newData }
+        if hasNewReading(model, since: earlierReadings) { return .newData }
         guard model.isAccountChanging == false else { return .noData }
 
         // During a cooldown the model asks nothing, and the error of the earlier check still stands.
@@ -188,12 +188,12 @@ enum CodexiOSSilentPushQuotaCheck {
         // The app can start its own refresh while the call above is still preparing.
         await waitForRunningRefresh(of: model)
         guard Task.isCancelled == false else { return .failed }
-        if hasNewReading(model, since: previousReading) { return .newData }
+        if hasNewReading(model, since: earlierReadings) { return .newData }
         return mustWait || (success && model.errorMessage == nil) ? .noData : .failed
     }
 
-    private static func hasNewReading(_ model: CodexiOSModel, since previousReading: Date?) -> Bool {
-        model.lastUpdatedAt != nil && model.lastUpdatedAt != previousReading && model.errorMessage == nil
+    private static func hasNewReading(_ model: CodexiOSModel, since earlierReadings: Int) -> Bool {
+        model.confirmedReadingCount > earlierReadings && model.showsConfirmedReading
     }
 
     static func waitForRunningRefresh(of model: CodexiOSModel) async {

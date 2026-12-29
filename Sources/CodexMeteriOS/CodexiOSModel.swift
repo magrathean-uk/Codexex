@@ -134,6 +134,9 @@ final class CodexiOSModel {
     private var refreshGeneration: UInt64 = 0
     /// A check was asked for while one of an earlier account state was still running.
     private var repeatsRefresh = false
+    /// How many checks brought a reading. The time on screen cannot tell that: sample data and a reading
+    /// restored at launch change it without a check, and two checks can return the same time.
+    private(set) var confirmedReadingCount = 0
     /// When the last subscription check ended, also when it failed.
     private var quotaTriedAt: Date?
     /// Temporary failures in a row. A refusal does not count, because an early repeat would not help.
@@ -454,6 +457,11 @@ final class CodexiOSModel {
             account: account,
             limits: [limit]
         )
+    }
+
+    /// False for sample data, for a restored reading and after a sign-out or a failed check.
+    var showsConfirmedReading: Bool {
+        previewModeEnabled == false && checkedSnapshot != nil && readingIsCurrent() && errorMessage == nil
     }
 
     /// The shown reading, unless it was only rebuilt from history. Widgets, Live Activities and
@@ -969,6 +977,7 @@ final class CodexiOSModel {
         switch outcome {
         case .loaded(let snapshot):
             self.snapshot = snapshot
+            confirmedReadingCount += 1
             lastUpdatedAt = snapshot.capturedAt
             errorMessage = nil
             setRetryDeadline(nil)
