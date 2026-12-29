@@ -107,6 +107,32 @@ private struct CodexUsageHistoryFileMark: Equatable {
 
 private struct CodexOversizedHistoryError: Error {}
 
+/// Whether the store may use its file. It answers at once, also while the store is busy, so a call that
+/// waits its turn finds it closed.
+private final class CodexUsageHistoryGate: @unchecked Sendable {
+    private let lock = NSLock()
+    private var isClosed = false
+    private var discardsUnsaved = false
+
+    func close() { lock.withLock { isClosed = true } }
+
+    func reopen(discardingUnsaved: Bool) {
+        lock.withLock {
+            isClosed = false
+            if discardingUnsaved { discardsUnsaved = true }
+        }
+    }
+
+    /// Nil while closed. Otherwise whether to forget what is only in memory, which is asked for once.
+    func enter() -> Bool? {
+        lock.withLock {
+            guard isClosed == false else { return nil }
+            defer { discardsUnsaved = false }
+            return discardsUnsaved
+        }
+    }
+}
+
 /// One entry of a damaged file. An entry that cannot be read does not take the others with it.
 private struct CodexRescuedHistoryEntry: Decodable {
     let sample: CodexUsageHistorySample?
@@ -135,6 +161,7 @@ actor CodexUsageHistoryStore {
     private var cached: (mark: CodexUsageHistoryFileMark, samples: [CodexUsageHistorySample])?
     /// Readings that no save has stored yet. They join the file with the next save that works.
     private var unsavedSamples: [CodexUsageHistorySample] = []
+    private nonisolated let gate = CodexUsageHistoryGate()
 
     /// The last file that could not be decoded. Deleted by `clear()` and once every reading in it has expired.
     private var damagedFileURL: URL {
@@ -157,6 +184,29 @@ actor CodexUsageHistoryStore {
             ?? fileManager.temporaryDirectory
         let directory = applicationSupport.appendingPathComponent("Codexex", isDirectory: true)
         self.fileURL = directory.appendingPathComponent("usage-history.json")
+    }
+
+    /// Keeps the file and its folder untouched from now on, because a reset is about to delete them. One call
+    /// can still be running: `finishRunningCall()` returns after it.
+    nonisolated func close() { gate.close() }
+
+    /// The reset did not finish. `discardingUnsaved` forgets the readings in memory, because the reset had
+    /// already deleted data and they must not come back with the next save.
+    nonisolated func reopen(discardingUnsaved: Bool) { gate.reopen(discardingUnsaved: discardingUnsaved) }
+
+    /// Each call uses the file without giving way to another one, so this one comes after a call that runs now.
+    func finishRunningCall() {}
+
+    /// False while the store is closed.
+    private func enter() -> Bool {
+        guard let discardsUnsaved = gate.enter() else { return false }
+        if discardsUnsaved {
+            unsavedSamples.removeAll()
+            cached = nil
+            persistenceFailureDescription = nil
+            damageReport = nil
+        }
+        return true
     }
 
     /// Samples for one account. With no active account the series is empty; other accounts'
@@ -188,6 +238,7 @@ actor CodexUsageHistoryStore {
     }
 
     private func loadSamples(now: Date, scope: CodexAccountScope?) -> [CodexUsageHistorySample] {
+        guard enter() else { return [] }
         do {
             return try withExclusiveFileLock {
                 removeExpiredDamagedCopyLocked()
@@ -219,6 +270,7 @@ actor CodexUsageHistoryStore {
         // A reading without an account identity cannot be attributed, so it is not recorded.
         guard let scope else { return [] }
         guard fiveHour != nil || weekly != nil else { return await load(now: now, scope: scope) }
+        guard enter() else { return [] }
 
         let newSample = CodexUsageHistorySample(
             capturedAt: snapshot.capturedAt,

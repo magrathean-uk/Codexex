@@ -798,6 +798,7 @@ final class CodexMenuBarModel {
     func beginAppReset() {
         didResetRemoveSignIn = false
         isResetInProgress = true
+        historyRepository.close()
         lifecycle.refreshLoopTask?.cancel()
         lifecycle.refreshLoopTask = nil
         lifecycle.localUsageTask?.cancel()
@@ -813,6 +814,7 @@ final class CodexMenuBarModel {
     func cancelAppReset() {
         guard isResetInProgress else { return }
         isResetInProgress = false
+        historyRepository.reopen(discardingUnsaved: didResetRemoveSignIn)
         // The reset stopped these, and their answers no longer count. Each can be started again.
         if didResetRemoveSignIn {
             forgetDeletedData()
@@ -871,6 +873,8 @@ final class CodexMenuBarModel {
     func clearHelperStateForAppReset(
         clearWebsiteData: @MainActor () async -> Void = { await OpenAIBillingWebsiteData.clear() }
     ) async -> String? {
+        // A check can still be saving its reading, which would create the deleted folder again.
+        await historyRepository.finishRunningWrite()
         apiMonitor.setUnofficialBalanceEnabled(false)
         await clearWebsiteData()
         CodexLog.auth.log("reset helper sign-out start")
@@ -881,6 +885,8 @@ final class CodexMenuBarModel {
         do {
             try await service.signOut()
             didResetRemoveSignIn = true
+            // A cancelled scan can still save its index in the same folder. This waits for it.
+            try? await localUsageProvider.deleteLocalUsageIndex()
             CodexLog.auth.log("reset helper sign-out complete")
             return nil
         } catch {

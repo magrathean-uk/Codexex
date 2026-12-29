@@ -339,6 +339,124 @@ final class MacLifecycleAndSourceTests: XCTestCase {
         XCTAssertEqual(model.refreshIntervalSeconds, 300)
     }
 
+    /// A check still saves its reading while the person resets the app.
+    func testAResetWaitsForAHistoryWriteAndNothingComesBackAfterIt() async throws {
+        for step in HeldFileManager.Step.allCases {
+            let (folder, files) = try makeHistoryFolder(holding: step)
+            defer { try? FileManager.default.removeItem(at: folder) }
+            let suite = "MacResetTests.\(UUID().uuidString)"
+            let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+            defer { defaults.removePersistentDomain(forName: suite) }
+            let repository = CodexHistoryRepository(store: CodexUsageHistoryStore(
+                fileManager: files, fileURL: folder.appendingPathComponent("usage-history.json")))
+            let provider = QueuedLocalUsageProvider()
+            let snapshot = currentSnapshot()
+            let model = makeIsolatedModel(
+                service: ScriptedService(snapshot: snapshot), provider: provider,
+                settingsStore: CodexAppSettingsStore(defaults: defaults), historyRepository: repository)
+            let check = Task { await model.refreshNow(manual: true) }
+            try await waitUntil { files.isHolding }
+
+            model.beginAppReset()
+            var isCleared = false
+            let clearing = Task {
+                let failure = await model.clearHelperStateForAppReset(clearWebsiteData: {})
+                isCleared = true
+                return failure
+            }
+            // This one is waiting for the running write and must not start one of its own.
+            let queued = Task { await repository.append(snapshot: snapshot) }
+            try await Task.sleep(for: .milliseconds(50))
+            XCTAssertFalse(isCleared, "\(step): nothing may be deleted while the write runs")
+            files.release()
+            let failure = await clearing.value
+            XCTAssertNil(failure)
+            let result = CodexAppResetter.resetLocalData(
+                defaults: defaults, applicationSupportURL: folder, bundleIdentifier: nil, deleteCredential: {})
+            XCTAssertEqual(result, .success)
+            model.finishAppReset()
+
+            await check.value
+            let late = await queued.value
+            XCTAssertTrue(late.samples.isEmpty)
+            _ = await repository.load(snapshot: snapshot)
+            XCTAssertFalse(FileManager.default.fileExists(atPath: folder.path), "\(step)")
+            XCTAssertTrue(model.usageHistory.isEmpty)
+            let deletions = await provider.deletionCount
+            XCTAssertEqual(deletions, 1, "The index of the local activity is in the same folder.")
+            let relaunched = await CodexUsageHistoryStore(fileURL: folder.appendingPathComponent("usage-history.json"))
+                .loadAll()
+            XCTAssertTrue(relaunched.isEmpty)
+        }
+    }
+
+    func testAResetThatFailsBeforeItDeletesAnythingKeepsTheHistory() async throws {
+        let (folder, files) = try makeHistoryFolder(holding: nil)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let repository = CodexHistoryRepository(store: CodexUsageHistoryStore(
+            fileManager: files, fileURL: folder.appendingPathComponent("usage-history.json")))
+        let snapshot = currentSnapshot()
+        let model = makeIsolatedModel(
+            service: LockedSignOutService(snapshot: snapshot),
+            provider: QueuedLocalUsageProvider(), historyRepository: repository)
+        await model.refreshNow(manual: true)
+        XCTAssertEqual(model.usageHistory.count, 1)
+
+        model.beginAppReset()
+        let failure = await model.clearHelperStateForAppReset(clearWebsiteData: {})
+        XCTAssertNotNil(failure)
+        let whileClosed = await repository.load(snapshot: snapshot)
+        XCTAssertTrue(whileClosed.samples.isEmpty)
+        model.cancelAppReset()
+        try await waitUntil { model.isRefreshing == false }
+
+        let kept = await repository.load(snapshot: snapshot)
+        XCTAssertEqual(kept.samples.count, 1)
+    }
+
+    /// A reading that could not be saved waits in memory. It goes with the file when a reset deletes that.
+    func testAReadingInMemoryComesBackOnlyIfNothingWasDeleted() async throws {
+        for wasDeleted in [false, true] {
+            let (folder, _) = try makeHistoryFolder(holding: nil)
+            func setPermissions(_ value: Int) throws {
+                try FileManager.default.setAttributes([.posixPermissions: NSNumber(value: value)], ofItemAtPath: folder.path)
+            }
+            defer {
+                try? setPermissions(0o700)
+                try? FileManager.default.removeItem(at: folder)
+            }
+            let store = CodexUsageHistoryStore(fileURL: folder.appendingPathComponent("usage-history.json"))
+            let snapshot = SyntheticSnapshots.snapshot()
+            _ = await store.load(now: SyntheticSnapshots.now, scope: nil)
+            try setPermissions(0o500)
+            let unsaved = await store.append(snapshot: snapshot, now: SyntheticSnapshots.now)
+            XCTAssertEqual(unsaved.count, 1)
+            try setPermissions(0o700)
+
+            store.close()
+            await store.finishRunningCall()
+            store.reopen(discardingUnsaved: wasDeleted)
+            let after = await store.load(now: SyntheticSnapshots.now, scope: snapshot.accountScope)
+            XCTAssertEqual(after.count, wasDeleted ? 0 : 1)
+        }
+    }
+
+    /// The model saves with the real time, which leaves out readings from the future.
+    private func currentSnapshot() -> CodexSnapshot {
+        let base = SyntheticSnapshots.snapshot()
+        return CodexSnapshot(
+            capturedAt: Date(), executablePath: base.executablePath, account: base.account, limits: base.limits)
+    }
+
+    private func makeHistoryFolder(holding step: HeldFileManager.Step?) throws -> (URL, HeldFileManager) {
+        let folder = FileManager.default.temporaryDirectory
+            .appendingPathComponent("MacReset-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        // Replacing a damaged file is a write that passes through the file manager.
+        if step == .write { try Data("damaged".utf8).write(to: folder.appendingPathComponent("usage-history.json")) }
+        return (folder, HeldFileManager(holding: step))
+    }
+
     func testFinishedResetClearsPresentationAndKeepsUpdatesStopped() async {
         let model = makeIsolatedModel(
             service: ScriptedService(snapshot: SyntheticSnapshots.snapshot()),
@@ -508,6 +626,55 @@ final class MacLifecycleAndSourceTests: XCTestCase {
         }
         XCTFail("Timed out waiting for condition")
     }
+}
+
+/// Holds the thread that uses the history file until the test releases it.
+private final class HeldFileManager: FileManager, @unchecked Sendable {
+    /// Before the folder is created, or in the middle of a write.
+    enum Step: CaseIterable { case folder, write }
+
+    private let state: OSAllocatedUnfairLock<(step: Step?, isHolding: Bool)>
+    private let gate = DispatchSemaphore(value: 0)
+    var isHolding: Bool { state.withLock { $0.isHolding } }
+
+    /// Holds the first call of this step. Nil holds nothing.
+    init(holding step: Step?) {
+        state = OSAllocatedUnfairLock(initialState: (step, false))
+        super.init()
+    }
+
+    func release() { gate.signal() }
+
+    private func hold(_ step: Step) {
+        let holds = state.withLock { state in
+            guard state.step == step else { return false }
+            state = (nil, true)
+            return true
+        }
+        if holds { gate.wait() }
+    }
+
+    override func createDirectory(
+        at url: URL, withIntermediateDirectories createIntermediates: Bool, attributes: [FileAttributeKey: Any]? = nil
+    ) throws {
+        hold(.folder)
+        try super.createDirectory(at: url, withIntermediateDirectories: createIntermediates, attributes: attributes)
+    }
+
+    override func linkItem(at srcURL: URL, to dstURL: URL) throws {
+        hold(.write)
+        try super.linkItem(at: srcURL, to: dstURL)
+    }
+}
+
+private struct LockedSignOutService: CodexServiceClient {
+    let snapshot: CodexSnapshot
+    func fetchSnapshotResponse() async throws -> CodexServiceSnapshotResponse {
+        CodexServiceSnapshotResponse(authMode: .chatGPT, snapshot: snapshot, errorMessage: nil)
+    }
+    func beginChatGPTSignIn() async throws -> CodexDeviceAuthStart { throw SyntheticFailure() }
+    func completeChatGPTSignIn(flowID: String) async throws -> CodexDeviceAuthPollResult { throw SyntheticFailure() }
+    func signOut() async throws { throw SyntheticFailure() }
 }
 
 /// Keeps a permission prompt open until the test answers it. A read without a prompt says that macOS blocks alerts.

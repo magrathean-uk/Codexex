@@ -34,6 +34,14 @@ actor CodexHistoryRepository {
         self.store = store
     }
 
+    /// Stops every use of the history file before a reset deletes it. Reverse it with `reopen` if the reset fails.
+    nonisolated func close() { store.close() }
+
+    nonisolated func reopen(discardingUnsaved: Bool) { store.reopen(discardingUnsaved: discardingUnsaved) }
+
+    /// After `close()`, returns once a write that was already running has ended.
+    nonisolated func finishRunningWrite() async { await store.finishRunningCall() }
+
     func load(
         snapshot: CodexSnapshot?,
         now: Date = Date()
