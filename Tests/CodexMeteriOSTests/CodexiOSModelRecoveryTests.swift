@@ -119,6 +119,207 @@ final class CodexiOSModelRecoveryTests: XCTestCase {
         XCTAssertNotEqual(model.liveAccountState, .checking, "Every control for the account is hidden in this state.")
     }
 
+    /// Storage fails once at launch while a code of an earlier run is still waiting.
+    func testTryAgainResumesTheCodeThatStorageCouldNotReadAtLaunch() async {
+        let recovery = RecoveryReplies([.failure(unreadable), .success(waitingCode)])
+        let service = recoveryService(recovery)
+        let model = makeModel(service, makeDefaults())
+        await model.start()
+        XCTAssertEqual(model.liveAccountState, .unavailable)
+        XCTAssertFalse(model.hasPendingSignIn)
+
+        await model.refresh()
+        XCTAssertTrue(model.hasPendingSignIn)
+        XCTAssertEqual(model.flowID, waitingCode.flowID)
+        XCTAssertEqual(model.deviceCode, waitingCode.userCode)
+        XCTAssertNil(model.errorMessage)
+        XCTAssertFalse(model.isRefreshing)
+        let (checks, polls) = (await service.fetchCallCount(), await service.pollCallCount())
+        XCTAssertEqual(checks, 0, "The quota check would report signed out.")
+        XCTAssertEqual(polls, 1)
+    }
+
+    /// The person approved the code in the browser before the second try.
+    func testACodeApprovedBeforeTheSecondTryLoadsTheQuota() async {
+        let loaded = reading(used: 20)
+        let service = recoveryService(
+            RecoveryReplies([.failure(unreadable), .success(waitingCode)]), outcome: .loaded(loaded), poll: .signedIn)
+        let model = makeModel(service, makeDefaults())
+        await model.start()
+        await model.refresh()
+        XCTAssertTrue(model.isSignedIn)
+        XCTAssertEqual(model.snapshot, loaded)
+        XCTAssertFalse(model.hasPendingSignIn)
+        XCTAssertFalse(model.isRefreshing)
+    }
+
+    func testEveryTryReadsTheCodeUntilStorageAnswers() async {
+        let recovery = RecoveryReplies([.failure(unreadable), .failure(unreadable), .success(waitingCode)])
+        let service = recoveryService(recovery)
+        let model = makeModel(service, makeDefaults())
+        await model.start()
+        await model.refresh()
+        XCTAssertEqual(model.liveAccountState, .unavailable, "Nothing says yet that the person is signed out.")
+        XCTAssertEqual(model.errorMessage, unreadable.localizedDescription)
+        await model.refresh()
+        XCTAssertEqual(model.flowID, waitingCode.flowID)
+        let checks = await service.fetchCallCount()
+        XCTAssertEqual(checks, 0)
+    }
+
+    func testACodeThatExpiredBeforeTheSecondTryIsNamed() async {
+        let recovery = RecoveryReplies([.failure(unreadable), .failure(.signInExpired)])
+        let service = recoveryService(recovery)
+        let model = makeModel(service, makeDefaults())
+        await model.start()
+        await model.refresh()
+        XCTAssertEqual(model.liveAccountState, .signedOut)
+        XCTAssertEqual(model.signInApproval, .expired)
+        XCTAssertNil(model.errorMessage)
+        let checks = await service.fetchCallCount()
+        XCTAssertEqual(checks, 0)
+        await model.refresh()
+        let reads = await recovery.reads
+        XCTAssertEqual(reads, 2, "The answer is known.")
+    }
+
+    func testWithoutAWaitingCodeTheSecondTryChecksTheQuota() async {
+        let recovery = RecoveryReplies([.failure(unreadable), .success(nil)])
+        let service = recoveryService(recovery)
+        let model = makeModel(service, makeDefaults())
+        await model.start()
+        await model.refresh()
+        XCTAssertEqual(model.liveAccountState, .signedOut)
+        XCTAssertNil(model.errorMessage)
+        await model.refresh()
+        let (checks, reads) = (await service.fetchCallCount(), await recovery.reads)
+        XCTAssertEqual(checks, 2)
+        XCTAssertEqual(reads, 2, "The answer is known.")
+    }
+
+    /// The sign-in is saved, but the leftovers of its code stay unreadable.
+    func testASavedSignInDoesNotWaitForItsOldCode() async {
+        let loaded = reading(used: 20)
+        let service = recoveryService(
+            RecoveryReplies([.failure(unreadable), .failure(unreadable)]), outcome: .loaded(loaded), account: loaded.account)
+        let model = makeModel(service, makeDefaults())
+        await model.start()
+        XCTAssertEqual(model.liveAccountState, .unavailable)
+        await model.refresh()
+        XCTAssertTrue(model.isSignedIn)
+        XCTAssertEqual(model.snapshot, loaded)
+    }
+
+    /// A wake may find the code, but only the open app asks whether it was approved.
+    func testABackgroundWakeFindsTheCodeWithoutCheckingIt() async {
+        let service = recoveryService(RecoveryReplies([.failure(unreadable), .success(waitingCode)]))
+        let model = makeModel(service, makeDefaults())
+        await model.start()
+        _ = await model.refreshLiveActivityInBackground(refreshAPIWidgets: false)
+        XCTAssertTrue(model.hasPendingSignIn)
+        let (checks, polls) = (await service.fetchCallCount(), await service.pollCallCount())
+        XCTAssertEqual(checks, 0)
+        XCTAssertEqual(polls, 0)
+    }
+
+    /// Each of these ends the sign-in that could not be read, so a later check must not bring it back.
+    func testPreviewResetAndSignOutEndTheUnreadCode() async {
+        for change in AccountChange.allCases {
+            let recovery = RecoveryReplies([.failure(unreadable), .success(waitingCode)])
+            let model = makeModel(recoveryService(recovery), makeDefaults())
+            await model.start()
+            await change.apply(to: model)
+            if change == .preview { model.disablePreviewMode() }
+            await waitUntil { model.isLiveActivityTransitioning == false }
+            await model.refresh()
+            let reads = await recovery.reads
+            XCTAssertEqual(reads, 1, "\(change)")
+            XCTAssertFalse(model.hasPendingSignIn, "\(change)")
+        }
+    }
+
+    /// The same three while the second try is still reading.
+    func testPreviewResetAndSignOutWinOverASecondTryThatIsStillReading() async {
+        for change in AccountChange.allCases {
+            let gate = LiveActivityCallGate()
+            let recovery = RecoveryReplies([.failure(unreadable), .success(waitingCode)], secondReadWaitsFor: gate)
+            let service = recoveryService(recovery)
+            let model = makeModel(service, makeDefaults())
+            await model.start()
+            let retry = Task { await model.refresh() }
+            await waitUntil { await recovery.reads == 2 }
+            await change.apply(to: model)
+            await gate.release()
+            await retry.value
+            XCTAssertFalse(model.hasPendingSignIn, "\(change)")
+            XCTAssertNil(model.deviceCode, "\(change)")
+            XCTAssertEqual(model.previewModeEnabled, change == .preview)
+            let polls = await service.pollCallCount()
+            XCTAssertEqual(polls, 0, "\(change)")
+        }
+    }
+
+    /// iOS still asks for permission when the person resets the app, and gets its answer afterwards.
+    func testAPermissionAnswerAfterAResetLeavesRemindersUnset() async {
+        for answer in [CodexNotificationAuthorizationState.authorized, .denied] {
+            let defaults = makeDefaults()
+            let center = HeldPermissionCenter()
+            let model = makeModel(recoveryService(RecoveryReplies([])), defaults, center: center)
+            let change = Task { await model.setQuotaNotificationsEnabled(true) }
+            await waitUntil { center.waiting == 1 }
+            await model.resetApp()
+            center.answer(answer)
+            await change.value
+            XCTAssertFalse(model.quotaNotificationsEnabled, "\(answer)")
+            XCTAssertNil(defaults.object(forKey: CodexiOSSettingsKeys.quotaNotificationsEnabled), "\(answer)")
+
+            let fresh = Task { await model.setQuotaNotificationsEnabled(true) }
+            await waitUntil { center.waiting == 1 }
+            center.answer(.authorized)
+            await fresh.value
+            XCTAssertTrue(model.quotaNotificationsEnabled, "\(answer)")
+            XCTAssertTrue(defaults.bool(forKey: CodexiOSSettingsKeys.quotaNotificationsEnabled), "\(answer)")
+        }
+    }
+
+    /// The person chooses again after the reset, before iOS has answered the first request.
+    func testTheAnswerBeforeAResetDoesNotDecideTheChoiceAfterIt() async {
+        let defaults = makeDefaults()
+        let center = HeldPermissionCenter()
+        let model = makeModel(recoveryService(RecoveryReplies([])), defaults, center: center)
+        let old = Task { await model.setQuotaNotificationsEnabled(true) }
+        await waitUntil { center.waiting == 1 }
+        await model.resetApp()
+        XCTAssertFalse(model.isUpdatingQuotaNotifications)
+        let fresh = Task { await model.setQuotaNotificationsEnabled(true) }
+        await waitUntil { center.waiting == 2 }
+
+        center.answer(.authorized)
+        await old.value
+        XCTAssertTrue(model.isUpdatingQuotaNotifications, "The second request still waits.")
+        XCTAssertNil(defaults.object(forKey: CodexiOSSettingsKeys.quotaNotificationsEnabled))
+
+        center.answer(.authorized)
+        await fresh.value
+        XCTAssertTrue(model.quotaNotificationsEnabled)
+        XCTAssertFalse(model.isUpdatingQuotaNotifications)
+    }
+
+    func testRemindersCannotBeTurnedOnWhileAResetRuns() async {
+        let defaults = makeDefaults()
+        let center = HeldPermissionCenter()
+        let gate = LiveActivityCallGate()
+        let service = StubCodexiOSService(signOutHandler: { await gate.wait() })
+        let model = makeModel(service, defaults, center: center)
+        let reset = Task { await model.resetApp() }
+        await waitUntil { await service.signOutCallCount() == 1 }
+        await model.setQuotaNotificationsEnabled(true)
+        XCTAssertEqual(center.waiting, 0)
+        await gate.release()
+        await reset.value
+        XCTAssertNil(defaults.object(forKey: CodexiOSSettingsKeys.quotaNotificationsEnabled))
+    }
+
     /// The API key was locked when the app started.
     func testAKeyThatWasLockedAtLaunchIsReadOnceTheDeviceIsUnlocked() async throws {
         let isLocked = LockedCounter()
@@ -141,6 +342,24 @@ final class CodexiOSModelRecoveryTests: XCTestCase {
     }
 
     // MARK: Helpers
+
+    private let unreadable = CodexiOSError.secureStoreFailure("Could not read the saved sign-in.")
+    private let waitingCode = CodexiOSDeviceAuthStart(
+        flowID: String(repeating: "f", count: 43), verificationURL: CodexiOSService.verificationURL, userCode: "ABCD-1234")
+
+    /// A new sign-in fails the test, because the waiting code has to be used.
+    private func recoveryService(
+        _ recovery: RecoveryReplies, outcome: CodexiOSSnapshotOutcome = .signedOut,
+        poll: CodexiOSPollResult = .pending("Still waiting."), account: CodexAccount? = nil
+    ) -> StubCodexiOSService {
+        StubCodexiOSService(
+            outcomeHandler: { outcome },
+            beginHandler: {
+                XCTFail("A new sign-in was started.")
+                throw CodexiOSError.notSignedIn
+            },
+            pollHandler: { _ in poll }, recoverHandler: { try await recovery.next() }, storedAccount: account)
+    }
 
     private func offlineLaunchWithAPendingReminder() async throws -> (CodexiOSModel, RecordingNotificationCenter, UserDefaults) {
         let defaults = makeDefaults()
@@ -214,6 +433,52 @@ private actor HangingService: CodexiOSServiceProtocol {
     func pollSignIn(flowID: String) async throws -> CodexiOSPollResult { .pending("Waiting.") }
     func cancelSignIn() async throws {}
     func signOut() async throws {}
+}
+
+/// Answers each read of the saved code with the next reply, and the last reply after that.
+private actor RecoveryReplies {
+    private let replies: [Result<CodexiOSDeviceAuthStart?, CodexiOSError>]
+    private let gate: LiveActivityCallGate?
+    private(set) var reads = 0
+    init(_ replies: [Result<CodexiOSDeviceAuthStart?, CodexiOSError>], secondReadWaitsFor gate: LiveActivityCallGate? = nil) {
+        self.replies = replies
+        self.gate = gate
+    }
+    func next() async throws -> CodexiOSDeviceAuthStart? {
+        reads += 1
+        let read = reads
+        if read == 2 { await gate?.wait() }
+        return try replies.isEmpty ? nil : replies[min(read, replies.count) - 1].get()
+    }
+}
+
+private enum AccountChange: CaseIterable {
+    case preview, reset, signOut
+    @MainActor func apply(to model: CodexiOSModel) async {
+        switch self {
+        case .preview: model.enablePreviewMode()
+        case .reset: await model.resetApp()
+        case .signOut: await model.signOut()
+        }
+    }
+}
+
+/// Keeps each permission request waiting until the test answers the oldest one.
+@MainActor private final class HeldPermissionCenter: CodexiOSNotificationCenter {
+    private var requests: [CheckedContinuation<CodexNotificationAuthorizationState, Never>] = []
+    private var state = CodexNotificationAuthorizationState.notDetermined
+    var waiting: Int { requests.count }
+    func answer(_ state: CodexNotificationAuthorizationState) {
+        self.state = state
+        requests.removeFirst().resume(returning: state)
+    }
+    func authorizationState(requestIfNeeded: Bool) async -> CodexNotificationAuthorizationState {
+        guard requestIfNeeded else { return state }
+        return await withCheckedContinuation { requests.append($0) }
+    }
+    func add(_ request: CodexiOSNotificationRequest) async -> Bool { true }
+    func removePending(identifiers: [String]) {}
+    func removeDelivered(identifiers: [String]) {}
 }
 
 /// Holds the first notice until the test lets it through.
