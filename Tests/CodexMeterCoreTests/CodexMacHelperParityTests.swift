@@ -110,13 +110,19 @@ final class CodexMacHelperParityTests: XCTestCase {
         let renewed = try XCTUnwrap(entries("renewal").first { $0["name"] as? String == "ok" })
         let session = try importedSession(try object(recording["auth_json"]))
         let renewal = Self.reply(renewed)
+        let body = renewed["body"]
+        let tokens = try (body as? [String: Any])
+            ?? object(JSONSerialization.jsonObject(with: Data(XCTUnwrap(body as? String).utf8)))
+        let renewedToken = "Bearer \(try XCTUnwrap(tokens["access_token"] as? String))"
         let paths = MacLockedValues<String>()
+        let quotaTokens = MacLockedValues<String>()
         let isRefused = MacLockedValues<Bool>()
         isRefused.append(true)
         MacAccountURLProtocolStub.handler = { request in
             let path = request.url?.path ?? ""
             paths.append(path)
             guard path == "/backend-api/wham/usage" else { return try renewal(request) }
+            quotaTokens.append(request.value(forHTTPHeaderField: "Authorization") ?? "")
             return isRefused.values.last == true
                 ? .init(status: 401, body: "{}") : .init(status: 200, body: Self.usageWithoutPlan)
         }
@@ -134,6 +140,9 @@ final class CodexMacHelperParityTests: XCTestCase {
         let next = try await session.fetchSnapshot()
         XCTAssertEqual(paths.values.count, 4)
         XCTAssertEqual(paths.values.last, "/backend-api/wham/usage")
+        XCTAssertEqual(quotaTokens.values.count, 3)
+        XCTAssertNotEqual(quotaTokens.values.first, renewedToken)
+        XCTAssertEqual(Array(quotaTokens.values.dropFirst()), [renewedToken, renewedToken])
         let snapshot = try XCTUnwrap(next.snapshot)
         let recorded = try XCTUnwrap(self.old(renewed).snapshot)
         XCTAssertEqual(snapshot.accountScope, recorded.accountScope)
