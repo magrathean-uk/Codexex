@@ -85,6 +85,21 @@ final class CodexMenuBarModelAuthRestoreTests: XCTestCase {
         XCTAssertNil(model.launchAtLoginStatusMessage)
     }
 
+    /// The app may start while macOS still waits for approval; no registration in this run has said so.
+    func testAFreshModelShowsTheApprovalThatIsStillPending() {
+        for (isEnabled, requiresApproval) in [(true, false), (false, false), (false, true)] {
+            let model = testModel(service: FailingService())
+
+            model.refreshLaunchAtLoginStatus(isEnabled: isEnabled, requiresApproval: requiresApproval)
+
+            XCTAssertEqual(model.launchAtLoginEnabled, isEnabled)
+            XCTAssertEqual(model.launchAtLoginNeedsApproval, requiresApproval)
+            XCTAssertEqual(
+                model.launchAtLoginStatusMessage,
+                requiresApproval ? "Allow Codexex under Login Items in System Settings." : nil)
+        }
+    }
+
     func testActivationKeepsALaunchAtLoginFailure() {
         let model = testModel(service: FailingService())
         model.setLaunchAtLoginEnabled(true, change: { _ in
@@ -126,7 +141,15 @@ final class CodexMenuBarModelAuthRestoreTests: XCTestCase {
     }
 
     func testSnoozeSummaryNotifiesObservers() async throws {
-        let model = testModel(service: SnapshotService(snapshot: makeRiskSnapshot()))
+        let suite = "Snooze.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let store = CodexAppSettingsStore(defaults: defaults)
+        let model = makeIsolatedModel(
+            service: SnapshotService(snapshot: makeRiskSnapshot()),
+            provider: StaticLocalUsageProvider(summary: nil),
+            settingsStore: store
+        )
         await model.refreshNow()
         XCTAssertFalse(model.isCurrentSummarySnoozed)
 
@@ -137,10 +160,28 @@ final class CodexMenuBarModelAuthRestoreTests: XCTestCase {
             changed.fulfill()
         }
 
+        let before = Date()
         model.snoozeSummary(try XCTUnwrap(model.popupSummary))
+        let after = Date()
+        let saved = try XCTUnwrap(store.summarySnoozeExpiresAt)
+        XCTAssertGreaterThanOrEqual(saved, before.addingTimeInterval(86_400 - 0.001))
+        XCTAssertLessThanOrEqual(saved, after.addingTimeInterval(86_400 + 0.001))
 
         await fulfillment(of: [changed], timeout: 1)
         XCTAssertTrue(model.isCurrentSummarySnoozed)
+    }
+
+    func testPopupSizingFollowsSummaryVisibility() async throws {
+        let model = testModel(service: SnapshotService(snapshot: makeRiskSnapshot()))
+        func hasSummary() -> Bool {
+            CodexPopupSizingState(model: model, maxHeight: 528).hasVisibleSummary
+        }
+
+        XCTAssertFalse(hasSummary())
+        await model.refreshNow()
+        XCTAssertTrue(hasSummary())
+        model.snoozeSummary(try XCTUnwrap(model.popupSummary))
+        XCTAssertFalse(hasSummary())
     }
 
     func testDiagnosticsReportRedactsEmail() async {
@@ -154,13 +195,23 @@ final class CodexMenuBarModelAuthRestoreTests: XCTestCase {
         XCTAssertTrue(report.contains("History readings:"))
     }
 
-    func testDiagnosticsReportIncludesAllSessionLocalUsage() async {
+    func testDiagnosticsReportIncludesAllSessionLocalUsage() async throws {
+        let provider = makeQueuedProvider()
         let model = makeIsolatedModel(
             service: SnapshotService(snapshot: makeRiskSnapshot()),
-            provider: StaticLocalUsageProvider(summary: makeLocalUsageSummary())
+            provider: provider
         )
 
         await model.refreshNow()
+        try await waitUntil(timeout: 1) { await provider.startedCount == 1 }
+
+        // The quota check does not wait for the local scan, so its counts come later.
+        let early = model.diagnosticsReport(now: Date(timeIntervalSince1970: 1_800_000_100))
+        XCTAssertTrue(early.contains("Counts: unavailable"))
+        XCTAssertFalse(early.contains("Sessions:"))
+
+        await provider.finish(0, with: .available(makeLocalUsageSummary()))
+        try await waitUntil(timeout: 1) { model.localUsageSummary?.total.totalTokens == 42_000 }
 
         let report = model.diagnosticsReport(now: Date(timeIntervalSince1970: 1_800_000_100))
 
@@ -200,7 +251,7 @@ final class CodexMenuBarModelAuthRestoreTests: XCTestCase {
     }
 
     func testSlowLocalUsageDoesNotBlockRemoteSnapshot() async throws {
-        let provider = SuspendedLocalUsageProvider()
+        let provider = makeQueuedProvider()
         let model = makeIsolatedModel(
             service: SnapshotService(snapshot: makeRiskSnapshot()),
             provider: provider
@@ -211,9 +262,9 @@ final class CodexMenuBarModelAuthRestoreTests: XCTestCase {
         XCTAssertNotNil(model.snapshot)
         XCTAssertFalse(model.isRefreshing)
         XCTAssertNil(model.localUsageSummary)
-        try await waitUntil(timeout: 1) { await provider.hasStarted }
+        try await waitUntil(timeout: 1) { await provider.startedCount == 1 }
 
-        await provider.finish(with: .available(makeLocalUsageSummary()))
+        await provider.finish(0, with: .available(makeLocalUsageSummary()))
         try await waitUntil(timeout: 1) { model.localUsageSummary?.total.totalTokens == 42_000 }
     }
 
@@ -288,7 +339,7 @@ final class CodexMenuBarModelAuthRestoreTests: XCTestCase {
         XCTAssertFalse(model.isSignedIn)
     }
 
-    func testSignedOutQuotaRefreshDoesNotDiscardActiveDeviceCode() async throws {
+    func testAutomaticAndManualChecksSkipQuotaDuringActiveDeviceApproval() async throws {
         let service = PendingAuthSignedOutSnapshotService()
         let model = testModel(
             service: service,
@@ -300,20 +351,46 @@ final class CodexMenuBarModelAuthRestoreTests: XCTestCase {
         )
 
         model.startChatGPTSignIn()
-        try await waitUntil(timeout: 1) { model.authDeviceCode == "CODE-123" }
+        try await waitUntil(timeout: 1) { model.authDeviceCode == "CODE-123" && model.isSigningIn == false }
 
+        await model.refreshNow()
+        let automaticFetches = await service.fetchCount
+        XCTAssertEqual(automaticFetches, 0, "A usable code stops the automatic check.")
+
+        // A manual check keeps the same approval pending.
         await model.refreshNow(manual: true)
+        let manualFetches = await service.fetchCount
+        XCTAssertEqual(manualFetches, 0)
 
         XCTAssertEqual(model.authDeviceCode, "CODE-123")
         XCTAssertEqual(model.authFlowID, "flow-123456789012")
         XCTAssertFalse(model.isSignedIn)
         XCTAssertNil(model.lastError)
+
+        model.checkPendingChatGPTSignIn()
+        try await waitUntil(timeout: 1) { await service.polledFlowIDs.isEmpty == false }
+        let polledFlowIDs = await service.polledFlowIDs
+        let beginCount = await service.beginCount
+        XCTAssertEqual(polledFlowIDs, ["flow-123456789012"])
+        XCTAssertEqual(beginCount, 1)
     }
 
     func testSignOutBusyStateBlocksRefreshAndDuplicateSignOut() async throws {
-        let service = SuspendedSignOutService(snapshot: makeRiskSnapshot())
-        let model = testModel(service: service)
+        let suite = UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: "CodexSignOutHistory.\(suite)"))
+        defer { defaults.removePersistentDomain(forName: "CodexSignOutHistory.\(suite)") }
+        let settingsStore = CodexAppSettingsStore(defaults: defaults)
+        settingsStore.setAutoRefreshEnabled(false)
+        let snapshot = makeCurrentSnapshot(email: "a@example.invalid", used: 64, resetHours: 3)
+        let scope = try XCTUnwrap(snapshot.accountScope)
+        let service = SuspendedSignOutService(snapshot: snapshot)
+        let model = makeIsolatedModel(
+            service: service, provider: StaticLocalUsageProvider(summary: nil),
+            suite: suite, settingsStore: settingsStore)
         await model.refreshNow()
+        let stored = model.usageHistory
+        XCTAssertEqual(stored.map(\.accountScope), [scope.rawValue], "There is a series to take away.")
+        XCTAssertEqual(stored.map { $0.fiveHour?.usedPercent }, [64])
         let fetchCountBeforeSignOut = await service.fetchCount
 
         model.signOut()
@@ -331,6 +408,15 @@ final class CodexMenuBarModelAuthRestoreTests: XCTestCase {
         XCTAssertNil(model.snapshot)
         XCTAssertTrue(model.usageHistory.isEmpty, "Signing out removes the active subscription series from display.")
         XCTAssertNil(model.usageInsights)
+
+        // Only the display is cleared. A launch that knows the account finds its reading again.
+        settingsStore.setLastAccountScope(scope)
+        let relaunched = makeIsolatedModel(
+            service: FailingService(), provider: StaticLocalUsageProvider(summary: nil),
+            suite: suite, settingsStore: settingsStore)
+        await relaunched.start()
+        XCTAssertEqual(relaunched.usageHistory.map(\.id), stored.map(\.id))
+        XCTAssertEqual(relaunched.usageHistory.map(\.accountScope), [scope.rawValue])
     }
 
     func testAppResetClearsHelperAuthenticationBeforeLocalReset() async {
@@ -423,7 +509,8 @@ final class CodexMenuBarModelAuthRestoreTests: XCTestCase {
             service: SnapshotService(snapshot: makeHighPressureSnapshot()),
             provider: StaticLocalUsageProvider(summary: nil),
             settingsStore: settingsStore,
-            notificationDelivery: delivery
+            notificationDelivery: delivery,
+            clock: Self.highPressureClock
         )
 
         await model.refreshNow()
@@ -453,7 +540,8 @@ final class CodexMenuBarModelAuthRestoreTests: XCTestCase {
             }),
             provider: StaticLocalUsageProvider(summary: nil),
             settingsStore: settingsStore,
-            notificationDelivery: delivery
+            notificationDelivery: delivery,
+            clock: Self.highPressureClock
         )
 
         for _ in 0..<3 { await model.refreshNow(manual: true) }
@@ -484,7 +572,8 @@ final class CodexMenuBarModelAuthRestoreTests: XCTestCase {
             }),
             provider: StaticLocalUsageProvider(summary: nil),
             settingsStore: settingsStore,
-            notificationDelivery: delivery
+            notificationDelivery: delivery,
+            clock: Self.highPressureClock
         )
 
         for _ in 0..<2 { await model.refreshNow(manual: true) }
@@ -543,12 +632,10 @@ final class CodexMenuBarModelAuthRestoreTests: XCTestCase {
         let settingsStore = CodexAppSettingsStore(defaults: defaults)
         settingsStore.setQuotaNotificationsEnabled(true)
         let delivery = RemindingNotificationDelivery()
+        let snapshots = [3, 8].map { makeCurrentSnapshot(email: "a@example.invalid", used: 80, resetHours: $0) }
         let model = makeIsolatedModel(
-            service: SequenceSnapshotService(responses: [3, 8].map {
-                CodexServiceSnapshotResponse(
-                    authMode: .chatGPT,
-                    snapshot: makeCurrentSnapshot(email: "a@example.invalid", used: 80, resetHours: $0),
-                    errorMessage: nil)
+            service: SequenceSnapshotService(responses: snapshots.map {
+                CodexServiceSnapshotResponse(authMode: .chatGPT, snapshot: $0, errorMessage: nil)
             }),
             provider: StaticLocalUsageProvider(summary: nil),
             settingsStore: settingsStore,
@@ -559,7 +646,17 @@ final class CodexMenuBarModelAuthRestoreTests: XCTestCase {
         let earlier = try XCTUnwrap(delivery.pending?.notification.fingerprint)
         await model.refreshNow(manual: true)
 
-        XCTAssertNotEqual(delivery.pending?.notification.fingerprint, earlier)
+        let nextReset = try XCTUnwrap(snapshots[1].codexLimit?.fiveHourWindow?.resetsAt)
+        let replacement = try XCTUnwrap(delivery.pending)
+        XCTAssertEqual(replacement.fireDate, nextReset.addingTimeInterval(-15 * 60))
+        XCTAssertEqual(
+            replacement.notification.fingerprint,
+            "fiveHourResetSoon|\(Int(nextReset.timeIntervalSince1970.rounded()))")
+        XCTAssertNotEqual(replacement.notification.fingerprint, earlier)
+        XCTAssertEqual(
+            settingsStore.quotaNotificationReceipts.deliveredFingerprints[.fiveHourResetSoon],
+            replacement.notification.fingerprint)
+        XCTAssertFalse(settingsStore.quotaNotificationReceipts.isResetReminderUnconfirmed)
         XCTAssertEqual(delivery.checkedReceipts.last?.deliveredFingerprints[.fiveHourResetSoon], earlier)
     }
 
@@ -666,6 +763,30 @@ final class CodexMenuBarModelAuthRestoreTests: XCTestCase {
         XCTAssertFalse(model.quotaNotificationsEnabled)
         XCTAssertFalse(store.snapshot().quotaNotificationsEnabled)
         XCTAssertTrue(model.quotaNotificationStatusMessage?.contains("Blocked by macOS") == true)
+    }
+
+    func testAWaitOfThePreviousAccountDoesNotHoldTheNextOneBack() async throws {
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        let service = AccountChangeDuringAWaitService(
+            retryAfter: now.addingTimeInterval(1_800), snapshot: makeRiskSnapshot())
+        let model = makeIsolatedModel(
+            service: service, provider: StaticLocalUsageProvider(summary: nil),
+            deviceAuthPollingConfiguration: CodexDeviceAuthPollingConfiguration(
+                intervalSeconds: 0.02, timeoutSeconds: 1, requestTimeoutSeconds: 0.5),
+            clock: CodexMenuBarClock(now: { now }, sleep: { _ in throw CancellationError() }))
+        await model.refreshNow()
+        await model.refreshNow()
+        let heldBack = await service.fetchCount
+        XCTAssertEqual(heldBack, 1)
+
+        model.startChatGPTSignIn()
+        // The first check of the new account has no connection.
+        try await waitUntil(timeout: 1) { await service.fetchCount == 2 && model.isRefreshing == false }
+        await model.refreshNow()
+
+        let checks = await service.fetchCount
+        XCTAssertEqual(checks, 3)
+        XCTAssertNotNil(model.snapshot)
     }
 
     func testRepeatedSignInStartCreatesOnlyOneFlow() async throws {
@@ -779,6 +900,38 @@ final class CodexMenuBarModelAuthRestoreTests: XCTestCase {
         XCTAssertTrue(model.canCheckPendingChatGPTSignIn)
     }
 
+    func testOnlyASuccessfulCopySaysThatTheCodeWasCopied() async throws {
+        let service = SuspendedApprovalService(snapshot: makeRiskSnapshot())
+        let model = testModel(
+            service: service,
+            deviceAuthPollingConfiguration: CodexDeviceAuthPollingConfiguration(
+                intervalSeconds: 10, timeoutSeconds: 20, requestTimeoutSeconds: 5))
+        XCTAssertFalse(model.copyAuthCode(write: { _ in true }), "There is no code yet")
+
+        model.startChatGPTSignIn()
+        try await waitUntil(timeout: 1) { model.authDeviceCode != nil && model.isSigningIn == false }
+        let code = model.authDeviceCode
+        XCTAssertTrue(model.copyAuthCode(write: { $0 == code }))
+        XCTAssertEqual(model.authStatusMessage, "Code copied.")
+        XCTAssertFalse(model.copyAuthCode(write: { _ in false }))
+        XCTAssertEqual(model.authStatusMessage, CodexSignInApprovalOutcome.copyFailedMessage)
+        XCTAssertEqual(model.authDeviceCode, code)
+        XCTAssertTrue(model.copyAuthCode(write: { _ in true }), "The person can try again")
+        XCTAssertEqual(model.authStatusMessage, "Code copied.")
+
+        // While a check runs, only the result tells the button what happened.
+        model.checkPendingChatGPTSignIn()
+        try await waitUntil(timeout: 1) { await service.pollCount == 1 }
+        let messageOfTheCheck = model.authStatusMessage
+        for copied in [false, true] {
+            XCTAssertEqual(model.copyAuthCode(write: { _ in copied }), copied)
+            XCTAssertEqual(model.authStatusMessage, messageOfTheCheck)
+            XCTAssertTrue(model.isSigningIn)
+        }
+        await service.approve()
+        try await waitUntil(timeout: 1) { model.isSignedIn }
+    }
+
     func testRunningApprovalCheckKeepsItsResult() async throws {
         let service = SuspendedApprovalService(snapshot: makeRiskSnapshot())
         let model = testModel(
@@ -847,6 +1000,81 @@ final class CodexMenuBarModelAuthRestoreTests: XCTestCase {
         let fetchCount = await service.fetchCount
         XCTAssertEqual(fetchCount, 0)
         XCTAssertEqual(model.authDeviceCode, "CODE-123")
+    }
+
+    /// Account A is saved while the person signs in as B. A check by hand must leave that sign-in alone.
+    func testManualRefreshLeavesAPendingReplacementSignInAlone() async throws {
+        let current = makeCurrentSnapshot(email: "a@example.invalid", used: 40, resetHours: 3)
+        let replacement = makeCurrentSnapshot(email: "b@example.invalid", used: 10, resetHours: 4)
+        let answersForA = [
+            "success": CodexServiceSnapshotResponse(authMode: .chatGPT, snapshot: current, errorMessage: nil),
+            "offline": CodexServiceSnapshotResponse(
+                authMode: .chatGPT, snapshot: nil, errorMessage: "No internet connection.", errorCode: .offline),
+            "signed out": CodexServiceSnapshotResponse(authMode: nil, snapshot: nil, errorMessage: "Not signed in.")
+        ]
+        for (name, answer) in answersForA {
+            let time = OSAllocatedUnfairLock(initialState: Date())
+            let apiRequests = OSAllocatedUnfairLock(initialState: 0)
+            let monitor = OpenAIMonitorModel(
+                client: OpenAIAPIClient { _ in
+                    apiRequests.withLock { $0 += 1 }
+                    throw OpenAIAPIError.unavailable
+                },
+                load: { OpenAIAPICredential(key: "sk-test-fixture", kind: .regular) },
+                persist: { _ in }, delete: {}, loadConsent: { false }, persistConsent: { _ in },
+                clock: { time.withLock { $0 } })
+            let service = ReplacementSignInService(current: current, replacement: replacement)
+            let model = makeIsolatedModel(
+                service: service,
+                provider: StaticLocalUsageProvider(summary: nil),
+                deviceAuthPollingConfiguration: CodexDeviceAuthPollingConfiguration(
+                    intervalSeconds: 10, timeoutSeconds: 20, requestTimeoutSeconds: 10),
+                apiMonitor: monitor)
+
+            /// The connection to the API is read again no sooner than a minute later.
+            func refreshByHand() async -> Int {
+                time.withLock { $0 += 61 }
+                let before = apiRequests.withLock { $0 }
+                await model.refreshNow(manual: true)
+                await monitor.waitForPendingRequest()
+                return apiRequests.withLock { $0 } - before
+            }
+
+            _ = await refreshByHand()
+            XCTAssertEqual(model.snapshot?.account.email, "a@example.invalid", name)
+            await service.setAnswer(answer)
+            model.startChatGPTSignIn()
+            try await waitUntil(timeout: 1) { model.authDeviceCode != nil }
+
+            // The code is shown, and no check for the approval runs yet.
+            let requestsWithACode = await refreshByHand()
+            XCTAssertGreaterThan(requestsWithACode, 0, name)
+            XCTAssertEqual(model.authFlowID, "flow-b", name)
+            XCTAssertEqual(model.authDeviceCode, "CODE-B", name)
+            XCTAssertFalse(model.isSignedIn, name)
+
+            // The check for the approval is held.
+            model.checkPendingChatGPTSignIn()
+            try await waitUntil(timeout: 1) { await service.polledFlowIDs.count == 1 }
+            let requestsDuringTheCheck = await refreshByHand()
+            XCTAssertGreaterThan(requestsDuringTheCheck, 0, name)
+            XCTAssertEqual(model.authFlowID, "flow-b", name)
+            XCTAssertTrue(model.isSigningIn, name)
+            XCTAssertFalse(model.isRefreshing, name)
+            XCTAssertNil(model.lastError, name)
+            let fetchesBeforeApproval = await service.fetchCount
+            XCTAssertEqual(fetchesBeforeApproval, 1, name)
+
+            await service.approve()
+            try await waitUntil(timeout: 1) { model.isSignedIn && model.isRefreshing == false }
+            XCTAssertEqual(model.snapshot?.account.email, "b@example.invalid", name)
+            XCTAssertEqual(model.usageHistory.map(\.accountScope), [replacement.accountScope?.rawValue], name)
+            XCTAssertNil(model.authDeviceCode, name)
+            let polledFlowIDs = await service.polledFlowIDs
+            XCTAssertEqual(polledFlowIDs, ["flow-b"], name)
+            let fetches = await service.fetchCount
+            XCTAssertEqual(fetches, 2, name)
+        }
     }
 
     func testCodeThatRanOutBringsBackTheSignInButton() async throws {
@@ -981,6 +1209,12 @@ final class CodexMenuBarModelAuthRestoreTests: XCTestCase {
         )
     }
 
+    /// The moment of `makeHighPressureSnapshot`. Its window has to be running when a notice is decided.
+    private static let highPressureClock = CodexMenuBarClock(
+        now: { Date(timeIntervalSince1970: 1_800_000_000) },
+        sleep: { _ in try await Task.sleep(for: .seconds(3600)) }
+    )
+
     private func makeHighPressureSnapshot(
         email: String? = "user@example.com",
         isQuiet: Bool = false
@@ -1078,6 +1312,258 @@ private final class RemindingNotificationDelivery: CodexQuotaNotificationDeliver
     }
 
     func cancelResetReminder() { pending = nil }
+    func heldResetReminderFingerprints() async -> [String] { pending.map { [$0.notification.fingerprint] } ?? [] }
+}
+
+/// The app quits while macOS handles the request for the reset reminder.
+@MainActor
+final class CodexInterruptedResetReminderTests: XCTestCase {
+    private let reset = Date(timeIntervalSince1970: 1_800_000_000)
+    /// Seconds before the reset at which the relaunched app gets its first reading; the reminder is due at 900.
+    private let outside: [TimeInterval] = [3600, 901]
+    private let inside: [TimeInterval] = [900, 600]
+    private var suites: [String] = []
+
+    override func tearDown() async throws {
+        for suite in suites { UserDefaults(suiteName: suite)?.removePersistentDomain(forName: suite) }
+    }
+
+    func testRelaunchBeforeTheReminderIsDueSchedulesItOnce() async throws {
+        for stage in ReminderStage.allCases {
+            for seconds in outside {
+                let run = try await relaunch(after: stage, secondsBeforeReset: seconds)
+                await run.model.refreshNow(manual: true)
+
+                XCTAssertEqual(run.system.pending?.fireDate, reset.addingTimeInterval(-900), "\(stage) \(seconds)")
+                XCTAssertTrue(run.system.announced.isEmpty, "\(stage) \(seconds)")
+                XCTAssertTrue(run.settings.quotaNotificationReceipts.isResetReminderConfirmed, "\(stage) \(seconds)")
+            }
+        }
+    }
+
+    func testRelaunchInsideTheLastMinutesAnnouncesOnlyAReminderThatWasNeverSet() async throws {
+        for stage in ReminderStage.allCases {
+            for seconds in inside {
+                let run = try await relaunch(after: stage, secondsBeforeReset: seconds)
+                for _ in 0..<2 { await run.model.refreshNow(manual: true) }
+
+                XCTAssertEqual(
+                    run.system.announced.map(\.kind), stage == .afterInsertion ? [] : [.fiveHourResetSoon],
+                    "\(stage) \(seconds)")
+                XCTAssertEqual(run.system.shown != nil, stage == .afterInsertion, "\(stage) \(seconds)")
+                XCTAssertNil(run.system.pending, "\(stage) \(seconds)")
+                XCTAssertTrue(run.settings.quotaNotificationReceipts.isResetReminderConfirmed, "\(stage) \(seconds)")
+            }
+        }
+    }
+
+    func testRelaunchTakesAwayTheReminderOfAMovedReset() async throws {
+        // The system still holds the reminder of the earlier reset time; the one for the new time never arrived.
+        let earlier = CodexQuotaScheduledNotification(
+            notification: CodexQuotaNotification(
+                id: "earlier", kind: .fiveHourResetSoon, title: "t", body: "b",
+                fingerprint: "fiveHourResetSoon|\(Int(reset.timeIntervalSince1970) + 3600)"),
+            fireDate: reset.addingTimeInterval(3600 - 900))
+        let run = try await relaunch(after: .beforeInsertion, secondsBeforeReset: 600, alreadyPending: earlier)
+        await run.model.refreshNow(manual: true)
+
+        XCTAssertNil(run.system.pending)
+        XCTAssertEqual(run.system.announced.map(\.kind), [.fiveHourResetSoon])
+    }
+
+    func testTurningTheReminderOffAfterTheRelaunchRemovesIt() async throws {
+        for stage in ReminderStage.allCases {
+            for seconds in outside + inside {
+                let run = try await relaunch(after: stage, secondsBeforeReset: seconds)
+                run.model.setQuotaNotification(.fiveHourResetSoon, enabled: false)
+                XCTAssertNil(run.system.pending, "\(stage) \(seconds)")
+                await run.model.refreshNow(manual: true)
+
+                XCTAssertNil(run.system.pending, "\(stage) \(seconds)")
+                XCTAssertTrue(run.system.announced.isEmpty, "\(stage) \(seconds)")
+                XCTAssertNil(run.settings.quotaNotificationReceipts.deliveredFingerprints[.fiveHourResetSoon])
+            }
+        }
+    }
+
+    func testAnotherAccountAfterTheRelaunchGetsOnlyItsOwnReminder() async throws {
+        for stage in ReminderStage.allCases {
+            for seconds in outside + inside {
+                let isOutside = seconds > 900
+                let busy = try await relaunch(after: stage, secondsBeforeReset: seconds, email: "b@example.invalid")
+                await busy.model.refreshNow(manual: true)
+                XCTAssertEqual(busy.system.pending != nil, isOutside, "\(stage) \(seconds)")
+                XCTAssertEqual(busy.system.announced.count, isOutside ? 0 : 1, "\(stage) \(seconds)")
+                XCTAssertEqual(
+                    busy.settings.quotaNotificationReceipts.accountScope, busy.snapshot.accountScope?.rawValue)
+                XCTAssertTrue(busy.settings.quotaNotificationReceipts.isResetReminderConfirmed)
+
+                let quiet = try await relaunch(
+                    after: stage, secondsBeforeReset: seconds, email: "b@example.invalid", used: 5)
+                await quiet.model.refreshNow(manual: true)
+                XCTAssertNil(quiet.system.pending, "\(stage) \(seconds)")
+                XCTAssertTrue(quiet.system.announced.isEmpty, "\(stage) \(seconds)")
+                XCTAssertTrue(quiet.settings.quotaNotificationReceipts.deliveredFingerprints.isEmpty)
+            }
+        }
+    }
+
+    /// The choice, or the other account, is already saved when the app quits, and macOS takes the request after that.
+    func testLaunchRemovesAReminderThatArrivedAfterItWasForgotten() async throws {
+        for isOptOut in [true, false] {
+            let run = try await relaunch(
+                after: .afterInsertion, secondsBeforeReset: 3600, email: isOptOut ? "a@example.invalid" : "b@example.invalid",
+                used: isOptOut ? 80 : 5
+            ) { settings in
+                if isOptOut { settings.setQuotaNotification(.fiveHourResetSoon, enabled: false) }
+                settings.setQuotaNotificationReceipts(
+                    settings.quotaNotificationReceipts.removing(.fiveHourResetSoon))
+            }
+            XCTAssertNotNil(run.system.pending)
+            await run.model.start()
+            XCTAssertNil(run.system.pending, "opt-out: \(isOptOut)")
+            XCTAssertTrue(run.system.announced.isEmpty)
+        }
+    }
+
+    private struct Relaunch {
+        let model: CodexMenuBarModel
+        let system: InterruptedReminderSystem
+        let settings: CodexAppSettingsStore
+        let snapshot: CodexSnapshot
+    }
+
+    /// Runs one model until its request stops at `stage`, then starts another one with copies of what the
+    /// settings and macOS held at that moment. The first model cannot change either of them any more.
+    private func relaunch(
+        after stage: ReminderStage,
+        secondsBeforeReset: TimeInterval,
+        email: String = "a@example.invalid",
+        used: Double = 80,
+        alreadyPending: CodexQuotaScheduledNotification? = nil,
+        beforeQuitting change: (CodexAppSettingsStore) -> Void = { _ in }
+    ) async throws -> Relaunch {
+        let settings = try makeSettings()
+        let system = InterruptedReminderSystem(pending: alreadyPending, stopsAt: stage)
+        let first = makeModel(
+            snapshot: snapshot(at: reset.addingTimeInterval(-2 * 3600)), settings: settings, system: system)
+        let interrupted = Task { await first.refreshNow(manual: true) }
+        for _ in 0..<500 where system.isStopped == false { try await Task.sleep(for: .milliseconds(10)) }
+        XCTAssertTrue(system.isStopped)
+        XCTAssertTrue(settings.quotaNotificationReceipts.isResetReminderUnconfirmed)
+
+        change(settings)
+        let copiedSettings = try makeSettings()
+        copiedSettings.setQuotaNotificationReceipts(settings.quotaNotificationReceipts)
+        for kind in CodexQuotaNotificationKind.allCases {
+            copiedSettings.setQuotaNotification(kind, enabled: settings.isQuotaNotificationEnabled(kind))
+        }
+        let now = reset.addingTimeInterval(-secondsBeforeReset)
+        let copiedSystem = InterruptedReminderSystem(pending: system.pending)
+        copiedSystem.advance(to: now)
+        system.resume()
+        await interrupted.value
+
+        let next = snapshot(at: now, email: email, used: used)
+        return Relaunch(
+            model: makeModel(snapshot: next, settings: copiedSettings, system: copiedSystem),
+            system: copiedSystem, settings: copiedSettings, snapshot: next)
+    }
+
+    private func makeSettings() throws -> CodexAppSettingsStore {
+        let suite = "InterruptedResetReminder.\(UUID().uuidString)"
+        suites.append(suite)
+        let settings = CodexAppSettingsStore(defaults: try XCTUnwrap(UserDefaults(suiteName: suite)))
+        settings.setQuotaNotificationsEnabled(true)
+        return settings
+    }
+
+    private func makeModel(
+        snapshot: CodexSnapshot, settings: CodexAppSettingsStore, system: InterruptedReminderSystem
+    ) -> CodexMenuBarModel {
+        makeIsolatedModel(
+            service: SnapshotService(snapshot: snapshot),
+            provider: StaticLocalUsageProvider(summary: nil),
+            settingsStore: settings,
+            notificationDelivery: system,
+            clock: CodexMenuBarClock(
+                now: { snapshot.capturedAt }, sleep: { _ in try await Task.sleep(for: .seconds(3600)) }))
+    }
+
+    private func snapshot(at date: Date, email: String = "a@example.invalid", used: Double = 80) -> CodexSnapshot {
+        CodexSnapshot(
+            capturedAt: date, executablePath: "/synthetic/codex",
+            account: CodexAccount(authType: "chatGPT", email: email, planType: "PLUS"),
+            limits: [
+                CodexLimit(
+                    id: "codex", rawLimitName: "Codex", bucket: .codex,
+                    primary: CodexQuotaWindow(usedPercent: used, windowDurationMinutes: 300, resetsAt: reset),
+                    secondary: CodexQuotaWindow(
+                        usedPercent: 20, windowDurationMinutes: 10_080, resetsAt: reset.addingTimeInterval(2 * 86_400)))
+            ])
+    }
+}
+
+private extension CodexQuotaNotificationReceipts {
+    var isResetReminderConfirmed: Bool {
+        deliveredFingerprints[.fiveHourResetSoon] != nil && isResetReminderUnconfirmed == false
+    }
+}
+
+private enum ReminderStage: CaseIterable {
+    case beforeAuthorisation, beforeInsertion, afterInsertion
+}
+
+/// Holds one reminder as macOS does, and can stop inside a request.
+@MainActor
+private final class InterruptedReminderSystem: CodexQuotaNotificationDelivering, CodexQuotaResetReminderScheduling {
+    private(set) var announced: [CodexQuotaNotification] = []
+    private(set) var pending: CodexQuotaScheduledNotification?
+    private(set) var shown: CodexQuotaScheduledNotification?
+    private var stopsAt: ReminderStage?
+    private var stopped: CheckedContinuation<Void, Never>?
+    var isStopped: Bool { stopped != nil }
+
+    init(pending: CodexQuotaScheduledNotification?, stopsAt: ReminderStage? = nil) {
+        self.pending = pending
+        self.stopsAt = stopsAt
+    }
+
+    func resume() {
+        stopped?.resume()
+        stopped = nil
+    }
+
+    func advance(to now: Date) {
+        guard let due = pending, due.fireDate <= now else { return }
+        shown = due
+        pending = nil
+    }
+
+    func deliver(_ notifications: [CodexQuotaNotification]) async -> [CodexQuotaNotificationDeliveryResult] {
+        announced += notifications
+        return notifications.map { CodexQuotaNotificationDeliveryResult(notification: $0, delivered: true) }
+    }
+
+    func scheduleResetReminder(_ reminder: CodexQuotaScheduledNotification) async -> Bool {
+        await stop(at: .beforeAuthorisation)
+        await stop(at: .beforeInsertion)
+        pending = reminder
+        await stop(at: .afterInsertion)
+        return true
+    }
+
+    func cancelResetReminder() { pending = nil }
+
+    func heldResetReminderFingerprints() async -> [String] {
+        [pending, shown].compactMap { $0?.notification.fingerprint }
+    }
+
+    private func stop(at stage: ReminderStage) async {
+        guard stopsAt == stage else { return }
+        stopsAt = nil
+        await withCheckedContinuation { stopped = $0 }
+    }
 }
 
 private struct PermissionNotificationDelivery: CodexQuotaNotificationDelivering {
@@ -1098,23 +1584,6 @@ private struct StaticLocalUsageProvider: CodexLocalUsageProviding {
     func fetchLocalUsageSummary() async -> CodexLocalUsageFetchResult {
         summary.map(CodexLocalUsageFetchResult.available)
             ?? .unavailable("Local usage unavailable in test.")
-    }
-}
-
-private actor SuspendedLocalUsageProvider: CodexLocalUsageProviding {
-    private var continuation: CheckedContinuation<CodexLocalUsageFetchResult, Never>?
-    private(set) var hasStarted = false
-
-    func fetchLocalUsageSummary() async -> CodexLocalUsageFetchResult {
-        hasStarted = true
-        return await withCheckedContinuation { continuation in
-            self.continuation = continuation
-        }
-    }
-
-    func finish(with result: CodexLocalUsageFetchResult) {
-        continuation?.resume(returning: result)
-        continuation = nil
     }
 }
 
@@ -1293,12 +1762,18 @@ private actor SequenceSnapshotService: CodexServiceClient {
 private struct UnusedTestServiceCallError: Error {}
 
 private actor PendingAuthSignedOutSnapshotService: CodexServiceClient {
+    private(set) var fetchCount = 0
+    private(set) var beginCount = 0
+    private(set) var polledFlowIDs: [String] = []
+
     func fetchSnapshotResponse() async throws -> CodexServiceSnapshotResponse {
-        CodexServiceSnapshotResponse(authMode: nil, snapshot: nil, errorMessage: "Not signed in.")
+        fetchCount += 1
+        return CodexServiceSnapshotResponse(authMode: nil, snapshot: nil, errorMessage: "Not signed in.")
     }
 
     func beginChatGPTSignIn() async throws -> CodexDeviceAuthStart {
-        CodexDeviceAuthStart(
+        beginCount += 1
+        return CodexDeviceAuthStart(
             flowID: "flow-123456789012",
             verificationURL: URL(string: "https://chatgpt.com/activate")!,
             userCode: "CODE-123"
@@ -1306,7 +1781,8 @@ private actor PendingAuthSignedOutSnapshotService: CodexServiceClient {
     }
 
     func completeChatGPTSignIn(flowID: String) async throws -> CodexDeviceAuthPollResult {
-        CodexDeviceAuthPollResult(status: .pending)
+        polledFlowIDs.append(flowID)
+        return CodexDeviceAuthPollResult(status: .pending)
     }
 
     func signOut() async throws {}
@@ -1339,6 +1815,50 @@ private actor SuspendedApprovalService: CodexServiceClient {
     }
 
     func approve() {
+        approval?.resume(returning: CodexDeviceAuthPollResult(status: .signedIn))
+        approval = nil
+    }
+
+    func signOut() async throws {}
+}
+
+/// One account is saved. The approval of another one waits until the test gives it, and its reading follows.
+private actor ReplacementSignInService: CodexServiceClient {
+    private var answer: CodexServiceSnapshotResponse
+    private let replacement: CodexSnapshot
+    private var approval: CheckedContinuation<CodexDeviceAuthPollResult, Never>?
+    private(set) var fetchCount = 0
+    private(set) var polledFlowIDs: [String] = []
+
+    init(current: CodexSnapshot, replacement: CodexSnapshot) {
+        answer = CodexServiceSnapshotResponse(authMode: .chatGPT, snapshot: current, errorMessage: nil)
+        self.replacement = replacement
+    }
+
+    func setAnswer(_ answer: CodexServiceSnapshotResponse) {
+        self.answer = answer
+    }
+
+    func fetchSnapshotResponse() async throws -> CodexServiceSnapshotResponse {
+        fetchCount += 1
+        return answer
+    }
+
+    func beginChatGPTSignIn() async throws -> CodexDeviceAuthStart {
+        CodexDeviceAuthStart(
+            flowID: "flow-b",
+            verificationURL: URL(string: "https://chatgpt.com/activate")!,
+            userCode: "CODE-B"
+        )
+    }
+
+    func completeChatGPTSignIn(flowID: String) async throws -> CodexDeviceAuthPollResult {
+        polledFlowIDs.append(flowID)
+        return await withCheckedContinuation { approval = $0 }
+    }
+
+    func approve() {
+        answer = CodexServiceSnapshotResponse(authMode: .chatGPT, snapshot: replacement, errorMessage: nil)
         approval?.resume(returning: CodexDeviceAuthPollResult(status: .signedIn))
         approval = nil
     }
@@ -1407,6 +1927,44 @@ private actor ResetSignOutService: CodexServiceClient {
             )
         }
     }
+}
+
+/// OpenAI asks the first account to wait. The second one is offline at first, and then gets a reading.
+private actor AccountChangeDuringAWaitService: CodexServiceClient {
+    private let retryAfter: Date
+    private let snapshot: CodexSnapshot
+    private(set) var fetchCount = 0
+
+    init(retryAfter: Date, snapshot: CodexSnapshot) {
+        self.retryAfter = retryAfter
+        self.snapshot = snapshot
+    }
+
+    func fetchSnapshotResponse() async throws -> CodexServiceSnapshotResponse {
+        fetchCount += 1
+        switch fetchCount {
+        case 1:
+            return CodexServiceSnapshotResponse(
+                authMode: .chatGPT, snapshot: nil, errorMessage: "Try again shortly.", errorCode: .rateLimited,
+                retryAfter: retryAfter)
+        case 2:
+            return CodexServiceSnapshotResponse(
+                authMode: .chatGPT, snapshot: nil, errorMessage: "No internet connection.", errorCode: .offline)
+        default:
+            return CodexServiceSnapshotResponse(authMode: .chatGPT, snapshot: snapshot, errorMessage: nil)
+        }
+    }
+
+    func beginChatGPTSignIn() async throws -> CodexDeviceAuthStart {
+        CodexDeviceAuthStart(
+            flowID: "flow-b", verificationURL: URL(string: "https://chatgpt.com/activate")!, userCode: "CODE-B")
+    }
+
+    func completeChatGPTSignIn(flowID: String) async throws -> CodexDeviceAuthPollResult {
+        CodexDeviceAuthPollResult(status: .signedIn)
+    }
+
+    func signOut() async throws {}
 }
 
 private actor DeviceAuthService: CodexServiceClient {

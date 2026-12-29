@@ -34,16 +34,18 @@ protocol CodexiOSLiveActivityManaging: Sendable {
 /// ActivityKit operation is suspended.
 actor CodexiOSLiveActivitySerialManager: CodexiOSLiveActivityManaging {
     private let manager: any CodexiOSLiveActivityManaging
+    private let now: @Sendable () -> Date
     private var isLocked = false
     private var waiters: [CheckedContinuation<Void, Never>] = []
-    private var newestSnapshotDate: Date?
+    private var newest: (date: Date, scope: CodexAccountScope?)?
     private var latestRuntimeState = CodexiOSLiveActivityRuntimeState(
         isAvailable: false,
         activityID: nil
     )
 
-    init(manager: any CodexiOSLiveActivityManaging) {
+    init(manager: any CodexiOSLiveActivityManaging, now: @escaping @Sendable () -> Date = Date.init) {
         self.manager = manager
+        self.now = now
     }
 
     func recover() async -> CodexiOSLiveActivityRuntimeState {
@@ -130,7 +132,7 @@ actor CodexiOSLiveActivitySerialManager: CodexiOSLiveActivityManaging {
         defer { release() }
         guard Task.isCancelled == false else { return latestRuntimeState }
         let state = await manager.stop()
-        newestSnapshotDate = nil
+        newest = nil
         latestRuntimeState = state
         return state
     }
@@ -157,12 +159,19 @@ actor CodexiOSLiveActivitySerialManager: CodexiOSLiveActivityManaging {
         waiters.count
     }
 
+    /// The newer reading wins within one account. A date that the clock has not reached was taken before the clock was set back, so it
+    /// blocks no reading of the corrected clock and, when it arrives late, replaces none.
     private func isCurrent(_ snapshot: CodexSnapshot) -> Bool {
-        newestSnapshotDate.map { snapshot.capturedAt >= $0 } ?? true
+        guard let newest, newest.scope == snapshot.accountScope else { return true }
+        let latestPlausible = now().addingTimeInterval(CodexQuotaFreshness.futureTolerance)
+        let newestIsPlausible = newest.date <= latestPlausible
+        guard newestIsPlausible == (snapshot.capturedAt <= latestPlausible) else { return newestIsPlausible == false }
+        return snapshot.capturedAt >= newest.date
     }
 
+    /// Only a reading that passed `isCurrent` gets here, so it takes over, also from a date ahead of the clock.
     private func record(_ snapshot: CodexSnapshot) {
-        newestSnapshotDate = max(newestSnapshotDate ?? snapshot.capturedAt, snapshot.capturedAt)
+        newest = (snapshot.capturedAt, snapshot.accountScope)
     }
 
     private func recoverCurrentState() async -> CodexiOSLiveActivityRuntimeState {

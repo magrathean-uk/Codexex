@@ -67,9 +67,6 @@ final class PopupReferenceRenderTests: XCTestCase {
     }
 
     func testReferencePopupRendersNonBlackGlassFrameInLightAndDark() throws {
-        setenv("CODEXEX_REFERENCE_RENDER", "1", 1)
-        defer { unsetenv("CODEXEX_REFERENCE_RENDER") }
-
         for appearanceMode in [CodexAppearanceMode.light, .dark] {
             let suiteName = "PopupReferenceRenderTests.\(UUID().uuidString)"
             let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
@@ -283,14 +280,14 @@ final class PopupReferenceRenderTests: XCTestCase {
 
     func testFailurePopupRendersReadablePrimaryAction() async throws {
         let model = makeIsolatedModel(
-            service: RenderFailingService(),
+            service: RenderFailingService.interruptedXPC,
             provider: RenderLocalUsageProvider()
         )
 
         await model.refreshNow(manual: true)
 
         XCTAssertEqual(model.statusCardTitle, "Couldn’t load quota")
-        XCTAssertEqual(model.statusCardMessage, "Codexex couldn’t start its bundled helper. Reopen the app or refresh quota.")
+        XCTAssertEqual(model.statusCardMessage, "Couldn’t communicate with a helper application.")
 
         let view = PopupRootView(
             model: model,
@@ -327,6 +324,19 @@ final class PopupReferenceRenderTests: XCTestCase {
             try XCTUnwrap(buttons.map(\.width).min()),
             accuracy: 0.5
         )
+    }
+
+    /// Versions before the XPC service started a bundled executable; its error keeps a readable message.
+    func testLegacyHelperFailureKeepsItsReadableMessage() async {
+        let model = makeIsolatedModel(
+            service: RenderFailingService.missingLegacyHelper,
+            provider: RenderLocalUsageProvider()
+        )
+
+        await model.refreshNow(manual: true)
+
+        XCTAssertEqual(model.statusCardTitle, "Couldn’t load quota")
+        XCTAssertEqual(model.statusCardMessage, "Codexex couldn’t start its bundled helper. Reopen the app or refresh quota.")
     }
 
     func testSignedOutPopupUsesOneRefreshAndEqualActionWidths() async throws {
@@ -425,6 +435,38 @@ final class PopupReferenceRenderTests: XCTestCase {
         }
     }
 
+    func testPopupFiltersItsHistoryOnceForEachEvaluation() async {
+        let model = makeIsolatedModel(
+            service: RenderSuccessfulService(now: Date()),
+            provider: RenderLocalUsageProvider()
+        )
+        var view = PopupRootView(model: model)
+        let keepAssignedReadings = view.keepAssignedReadings
+        var passes = 0
+        view.keepAssignedReadings = { samples in
+            passes += 1
+            return keepAssignedReadings(samples)
+        }
+
+        _ = view.body
+        XCTAssertEqual(passes, 0, "Without an account there is no history to filter")
+
+        await model.refreshNow(manual: true)
+        XCTAssertEqual(model.usageHistory.count, 1)
+        _ = view.body
+        XCTAssertEqual(passes, 1, "Both layouts share one filtered history")
+        _ = view.body
+        XCTAssertEqual(passes, 2)
+
+        model.enablePreviewMode()
+        _ = view.body
+        XCTAssertEqual(passes, 2, "Sample data is shown as it is")
+
+        let unassigned = CodexUsageHistorySample(capturedAt: Date(), fiveHour: nil, weekly: nil)
+        let assigned = CodexUsageHistorySample(capturedAt: Date(), fiveHour: nil, weekly: nil, accountScope: "a")
+        XCTAssertEqual(keepAssignedReadings([unassigned, assigned]), [assigned])
+    }
+
     func testLivePopupFooterRendersVisibleActionRail() async throws {
         let now = Date(timeIntervalSince1970: 1_800_000_000)
         let suiteName = "PopupReferenceRenderTests.\(UUID().uuidString)"
@@ -453,7 +495,9 @@ final class PopupReferenceRenderTests: XCTestCase {
         let bitmap = try windowRenderedBitmap(for: view, width: GlassTokens.popupWidth, height: fittingSize.height)
         let sample = PixelSample(bitmap: bitmap)
 
-        if let outputPath = ProcessInfo.processInfo.environment["CODEXEX_FOOTER_RENDER_OUTPUT"] {
+        // Both names stay available, so an existing capture command keeps working.
+        for key in ["CODEXEX_FOOTER_RENDER_OUTPUT", "CODEXEX_WINDOW_FOOTER_RENDER_OUTPUT"] {
+            guard let outputPath = ProcessInfo.processInfo.environment[key] else { continue }
             let pngData = try XCTUnwrap(bitmap.representation(using: .png, properties: [:]))
             try pngData.write(to: URL(fileURLWithPath: outputPath), options: .atomic)
         }
@@ -466,45 +510,6 @@ final class PopupReferenceRenderTests: XCTestCase {
         let buttons = hostedButtonSnapshots(for: view, width: GlassTokens.popupWidth, height: fittingSize.height)
         XCTAssertEqual(buttons.filter { $0.title == "Refresh" }.count, 1, "one refresh location")
         XCTAssertGreaterThan(buttons.first { $0.title == "Refresh" }?.width ?? 0, 0)
-    }
-
-    func testWindowHostedPopupFooterRendersVisibleActionRail() async throws {
-        let now = Date(timeIntervalSince1970: 1_800_000_000)
-        let suiteName = "PopupReferenceRenderTests.\(UUID().uuidString)"
-        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
-        defaults.removePersistentDomain(forName: suiteName)
-        defer { defaults.removePersistentDomain(forName: suiteName) }
-        let model = makeIsolatedModel(
-            service: RenderSuccessfulService(now: now),
-            provider: RenderLocalUsageProvider(),
-            settingsStore: CodexAppSettingsStore(defaults: defaults)
-        )
-        model.setAppearanceMode(.dark)
-        await model.refreshNow(manual: true)
-
-        let view = PopupRootView(
-            model: model,
-            previewReferenceDate: now
-        )
-        let hostingController = NSHostingController(rootView: view)
-        let fittingSize = hostingController.sizeThatFits(
-            in: NSSize(width: GlassTokens.popupWidth, height: GlassTokens.popupMaxHeight)
-        )
-        let bitmap = try windowRenderedBitmap(
-            for: view,
-            width: GlassTokens.popupWidth,
-            height: fittingSize.height
-        )
-        let sample = PixelSample(bitmap: bitmap)
-
-        if let outputPath = ProcessInfo.processInfo.environment["CODEXEX_WINDOW_FOOTER_RENDER_OUTPUT"] {
-            let pngData = try XCTUnwrap(bitmap.representation(using: .png, properties: [:]))
-            try pngData.write(to: URL(fileURLWithPath: outputPath), options: .atomic)
-        }
-
-        let buttons = hostedButtonSnapshots(for: view, width: GlassTokens.popupWidth, height: fittingSize.height)
-        XCTAssertEqual(buttons.filter { $0.title == "Refresh" }.count, 1, "one refresh location")
-        XCTAssertGreaterThan(sample.accentGreenPixels, 300, "allowance rows draw their accent")
     }
 }
 
@@ -533,12 +538,24 @@ private struct RenderSuccessfulService: CodexServiceClient {
 }
 
 private struct RenderFailingService: CodexServiceClient {
+    /// What `CodexXPCClient` passes on when the service ends before it answers.
+    static let interruptedXPC = RenderFailingService(
+        domain: NSCocoaErrorDomain,
+        code: CocoaError.Code.xpcConnectionInterrupted.rawValue,
+        message: "Couldn’t communicate with a helper application."
+    )
+    static let missingLegacyHelper = RenderFailingService(
+        domain: "RenderFailingService",
+        code: 1,
+        message: "The file \"codexex-helper\" doesn't exist."
+    )
+
+    let domain: String
+    let code: Int
+    let message: String
+
     func fetchSnapshotResponse() async throws -> CodexServiceSnapshotResponse {
-        throw NSError(
-            domain: "RenderFailingService",
-            code: 1,
-            userInfo: [NSLocalizedDescriptionKey: "The file \"codexex-helper\" doesn't exist."]
-        )
+        throw NSError(domain: domain, code: code, userInfo: [NSLocalizedDescriptionKey: message])
     }
 
     func beginChatGPTSignIn() async throws -> CodexDeviceAuthStart {
@@ -703,9 +720,6 @@ private struct PixelSample {
     let chromaticPixels: Int
     let labelAccentBluePixels: Int
     let lowerAccentBluePixels: Int
-    let footerPrimaryAccentBluePixels: Int
-    let lowerAccentGreenPixels: Int
-    let footerPrimaryAccentGreenPixels: Int
 
     init(bitmap: NSBitmapImageRep) {
         let width = bitmap.pixelsWide
@@ -717,9 +731,6 @@ private struct PixelSample {
         var chromatic = 0
         var labelAccentBlue = 0
         var lowerAccentBlue = 0
-        var footerPrimaryAccentBlue = 0
-        var lowerAccentGreen = 0
-        var footerPrimaryAccentGreen = 0
         var total = 0
         let step = 8
         let labelBandXStart = Int(Double(width) * 0.24)
@@ -727,8 +738,6 @@ private struct PixelSample {
         let labelBandYStart = Int(Double(height) * 0.32)
         let labelBandYEnd = Int(Double(height) * 0.68)
         let lowerBandStart = Int(Double(height) * 0.68)
-        let footerBandXStart = Int(Double(width) * 0.65)
-        let footerBandYStart = Int(Double(height) * 0.84)
 
         for y in 0..<height {
             for x in 0..<width {
@@ -750,19 +759,10 @@ private struct PixelSample {
                     if y >= lowerBandStart {
                         lowerAccentBlue += 1
                     }
-                    if x >= footerBandXStart, y >= footerBandYStart {
-                        footerPrimaryAccentBlue += 1
-                    }
                 }
 
                 if green > 0.55 && green - red > 0.15 && green - blue > 0.05 {
                     accentGreen += 1
-                    if y >= lowerBandStart {
-                        lowerAccentGreen += 1
-                    }
-                    if x >= footerBandXStart, y >= footerBandYStart {
-                        footerPrimaryAccentGreen += 1
-                    }
                 }
 
                 let highestChannel = max(red, green, blue)
@@ -793,8 +793,5 @@ private struct PixelSample {
         chromaticPixels = chromatic
         labelAccentBluePixels = labelAccentBlue
         lowerAccentBluePixels = lowerAccentBlue
-        footerPrimaryAccentBluePixels = footerPrimaryAccentBlue
-        lowerAccentGreenPixels = lowerAccentGreen
-        footerPrimaryAccentGreenPixels = footerPrimaryAccentGreen
     }
 }

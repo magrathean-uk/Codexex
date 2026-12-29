@@ -275,24 +275,36 @@ final class CodexiOSServiceTests: XCTestCase {
     }
 
     func testOnlyARejectedRefreshTokenEndsTheSignIn() async throws {
-        let replies: [(status: Int, body: String, endsSignIn: Bool)] = [
-            (403, #"{"error":"access_denied"}"#, false),
-            (403, #"{"error":{"code":"refresh_token_reused"}}"#, true),
-            (400, #"{"error":"invalid_request"}"#, false),
-            (400, #"{"error":"invalid_grant"}"#, true)
+        let expired = CodexiOSSnapshotOutcome.authExpired("Sign-in expired. Sign in again.")
+        func kept(_ message: String) -> CodexiOSSnapshotOutcome {
+            .unavailable(
+                message: message,
+                hasStoredCredentials: true,
+                retry: CodexiOSRetryMetadata(retryAfter: nil, isTransient: false)
+            )
+        }
+        let replies: [(status: Int, body: String, expected: CodexiOSSnapshotOutcome)] = [
+            (403, #"{"error":"access_denied"}"#, kept("OpenAI denied the request. Try again later.")),
+            (403, #"{"error":{"code":"refresh_token_reused"}}"#, expired),
+            (400, #"{"error":"invalid_request"}"#, kept("OpenAI returned 400. Try again.")),
+            (400, #"{"error":"invalid_grant"}"#, expired)
         ]
-        for (status, body, endsSignIn) in replies {
+        for (status, body, expected) in replies {
             let backend = InMemorySecureDataStore()
             let tokenStore = CodexiOSTokenStore(backend: backend)
-            try tokenStore.save(makeTokens(expiresAt: Date().addingTimeInterval(-60)))
+            let tokens = makeTokens(expiresAt: Date().addingTimeInterval(-60))
+            try tokenStore.save(tokens)
+            let paths = LockedRecorder<String?>()
             CodexiOSURLProtocolStub.handler = { request in
-                Self.response(for: request, status: status, data: Data(body.utf8))
+                paths.append(request.url?.path)
+                return Self.response(for: request, status: status, data: Data(body.utf8))
             }
 
             let outcome = try await makeService(backend: backend).fetchSnapshot()
 
-            XCTAssertEqual(outcome == .authExpired("Sign-in expired. Sign in again."), endsSignIn, body)
-            XCTAssertEqual(try tokenStore.load() == nil, endsSignIn, body)
+            XCTAssertEqual(outcome, expected, body)
+            XCTAssertEqual(try tokenStore.load(), expected == expired ? nil : tokens, body)
+            XCTAssertEqual(paths.values, ["/oauth/token"], body)
         }
     }
 
@@ -504,40 +516,7 @@ final class CodexiOSServiceTests: XCTestCase {
     }
 
     func testCancelDuringTheExchangeRevokesTheTokensThatNobodyWillUse() async throws {
-        let backend = InMemorySecureDataStore()
-        let record = makePendingRecord()
-        try CodexiOSPendingAuthStore(backend: backend).save(record)
-        let coordinator = CodexiOSCredentialCoordinator()
-        let exchangeStarted = expectation(description: "exchange started")
-        let revoked = expectation(description: "new token revoked")
-        let revokedTokens = LockedRecorder<String?>()
-        let responseGate = DispatchSemaphore(value: 0)
-        CodexiOSURLProtocolStub.handler = { request in
-            switch request.url?.path {
-            case "/oauth/token":
-                exchangeStarted.fulfill()
-                _ = responseGate.wait(timeout: .now() + 5)
-                return Self.response(for: request, status: 200, data: Self.tokenPayload)
-            case "/oauth/revoke":
-                revokedTokens.append(try Self.jsonFields(of: request)["token"])
-                revoked.fulfill()
-                return Self.response(for: request, status: 200)
-            default:
-                return Self.response(for: request, status: 200, data: Self.approvedPayload)
-            }
-        }
-        let service = makeService(backend: backend, coordinator: coordinator)
-
-        let poll = Task { try await service.pollSignIn(flowID: record.flowID) }
-        await fulfillment(of: [exchangeStarted], timeout: 2)
-        try await makeService(backend: backend, coordinator: coordinator).cancelSignIn()
-        responseGate.signal()
-
-        let result = await poll.result
-        XCTAssertThrowsError(try result.get())
-        await fulfillment(of: [revoked], timeout: 2)
-        XCTAssertEqual(revokedTokens.values, ["new-refresh"])
-        XCTAssertNil(try CodexiOSTokenStore(backend: backend).load())
+        try await checkCancelDuringAnExchange(byAnotherService: true)
     }
 
     func testSignOutRevokesTheRefreshTokenAfterTheLocalCopyIsGoneAndIgnoresAFailure() async throws {
@@ -703,6 +682,56 @@ final class CodexiOSServiceTests: XCTestCase {
         XCTAssertEqual(try tokenStore.load()?.refreshToken, "new-refresh")
     }
 
+    func testRenewedTokensFollowTheirSignIn() async throws {
+        let cases: [(replaces: Bool, renewed: String, revoked: [String])] = [
+            (false, "new-refresh", ["refresh-token", "new-refresh"]),
+            (false, "refresh-token", ["refresh-token"]),
+            (true, "new-refresh", ["new-refresh"])
+        ]
+        for (replaces, renewedToken, expected) in cases {
+            let backend = InMemorySecureDataStore()
+            let tokenStore = CodexiOSTokenStore(backend: backend)
+            let pendingStore = CodexiOSPendingAuthStore(backend: backend)
+            let original = makeTokens()
+            let renewed = makeTokens(refreshToken: renewedToken)
+            try tokenStore.save(original)
+            let coordinator = CodexiOSCredentialCoordinator()
+            let generation = try coordinator.loadTokens(from: tokenStore).generation
+            let revoked = LockedRecorder<String>()
+            backend.failNextSaveAccount = "chatgpt-tokens"
+            do {
+                _ = try await coordinator.refreshTokens(
+                    original,
+                    expectedGeneration: generation,
+                    store: tokenStore,
+                    operation: { _ in renewed },
+                    revoke: { revoked.append($0.refreshToken) }
+                )
+                XCTFail("Expected the save to fail")
+            } catch {}
+            XCTAssertEqual(revoked.values, [])
+
+            if replaces {
+                XCTAssertTrue(try coordinator.finishSignIn(
+                    tokens: makeTokens(refreshToken: "selected-refresh"),
+                    expectedGeneration: generation,
+                    tokenStore: tokenStore,
+                    pendingStore: pendingStore
+                ))
+                XCTAssertEqual(revoked.values, expected)
+                XCTAssertEqual(try tokenStore.load()?.refreshToken, "selected-refresh")
+            }
+            try coordinator.signOut(
+                tokenStore: tokenStore,
+                pendingStore: pendingStore,
+                revoke: { revoked.append($0.refreshToken) }
+            )
+
+            XCTAssertEqual(revoked.values, replaces ? expected + ["selected-refresh"] : expected)
+            XCTAssertNil(try tokenStore.load())
+        }
+    }
+
     func testConcurrentServiceInstancesSingleFlightRotatingTokenRefresh() async throws {
         let backend = InMemorySecureDataStore()
         let tokenStore = CodexiOSTokenStore(backend: backend)
@@ -711,12 +740,13 @@ final class CodexiOSServiceTests: XCTestCase {
         let refreshStarted = expectation(description: "refresh request started")
         refreshStarted.assertForOverFulfill = true
         let responseGate = DispatchSemaphore(value: 0)
+        let heldUntilJoined = LockedRecorder<Bool>()
         let refreshRequests = LockedCounter()
         CodexiOSURLProtocolStub.handler = { request in
             if request.url?.path == "/oauth/token" {
                 refreshRequests.increment()
                 refreshStarted.fulfill()
-                _ = responseGate.wait(timeout: .now() + 5)
+                heldUntilJoined.append(responseGate.wait(timeout: .now() + 5) == .success)
                 let json = Data(
                     #"{"id_token":"header.payload.signature","access_token":"fresh-access","refresh_token":"fresh-refresh","expires_in":3600}"#.utf8
                 )
@@ -728,20 +758,247 @@ final class CodexiOSServiceTests: XCTestCase {
         let secondService = makeService(backend: backend, coordinator: coordinator)
 
         let first = Task { try await firstService.fetchSnapshot() }
-        let second = Task { try await secondService.fetchSnapshot() }
         await fulfillment(of: [refreshStarted], timeout: 2)
+        let secondWaits = expectation(description: "second check waits for the running refresh")
+        let second = Task(executorPreference: WaitingCallerExecutor { secondWaits.fulfill() }) {
+            try await secondService.fetchSnapshot()
+        }
+        await fulfillment(of: [secondWaits], timeout: 2)
         responseGate.signal()
         let firstOutcome = try await first.value
         let secondOutcome = try await second.value
 
-        guard case .loaded = firstOutcome else {
+        guard case .loaded(let firstSnapshot) = firstOutcome else {
             return XCTFail("Expected first refresh to load, got \(firstOutcome)")
         }
-        guard case .loaded = secondOutcome else {
+        guard case .loaded(let secondSnapshot) = secondOutcome else {
             return XCTFail("Expected second refresh to load, got \(secondOutcome)")
         }
+        XCTAssertEqual(firstSnapshot.codexLimit?.fiveHourWindow?.usedPercent, 13)
+        XCTAssertEqual(secondSnapshot.codexLimit?.fiveHourWindow?.usedPercent, 13)
         XCTAssertEqual(refreshRequests.value, 1)
+        XCTAssertEqual(heldUntilJoined.values, [true])
         XCTAssertEqual(try tokenStore.load()?.refreshToken, "fresh-refresh")
+    }
+
+    func testAReplacedSignInKeepsOwnershipInBothRenewalOrders() async throws {
+        for replacedFinishesFirst in [true, false] {
+            let backend = InMemorySecureDataStore()
+            let tokenStore = CodexiOSTokenStore(backend: backend)
+            let pendingStore = CodexiOSPendingAuthStore(backend: backend)
+            let replaced = makeTokens(refreshToken: "first-refresh")
+            let selected = makeTokens(refreshToken: "second-refresh")
+            let replacedRenewal = makeTokens(refreshToken: "first-renewed")
+            let selectedRenewal = makeTokens(refreshToken: "second-renewed")
+            try tokenStore.save(replaced)
+            let coordinator = CodexiOSCredentialCoordinator()
+            let revoked = LockedRecorder<String>()
+            let (replacedGate, releaseReplaced) = AsyncStream<Void>.makeStream()
+            let (selectedGate, releaseSelected) = AsyncStream<Void>.makeStream()
+
+            let replacedGeneration = try coordinator.loadTokens(from: tokenStore).generation
+            let replacedWaits = expectation(description: "first renewal is running")
+            let first = Task(executorPreference: WaitingCallerExecutor { replacedWaits.fulfill() }) { @Sendable in
+                try await coordinator.refreshTokens(
+                    replaced,
+                    expectedGeneration: replacedGeneration,
+                    store: tokenStore,
+                    operation: { _ in
+                        for await _ in replacedGate {}
+                        return replacedRenewal
+                    },
+                    revoke: { revoked.append($0.refreshToken) }
+                )
+            }
+            await fulfillment(of: [replacedWaits], timeout: 2)
+
+            XCTAssertTrue(try coordinator.finishSignIn(
+                tokens: selected,
+                expectedGeneration: replacedGeneration,
+                tokenStore: tokenStore,
+                pendingStore: pendingStore
+            ))
+            let selectedGeneration = try coordinator.loadTokens(from: tokenStore).generation
+            let selectedWaits = expectation(description: "second renewal is running")
+            let second = Task(executorPreference: WaitingCallerExecutor { selectedWaits.fulfill() }) { @Sendable in
+                try await coordinator.refreshTokens(
+                    selected,
+                    expectedGeneration: selectedGeneration,
+                    store: tokenStore,
+                    operation: { _ in
+                        for await _ in selectedGate {}
+                        return selectedRenewal
+                    },
+                    revoke: { revoked.append($0.refreshToken) }
+                )
+            }
+            await fulfillment(of: [selectedWaits], timeout: 2)
+
+            let replacedResult: CodexCredentialRefreshResult
+            let selectedResult: CodexCredentialRefreshResult
+            if replacedFinishesFirst {
+                releaseReplaced.finish()
+                replacedResult = try await first.value
+                releaseSelected.finish()
+                selectedResult = try await second.value
+            } else {
+                releaseSelected.finish()
+                selectedResult = try await second.value
+                releaseReplaced.finish()
+                replacedResult = try await first.value
+            }
+
+            let order = "replaced finishes first: \(replacedFinishesFirst)"
+            XCTAssertEqual(replacedResult, .superseded, order)
+            guard case .ready(let generation, let tokens) = selectedResult else {
+                XCTFail("Expected the selected sign-in to be renewed, \(order)")
+                continue
+            }
+            XCTAssertEqual(tokens, selectedRenewal, order)
+            XCTAssertTrue(coordinator.isCurrent(generation), order)
+            XCTAssertEqual(try tokenStore.load(), selectedRenewal, order)
+            XCTAssertEqual(revoked.values, ["first-renewed"], order)
+        }
+    }
+
+    func testACheckFromAnEarlierEpochStaysSupersededInBothCommitOrders() async throws {
+        for earlierCommitsFirst in [true, false] {
+            let backend = InMemorySecureDataStore()
+            let tokenStore = CodexiOSTokenStore(backend: backend)
+            let original = makeTokens()
+            let renewed = makeTokens(refreshToken: "new-refresh")
+            try tokenStore.save(original)
+            let coordinator = CodexiOSCredentialCoordinator()
+            let requests = LockedCounter()
+            let (gate, release) = AsyncStream<Void>.makeStream()
+            let operation: @Sendable (CodexiOSTokens) async throws -> CodexiOSTokens = { _ in
+                requests.increment()
+                for await _ in gate {}
+                return renewed
+            }
+
+            let earlierGeneration = try coordinator.loadTokens(from: tokenStore).generation
+            let earlierWaits = expectation(description: "earlier check waits")
+            let earlierExecutor = WaitingCallerExecutor { earlierWaits.fulfill() }
+            let earlier = Task(executorPreference: earlierExecutor) { @Sendable in
+                try await coordinator.refreshTokens(
+                    original, expectedGeneration: earlierGeneration, store: tokenStore, operation: operation
+                )
+            }
+            await fulfillment(of: [earlierWaits], timeout: 2)
+
+            try coordinator.cancelSignIn(pendingStore: CodexiOSPendingAuthStore(backend: backend))
+            let laterGeneration = try coordinator.loadTokens(from: tokenStore).generation
+            let laterWaits = expectation(description: "later check joins the renewal")
+            let laterExecutor = WaitingCallerExecutor { laterWaits.fulfill() }
+            let later = Task(executorPreference: laterExecutor) { @Sendable in
+                try await coordinator.refreshTokens(
+                    original, expectedGeneration: laterGeneration, store: tokenStore, operation: operation
+                )
+            }
+            await fulfillment(of: [laterWaits], timeout: 2)
+
+            // The held caller cannot commit until the other one has.
+            let heldExecutor = earlierCommitsFirst ? laterExecutor : earlierExecutor
+            heldExecutor.hold()
+            release.finish()
+            let earlierResult: CodexCredentialRefreshResult
+            let laterResult: CodexCredentialRefreshResult
+            if earlierCommitsFirst {
+                earlierResult = try await earlier.value
+                heldExecutor.release()
+                laterResult = try await later.value
+            } else {
+                laterResult = try await later.value
+                heldExecutor.release()
+                earlierResult = try await earlier.value
+            }
+
+            let order = "earlier commits first: \(earlierCommitsFirst)"
+            XCTAssertEqual(earlierResult, .superseded, order)
+            guard case .ready(let generation, let tokens) = laterResult else {
+                XCTFail("Expected the later check to be renewed, \(order)")
+                continue
+            }
+            XCTAssertEqual(tokens, renewed, order)
+            XCTAssertTrue(coordinator.isCurrent(generation), order)
+            XCTAssertEqual(try tokenStore.load(), renewed, order)
+            XCTAssertEqual(requests.value, 1, order)
+        }
+    }
+
+    /// A stress check: the gap between the saved-token check and the lease cannot be forced from outside.
+    func testCallersRacingAQuickRenewalSendTheRefreshTokenOnce() async throws {
+        for _ in 0..<200 {
+            let tokenStore = CodexiOSTokenStore(backend: InMemorySecureDataStore())
+            let original = makeTokens()
+            let renewed = makeTokens(refreshToken: "new-refresh")
+            try tokenStore.save(original)
+            let coordinator = CodexiOSCredentialCoordinator()
+            let generation = try coordinator.loadTokens(from: tokenStore).generation
+            let requests = LockedCounter()
+
+            try await withThrowingTaskGroup(of: Void.self) { group in
+                for _ in 0..<8 {
+                    group.addTask {
+                        _ = try await coordinator.refreshTokens(
+                            original,
+                            expectedGeneration: generation,
+                            store: tokenStore,
+                            operation: { _ in
+                                requests.increment()
+                                return renewed
+                            }
+                        )
+                    }
+                }
+                try await group.waitForAll()
+            }
+
+            XCTAssertEqual(requests.value, 1)
+            XCTAssertEqual(try tokenStore.load(), renewed)
+        }
+    }
+
+    func testSignOutAfterReopeningTheStoreRemovesTheRenewedSignIn() async throws {
+        let folder = FileManager.default.temporaryDirectory
+            .appendingPathComponent("CodexiOSServiceTests.\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        try CodexiOSTokenStore(backend: FileSecureDataStore(folder: folder))
+            .save(makeTokens(expiresAt: Date().addingTimeInterval(-60)))
+        let revoked = expectation(description: "revocation sent")
+        let revokedTokens = LockedRecorder<String?>()
+        let refreshRequests = LockedCounter()
+        CodexiOSURLProtocolStub.handler = { request in
+            switch request.url?.path {
+            case "/oauth/token":
+                refreshRequests.increment()
+                return Self.response(for: request, status: 200, data: Self.tokenPayload)
+            case "/oauth/revoke":
+                revokedTokens.append(try Self.jsonFields(of: request)["token"])
+                revoked.fulfill()
+                return Self.response(for: request, status: 200)
+            default:
+                return Self.response(for: request, status: 200, data: Self.usagePayload)
+            }
+        }
+        // Each service gets a new store and coordinator, as after a new launch.
+        func reopenedService() -> CodexiOSService {
+            makeService(backend: FileSecureDataStore(folder: folder))
+        }
+
+        guard case .loaded = try await reopenedService().fetchSnapshot() else {
+            return XCTFail("Expected a reading")
+        }
+        try await reopenedService().signOut()
+        await fulfillment(of: [revoked], timeout: 2)
+        let afterSignOut = try await reopenedService().fetchSnapshot()
+
+        XCTAssertEqual(afterSignOut, .signedOut)
+        XCTAssertNil(try CodexiOSTokenStore(backend: FileSecureDataStore(folder: folder)).load())
+        XCTAssertEqual(revokedTokens.values, ["new-refresh"])
+        XCTAssertEqual(refreshRequests.value, 1)
     }
 
     func testApprovedCodeSurvivesTransientExchangeAndServiceRecreationWithoutRepolling() async throws {
@@ -861,6 +1118,7 @@ final class CodexiOSServiceTests: XCTestCase {
         let exchangeStarted = expectation(description: "first exchange started")
         exchangeStarted.assertForOverFulfill = true
         let responseGate = DispatchSemaphore(value: 0)
+        let heldUntilJoined = LockedRecorder<Bool>()
         let exchangeRequests = LockedCounter()
         CodexiOSURLProtocolStub.handler = { request in
             guard request.url?.path == "/oauth/token" else {
@@ -869,7 +1127,7 @@ final class CodexiOSServiceTests: XCTestCase {
             exchangeRequests.increment()
             if exchangeRequests.value == 1 {
                 exchangeStarted.fulfill()
-                _ = responseGate.wait(timeout: .now() + 5)
+                heldUntilJoined.append(responseGate.wait(timeout: .now() + 5) == .success)
                 return Self.response(for: request, status: 200, data: Self.tokenPayload)
             }
             return Self.response(for: request, status: 400)
@@ -880,14 +1138,15 @@ final class CodexiOSServiceTests: XCTestCase {
 
         let first = Task { @Sendable in try await firstService.pollSignIn(flowID: flowID) }
         await fulfillment(of: [exchangeStarted], timeout: 2)
-        try await Task.sleep(for: .seconds(1.1))
-        let secondStarted = expectation(description: "second check started")
-        let second = Task { @Sendable in
-            secondStarted.fulfill()
-            return try await secondService.pollSignIn(flowID: flowID)
+        // The poll interval has passed, so only the shared exchange keeps the second check from sending its own.
+        var running = try XCTUnwrap(try pendingStore.load())
+        running.nextPollAt = Date().addingTimeInterval(-1)
+        try pendingStore.save(running)
+        let secondWaits = expectation(description: "second check waits for the running exchange")
+        let second = Task(executorPreference: WaitingCallerExecutor { secondWaits.fulfill() }) { @Sendable in
+            try await secondService.pollSignIn(flowID: flowID)
         }
-        await fulfillment(of: [secondStarted], timeout: 2)
-        try await Task.sleep(for: .milliseconds(100))
+        await fulfillment(of: [secondWaits], timeout: 2)
         responseGate.signal()
 
         let firstResult = try await first.value
@@ -895,6 +1154,7 @@ final class CodexiOSServiceTests: XCTestCase {
         XCTAssertEqual(firstResult, .signedIn)
         XCTAssertEqual(secondResult, .signedIn)
         XCTAssertEqual(exchangeRequests.value, 1)
+        XCTAssertEqual(heldUntilJoined.values, [true])
         XCTAssertNotNil(try CodexiOSTokenStore(backend: backend).load())
         XCTAssertNil(try pendingStore.load())
     }
@@ -1056,36 +1316,7 @@ final class CodexiOSServiceTests: XCTestCase {
     }
 
     func testCancelDuringAnExchangeLeavesNoSignIn() async throws {
-        let backend = InMemorySecureDataStore()
-        let pendingStore = CodexiOSPendingAuthStore(backend: backend)
-        let record = makePendingRecord()
-        try pendingStore.save(record)
-        let flowID = record.flowID
-        let exchangeStarted = expectation(description: "exchange started")
-        let responseGate = DispatchSemaphore(value: 0)
-        CodexiOSURLProtocolStub.handler = { request in
-            guard request.url?.path == "/oauth/token" else {
-                return Self.response(for: request, status: 200, data: Self.approvedPayload)
-            }
-            exchangeStarted.fulfill()
-            _ = responseGate.wait(timeout: .now() + 5)
-            return Self.response(for: request, status: 200, data: Self.tokenPayload)
-        }
-        let service = makeService(backend: backend)
-
-        let check = Task { @Sendable in try await service.pollSignIn(flowID: flowID) }
-        await fulfillment(of: [exchangeStarted], timeout: 2)
-        try await service.cancelSignIn()
-        responseGate.signal()
-
-        do {
-            _ = try await check.value
-            XCTFail("Expected the cancelled sign-in to end")
-        } catch {
-            XCTAssertTrue(error is CancellationError)
-        }
-        XCTAssertNil(try CodexiOSTokenStore(backend: backend).load())
-        XCTAssertNil(try pendingStore.load())
+        try await checkCancelDuringAnExchange(byAnotherService: false)
     }
 
     func testPendingSignInIsRecoveredUntilTokensExist() async throws {
@@ -1103,16 +1334,80 @@ final class CodexiOSServiceTests: XCTestCase {
         XCTAssertNil(try pendingStore.load())
     }
 
-    private func makeService(
-        backend: InMemorySecureDataStore,
-        coordinator: CodexiOSCredentialCoordinator = CodexiOSCredentialCoordinator()
-    ) -> CodexiOSService {
+    /// Holds the revocation until the cancelled check has ended, and returns once nothing is left to send.
+    private func checkCancelDuringAnExchange(byAnotherService: Bool) async throws {
+        let backend = InMemorySecureDataStore()
+        let tokenStore = CodexiOSTokenStore(backend: backend)
+        let pendingStore = CodexiOSPendingAuthStore(backend: backend)
+        let record = makePendingRecord()
+        try pendingStore.save(record)
+        let flowID = record.flowID
+        let coordinator = CodexiOSCredentialCoordinator()
+        let exchangeStarted = expectation(description: "exchange started")
+        let revoked = expectation(description: "new token revoked")
+        let sessionEnded = expectation(description: "no request left")
+        let revokedTokens = LockedRecorder<String?>()
+        let exchangeGate = DispatchSemaphore(value: 0)
+        let revocationGate = DispatchSemaphore(value: 0)
+        CodexiOSURLProtocolStub.handler = { request in
+            switch request.url?.path {
+            case "/oauth/token":
+                exchangeStarted.fulfill()
+                _ = exchangeGate.wait(timeout: .now() + 5)
+                return Self.response(for: request, status: 200, data: Self.tokenPayload)
+            case "/oauth/revoke":
+                _ = revocationGate.wait(timeout: .now() + 5)
+                revokedTokens.append(try Self.jsonFields(of: request)["token"])
+                revoked.fulfill()
+                return Self.response(for: request, status: 200)
+            default:
+                return Self.response(for: request, status: 200, data: Self.approvedPayload)
+            }
+        }
+        let session = makeSession(delegate: SessionEndObserver { sessionEnded.fulfill() })
+        let service = makeService(backend: backend, coordinator: coordinator, session: session)
+        let canceller = byAnotherService
+            ? makeService(backend: backend, coordinator: coordinator, session: session)
+            : service
+
+        let check = Task { @Sendable in try await service.pollSignIn(flowID: flowID) }
+        await fulfillment(of: [exchangeStarted], timeout: 2)
+        try await canceller.cancelSignIn()
+        exchangeGate.signal()
+
+        do {
+            _ = try await check.value
+            XCTFail("Expected the cancelled sign-in to end")
+        } catch {
+            XCTAssertTrue(error is CancellationError, "\(error)")
+        }
+        XCTAssertEqual(revokedTokens.values, [], "The cancelled check does not wait for the revocation.")
+        revocationGate.signal()
+        await fulfillment(of: [revoked], timeout: 2)
+        XCTAssertEqual(revokedTokens.values, ["new-refresh"])
+        // The next test replaces the shared handler, so this session must have nothing left to send by then.
+        session.finishTasksAndInvalidate()
+        await fulfillment(of: [sessionEnded], timeout: 2)
+        XCTAssertEqual(revokedTokens.values, ["new-refresh"])
+        XCTAssertNil(try tokenStore.load())
+        XCTAssertNil(try pendingStore.load())
+    }
+
+    private func makeSession(delegate: (any URLSessionDelegate)? = nil) -> URLSession {
         let configuration = URLSessionConfiguration.ephemeral
         configuration.protocolClasses = [CodexiOSURLProtocolStub.self]
         configuration.timeoutIntervalForRequest = CodexiOSService.requestTimeout
         configuration.timeoutIntervalForResource = CodexiOSService.resourceTimeout
-        return CodexiOSService(
-            session: URLSession(configuration: configuration),
+        return URLSession(configuration: configuration, delegate: delegate, delegateQueue: nil)
+    }
+
+    private func makeService(
+        backend: any CodexiOSSecureDataStoring,
+        coordinator: CodexiOSCredentialCoordinator = CodexiOSCredentialCoordinator(),
+        session: URLSession? = nil
+    ) -> CodexiOSService {
+        CodexiOSService(
+            session: session ?? makeSession(),
             keychain: CodexiOSTokenStore(backend: backend),
             pendingStore: CodexiOSPendingAuthStore(backend: backend),
             credentialCoordinator: coordinator,
@@ -1220,6 +1515,98 @@ final class CodexiOSURLProtocolStub: URLProtocol, @unchecked Sendable {
     }
 
     override func stopLoading() {}
+}
+
+/// Runs the steps of one task and calls `onWait` the first time that none is left to run. The task then waits for
+/// work that runs elsewhere, such as a request of another service that it has joined.
+private final class WaitingCallerExecutor: TaskExecutor, @unchecked Sendable {
+    private let queue = DispatchQueue(label: "CodexiOSServiceTests.waiting-caller")
+    private let lock = NSLock()
+    private var unfinishedSteps = 0
+    /// Steps that wait for `release`. Nil while the task runs freely.
+    private var heldSteps: [UnownedJob]?
+    private var onWait: (@Sendable () -> Void)?
+
+    init(onWait: @escaping @Sendable () -> Void) {
+        self.onWait = onWait
+    }
+
+    func enqueue(_ job: consuming ExecutorJob) {
+        let step = UnownedJob(job)
+        let isHeld = lock.withLock { () -> Bool in
+            unfinishedSteps += 1
+            heldSteps?.append(step)
+            return heldSteps != nil
+        }
+        if isHeld == false { run(step) }
+    }
+
+    func hold() {
+        lock.withLock { heldSteps = [] }
+    }
+
+    func release() {
+        let steps = lock.withLock { () -> [UnownedJob] in
+            defer { heldSteps = nil }
+            return heldSteps ?? []
+        }
+        steps.forEach(run)
+    }
+
+    private func run(_ step: UnownedJob) {
+        queue.async { [self] in
+            step.runSynchronously(on: asUnownedTaskExecutor())
+            let report = lock.withLock { () -> (@Sendable () -> Void)? in
+                unfinishedSteps -= 1
+                guard unfinishedSteps == 0 else { return nil }
+                defer { onWait = nil }
+                return onWait
+            }
+            report?()
+        }
+    }
+}
+
+/// A disposable store that keeps its items in a folder, so that a new instance reads what an earlier one saved.
+private struct FileSecureDataStore: CodexiOSSecureDataStoring {
+    let folder: URL
+
+    func load(service: String, account: String) throws -> Data? {
+        let file = file(service: service, account: account)
+        guard FileManager.default.fileExists(atPath: file.path) else { return nil }
+        return try Data(contentsOf: file)
+    }
+
+    func save(
+        _ data: Data,
+        service: String,
+        account: String,
+        accessibility: CodexiOSSecureAccessibility
+    ) throws {
+        try data.write(to: file(service: service, account: account), options: .atomic)
+    }
+
+    func remove(service: String, account: String) throws {
+        let file = file(service: service, account: account)
+        guard FileManager.default.fileExists(atPath: file.path) else { return }
+        try FileManager.default.removeItem(at: file)
+    }
+
+    private func file(service: String, account: String) -> URL {
+        folder.appendingPathComponent("\(service).\(account)")
+    }
+}
+
+private final class SessionEndObserver: NSObject, URLSessionDelegate {
+    private let onEnd: @Sendable () -> Void
+
+    init(onEnd: @escaping @Sendable () -> Void) {
+        self.onEnd = onEnd
+    }
+
+    func urlSession(_ session: URLSession, didBecomeInvalidWithError error: (any Error)?) {
+        onEnd()
+    }
 }
 
 final class LockedRecorder<Value: Sendable>: @unchecked Sendable {

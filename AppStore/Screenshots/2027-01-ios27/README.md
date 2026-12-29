@@ -11,7 +11,7 @@ appears. Nothing here has been uploaded; the 2027.1.0 release step uploads `fram
 | `raw/mac/` | 5 captures of real, frontmost windows: the menu-bar popover (Plus and Pro), Settings (General, Appearance) and setup |
 | `copy/` | Per-family captions (en-US), reused from the October 2026 set without third-party product names |
 | `framed/` | Final opaque PNGs: iPhone 1320x2868, iPad 2064x2752, Mac 2880x1800 |
-| `capture.zsh` | Re-runs the captures (`ios`, `mac`) and the framing and check (`frame`) |
+| `capture.zsh` | Re-runs the captures (`ios`, `mac`) and the framing and check (`frame`); replaces a set only when the new one is complete |
 
 The iPhone and iPad renders come from `CodexiOSStoreRenderTests` (scheme
 `CodexMeteriOSStoreScreens`). The Mac captures come from `MacStoreCaptureTests`, run through

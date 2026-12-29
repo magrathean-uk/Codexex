@@ -19,6 +19,10 @@ struct PopupRootView: View {
     /// Called when the content's real height changes (disclosure, wrapped text), so a visible
     /// popup can be fitted again.
     var onContentSizeChange: () -> Void = {}
+    /// Keeps the readings that name an account. A test puts a counter here.
+    var keepAssignedReadings: ([CodexUsageHistorySample]) -> [CodexUsageHistorySample] = { samples in
+        samples.contains { $0.accountScope == nil } ? samples.filter { $0.accountScope != nil } : samples
+    }
     private let previewReferenceDate: Date
 
     init(
@@ -26,8 +30,10 @@ struct PopupRootView: View {
         onOpenSettings: @escaping () -> Void = {},
         previewReferenceDate: Date = Date(),
         availableHeight: CGFloat = GlassTokens.popupMaxHeight,
+        initiallyShowsHistory: Bool = false,
         onContentSizeChange: @escaping () -> Void = {}
     ) {
+        _showsHistoryDetails = State(initialValue: initiallyShowsHistory)
         self.availableHeight = availableHeight
         self.onContentSizeChange = onContentSizeChange
         self.model = model
@@ -59,8 +65,11 @@ struct PopupRootView: View {
     /// Height of everything that is not the scrolling body, so the scroll fallback is sized from
     /// the real available height instead of a fixed reserve.
     private var fixedChromeHeight: CGFloat {
-        let footer = footerHeight > 0 ? footerHeight : GlassTokens.popupFooterReservedHeight
-        return footer + bannerHeight
+        CodexPopoverSizing.fixedChromeHeight(
+            footerHeight: footerHeight,
+            bannerHeight: bannerHeight,
+            showsBanner: model.previewModeEnabled
+        )
     }
 
     private var contentHeight: CGFloat { mainContentHeight + fixedChromeHeight }
@@ -73,15 +82,17 @@ struct PopupRootView: View {
     }
 
     private var popupContent: some View {
-        ViewThatFits(in: .vertical) {
+        // Both layouts are built each time, so the history is filtered once for the two of them.
+        let history = presentedHistory
+        return ViewThatFits(in: .vertical) {
             VStack(alignment: .leading, spacing: 0) {
-                paddedMainContent
+                paddedMainContent(history: history)
                 paddedFooter
             }
             .fixedSize(horizontal: false, vertical: true)
 
             VStack(alignment: .leading, spacing: 0) {
-                scrollableMainContent
+                scrollableMainContent(history: history)
                 paddedFooter
             }
         }
@@ -92,8 +103,8 @@ struct PopupRootView: View {
         }
     }
 
-    private var paddedMainContent: some View {
-        mainContent
+    private func paddedMainContent(history: [CodexUsageHistorySample]) -> some View {
+        mainContent(history: history)
             .onGeometryChange(for: CGFloat.self) { ceil($0.size.height) } action: { mainContentHeight = $0 }
             .padding(.horizontal, GlassTokens.pagePadding)
             .padding(.top, GlassTokens.pagePadding)
@@ -101,9 +112,9 @@ struct PopupRootView: View {
             .frame(maxWidth: .infinity, alignment: .topLeading)
     }
 
-    private var scrollableMainContent: some View {
+    private func scrollableMainContent(history: [CodexUsageHistorySample]) -> some View {
         ScrollView {
-            paddedMainContent
+            paddedMainContent(history: history)
         }
         .scrollIndicators(.automatic)
         .frame(maxHeight: scrollBodyMaxHeight)
@@ -126,7 +137,7 @@ struct PopupRootView: View {
 
     /// Every source is its own conditional section: connection state, allowance, forecast,
     /// then the compact History and Local activity destinations.
-    private var mainContent: some View {
+    private func mainContent(history: [CodexUsageHistorySample]) -> some View {
         VStack(alignment: .leading, spacing: GlassTokens.contentSpacing) {
             if showsAPISection, presentedSnapshot == nil {
                 OpenAIMonitorView(monitor: model.apiMonitor, configuration: false)
@@ -146,8 +157,8 @@ struct PopupRootView: View {
                 )
             }
 
-            if showHistorySection {
-                historySection
+            if showsHistorySection(history) {
+                historySection(history)
             }
 
             if shouldShowLocalUsageSection {
@@ -180,34 +191,35 @@ struct PopupRootView: View {
         model.localUsageSummary != nil || model.localUsageLoadState != .idle
     }
 
-    private var historySection: some View {
+    private func historySection(_ history: [CodexUsageHistorySample]) -> some View {
         PopupDetailDisclosure(
             title: "History",
-            trailing: historyScopeText,
+            trailing: historyScopeText(history),
             isExpanded: $showsHistoryDetails
         ) {
             UsageHistoryCardView(
-                samples: presentedHistory,
+                samples: history,
                 historyMode: model.defaultHistoryMode,
-                showFiveHour: showsFiveHourHistory,
+                showFiveHour: showsFiveHourHistory(history),
                 historyFailure: model.usageHistoryFailure,
                 expectedResetAt: presentedSnapshot?.codexLimit?.resolvedPeriods.weekly?.resetsAt,
-                unassignedCount: model.previewModeEnabled ? 0 : model.unassignedHistoryCount,
+                hasCurrentReading: presentedSnapshot != nil,
+                unassignedCount: presentedUnassignedCount,
                 onHistoryModeChange: { model.setDefaultHistoryMode($0) }
             )
         }
     }
 
     /// Recorded five-hour observations are shown whatever the menu bar switch says.
-    private var showsFiveHourHistory: Bool {
-        model.showFiveHourInMenubar || presentedHistory.contains { $0.fiveHour != nil }
+    private func showsFiveHourHistory(_ history: [CodexUsageHistorySample]) -> Bool {
+        model.showFiveHourInMenubar || history.contains { $0.fiveHour != nil }
     }
 
-    private var historyScopeText: String {
-        if model.usageHistoryFailure != nil, presentedHistory.isEmpty {
+    private func historyScopeText(_ history: [CodexUsageHistorySample]) -> String {
+        if model.usageHistoryFailure != nil, history.isEmpty {
             return "Unavailable"
         }
-        let count = presentedHistory.count
+        let count = history.count
         return count == 1 ? "1 reading" : "\(count) readings"
     }
 
@@ -326,8 +338,12 @@ struct PopupRootView: View {
         )
     }
 
-    private var showHistorySection: Bool {
-        presentedHistory.isEmpty == false || model.usageHistoryFailure != nil
+    private func showsHistorySection(_ history: [CodexUsageHistorySample]) -> Bool {
+        PopupPresentation.showsHistorySection(
+            readingCount: history.count,
+            hasFailure: model.usageHistoryFailure != nil,
+            unassignedCount: presentedUnassignedCount
+        )
     }
 
     private var presentedSnapshot: CodexSnapshot? {
@@ -337,6 +353,7 @@ struct PopupRootView: View {
         return model.snapshot
     }
 
+    /// Filters the stored history at each call, so `popupContent` calls it once and passes it on.
     private var presentedHistory: [CodexUsageHistorySample] {
         if model.previewModeEnabled {
             return model.usageHistory.isEmpty
@@ -345,7 +362,11 @@ struct PopupRootView: View {
         // History belongs to the signed-in account; with no account there is no series, and
         // legacy unassigned readings never stand in for one.
         guard model.snapshot != nil || model.isSignedIn else { return [] }
-        return model.usageHistory.filter { $0.accountScope != nil }
+        return keepAssignedReadings(model.usageHistory)
+    }
+
+    private var presentedUnassignedCount: Int {
+        model.previewModeEnabled ? 0 : model.unassignedHistoryCount
     }
 
     private var presentedLocalUsageSummary: CodexLocalUsageSummary? {

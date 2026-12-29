@@ -20,21 +20,10 @@ enum PopupHistoryMode: String, CaseIterable {
     }
 }
 
-enum CodexMenuBarDisplayMode: String, CaseIterable {
+enum CodexMenuBarDisplayMode: String {
     case used
     case remaining
     case pace
-
-    var title: String {
-        switch self {
-        case .used:
-            return "Used"
-        case .remaining:
-            return "Left"
-        case .pace:
-            return "Pace"
-        }
-    }
 
     /// Direction of the plain latest-reading figure. Pace adds a separately labelled projection.
     var displayDirection: CodexQuotaDisplayDirection {

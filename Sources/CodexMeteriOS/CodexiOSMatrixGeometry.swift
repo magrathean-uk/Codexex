@@ -45,28 +45,6 @@ func matrixWaveOffset(
         + CGFloat(verticalTilt) * 8
 }
 
-/// One surface sample, tapered and clamped to the canvas so a full or empty reading never leaves it.
-func matrixSurfaceY(
-    xRatio: CGFloat,
-    size: CGSize,
-    baseSurface: CGFloat,
-    time: TimeInterval,
-    horizontalTilt: Double,
-    verticalTilt: Double,
-    reduceMotion: Bool
-) -> CGFloat {
-    let offset = matrixWaveOffset(
-        xRatio: xRatio,
-        width: size.width,
-        time: time,
-        horizontalTilt: horizontalTilt,
-        verticalTilt: verticalTilt,
-        reduceMotion: reduceMotion
-    )
-    let taper = CGFloat(matrixWaveTaper(baseSurface: baseSurface, height: size.height))
-    return min(size.height, max(0, baseSurface + offset * taper))
-}
-
 /// The sampled boundary, computed once per frame and shared by the stroke, the clip and the culling.
 struct MatrixWaveBoundary: Equatable {
     let points: [CGPoint]
@@ -85,24 +63,27 @@ struct MatrixWaveBoundary: Equatable {
         let samples = max(1, sampleCount)
         var points: [CGPoint] = []
         points.reserveCapacity(samples + 1)
+        let taper = CGFloat(matrixWaveTaper(baseSurface: baseSurface, height: size.height))
+        var lowest = CGFloat.infinity
+        var highest = -CGFloat.infinity
         for sample in 0...samples {
             let xRatio = CGFloat(sample) / CGFloat(samples)
-            points.append(CGPoint(
-                x: xRatio * size.width,
-                y: matrixSurfaceY(
-                    xRatio: xRatio,
-                    size: size,
-                    baseSurface: baseSurface,
-                    time: time,
-                    horizontalTilt: horizontalTilt,
-                    verticalTilt: verticalTilt,
-                    reduceMotion: reduceMotion
-                )
-            ))
+            let offset = matrixWaveOffset(
+                xRatio: xRatio,
+                width: size.width,
+                time: time,
+                horizontalTilt: horizontalTilt,
+                verticalTilt: verticalTilt,
+                reduceMotion: reduceMotion
+            )
+            let y = min(size.height, max(0, baseSurface + offset * taper))
+            points.append(CGPoint(x: xRatio * size.width, y: y))
+            lowest = min(lowest, y)
+            highest = max(highest, y)
         }
         self.points = points
-        self.minY = points.map(\.y).min() ?? baseSurface
-        self.maxY = points.map(\.y).max() ?? baseSurface
+        self.minY = lowest
+        self.maxY = highest
     }
 }
 
@@ -147,9 +128,25 @@ enum MatrixDragAxis: Equatable {
     case horizontal // density
     case vertical // speed
 
-    /// Chosen once, when the gesture starts to move; a diagonal drag keeps it.
+    /// The axis with the larger movement; `MatrixDragAxisLock` asks for it once per gesture.
     static func dominant(for translation: CGSize) -> MatrixDragAxis {
         abs(translation.width) > abs(translation.height) ? .horizontal : .vertical
+    }
+}
+
+/// One parameter per gesture: the first movement picks the axis and the drag keeps it until release.
+struct MatrixDragAxisLock: Equatable {
+    private var current: MatrixDragAxis?
+
+    mutating func axis(for translation: CGSize) -> MatrixDragAxis {
+        let axis = current ?? .dominant(for: translation)
+        current = axis
+        return axis
+    }
+
+    /// Release: the next gesture chooses again.
+    mutating func release() {
+        current = nil
     }
 }
 
@@ -178,7 +175,6 @@ struct MatrixBoundedCache<Key: Hashable, Value> {
     let capacity: Int
     private(set) var storage: [Key: Value] = [:]
     private(set) var hits = 0
-    private(set) var misses = 0
 
     init(capacity: Int) {
         self.capacity = max(1, capacity)
@@ -191,7 +187,6 @@ struct MatrixBoundedCache<Key: Hashable, Value> {
             hits += 1
             return value
         }
-        misses += 1
         if storage.count >= capacity { storage.removeAll(keepingCapacity: true) }
         let value = make()
         storage[key] = value

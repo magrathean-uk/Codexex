@@ -14,8 +14,6 @@ final class CodexStatusItemController: NSObject {
     private let refreshMenuItem = NSMenuItem(title: "Refresh now", action: #selector(refreshNow), keyEquivalent: "")
     private let leavePreviewMenuItem = NSMenuItem(title: CodexStatusItemController.leaveSampleDataTitle, action: #selector(leavePreviewFromMenu), keyEquivalent: "")
     private var hostingController: NSHostingController<PopupRootView>?
-    private var globalEventMonitor: Any?
-    private var localEventMonitor: Any?
     private var resignActiveObserver: NSObjectProtocol?
     private var lastStatusState: CodexStatusItemViewState?
     private var lastChromeAppearance: CodexAppearanceMode?
@@ -23,6 +21,11 @@ final class CodexStatusItemController: NSObject {
     private var popupUpdateScheduled = false
     private var timedStatusUpdate: Task<Void, Never>?
     private var maxHeightForFit = GlassTokens.popupMaxHeight
+    private lazy var eventMonitor = CodexPopupEventMonitor(
+        popover: popover,
+        source: .system,
+        isOutsidePopup: { [weak self] in self?.isOutsidePopup($0) ?? false }
+    )
     private lazy var fitCoordinator = CodexPopupFitCoordinator<CodexPopupSizingState>(
         isShown: { [weak self] in self?.popover.isShown ?? false },
         currentState: { [weak self] in
@@ -138,7 +141,7 @@ final class CodexStatusItemController: NSObject {
     /// Closes the transient popup. Settings has its own window and never keeps the popup open.
     func closePopup() {
         guard popover.isShown else { return }
-        closePopoverFromMonitor()
+        popover.performClose(nil)
     }
 
     @objc private func quitApp() {
@@ -148,10 +151,9 @@ final class CodexStatusItemController: NSObject {
     private func togglePopover(_ button: NSStatusBarButton) {
         if popover.isShown {
             popover.performClose(button)
-            stopEventMonitor()
         } else {
             presentPopover(from: button)
-            startEventMonitor()
+            eventMonitor.start()
         }
     }
 
@@ -197,37 +199,6 @@ final class CodexStatusItemController: NSObject {
         }
     }
 
-
-    private func startEventMonitor() {
-        stopEventMonitor()
-        globalEventMonitor = NSEvent.addGlobalMonitorForEvents(
-            matching: [.leftMouseDown, .rightMouseDown, .otherMouseDown]
-        ) { [weak self] _ in
-            Task { @MainActor in
-                self?.closePopoverFromMonitor()
-            }
-        }
-        localEventMonitor = NSEvent.addLocalMonitorForEvents(
-            matching: [.leftMouseDown, .rightMouseDown, .otherMouseDown]
-        ) { [weak self] event in
-            guard let self else { return event }
-            guard self.shouldClosePopover(for: event) else { return event }
-            self.closePopoverFromMonitor()
-            return event
-        }
-    }
-
-    private func stopEventMonitor() {
-        if let globalEventMonitor {
-            NSEvent.removeMonitor(globalEventMonitor)
-            self.globalEventMonitor = nil
-        }
-        if let localEventMonitor {
-            NSEvent.removeMonitor(localEventMonitor)
-            self.localEventMonitor = nil
-        }
-    }
-
     private func observeAppActivation() {
         resignActiveObserver = NotificationCenter.default.addObserver(
             forName: NSApplication.didResignActiveNotification,
@@ -235,14 +206,12 @@ final class CodexStatusItemController: NSObject {
             queue: .main
         ) { [weak self] _ in
             Task { @MainActor in
-                self?.closePopoverFromMonitor()
+                self?.popover.performClose(nil)
             }
         }
     }
 
-    private func shouldClosePopover(for event: NSEvent) -> Bool {
-        guard popover.isShown else { return false }
-
+    private func isOutsidePopup(_ event: NSEvent) -> Bool {
         if event.window == statusItem.button?.window {
             return false
         }
@@ -252,11 +221,6 @@ final class CodexStatusItemController: NSObject {
         }
 
         return true
-    }
-
-    private func closePopoverFromMonitor() {
-        popover.performClose(nil)
-        stopEventMonitor()
     }
 
     /// Menu item inputs only. A history append or an indexing step never reaches the popup from here.
@@ -317,10 +281,9 @@ final class CodexStatusItemController: NSObject {
         _ = model.apiMonitor.isRefreshing
         _ = model.snapshot
         _ = model.usageInsights
-        _ = model.localIntelligenceSummary
+        _ = model.localUsageSummary
         _ = model.isRefreshing
         _ = model.lastError
-        _ = model.popupSummary
         _ = model.isSignedIn
         _ = model.hasResolvedAuthState
         _ = model.lastUpdatedAt
@@ -340,7 +303,6 @@ final class CodexStatusItemController: NSObject {
         _ = model.localUsageSummary
         _ = model.localUsageLoadState
         _ = model.lastError
-        _ = model.popupSummary
         _ = model.isCurrentSummarySnoozed
         _ = model.isSigningIn
         _ = model.isSigningOut
@@ -352,6 +314,7 @@ final class CodexStatusItemController: NSObject {
         _ = model.appearanceMode
         _ = model.usageHistory
         _ = model.usageHistoryFailure
+        _ = model.unassignedHistoryCount
         _ = model.diagnosticsStatusMessage
     }
 
@@ -481,6 +444,13 @@ enum CodexPopoverSizing {
     /// fit scrolls. Raising a short screen to the nominal minimum would push the popup off it.
     static func clampedPreferredHeight(forAvailableHeight availableHeight: CGFloat) -> CGFloat {
         min(GlassTokens.popupMaxHeight, max(0, availableHeight))
+    }
+
+    /// Measured height of the footer and the sample data banner. The banner's last height is still
+    /// known after it has left, so it counts only while the banner is on screen.
+    static func fixedChromeHeight(footerHeight: CGFloat, bannerHeight: CGFloat, showsBanner: Bool) -> CGFloat {
+        let footer = footerHeight > 0 ? footerHeight : GlassTokens.popupFooterReservedHeight
+        return showsBanner ? footer + bannerHeight : footer
     }
 
     /// Height for the scrolling body once the measured fixed controls (footer, banner) are

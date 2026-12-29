@@ -28,16 +28,16 @@ enum CodexiOSPreviewData {
         )
     }
 
-    /// One synthetic series: 29 earlier days plus a newest sample taken from `snapshot(now:)` itself,
+    /// One synthetic series: 29 earlier days plus a newest sample taken from the given snapshot,
     /// so the headline and the newest sample share period, capture time and reset times.
-    static func history(now: Date = Date(), planType: String = "PLUS") -> [CodexUsageHistorySample] {
-        earlierSamples(now: now) + [latestSample(now: now, planType: planType)]
+    static func history(for snapshot: CodexSnapshot) -> [CodexUsageHistorySample] {
+        earlierSamples(now: snapshot.capturedAt) + [latestSample(from: snapshot)]
     }
 
-    private static func latestSample(now: Date, planType: String) -> CodexUsageHistorySample {
-        let limit = snapshot(now: now, planType: planType).codexLimit
+    private static func latestSample(from snapshot: CodexSnapshot) -> CodexUsageHistorySample {
+        let limit = snapshot.codexLimit
         return CodexUsageHistorySample(
-            capturedAt: now,
+            capturedAt: snapshot.capturedAt,
             fiveHour: limit?.fiveHourWindow.map(CodexUsageHistoryWindow.init(from:)),
             weekly: limit?.weeklyWindow.map(CodexUsageHistoryWindow.init(from:)),
             codexCreditsBalance: limit?.credits?.balance

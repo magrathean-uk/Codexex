@@ -658,6 +658,20 @@ final class CodexUsageInsightsTests: XCTestCase {
         XCTAssertEqual(insights?.recentPeaks.message, "Building history")
     }
 
+    func testPreviewHistoryKeepsTheThirtyReferenceDaysInOrder() throws {
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        let samples = CodexPreviewData.history(now: now)
+        XCTAssertEqual(samples.count, 30)
+        for (index, sample) in samples.enumerated() {
+            let date = try XCTUnwrap(Calendar.current.date(byAdding: .day, value: index - 29, to: now))
+            XCTAssertEqual(sample.capturedAt, date)
+        }
+        XCTAssertEqual(samples.first?.weekly?.usedPercent, 56)
+        XCTAssertEqual(samples.first?.fiveHour?.usedPercent, 18)
+        XCTAssertEqual(samples.last?.weekly?.usedPercent, 5)
+        XCTAssertEqual(samples.last?.fiveHour?.usedPercent, 8)
+    }
+
     func testPreviewDataProducesInsights() {
         let now = Date(timeIntervalSince1970: 1_800_000_000)
         let insights = CodexUsageHistoryAnalytics.insights(
@@ -677,6 +691,27 @@ final class CodexUsageInsightsTests: XCTestCase {
         let codex = try XCTUnwrap(snapshot.codexLimit)
         XCTAssertEqual(codex.fiveHourWindow?.percentText(.left), "92%")
         XCTAssertEqual(codex.weeklyWindow?.percentText(.left), "95%")
+    }
+
+    func testTheNewestPreviewSampleIsTheReadingOnTheDashboard() throws {
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        let limit = try XCTUnwrap(CodexPreviewData.snapshot(now: now).codexLimit)
+        let history = CodexPreviewData.history(now: now)
+        let newest = try XCTUnwrap(history.last)
+
+        XCTAssertEqual(history.count, 30)
+        XCTAssertEqual(newest.capturedAt, now)
+        XCTAssertEqual(newest.fiveHour, try CodexUsageHistoryWindow(from: XCTUnwrap(limit.fiveHourWindow)))
+        XCTAssertEqual(newest.weekly, try CodexUsageHistoryWindow(from: XCTUnwrap(limit.weeklyWindow)))
+        XCTAssertEqual(newest.codexCreditsBalance, limit.credits?.balance)
+
+        // The earlier days keep their own figures.
+        let dayBefore = history[28]
+        XCTAssertEqual(dayBefore.fiveHour?.usedPercent, 29)
+        XCTAssertEqual(dayBefore.weekly?.usedPercent, 70)
+        XCTAssertEqual(dayBefore.codexCreditsBalance, "14.20")
+        XCTAssertEqual(history[0].weekly?.usedPercent, 56)
+        XCTAssertEqual(history[0].codexCreditsBalance, "24.00")
     }
 
     func testPreviewLocalUsageMatchesReferenceEmptyState() {
@@ -763,17 +798,37 @@ final class CodexUsageInsightsTests: XCTestCase {
         let fileURL = root.appendingPathComponent("usage-history.json")
         defer { try? fileManager.removeItem(at: root) }
 
-        let store = CodexUsageHistoryStore(fileURL: fileURL)
         let now = Date(timeIntervalSince1970: 1_800_000_000)
-        let firstSnapshot = makeSnapshot(now: now, creditsBalance: "12.50")
-        let secondSnapshot = makeSnapshot(now: now.addingTimeInterval(120), creditsBalance: "11.90")
+        let fiveHourReset = now.addingTimeInterval(2 * 60 * 60)
+        let weeklyReset = now.addingTimeInterval(4 * 24 * 60 * 60)
+        // Every step is 120 seconds after the one before and differs from it only in what its line names.
+        let steps: [(credits: String, fiveHourReset: Date, weeklyReset: Date, count: Int, reason: String)] = [
+            ("12.50", fiveHourReset, weeklyReset, 1, "the first reading"),
+            ("12.50", fiveHourReset, weeklyReset, 1, "nothing changed"),
+            ("11.90", fiveHourReset, weeklyReset, 2, "credits changed"),
+            ("11.90", fiveHourReset, weeklyReset, 2, "credits stayed at the new balance"),
+            ("11.90", fiveHourReset.addingTimeInterval(600), weeklyReset, 3, "the 5-hour reset changed"),
+            ("11.90", fiveHourReset.addingTimeInterval(600), weeklyReset.addingTimeInterval(600), 4, "the weekly reset changed")
+        ]
 
-        let first = await store.append(snapshot: firstSnapshot, now: now)
-        let second = await store.append(snapshot: secondSnapshot, now: now.addingTimeInterval(120))
-
-        XCTAssertEqual(first.count, 1)
-        XCTAssertEqual(second.count, 2)
-        XCTAssertEqual(second.last?.codexCreditsBalance, "11.90")
+        for reopensBeforeEachStep in [false, true] {
+            try? fileManager.removeItem(at: root)
+            var store = CodexUsageHistoryStore(fileURL: fileURL)
+            for (index, step) in steps.enumerated() {
+                if reopensBeforeEachStep { store = CodexUsageHistoryStore(fileURL: fileURL) }
+                let date = now.addingTimeInterval(Double(index) * 120)
+                let samples = await store.append(
+                    snapshot: makeSnapshot(
+                        now: date, fiveHourReset: step.fiveHourReset, weeklyReset: step.weeklyReset,
+                        creditsBalance: step.credits),
+                    now: date
+                )
+                XCTAssertEqual(samples.count, step.count, "\(step.reason), reopened: \(reopensBeforeEachStep)")
+                XCTAssertEqual(samples.last?.codexCreditsBalance, step.credits, step.reason)
+            }
+            let reloaded = await CodexUsageHistoryStore(fileURL: fileURL).loadAll(now: now.addingTimeInterval(600))
+            XCTAssertEqual(reloaded.map(\.codexCreditsBalance), ["12.50", "11.90", "11.90", "11.90"])
+        }
     }
 
     func testHistoryRepositoryReturnsSavedSamplesAndInsights() async throws {
@@ -792,7 +847,10 @@ final class CodexUsageInsightsTests: XCTestCase {
 
         XCTAssertEqual(appended.samples.count, 1)
         XCTAssertEqual(loaded.samples.count, 1)
-        XCTAssertEqual(loaded.forecastSamples.map(\.capturedAt), loaded.samples.map(\.capturedAt))
+        XCTAssertEqual(
+            loaded.insights,
+            CodexUsageHistoryAnalytics.insights(snapshot: snapshot, samples: loaded.samples, now: now)
+        )
         XCTAssertEqual(loaded.insights?.fiveHourPressure.message, "42% used")
     }
 
@@ -851,26 +909,42 @@ final class CodexUsageInsightsTests: XCTestCase {
         defer { try? fileManager.removeItem(at: root) }
         try fileManager.createDirectory(at: root, withIntermediateDirectories: true)
         let now = Date(timeIntervalSince1970: 1_800_000_000)
-        let oldBucketStart = floor(now.addingTimeInterval(-8 * 24 * 60 * 60).timeIntervalSince1970 / 1_800) * 1_800
-        let fiveHourPeak = CodexUsageHistorySample(
-            capturedAt: Date(timeIntervalSince1970: oldBucketStart + 60),
-            fiveHour: CodexUsageHistoryWindow(usedPercent: 95, windowDurationMinutes: 300, resetsAt: nil),
-            weekly: CodexUsageHistoryWindow(usedPercent: 10, windowDurationMinutes: 10_080, resetsAt: nil)
-        )
-        let weeklyPeak = CodexUsageHistorySample(
-            capturedAt: Date(timeIntervalSince1970: oldBucketStart + 120),
-            fiveHour: CodexUsageHistoryWindow(usedPercent: 15, windowDurationMinutes: 300, resetsAt: nil),
-            weekly: CodexUsageHistoryWindow(usedPercent: 90, windowDurationMinutes: 10_080, resetsAt: nil)
-        )
+        let weekAgo = now.addingTimeInterval(-7 * 24 * 60 * 60)
+        let oldBucket = Date(
+            timeIntervalSince1970: floor(now.addingTimeInterval(-8 * 24 * 60 * 60).timeIntervalSince1970 / 1_800) * 1_800)
+        // Both accounts have readings in the same half hour, and each peak lies between lower readings.
+        let accountA = [
+            compactionSample(at: oldBucket.addingTimeInterval(60), fiveHour: 5, weekly: 6, scope: "synthetic-a"),
+            compactionSample(at: oldBucket.addingTimeInterval(300), fiveHour: 85, weekly: 10, scope: "synthetic-a"),
+            compactionSample(at: oldBucket.addingTimeInterval(600), fiveHour: 20, weekly: 21, scope: "synthetic-a"),
+            compactionSample(at: oldBucket.addingTimeInterval(900), fiveHour: 15, weekly: 80, scope: "synthetic-a"),
+            compactionSample(at: oldBucket.addingTimeInterval(1_500), fiveHour: 7, weekly: 8, scope: "synthetic-a"),
+            // The last second that is compacted, and the first readings that keep every detail.
+            compactionSample(at: weekAgo.addingTimeInterval(-600), fiveHour: 40, weekly: 41, scope: "synthetic-a"),
+            compactionSample(at: weekAgo.addingTimeInterval(-1), fiveHour: 3, weekly: 4, scope: "synthetic-a"),
+            compactionSample(at: weekAgo, fiveHour: 50, weekly: 51, scope: "synthetic-a"),
+            compactionSample(at: weekAgo.addingTimeInterval(60), fiveHour: 1, weekly: 2, scope: "synthetic-a")
+        ]
+        let accountB = [
+            compactionSample(at: oldBucket.addingTimeInterval(120), fiveHour: 11, weekly: 12, scope: "synthetic-b"),
+            compactionSample(at: oldBucket.addingTimeInterval(420), fiveHour: 13, weekly: 90, scope: "synthetic-b"),
+            compactionSample(at: oldBucket.addingTimeInterval(1_200), fiveHour: 95, weekly: 14, scope: "synthetic-b"),
+            compactionSample(at: oldBucket.addingTimeInterval(1_620), fiveHour: 16, weekly: 17, scope: "synthetic-b"),
+            compactionSample(at: now, fiveHour: 18, weekly: 19, scope: "synthetic-b")
+        ]
         let encoder = JSONEncoder()
         encoder.dateEncodingStrategy = .iso8601
-        try encoder.encode([fiveHourPeak, weeklyPeak]).write(to: fileURL)
+        try encoder.encode((accountA + accountB).sorted { $0.capturedAt < $1.capturedAt }).write(to: fileURL)
 
         let loaded = await CodexUsageHistoryStore(fileURL: fileURL).loadAll(now: now)
 
-        XCTAssertEqual(Set(loaded.map { $0.id }), Set([fiveHourPeak.id, weeklyPeak.id]))
-        XCTAssertEqual(loaded.map { $0.fiveHour?.usedPercent }, [95, 15])
-        XCTAssertEqual(loaded.map { $0.weekly?.usedPercent }, [10, 90])
+        // Whole readings are compared, so each keeps its own ID, time and values.
+        XCTAssertEqual(
+            loaded.filter { $0.accountScope == "synthetic-a" },
+            [accountA[1], accountA[3], accountA[5], accountA[7], accountA[8]])
+        XCTAssertEqual(
+            loaded.filter { $0.accountScope == "synthetic-b" }, [accountB[1], accountB[2], accountB[4]])
+        XCTAssertEqual(loaded.map(\.capturedAt), loaded.map(\.capturedAt).sorted())
     }
 
     func testHistoryCompactionRepairsDuplicateIDsWithoutDroppingDivergentPeaks() async throws {
@@ -882,19 +956,14 @@ final class CodexUsageInsightsTests: XCTestCase {
         let now = Date(timeIntervalSince1970: 1_800_000_000)
         let bucket = floor(now.addingTimeInterval(-8 * 24 * 60 * 60).timeIntervalSince1970 / 1_800) * 1_800
         let duplicateID = UUID()
+        let bucketStart = Date(timeIntervalSince1970: bucket)
         let samples = [
-            CodexUsageHistorySample(
-                id: duplicateID,
-                capturedAt: Date(timeIntervalSince1970: bucket + 60),
-                fiveHour: CodexUsageHistoryWindow(usedPercent: 95, windowDurationMinutes: 300, resetsAt: nil),
-                weekly: CodexUsageHistoryWindow(usedPercent: 10, windowDurationMinutes: 10_080, resetsAt: nil)
-            ),
-            CodexUsageHistorySample(
-                id: duplicateID,
-                capturedAt: Date(timeIntervalSince1970: bucket + 120),
-                fiveHour: CodexUsageHistoryWindow(usedPercent: 15, windowDurationMinutes: 300, resetsAt: nil),
-                weekly: CodexUsageHistoryWindow(usedPercent: 90, windowDurationMinutes: 10_080, resetsAt: nil)
-            )
+            compactionSample(at: bucketStart.addingTimeInterval(30), fiveHour: 5, weekly: 6),
+            compactionSample(id: duplicateID, at: bucketStart.addingTimeInterval(60), fiveHour: 95, weekly: 10),
+            compactionSample(at: bucketStart.addingTimeInterval(90), fiveHour: 20, weekly: 21),
+            compactionSample(id: duplicateID, at: bucketStart.addingTimeInterval(120), fiveHour: 15, weekly: 90),
+            compactionSample(at: bucketStart.addingTimeInterval(150), fiveHour: 7, weekly: 8),
+            compactionSample(at: now, fiveHour: 30, weekly: 31)
         ]
         let encoder = JSONEncoder()
         encoder.dateEncodingStrategy = .iso8601
@@ -902,10 +971,10 @@ final class CodexUsageInsightsTests: XCTestCase {
 
         let loaded = await CodexUsageHistoryStore(fileURL: fileURL).loadAll(now: now)
 
-        XCTAssertEqual(loaded.count, 2)
-        XCTAssertEqual(Set(loaded.map(\.id)).count, 2)
-        XCTAssertEqual(loaded.map { $0.fiveHour?.usedPercent }, [95, 15])
-        XCTAssertEqual(loaded.map { $0.weekly?.usedPercent }, [10, 90])
+        XCTAssertEqual(Set(loaded.map(\.id)).count, 3)
+        XCTAssertEqual(loaded.map(\.capturedAt), [1, 3, 5].map { samples[$0].capturedAt })
+        XCTAssertEqual(loaded.map { $0.fiveHour?.usedPercent }, [95, 15, 30])
+        XCTAssertEqual(loaded.map { $0.weekly?.usedPercent }, [10, 90, 31])
     }
 
     func testWeeklyForecastIgnoresSamplesMissingWeeklyWindow() {
@@ -1020,6 +1089,22 @@ final class CodexUsageInsightsTests: XCTestCase {
                     }
                 )
             ]
+        )
+    }
+
+    private func compactionSample(
+        id: UUID = UUID(),
+        at date: Date,
+        fiveHour: Double,
+        weekly: Double,
+        scope: String? = nil
+    ) -> CodexUsageHistorySample {
+        CodexUsageHistorySample(
+            id: id,
+            capturedAt: date,
+            fiveHour: CodexUsageHistoryWindow(usedPercent: fiveHour, windowDurationMinutes: 300, resetsAt: nil),
+            weekly: CodexUsageHistoryWindow(usedPercent: weekly, windowDurationMinutes: 10_080, resetsAt: nil),
+            accountScope: scope
         )
     }
 

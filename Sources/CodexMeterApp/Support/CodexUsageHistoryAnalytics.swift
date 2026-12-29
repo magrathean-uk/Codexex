@@ -109,6 +109,8 @@ enum CodexForecastEvidence: Equatable {
     /// No reading for the active cycle: the window is absent, its reset is missing or
     /// passed, or the stored readings belong to an older cycle.
     case noCurrentCycle
+    /// History could not be read or saved, so readings can be missing and nothing is estimated.
+    case historyUnavailable
 }
 
 struct CodexUsageForecast: Equatable {
@@ -310,40 +312,45 @@ enum CodexUsageHistoryAnalytics {
         let fiveHour: [Observation]
         let weekly: [Observation]
 
-        func observations(for series: CodexUsageHistorySeries) -> [Observation] {
-            switch series {
-            case .fiveHour: fiveHour
-            case .weekly: weekly
+        /// Whether the newest reading that `now` has reached names a weekly reset. One with a 5-hour
+        /// window alone does not.
+        func newestReadingNamesWeeklyReset(at now: Date) -> Bool {
+            guard let latestWeekly = weekly.last(where: { $0.date <= now }), latestWeekly.resetsAt != nil else {
+                return false
             }
+            let latestFiveHour = fiveHour.last { $0.date <= now }
+            return latestFiveHour.map { $0.date <= latestWeekly.date } ?? true
         }
     }
 
-    /// Counts of the expensive steps, for tests. Read deltas, never absolute values.
+    /// Count of insight evaluations, for tests. Read deltas, never absolute values.
     final class Diagnostics: @unchecked Sendable {
         private let lock = NSLock()
-        private var preparations = 0
+        private var fiveHourPreparations = 0
         private var insightEvaluations = 0
 
-        var preparationCount: Int { lock.lock(); defer { lock.unlock() }; return preparations }
+        var fiveHourPreparationCount: Int { lock.lock(); defer { lock.unlock() }; return fiveHourPreparations }
         var insightEvaluationCount: Int { lock.lock(); defer { lock.unlock() }; return insightEvaluations }
-        func recordPreparation() { lock.lock(); preparations += 1; lock.unlock() }
+        func recordFiveHourPreparation() { lock.lock(); fiveHourPreparations += 1; lock.unlock() }
         func recordInsightEvaluation() { lock.lock(); insightEvaluations += 1; lock.unlock() }
     }
 
     static let diagnostics = Diagnostics()
 
+    /// For callers that use both series. A caller of one series takes `resolvedObservations`.
     static func prepare(samples: [CodexUsageHistorySample]) -> PreparedHistory {
-        diagnostics.recordPreparation()
+        diagnostics.recordFiveHourPreparation()
         var fiveHour: [Observation] = []
         var weekly: [Observation] = []
-        for sample in samples {
+        for sample in samples where sample.fiveHour != nil || sample.weekly != nil {
+            let planType = CodexPlanMark.normalized(sample.planType)
             if let window = sample.fiveHour {
                 fiveHour.append(Observation(
                     date: sample.capturedAt,
                     usedPercent: window.usedPercent,
                     resetsAt: window.resetsAt,
                     windowDurationMinutes: window.windowDurationMinutes,
-                    planType: CodexPlanMark.normalized(sample.planType)
+                    planType: planType
                 ))
             }
             if let window = sample.weekly {
@@ -352,7 +359,7 @@ enum CodexUsageHistoryAnalytics {
                     usedPercent: window.usedPercent,
                     resetsAt: window.resetsAt,
                     windowDurationMinutes: window.windowDurationMinutes,
-                    planType: CodexPlanMark.normalized(sample.planType)
+                    planType: planType
                 ))
             }
         }
@@ -367,9 +374,12 @@ enum CodexUsageHistoryAnalytics {
     /// Weekly pace needs a stored reading for the active account's current weekly cycle, unless the
     /// snapshot itself shows a full allowance. Samples of other accounts are ignored, and stored
     /// readings of an older cycle never drive the result.
+    /// With a `historyFailure` readings can be missing, so the weekly estimate pauses everywhere, as the
+    /// history itself says. What the current reading alone shows stays: a full allowance and the 5-hour use.
     static func insights(
         snapshot: CodexSnapshot?,
         samples: [CodexUsageHistorySample],
+        historyFailure: String? = nil,
         now: Date = Date()
     ) -> CodexUsageInsights? {
         diagnostics.recordInsightEvaluation()
@@ -377,27 +387,33 @@ enum CodexUsageHistoryAnalytics {
             return nil
         }
 
+        // The store keeps readings from a few minutes ahead of the clock. They wait until `now` reaches them.
         let scope = snapshot?.accountScope?.rawValue
-        let accountSamples = scope == nil
-            ? samples
-            : samples.filter { $0.accountScope == nil || $0.accountScope == scope }
+        let accountSamples = samples.filter { sample in
+            sample.capturedAt <= now
+                && (scope == nil || sample.accountScope == nil || sample.accountScope == scope)
+        }
         let weeklyWindow = codexLimit.weeklyWindow
         let weeklyPace: CodexUsageForecast
         if let weeklyWindow, let resetAt = weeklyWindow.resetsAt, resetAt > now {
             let historyPace = forecast(
-                prepared: prepare(samples: accountSamples),
+                observations: resolvedObservations(from: accountSamples, series: .weekly),
                 series: .weekly,
                 expectedResetAt: resetAt
             )
             // The snapshot alone proves a full allowance, even when history lacks that reading.
-            weeklyPace = weeklyWindow.clampedUsedPercent >= 100 && historyPace.isUsedUp == false
-                ? usedUpForecast(
+            if weeklyWindow.clampedUsedPercent >= 100, historyFailure != nil || historyPace.isUsedUp == false {
+                weeklyPace = usedUpForecast(
                     paceVariancePercent: nil,
                     sampleCount: historyPace.sampleCount,
                     resetAt: resetAt,
                     modelReadiness: historyPace.modelReadiness
                 )
-                : historyPace
+            } else if historyFailure != nil {
+                weeklyPace = pausedForecast(currentPercent: weeklyWindow.clampedUsedPercent, resetAt: resetAt)
+            } else {
+                weeklyPace = historyPace
+            }
         } else {
             weeklyPace = noCurrentCycleForecast(
                 currentPercent: weeklyWindow?.clampedUsedPercent,
@@ -434,6 +450,23 @@ enum CodexUsageHistoryAnalytics {
             detail: nil,
             modelReadiness: modelReadiness,
             evidence: .noCurrentCycle
+        )
+    }
+
+    /// Says that there is no estimate, and why. It carries no projection and no severity.
+    private static func pausedForecast(currentPercent: Double, resetAt: Date) -> CodexUsageForecast {
+        CodexUsageForecast(
+            message: "Estimates paused",
+            tone: .caution,
+            confidence: .tooEarly,
+            currentPercent: currentPercent,
+            projectedPercentAtReset: nil,
+            paceVariancePercent: nil,
+            sampleCount: 0,
+            resetAt: resetAt,
+            detail: "Usage history could not be read or saved.",
+            modelReadiness: nil,
+            evidence: .historyUnavailable
         )
     }
 
@@ -610,7 +643,7 @@ enum CodexUsageHistoryAnalytics {
         now: Date? = nil
     ) -> CodexUsageForecast {
         forecast(
-            prepared: prepare(samples: samples),
+            observations: resolvedObservations(from: samples, series: series),
             series: series,
             expectedResetAt: expectedResetAt,
             now: now
@@ -618,29 +651,33 @@ enum CodexUsageHistoryAnalytics {
     }
 
     /// With `expectedResetAt` (the active account's current reset) or `now`, a latest stored cycle
-    /// that does not match or has already ended yields no projection instead of an old one.
+    /// that does not match or has already ended yields no projection instead of an old one. The same
+    /// goes for a current reading without a reset (`currentResetIsMissing`): the reset of an earlier
+    /// reading says nothing about it. Readings later than `now` do not count.
     static func forecast(
-        prepared: PreparedHistory,
+        observations all: [Observation],
         series: CodexUsageHistorySeries,
         expectedResetAt: Date? = nil,
+        currentResetIsMissing: Bool = false,
         now: Date? = nil
     ) -> CodexUsageForecast {
-        let allObservations = currentPlanObservations(in: prepared.observations(for: series))
+        let stored = all
+        let allObservations = currentPlanObservations(in: now.map { reached(stored, at: $0) } ?? stored)
         let modelReadiness = self.modelReadiness(observations: allObservations, series: series)
         let observations = currentCycleObservations(from: allObservations)
         if let latestReset = observations.last?.resetsAt {
             let mismatched = expectedResetAt.map { resetTimesMatch(latestReset, $0) == false } ?? false
             let ended = now.map { latestReset <= $0 } ?? false
-            if mismatched || ended {
+            if mismatched || ended || currentResetIsMissing {
                 return noCurrentCycleForecast(
                     currentPercent: nil,
                     resetAt: expectedResetAt,
-                    resetPassed: ended && !mismatched,
+                    resetPassed: ended && !mismatched && !currentResetIsMissing,
                     modelReadiness: modelReadiness
                 )
             }
         }
-        guard let latest = observations.last else {
+        guard let latest = observations.last, let resetAt = latest.resetsAt else {
             return CodexUsageForecast(
                 message: "Need reset data",
                 tone: .caution,
@@ -649,21 +686,6 @@ enum CodexUsageHistoryAnalytics {
                 projectedPercentAtReset: nil,
                 paceVariancePercent: nil,
                 sampleCount: 0,
-                resetAt: nil,
-                detail: nil,
-                modelReadiness: modelReadiness
-            )
-        }
-
-        guard let resetAt = latest.resetsAt else {
-            return CodexUsageForecast(
-                message: "Need reset data",
-                tone: .caution,
-                confidence: .tooEarly,
-                currentPercent: latest.usedPercent,
-                projectedPercentAtReset: nil,
-                paceVariancePercent: nil,
-                sampleCount: observations.count,
                 resetAt: nil,
                 detail: nil,
                 modelReadiness: modelReadiness
@@ -973,7 +995,8 @@ enum CodexUsageHistoryAnalytics {
         from samples: [CodexUsageHistorySample],
         series: CodexUsageHistorySeries
     ) -> [Observation] {
-        samples.compactMap { sample -> Observation? in
+        if series == .fiveHour { diagnostics.recordFiveHourPreparation() }
+        return samples.compactMap { sample -> Observation? in
             let window = switch series {
             case .fiveHour:
                 sample.fiveHour
@@ -1009,8 +1032,13 @@ enum CodexUsageHistoryAnalytics {
         return kept.reversed()
     }
 
+    /// The part of the sorted `observations` that `now` has reached.
+    static func reached(_ observations: [Observation], at now: Date) -> [Observation] {
+        Array(observations.prefix { $0.date <= now })
+    }
+
     static func currentCycleObservations(from observations: [Observation]) -> [Observation] {
-        guard let latestReset = observations.compactMap(\.resetsAt).last else {
+        guard let latestReset = observations.last(where: { $0.resetsAt != nil })?.resetsAt else {
             return []
         }
         return observations.filter { resetTimesMatch($0.resetsAt, latestReset) }
@@ -1105,7 +1133,7 @@ enum CodexUsageHistoryAnalytics {
     }
 
     private static func historicalProjection(from cycles: [[Observation]]) -> HistoricalProjection? {
-        let priorCyclePeaks = cycles.compactMap { $0.map(\.usedPercent).max() }
+        let priorCyclePeaks = cycles.compactMap { $0.lazy.map(\.usedPercent).max() }
 
         guard priorCyclePeaks.count >= 2 else {
             return nil
@@ -1354,7 +1382,7 @@ enum CodexUsageHistoryAnalytics {
                       abs($0.date.timeIntervalSince(sameMoment)) < abs($1.date.timeIntervalSince(sameMoment))
                   }),
                   abs(closest.date.timeIntervalSince(sameMoment)) <= 2 * 60 * 60,
-                  let peak = cycle.map(\.usedPercent).max() else {
+                  let peak = cycle.lazy.map(\.usedPercent).max() else {
                 return nil
             }
             return peak - closest.usedPercent
@@ -1446,7 +1474,7 @@ enum CodexUsageHistoryAnalytics {
         guard let resetAt = window.resetsAt else {
             return CodexUsageInsightRow(
                 title: "5-hour pressure",
-                message: "\(Int(usedPercent.rounded()))% used",
+                message: CodexQuotaPercentFormatter.labeledText(usedPercent: usedPercent, direction: .used),
                 detail: CodexFormatting.relativeResetText(now: now, resetAt: nil),
                 tone: .caution,
                 evidence: .noCurrentCycle
@@ -1470,7 +1498,7 @@ enum CodexUsageHistoryAnalytics {
 
         return CodexUsageInsightRow(
             title: "5-hour pressure",
-            message: "\(Int(usedPercent.rounded()))% used",
+            message: CodexQuotaPercentFormatter.labeledText(usedPercent: usedPercent, direction: .used),
             detail: CodexFormatting.relativeResetText(now: now, resetAt: resetAt),
             tone: tone,
             evidence: secondsToReset <= 0 ? .noCurrentCycle : .currentCycle
@@ -1484,12 +1512,12 @@ enum CodexUsageHistoryAnalytics {
         let fiveHourCutoff = now.addingTimeInterval(-(24 * 60 * 60))
         let weeklyCutoff = now.addingTimeInterval(-(7 * 24 * 60 * 60))
 
-        let fiveHourPeak = samples
+        let fiveHourPeak = samples.lazy
             .filter { $0.capturedAt >= fiveHourCutoff }
             .compactMap(\.fiveHour?.usedPercent)
             .max()
 
-        let weeklyPeak = samples
+        let weeklyPeak = samples.lazy
             .filter { $0.capturedAt >= weeklyCutoff }
             .compactMap(\.weekly?.usedPercent)
             .max()
@@ -1615,8 +1643,8 @@ struct CodexHistoryChart: Equatable {
     let latestFiveHour: CodexUsageHistoryPoint?
     let latestWeekly: CodexUsageHistoryPoint?
 
-    var weeklyPeak: Double? { weeklyPoints.map(\.usedPercent).max() }
-    var fiveHourPeak: Double? { fiveHourPoints.map(\.usedPercent).max() }
+    var weeklyPeak: Double? { weeklyPoints.lazy.map(\.usedPercent).max() }
+    var fiveHourPeak: Double? { fiveHourPoints.lazy.map(\.usedPercent).max() }
     var isEmpty: Bool { fiveHourPoints.isEmpty && weeklyPoints.isEmpty }
 }
 
@@ -1642,6 +1670,8 @@ final class CodexHistoryViewCache {
         var showFiveHour: Bool
         /// The active account's current weekly reset, when known.
         var expectedResetAt: Date?
+        /// Whether a check supplied `expectedResetAt`. Nil then means that its reading names no reset.
+        var hasCurrentReading: Bool
         var now: Date
         var calendar: Calendar
 
@@ -1651,6 +1681,7 @@ final class CodexHistoryViewCache {
             mode: CodexHistoryViewMode,
             showFiveHour: Bool,
             expectedResetAt: Date? = nil,
+            hasCurrentReading: Bool = false,
             now: Date = Date(),
             calendar: Calendar = .autoupdatingCurrent
         ) {
@@ -1659,6 +1690,7 @@ final class CodexHistoryViewCache {
             self.mode = mode
             self.showFiveHour = showFiveHour
             self.expectedResetAt = expectedResetAt
+            self.hasCurrentReading = hasCurrentReading
             self.now = now
             self.calendar = calendar
         }
@@ -1666,10 +1698,6 @@ final class CodexHistoryViewCache {
 
     private struct PreparedKey: Hashable {
         let accountScope: String?
-        let sampleCount: Int
-        let firstID: UUID?
-        let lastID: UUID?
-        let lastDate: Date?
         let calendarIdentifier: Calendar.Identifier
         let timeZoneIdentifier: String
     }
@@ -1679,16 +1707,21 @@ final class CodexHistoryViewCache {
         let mode: CodexHistoryViewMode
         let showFiveHour: Bool
         let expectedResetAt: Date?
+        let hasCurrentReading: Bool
         let day: Date
         let cycleEnded: Bool
+        /// The newest readings that `now` has reached. The store keeps readings from a few minutes ahead,
+        /// and one of them becomes the latest without a change of the samples.
+        let latestWeekly: Date?
+        let latestFiveHour: Date?
     }
 
     private(set) var preparationCount = 0
     private(set) var derivationCount = 0
 
     private var preparedKey: PreparedKey?
+    private var preparedSamples: [CodexUsageHistorySample] = []
     private var prepared: CodexUsageHistoryAnalytics.PreparedHistory?
-    private var latestWeeklyReset: Date?
     private var resultKey: ResultKey?
     private var result: CodexHistoryViewModel?
 
@@ -1696,33 +1729,39 @@ final class CodexHistoryViewCache {
         let samples = inputs.samples
         let newPreparedKey = PreparedKey(
             accountScope: inputs.accountScope,
-            sampleCount: samples.count,
-            firstID: samples.first?.id,
-            lastID: samples.last?.id,
-            lastDate: samples.last?.capturedAt,
             calendarIdentifier: inputs.calendar.identifier,
             timeZoneIdentifier: inputs.calendar.timeZone.identifier
         )
-        if newPreparedKey != preparedKey || prepared == nil {
+        // An unchanged array shares its storage, which compares at once. Readings are compared one by one
+        // only for another array, such as after a reload.
+        if newPreparedKey != preparedKey || samples != preparedSamples || prepared == nil {
             let fresh = CodexUsageHistoryAnalytics.prepare(samples: samples)
             preparationCount += 1
             prepared = fresh
-            latestWeeklyReset = CodexUsageHistoryAnalytics.currentCycleObservations(from: fresh.weekly).last?.resetsAt
             preparedKey = newPreparedKey
+            preparedSamples = samples
             resultKey = nil
             result = nil
+        } else {
+            // Equal readings can come in another array. The next comparison is then with this one.
+            preparedSamples = samples
         }
         guard let prepared else {
             preconditionFailure("prepared history is set above")
         }
 
+        let now = inputs.now
+        let latestReset = prepared.weekly.last { $0.date <= now && $0.resetsAt != nil }?.resetsAt
         let newResultKey = ResultKey(
             prepared: newPreparedKey,
             mode: inputs.mode,
             showFiveHour: inputs.showFiveHour,
             expectedResetAt: inputs.expectedResetAt,
-            day: inputs.calendar.startOfDay(for: inputs.now),
-            cycleEnded: latestWeeklyReset.map { $0 <= inputs.now } ?? false
+            hasCurrentReading: inputs.hasCurrentReading,
+            day: inputs.calendar.startOfDay(for: now),
+            cycleEnded: latestReset.map { $0 <= now } ?? false,
+            latestWeekly: prepared.weekly.last { $0.date <= now }?.date,
+            latestFiveHour: prepared.fiveHour.last { $0.date <= now }?.date
         )
         if let result, newResultKey == resultKey { return result }
 
@@ -1741,9 +1780,12 @@ final class CodexHistoryViewCache {
         let calendar = inputs.calendar
         let now = inputs.now
         let forecast = CodexUsageHistoryAnalytics.forecast(
-            prepared: prepared,
+            observations: prepared.weekly,
             series: .weekly,
             expectedResetAt: inputs.expectedResetAt,
+            // Before the first check the newest stored reading is the current one.
+            currentResetIsMissing: inputs.expectedResetAt == nil
+                && (inputs.hasCurrentReading || prepared.newestReadingNamesWeeklyReset(at: now) == false),
             now: now
         )
         let domain = CodexUsageHistoryAnalytics.trailingDomain(now: now, calendar: calendar)
@@ -1792,7 +1834,8 @@ final class CodexHistoryViewCache {
     ) -> CodexHistoryChart {
         let now = inputs.now
         let calendar = inputs.calendar
-        let cycle = CodexUsageHistoryAnalytics.currentCycleObservations(from: prepared.weekly)
+        let reachedWeekly = CodexUsageHistoryAnalytics.reached(prepared.weekly, at: now)
+        let cycle = CodexUsageHistoryAnalytics.currentCycleObservations(from: reachedWeekly)
         guard forecast.evidence == .currentCycle,
               let latest = cycle.last,
               let resetAt = latest.resetsAt else {
@@ -1817,7 +1860,7 @@ final class CodexHistoryViewCache {
             start = cycle.first?.date ?? latest.date
         }
         let domain = CodexHistoryDateDomain(start: start, end: max(resetAt, start.addingTimeInterval(1)), bucket: .instant)
-        let weekly = CodexUsageHistoryAnalytics.currentCyclePoints(observations: prepared.weekly, series: .weekly)
+        let weekly = CodexUsageHistoryAnalytics.currentCyclePoints(observations: reachedWeekly, series: .weekly)
         var fiveHour: [CodexUsageHistoryPoint] = []
         if inputs.showFiveHour {
             let inCycle = prepared.fiveHour.filter { $0.date >= domain.start && $0.date <= min(now, domain.end) }

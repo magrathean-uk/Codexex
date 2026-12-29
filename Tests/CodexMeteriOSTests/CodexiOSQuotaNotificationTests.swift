@@ -15,6 +15,9 @@ final class RecordingNotificationCenter: CodexiOSNotificationCenter {
     private(set) var delivered: [String: CodexiOSNotificationRequest] = [:]
     private(set) var removedPending: [String] = []
     private(set) var removedDelivered: [String] = []
+    /// Run while the centre handles a permission check or a request, so a test can let time pass there.
+    var onStatusCheck: () -> Void = {}
+    var onAdd: () -> Void = {}
 
     init(state: CodexNotificationAuthorizationState = .authorized) {
         self.state = state
@@ -22,6 +25,7 @@ final class RecordingNotificationCenter: CodexiOSNotificationCenter {
 
     func authorizationState(requestIfNeeded: Bool) async -> CodexNotificationAuthorizationState {
         statusChecks += 1
+        onStatusCheck()
         if requestIfNeeded, state == .notDetermined {
             promptCount += 1
             state = stateAfterPrompt
@@ -30,6 +34,7 @@ final class RecordingNotificationCenter: CodexiOSNotificationCenter {
     }
 
     func add(_ request: CodexiOSNotificationRequest) async -> Bool {
+        onAdd()
         added.append(request)
         // Same identifier replaces, as UNUserNotificationCenter does.
         if request.fireDate == nil {
@@ -233,6 +238,36 @@ final class CodexiOSQuotaNotificationTests: XCTestCase {
         await scheduler.update(
             snapshot: makeSnapshot(fiveHourUsed: 5, resetOffset: 7 * 60 * 60), insights: nil, now: now.addingTimeInterval(3 * 60 * 60))
         XCTAssertNil(center.delivered[pressureID])
+    }
+
+    func testDeliveredNoticeLeavesWithItsPeriodAndIsNotRepeatedInTheSameCycle() async {
+        let center = RecordingNotificationCenter()
+        let scheduler = makeScheduler(center: center)
+        let both = makeSnapshot(fiveHourUsed: 92, resetOffset: 2 * 60 * 60)
+        func reading(primary: CodexQuotaWindow?) -> CodexSnapshot {
+            CodexSnapshot(
+                capturedAt: now, executablePath: both.executablePath, account: both.account,
+                limits: [CodexLimit(
+                    id: "codex", rawLimitName: "Codex", bucket: .codex, primary: primary, secondary: nil,
+                    credits: CodexCredits(hasCredits: true, unlimited: false, balance: nil))])
+        }
+        await scheduler.update(snapshot: both, insights: nil, now: now)
+        XCTAssertNotNil(center.delivered[pressureID])
+        XCTAssertNotNil(center.pending[resetSoonID])
+
+        // Credits alone do not say that the period is gone.
+        await scheduler.update(snapshot: reading(primary: nil), insights: nil, now: now.addingTimeInterval(60))
+        XCTAssertNotNil(center.delivered[pressureID])
+
+        await scheduler.update(
+            snapshot: reading(primary: both.codexLimit?.weeklyWindow), insights: nil, now: now.addingTimeInterval(120))
+        XCTAssertNil(center.delivered[pressureID])
+        XCTAssertNil(center.pending[resetSoonID])
+
+        // The period returns with the same reset: the warning was given, and the reminder was not due yet.
+        await scheduler.update(snapshot: both, insights: nil, now: now.addingTimeInterval(180))
+        XCTAssertNil(center.delivered[pressureID])
+        XCTAssertNotNil(center.pending[resetSoonID])
     }
 
     func testWindowInsideLeadTimeNotifiesOnceWithoutBackgroundSchedule() async {
@@ -500,6 +535,79 @@ final class CodexiOSQuotaNotificationTests: XCTestCase {
         XCTAssertEqual(reminder?.title, "Codexex: 5-hour reset ahead")
     }
 
+    func testDiscreetChangesDoNotRepeatAnAnnouncedReset() async {
+        let center = RecordingNotificationCenter()
+        let clock = SteppedTestClock(now)
+        let (model, _, _) = makeModelWithDefaults(
+            center: center,
+            enabled: true,
+            snapshot: makeSnapshot(fiveHourUsed: 92, resetOffset: 10 * 60),
+            clock: { clock.date }
+        )
+        await model.refresh()
+        XCTAssertNotNil(center.delivered[resetSoonID])
+
+        // The reading grows older while the switch is used. Ten minutes in, the reset itself passes.
+        for (minutes, discreet) in [(0.0, true), (1, false), (2, true), (10, false), (11, true)] {
+            clock.date = now.addingTimeInterval(minutes * 60)
+            await model.discreetExternalSummaryDidChange(discreet)
+            XCTAssertNil(center.delivered[resetSoonID], "The notice with a figure has to go.")
+        }
+
+        XCTAssertEqual(center.added.map(\.identifier), [resetSoonID])
+        XCTAssertTrue(center.pending.isEmpty)
+    }
+
+    func testDiscreetChangeReplacesAReminderOnlyUntilItIsDue() async {
+        let center = RecordingNotificationCenter()
+        let scheduler = makeScheduler(center: center)
+        let reading = makeSnapshot(fiveHourUsed: 80, resetOffset: 2 * 60 * 60)
+        await scheduler.update(snapshot: reading, insights: nil, now: now)
+
+        await scheduler.discreetPreferenceChanged(
+            discreet: true, snapshot: reading, insights: nil, now: now.addingTimeInterval(104 * 60))
+        XCTAssertEqual(center.added.count, 2)
+        XCTAssertEqual(center.pending[resetSoonID]?.fireDate, now.addingTimeInterval(105 * 60))
+
+        // It arrives at 105 minutes.
+        for minutes in [105.0, 110] {
+            await scheduler.discreetPreferenceChanged(
+                discreet: true, snapshot: reading, insights: nil, now: now.addingTimeInterval(minutes * 60))
+        }
+        XCTAssertEqual(center.added.count, 2)
+
+        // The next window is a new announcement.
+        await scheduler.discreetPreferenceChanged(
+            discreet: true, snapshot: makeSnapshot(fiveHourUsed: 75, resetOffset: 7 * 60 * 60),
+            insights: nil, now: now.addingTimeInterval(3 * 60 * 60))
+        XCTAssertEqual(center.added.count, 3)
+        XCTAssertEqual(center.pending[resetSoonID]?.fireDate, now.addingTimeInterval(7 * 60 * 60 - 15 * 60))
+    }
+
+    func testDiscreetChangesKeepTheAnnouncedResetsOfTwoAccountsApart() async {
+        let center = RecordingNotificationCenter()
+        let scheduler = makeScheduler(center: center)
+        let first = makeSnapshot(fiveHourUsed: 80, resetOffset: 10 * 60, email: "first@example.com")
+        let second = makeSnapshot(fiveHourUsed: 80, resetOffset: 10 * 60, email: "second@example.com")
+        await scheduler.update(snapshot: first, insights: nil, now: now)
+
+        // The other account has the same reset time. Its own reminder is still sent, and only once.
+        for (minute, discreet) in [(1.0, true), (2, false), (3, true)] {
+            await scheduler.discreetPreferenceChanged(
+                discreet: discreet, snapshot: second, insights: nil, now: now.addingTimeInterval(minute * 60))
+        }
+        XCTAssertEqual(center.added.map(\.identifier), [resetSoonID, resetSoonID])
+
+        // A reminder of the first account that is still pending makes way for one of the second.
+        let laterFirst = makeSnapshot(fiveHourUsed: 80, resetOffset: 6 * 60 * 60, email: "first@example.com")
+        let laterSecond = makeSnapshot(fiveHourUsed: 80, resetOffset: 7 * 60 * 60, email: "second@example.com")
+        await scheduler.update(snapshot: laterFirst, insights: nil, now: now.addingTimeInterval(60 * 60))
+        await scheduler.discreetPreferenceChanged(
+            discreet: true, snapshot: laterSecond, insights: nil, now: now.addingTimeInterval(61 * 60))
+        XCTAssertEqual(center.added.count, 4)
+        XCTAssertEqual(center.pending[resetSoonID]?.fireDate, now.addingTimeInterval(7 * 60 * 60 - 15 * 60))
+    }
+
     func testRevokedPermissionRemovesPendingReminders() async {
         let center = RecordingNotificationCenter()
         let (model, _) = makeModel(
@@ -557,6 +665,225 @@ final class CodexiOSQuotaNotificationTests: XCTestCase {
         XCTAssertNil(center.delivered[pressureID])
     }
 
+    func testWeeklyForecastNoticeWaitsWhileHistoryCannotBeSaved() async throws {
+        let folder = FileManager.default.temporaryDirectory.appending(path: "codexex-notification-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        temporaryURLs.append(folder)
+        func setPermissions(_ permissions: Int) throws {
+            try FileManager.default.setAttributes([.posixPermissions: NSNumber(value: permissions)], ofItemAtPath: folder.path)
+        }
+        defer { try? setPermissions(0o700) }
+        // The store compares with the real clock, so these made-up readings are from the last days.
+        let start = Date()
+        func reading(hoursAgo: Double, weeklyUsed: Double) -> CodexSnapshot {
+            let date = start.addingTimeInterval(-hoursAgo * 3_600)
+            return CodexSnapshot(
+                capturedAt: date,
+                executablePath: "Codexex iOS Tests",
+                account: CodexAccount(authType: "chatgpt", email: "history@example.test", planType: "PLUS"),
+                limits: [CodexLimit(
+                    id: "codex", rawLimitName: "Codex", bucket: .codex,
+                    primary: CodexQuotaWindow(
+                        usedPercent: 95, windowDurationMinutes: 300, resetsAt: date.addingTimeInterval(4 * 3_600)
+                    ),
+                    secondary: CodexQuotaWindow(
+                        usedPercent: weeklyUsed, windowDurationMinutes: 10_080, resetsAt: start.addingTimeInterval(3 * 86_400)
+                    )
+                )]
+            )
+        }
+        let history = CodexUsageHistoryStore(fileURL: folder.appending(path: "usage-history.json"))
+        for step in 1...8 {
+            _ = await history.append(snapshot: reading(hoursAgo: Double(9 - step) * 10, weeklyUsed: Double(step) * 10))
+        }
+        let latest = reading(hoursAgo: 0, weeklyUsed: 88)
+        func noticesAfterACheck() async -> Set<String> {
+            let center = RecordingNotificationCenter()
+            let defaults = UserDefaults(suiteName: "CodexiOSQuotaNotificationTests.\(UUID().uuidString)")!
+            defaults.set(true, forKey: CodexiOSSettingsKeys.quotaNotificationsEnabled)
+            let model = CodexiOSModel(
+                service: NotificationStubService(snapshot: latest),
+                defaults: defaults,
+                historyStore: history,
+                liveActivityManager: StubCodexiOSLiveActivityManager(state: .init(isAvailable: false, activityID: nil)),
+                backgroundRefreshScheduler: StubBackgroundRefreshScheduler(),
+                pushRegistrationManager: NoopWakeRegistration(),
+                widgetPublisher: NoopWidgetPublisher(),
+                notificationCenter: center,
+                apiMonitor: makeIsolatedMonitor(),
+                openURLAction: { _ in true },
+                copyTextAction: { _ in },
+                now: { start }
+            )
+            await model.refresh()
+            return Set(center.added.map(\.identifier))
+        }
+        let weeklyID = CodexiOSQuotaNotificationIdentifier.identifier(for: .weeklyForecastRisk)
+
+        try setPermissions(0o500)
+        // The 5-hour warning comes from the reading itself and stays.
+        let whileFailing = await noticesAfterACheck()
+        XCTAssertTrue(whileFailing.contains(pressureID))
+        XCTAssertFalse(whileFailing.contains(weeklyID))
+
+        try setPermissions(0o700)
+        let recovered = await noticesAfterACheck()
+        XCTAssertTrue(recovered.contains(weeklyID))
+    }
+
+    // MARK: Moments that pass during a check
+
+    func testAResetThatPassesWhileTheReadingIsSavedIsNotAnnounced() async {
+        for (secondsAfterReset, notices) in [(-1.0, 1), (0, 0), (1, 0)] {
+            let center = RecordingNotificationCenter()
+            let clock = SavingTestClock(now, savingEndsAt: now.addingTimeInterval(2 + secondsAfterReset))
+            let (model, _, _) = makeModelWithDefaults(
+                center: center, enabled: true,
+                snapshot: makeSnapshot(fiveHourUsed: 80, resetOffset: 2, email: "person@example.invalid"),
+                clock: { clock.date }, onHistorySave: { clock.finishSaving() }
+            )
+            await model.refresh()
+            XCTAssertEqual(clock.date, now.addingTimeInterval(2 + secondsAfterReset))
+            XCTAssertEqual(center.added.map(\.identifier), Array(repeating: resetSoonID, count: notices))
+            XCTAssertTrue(center.pending.isEmpty)
+            // The figure keeps the time of its own check.
+            XCTAssertTrue(center.added.allSatisfy {
+                $0.body.contains("80% used at last check (\(CodexTimeText.clock(now)))")
+            })
+        }
+    }
+
+    func testAResetThatPassesDuringThePermissionCheckIsNotAnnounced() async {
+        for (secondsAfterReset, notices) in [(-1.0, 1), (0, 0), (1, 0)] {
+            let center = RecordingNotificationCenter()
+            let clock = SteppedTestClock(now)
+            center.onStatusCheck = { clock.date = self.now.addingTimeInterval(2 + secondsAfterReset) }
+            await makeScheduler(center: center).update(
+                snapshot: makeSnapshot(fiveHourUsed: 80, resetOffset: 2), insights: nil, now: clock.date)
+            XCTAssertEqual(center.added.map(\.identifier), Array(repeating: resetSoonID, count: notices))
+        }
+    }
+
+    func testTheLeadTimeThatBeginsDuringACheckAnnouncesTheResetOnce() async {
+        // The used-up week gives the check a notice to hand over before the reminder is scheduled.
+        let snapshot = makeSnapshot(
+            fiveHourUsed: 80, resetOffset: 16 * 60, weeklyUsed: 100, email: "person@example.invalid")
+        for isPermissionCheck in [true, false] {
+            for (minutesLeft, isAhead) in [(15.5, true), (15, false), (14, false)] {
+                for discreet in [false, true] {
+                    let center = RecordingNotificationCenter()
+                    let clock = SteppedTestClock(now)
+                    let wait = { clock.date = self.now.addingTimeInterval((16 - minutesLeft) * 60) }
+                    if isPermissionCheck { center.onStatusCheck = wait } else { center.onAdd = wait }
+                    let scheduler = makeScheduler(center: center, discreet: discreet)
+                    await scheduler.update(snapshot: snapshot, insights: nil, now: clock.date)
+                    XCTAssertEqual(center.pending[resetSoonID] != nil, isAhead)
+                    XCTAssertEqual(center.delivered[resetSoonID] != nil, isAhead == false)
+
+                    // At the next check one that is ahead replaces itself, and one that was shown is not repeated.
+                    await scheduler.update(snapshot: snapshot, insights: nil, now: clock.date)
+                    let reminders = center.added.filter { $0.identifier == resetSoonID }
+                    XCTAssertEqual(reminders.count, isAhead ? 2 : 1)
+                    XCTAssertTrue(reminders.allSatisfy {
+                        discreet ? $0.body.contains("%") == false
+                            : $0.body.contains("80% used at last check (\(CodexTimeText.clock(now)))")
+                    })
+                }
+            }
+        }
+    }
+
+    func testAPressureNoticeIsLeftOutOnceTheResetIsNear() async {
+        for (minutesLeft, notices) in [(30.5, 1), (30, 0), (29, 0)] {
+            let center = RecordingNotificationCenter()
+            let clock = SteppedTestClock(now)
+            center.onStatusCheck = { clock.date = self.now.addingTimeInterval((31 - minutesLeft) * 60) }
+            await makeScheduler(center: center).update(
+                snapshot: makeSnapshot(fiveHourUsed: 92, resetOffset: 31 * 60), insights: nil, now: clock.date)
+            XCTAssertEqual(center.added.filter { $0.identifier == pressureID }.count, notices)
+            XCTAssertEqual(center.pending[resetSoonID]?.fireDate, now.addingTimeInterval(16 * 60))
+        }
+    }
+
+    func testANoticeThatExpiresBehindAnotherOneIsLeftOut() async {
+        // The pressure notice is handed over first, and the week ends during that.
+        let center = RecordingNotificationCenter()
+        let clock = SteppedTestClock(now)
+        center.onAdd = { clock.date = self.now.addingTimeInterval(60) }
+        await makeScheduler(center: center).update(
+            snapshot: makeSnapshot(
+                fiveHourUsed: 92, resetOffset: 2 * 60 * 60, weeklyUsed: 100, weeklyResetOffset: 60,
+                email: "person@example.invalid"),
+            insights: nil, now: clock.date)
+        XCTAssertEqual(center.added.map(\.identifier), [pressureID, resetSoonID])
+    }
+
+    func testAReminderThatIsAlreadyPlannedStaysUntilItsReset() async {
+        let resetOffset: TimeInterval = 2 * 60 * 60
+        for (secondsAfterReset, isKept) in [(-14.0 * 60, true), (-1, true), (0, false), (1, false)] {
+            let center = RecordingNotificationCenter()
+            let scheduler = makeScheduler(center: center)
+            let snapshot = makeSnapshot(fiveHourUsed: 80, resetOffset: resetOffset)
+            let clock = SteppedTestClock(now)
+            await scheduler.update(snapshot: snapshot, insights: nil, now: clock.date)
+            let planned = center.pending[resetSoonID]
+            XCTAssertNotNil(planned)
+
+            clock.date = now.addingTimeInterval(resetOffset - 16 * 60)
+            center.onStatusCheck = { clock.date = self.now.addingTimeInterval(resetOffset + secondsAfterReset) }
+            await scheduler.update(snapshot: snapshot, insights: nil, now: clock.date)
+            XCTAssertEqual(center.pending[resetSoonID], isKept ? planned : nil)
+            XCTAssertEqual(center.added.count, 1)
+        }
+    }
+
+    func testATakenBackReplacementDoesNotCountAsAnAnnouncedReset() async {
+        let center = RecordingNotificationCenter()
+        let clock = SteppedTestClock(now)
+        let suiteName = "CodexiOSQuotaNotificationTests.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suiteName)!
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        defaults.set(true, forKey: CodexiOSSettingsKeys.quotaNotificationsEnabled)
+        CodexDiscreetPreference.set(true, in: defaults)
+        let scheduler = CodexiOSQuotaNotificationScheduler(center: center, defaults: defaults)
+        let reading = makeSnapshot(fiveHourUsed: 80, resetOffset: 2 * 60 * 60, email: "person@example.invalid")
+        await scheduler.update(snapshot: reading, insights: nil, now: clock.date)
+        XCTAssertNotNil(center.pending[resetSoonID])
+
+        // The wording changes while the replacement is handed over, so it is taken back with the one it replaced.
+        clock.date = now.addingTimeInterval(60 * 60)
+        center.onAdd = { CodexDiscreetPreference.set(false, in: defaults) }
+        await scheduler.update(snapshot: reading, insights: nil, now: clock.date)
+        XCTAssertNil(center.pending[resetSoonID])
+
+        // The next check comes inside the lead time.
+        clock.date = now.addingTimeInterval(110 * 60)
+        await scheduler.update(snapshot: reading, insights: nil, now: clock.date)
+        XCTAssertEqual(center.delivered[resetSoonID]?.body.contains("80% used at last check"), true)
+    }
+
+    func testRemovedNoticesOfAnotherAccountLeaveNoReceipt() async {
+        let center = RecordingNotificationCenter()
+        let scheduler = makeScheduler(center: center)
+        let first = makeSnapshot(fiveHourUsed: 80, resetOffset: 2 * 60 * 60, email: "first@example.com")
+        let second = makeSnapshot(fiveHourUsed: 92, resetOffset: 2 * 60 * 60, email: "second@example.com")
+        await scheduler.update(snapshot: first, insights: nil, now: now)
+        XCTAssertNotNil(center.pending[resetSoonID])
+
+        // The second reading stops being current while its first notice is handed over.
+        var isCurrent = true
+        center.onAdd = { isCurrent = false }
+        await scheduler.update(
+            snapshot: second, insights: nil, now: now.addingTimeInterval(60), isCurrent: { isCurrent })
+        XCTAssertNil(center.pending[resetSoonID])
+        XCTAssertNil(center.delivered[pressureID])
+
+        // The first account returns inside the lead time.
+        center.onAdd = {}
+        await scheduler.update(snapshot: first, insights: nil, now: now.addingTimeInterval(110 * 60))
+        XCTAssertNotNil(center.delivered[resetSoonID])
+    }
+
     // MARK: Helpers
 
     private func waitUntil(_ condition: @MainActor () -> Bool) async throws {
@@ -565,11 +892,14 @@ final class CodexiOSQuotaNotificationTests: XCTestCase {
         XCTAssertTrue(condition())
     }
 
-    private func makeScheduler(center: RecordingNotificationCenter) -> CodexiOSQuotaNotificationScheduler {
+    private func makeScheduler(
+        center: RecordingNotificationCenter, discreet: Bool = false
+    ) -> CodexiOSQuotaNotificationScheduler {
         let suiteName = "CodexiOSQuotaNotificationTests.\(UUID().uuidString)"
         let defaults = UserDefaults(suiteName: suiteName)!
         defaults.removePersistentDomain(forName: suiteName)
         defaults.set(true, forKey: CodexiOSSettingsKeys.quotaNotificationsEnabled)
+        CodexDiscreetPreference.set(discreet, in: defaults)
         return CodexiOSQuotaNotificationScheduler(center: center, defaults: defaults)
     }
 
@@ -599,7 +929,8 @@ final class CodexiOSQuotaNotificationTests: XCTestCase {
         backgroundScheduler: StubBackgroundRefreshScheduler = StubBackgroundRefreshScheduler(),
         backgroundRefreshStatus: UIBackgroundRefreshStatus = .available,
         openURLAction: @escaping CodexiOSOpenURLAction = { _ in true },
-        clock: (@MainActor () -> Date)? = nil
+        clock: (@MainActor () -> Date)? = nil,
+        onHistorySave: @escaping @Sendable () -> Void = {}
     ) -> (CodexiOSModel, NotificationStubService, UserDefaults) {
         let capturedAt = now
         let suiteName = "CodexiOSQuotaNotificationTests.\(UUID().uuidString)"
@@ -615,7 +946,8 @@ final class CodexiOSQuotaNotificationTests: XCTestCase {
         let model = CodexiOSModel(
             service: service,
             defaults: defaults,
-            historyStore: CodexUsageHistoryStore(fileURL: historyURL),
+            historyStore: CodexUsageHistoryStore(
+                fileManager: SlowHistoryFiles(onSave: onHistorySave), fileURL: historyURL),
             liveActivityManager: StubCodexiOSLiveActivityManager(state: .init(isAvailable: false, activityID: nil)),
             backgroundRefreshScheduler: backgroundScheduler,
             pushRegistrationManager: NoopWakeRegistration(),
@@ -625,6 +957,7 @@ final class CodexiOSQuotaNotificationTests: XCTestCase {
             apiMonitor: makeIsolatedMonitor(),
             openURLAction: openURLAction,
             copyTextAction: { _ in },
+            clearWebsiteData: {},
             now: clock ?? { capturedAt }
         )
         return (model, service, defaults)
@@ -638,11 +971,14 @@ final class CodexiOSQuotaNotificationTests: XCTestCase {
             loadConsent: { false }, persistConsent: { _ in })
     }
 
-    private func makeSnapshot(fiveHourUsed: Double, resetOffset: TimeInterval) -> CodexSnapshot {
+    private func makeSnapshot(
+        fiveHourUsed: Double, resetOffset: TimeInterval,
+        weeklyUsed: Double = 30, weeklyResetOffset: TimeInterval = 4 * 24 * 60 * 60, email: String? = nil
+    ) -> CodexSnapshot {
         CodexSnapshot(
             capturedAt: now,
             executablePath: "Codexex iOS Tests",
-            account: CodexAccount(authType: "chatgpt", email: nil, planType: "PLUS"),
+            account: CodexAccount(authType: "chatgpt", email: email, planType: "PLUS"),
             limits: [
                 CodexLimit(
                     id: "codex",
@@ -654,13 +990,45 @@ final class CodexiOSQuotaNotificationTests: XCTestCase {
                         resetsAt: now.addingTimeInterval(resetOffset)
                     ),
                     secondary: CodexQuotaWindow(
-                        usedPercent: 30,
+                        usedPercent: weeklyUsed,
                         windowDurationMinutes: 10_080,
-                        resetsAt: now.addingTimeInterval(4 * 24 * 60 * 60)
+                        resetsAt: now.addingTimeInterval(weeklyResetOffset)
                     )
                 )
             ]
         )
+    }
+}
+
+/// A clock that shows a later time once the history store has saved a reading, from that store's own actor.
+private final class SavingTestClock: @unchecked Sendable {
+    private let lock = NSLock()
+    private let savingEndsAt: Date
+    private var value: Date
+    var date: Date { lock.withLock { value } }
+
+    init(_ date: Date, savingEndsAt: Date) {
+        value = date
+        self.savingEndsAt = savingEndsAt
+    }
+
+    func finishSaving() { lock.withLock { value = savingEndsAt } }
+}
+
+/// Says when the store opens its folder, which it does once for each reading it saves.
+private final class SlowHistoryFiles: FileManager, @unchecked Sendable {
+    private let onSave: @Sendable () -> Void
+
+    init(onSave: @escaping @Sendable () -> Void) {
+        self.onSave = onSave
+        super.init()
+    }
+
+    override func createDirectory(
+        at url: URL, withIntermediateDirectories createIntermediates: Bool, attributes: [FileAttributeKey: Any]? = nil
+    ) throws {
+        onSave()
+        try super.createDirectory(at: url, withIntermediateDirectories: createIntermediates, attributes: attributes)
     }
 }
 

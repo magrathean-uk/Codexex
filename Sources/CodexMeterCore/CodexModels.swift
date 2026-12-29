@@ -53,6 +53,11 @@ public enum CodexPlanMark {
         let key = CodexPlan.key(planType)
         return key.isEmpty ? nil : earlierNames[key] ?? key
     }
+
+    /// Whether the text names no plan: nothing but separators, or "unknown" in any spelling.
+    static func isMissing(_ planType: String?) -> Bool {
+        ["", "unknown"].contains(CodexPlan.key(planType))
+    }
 }
 
 /// OpenAI's own plan labels, keyed by the server value and the earlier Mac helper's variant name alike.
@@ -94,7 +99,7 @@ private enum CodexPlan {
 
     static func label(_ planType: String?) -> String? {
         if let plan = known(planType) { return plan.label }
-        guard let planType, ["", "unknown"].contains(key(planType)) == false else { return nil }
+        guard let planType, CodexPlanMark.isMissing(planType) == false else { return nil }
         let words = planType
             .replacingOccurrences(
                 of: #"(?<=\p{Ll})(?=\p{Lu})|(?<=\p{Lu})(?=\p{Lu}\p{Ll})"#,
@@ -287,60 +292,36 @@ public struct CodexLimit: Sendable, Equatable, Codable, Identifiable {
 
     /// The single period-resolution policy shared by every consumer.
     public var resolvedPeriods: CodexResolvedQuotaPeriods {
-        let candidates: [(slot: CodexQuotaPeriod, window: CodexQuotaWindow)] = [
-            primary.map { (.fiveHour, $0) },
-            secondary.map { (.weekly, $0) }
-        ].compactMap { $0 }
+        // Position is evidence only with no tags, including no rejected tagged partner.
+        if primary?.windowDurationMinutes == nil, secondary?.windowDurationMinutes == nil,
+           untaggedWindowFallback != .disabled,
+           untaggedWindowFallback == .positional || (primary != nil && secondary != nil) {
+            return CodexResolvedQuotaPeriods(fiveHour: primary, weekly: secondary, unknown: nil)
+        }
 
         var fiveHour: CodexQuotaWindow?
         var weekly: CodexQuotaWindow?
         var unsupported: CodexQuotaWindow?
-        var untagged: [(slot: CodexQuotaPeriod, window: CodexQuotaWindow)] = []
-        var hasTaggedWindow = false
+        var untagged: CodexQuotaWindow?
 
-        for candidate in candidates {
-            switch candidate.window.windowDurationMinutes {
+        func consider(_ window: CodexQuotaWindow?) {
+            guard let window else { return }
+            switch window.windowDurationMinutes {
             case CodexQuotaPeriod.fiveHour.durationMinutes:
-                hasTaggedWindow = true
-                if fiveHour == nil { fiveHour = candidate.window }
+                if fiveHour == nil { fiveHour = window }
             case CodexQuotaPeriod.weekly.durationMinutes:
-                hasTaggedWindow = true
-                if weekly == nil { weekly = candidate.window }
+                if weekly == nil { weekly = window }
             case .some:
-                // Tagged with an unsupported length: never a substitute for a supported period.
-                hasTaggedWindow = true
-                if unsupported == nil { unsupported = candidate.window }
+                if unsupported == nil { unsupported = window }
             case nil:
-                untagged.append(candidate)
+                if untagged == nil { untagged = window }
             }
         }
 
-        var unknown: CodexQuotaWindow?
-        if untagged.isEmpty == false {
-            // An untagged window beside a tagged one, or beside a rejected tagged partner,
-            // has no reliable evidence. Positional evidence needs two untagged slots
-            // or an explicit positional policy.
-            let positional: Bool
-            if hasTaggedWindow || untaggedWindowFallback == .disabled {
-                positional = false
-            } else if untaggedWindowFallback == .positional {
-                positional = true
-            } else {
-                positional = untagged.count == 2
-            }
-            if positional {
-                for candidate in untagged {
-                    switch candidate.slot {
-                    case .fiveHour: if fiveHour == nil { fiveHour = candidate.window }
-                    case .weekly: if weekly == nil { weekly = candidate.window }
-                    case .unknown: break
-                    }
-                }
-            } else {
-                unknown = untagged[0].window
-            }
-        }
-        return CodexResolvedQuotaPeriods(fiveHour: fiveHour, weekly: weekly, unknown: unknown ?? unsupported)
+        // First of each kind wins. An ambiguous untagged reading keeps the unknown slot.
+        consider(primary)
+        consider(secondary)
+        return CodexResolvedQuotaPeriods(fiveHour: fiveHour, weekly: weekly, unknown: untagged ?? unsupported)
     }
 
     public var fiveHourWindow: CodexQuotaWindow? { resolvedPeriods.fiveHour }
@@ -385,7 +366,7 @@ public struct CodexResolvedQuotaPeriods: Sendable, Equatable {
         ].compactMap { $0 }
     }
 
-    public var isEmpty: Bool { entries.isEmpty }
+    public var isEmpty: Bool { fiveHour == nil && weekly == nil && unknown == nil }
 }
 
 public struct CodexQuotaWindow: Sendable, Equatable, Codable {

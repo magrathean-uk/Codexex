@@ -61,9 +61,23 @@ final class CodexAppSettingsTests: XCTestCase {
         let store = CodexAppSettingsStore(defaults: makeDefaults())
         store.setHasCompletedOnboarding(true)
 
-        let model = makeIsolatedModel(provider: QueuedLocalUsageProvider(), settingsStore: store)
+        let model = makeIsolatedModel(provider: IdleLocalUsageProvider(), settingsStore: store)
 
         XCTAssertEqual(model.menuBarDisplayMode, .used)
+    }
+
+    func testStoredMenuModesKeepTheirNamesAndDirections() {
+        let store = CodexAppSettingsStore(defaults: makeDefaults())
+        let modes: [(CodexMenuBarDisplayMode, String, CodexQuotaDisplayDirection)] = [
+            (.used, "used", .used),
+            (.remaining, "remaining", .left),
+            (.pace, "pace", .used)
+        ]
+        for (mode, name, direction) in modes {
+            store.setMenuBarDisplayMode(mode)
+            XCTAssertEqual(store.menuBarDisplayMode.rawValue, name)
+            XCTAssertEqual(store.menuBarDisplayMode.displayDirection, direction)
+        }
     }
 
     func testRefreshIntervalIsNeverShorterThanFiveMinutes() {

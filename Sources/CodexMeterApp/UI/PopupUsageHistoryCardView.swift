@@ -11,6 +11,8 @@ struct UsageHistoryCardView: View {
     /// The active account's current weekly reset, when the caller has it. Stored readings of a
     /// different (older) cycle never drive the pace line.
     let expectedResetAt: Date?
+    /// Whether a check supplied `expectedResetAt`. Nil then means that its reading names no reset.
+    let hasCurrentReading: Bool
     /// Stored readings that name no account; they are never part of `samples`.
     let unassignedCount: Int
     let onHistoryModeChange: (PopupHistoryMode) -> Void
@@ -23,7 +25,8 @@ struct UsageHistoryCardView: View {
         historyMode: PopupHistoryMode,
         showFiveHour: Bool,
         historyFailure: String? = nil,
-        expectedResetAt: Date? = nil,
+        expectedResetAt: Date?,
+        hasCurrentReading: Bool,
         unassignedCount: Int = 0,
         onHistoryModeChange: @escaping (PopupHistoryMode) -> Void
     ) {
@@ -32,6 +35,7 @@ struct UsageHistoryCardView: View {
         self.showFiveHour = PopupPresentation.visibleHistorySeries(showFiveHour: showFiveHour).contains(.fiveHour)
         self.historyFailure = historyFailure
         self.expectedResetAt = expectedResetAt
+        self.hasCurrentReading = hasCurrentReading
         self.unassignedCount = unassignedCount
         self.onHistoryModeChange = onHistoryModeChange
     }
@@ -45,6 +49,7 @@ struct UsageHistoryCardView: View {
                 mode: historyMode.analyticsMode,
                 showFiveHour: showFiveHour,
                 expectedResetAt: expectedResetAt,
+                hasCurrentReading: hasCurrentReading,
                 now: now
             )
         )
@@ -73,6 +78,7 @@ struct UsageHistoryCardView: View {
         let presentation = PopupPresentation.historyForecast(
             forecast,
             availability: availability,
+            hasUnassignedReadings: unassignedCount > 0,
             now: now
         )
         return VStack(alignment: .leading, spacing: 4) {
@@ -175,7 +181,9 @@ struct UsageHistoryCardView: View {
     @ViewBuilder
     private func cycleChips(_ model: CodexHistoryViewModel, now: Date) -> some View {
         let forecast = model.weeklyForecast
-        if let range = likelyRangeChipValue(for: forecast) {
+        if let range = PopupPresentation.historyLikelyRange(
+            forecast, availability: model.availability(failure: historyFailure)
+        ) {
             cycleChip(label: "Likely", value: "\(range) by reset")
         }
         if let latest = model.chart.latestWeekly {
@@ -199,17 +207,6 @@ struct UsageHistoryCardView: View {
         } else {
             cycleChip(label: "Data", value: "No weekly readings in 30 days")
         }
-    }
-
-    private func likelyRangeChipValue(for forecast: CodexUsageForecast) -> String? {
-        guard forecast.evidence == .currentCycle,
-              forecast.isMeasuredZeroPressure == false,
-              let lower = forecast.likelyLowerPercent,
-              let upper = forecast.likelyUpperPercent,
-              upper - lower >= 2 else {
-            return nil
-        }
-        return "\(Int(lower.rounded()))-\(Int(upper.rounded()))%"
     }
 
     private func legendItem(label: String, value: String, color: Color) -> some View {
@@ -384,9 +381,7 @@ enum PopupUsageHistoryAccessibility {
         calendar: Calendar,
         locale: Locale = .autoupdatingCurrent
     ) -> String {
-        // The drawn axis leaves out days to save room, so the spoken period reads the full list.
-        let days = chart.domain.ticks(maxCount: .max, calendar: calendar, locale: locale)
-        let range = "\(days.first?.label ?? "Start") to \(days.last?.label ?? "Today")"
+        let range = spokenRange(of: chart.domain, calendar: calendar, locale: locale)
         let summaries = [
             seriesSummary(name: "5-hour", latest: chart.latestFiveHour, peak: chart.fiveHourPeak),
             seriesSummary(name: "Weekly", latest: chart.latestWeekly, peak: chart.weeklyPeak)
@@ -399,13 +394,26 @@ enum PopupUsageHistoryAccessibility {
         return ([range] + summaries).joined(separator: ". ") + "."
     }
 
-    private static func seriesSummary(name: String, latest: CodexUsageHistoryPoint?, peak: Double?) -> String? {
-        guard let latest, let peak else { return nil }
-        return "\(name) latest \(percentText(latest.usedPercent)), peak \(percentText(peak))"
+    /// The first and last day of the chart, whatever the drawn axis has room for.
+    private static func spokenRange(of domain: CodexHistoryDateDomain, calendar: Calendar, locale: Locale) -> String {
+        // A day domain ends at the midnight after its last day. A cycle ends on the day it resets.
+        let lastDay = domain.bucket == .day ? domain.end.addingTimeInterval(-1) : domain.end
+        let formatter = DateFormatter()
+        formatter.locale = locale
+        formatter.calendar = calendar
+        formatter.timeZone = calendar.timeZone
+        // A weekly cycle starts and ends on the same weekday, so the range names dates.
+        formatter.setLocalizedDateFormatFromTemplate("d MMM")
+        return "\(formatter.string(from: domain.start)) to \(formatter.string(from: lastDay))"
     }
 
-    private static func percentText(_ percent: Double) -> String {
-        "\(Int(percent.rounded()))%"
+    private static func seriesSummary(name: String, latest: CodexUsageHistoryPoint?, peak: Double?) -> String? {
+        guard let latest, let peak else { return nil }
+        return "\(name) latest \(amount(latest.usedPercent)), peak \(amount(peak))"
+    }
+
+    private static func amount(_ percent: Double) -> String {
+        CodexQuotaPercentFormatter.accessibilityAmount(usedPercent: percent, direction: .used)
     }
 }
 

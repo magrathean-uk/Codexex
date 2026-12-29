@@ -5,7 +5,7 @@ import XCTest
 @testable import CodexMeterCore
 
 final class CodexMacAccountSessionTests: XCTestCase {
-    private var harness = MacSignInHarness()
+    private var harness: MacSignInHarness!
 
     override func setUp() {
         super.setUp()
@@ -95,6 +95,30 @@ final class CodexMacAccountSessionTests: XCTestCase {
         }
     }
 
+    func testTheWaitThatOpenAIAsksForReachesTheApp() async throws {
+        try harness.saveSignIn(.a)
+        let distant = Date(timeIntervalSince1970: 4_102_444_800)
+        for status in [429, 503] {
+            for (header, expected) in [
+                ("1800", Date().addingTimeInterval(1_800)),
+                ("Fri, 01 Jan 2100 00:00:00 GMT", distant),
+                ("Thu, 01 Jan 1970 00:00:00 GMT", Date(timeIntervalSince1970: 0)),
+                ("soon", nil),
+                (nil, nil),
+            ] as [(String?, Date?)] {
+                MacAccountURLProtocolStub.handler = { _ in
+                    .init(status: status, headers: header.map { ["Retry-After": $0] })
+                }
+                let response = try await harness.session().fetchSnapshot()
+                XCTAssertEqual(response.errorCode, status == 429 ? .rateLimited : .serverUnavailable)
+                XCTAssertEqual(response.retryAfter == nil, expected == nil, "\(status) \(header ?? "none")")
+                if let expected, let retryAfter = response.retryAfter {
+                    XCTAssertEqual(retryAfter.timeIntervalSince(expected), 0, accuracy: 30, "\(status) \(header ?? "none")")
+                }
+            }
+        }
+    }
+
     func testSignedOutAndDamagedSignInsHaveNoAuthMode() async throws {
         let signedOut = try await harness.session().fetchSnapshot()
         XCTAssertEqual(signedOut.errorCode, .signedOut)
@@ -120,8 +144,10 @@ final class CodexMacAccountSessionTests: XCTestCase {
 
         let response = try await harness.session().fetchSnapshot()
 
+        let after = Date()
         let snapshot = try XCTUnwrap(response.snapshot)
         XCTAssertGreaterThanOrEqual(snapshot.capturedAt, before)
+        XCTAssertLessThanOrEqual(snapshot.capturedAt, after)
         XCTAssertEqual(snapshot.executablePath, "Codexex")
         XCTAssertEqual(snapshot.codexLimit?.fiveHourWindow?.usedPercent, 100)
         XCTAssertEqual(
@@ -360,10 +386,13 @@ final class CodexMacAccountSessionTests: XCTestCase {
     func testSignInRunsFromTheCodeToTheStoredSignInAndSurvivesARestart() async throws {
         let approval = MacLockedValues<MacAccountURLProtocolStub.Reply>()
         approval.append(.init(status: 403))
+        let polls = MacLockedValues<Bool>()
         MacAccountURLProtocolStub.handler = { request in
             switch request.url?.path {
             case "/api/accounts/deviceauth/usercode": return .init(status: 200, body: MacSignInHarness.userCode)
-            case "/api/accounts/deviceauth/token": return approval.values.last
+            case "/api/accounts/deviceauth/token":
+                polls.append(true)
+                return approval.values.last
             default: return .init(status: 200, body: MacSignInHarness.tokenReply(.a))
             }
         }
@@ -377,26 +406,31 @@ final class CodexMacAccountSessionTests: XCTestCase {
         XCTAssertEqual(start.verificationURL, CodexSignInService.verificationURL)
         let first = try await session.pollSignIn(flowID: start.flowID)
         XCTAssertEqual(first, waiting)
-        // Too early for another request.
+        // Too early for another request. A server that still waits gives the same answer, so only the count tells.
         let second = try await session.pollSignIn(flowID: start.flowID)
         XCTAssertEqual(second, waiting)
+        XCTAssertEqual(polls.values.count, 1)
 
         approval.append(.init(status: 400, body: #"{"error":"slow_down"}"#))
         try harness.allowNextPoll()
         let slowed = try await session.pollSignIn(flowID: start.flowID)
         XCTAssertEqual(slowed, waiting)
+        XCTAssertEqual(polls.values.count, 2)
         XCTAssertEqual(try harness.pendingStore.load()?.interval, 10)
 
         approval.append(.init(status: 429))
         try harness.allowNextPoll()
         let limited = try await session.pollSignIn(flowID: start.flowID)
         XCTAssertEqual(limited, waiting)
+        XCTAssertEqual(polls.values.count, 3)
 
         approval.append(.init(status: 200, body: MacSignInHarness.approved))
         try harness.allowNextPoll()
         let signedIn = try await session.pollSignIn(flowID: start.flowID)
         XCTAssertEqual(signedIn.status, .signedIn)
-        XCTAssertEqual(try harness.tokenStore.load()?.email, "a@example.invalid")
+        XCTAssertEqual(polls.values.count, 4)
+        let account = try XCTUnwrap(harness.tokenStore.load()?.account)
+        XCTAssertEqual(account.email, "a@example.invalid")
 
         MacAccountURLProtocolStub.handler = { request in
             XCTFail("A finished flow needs no request: \(request)")
@@ -404,6 +438,28 @@ final class CodexMacAccountSessionTests: XCTestCase {
         }
         let afterRestart = try await harness.session().pollSignIn(flowID: start.flowID)
         XCTAssertEqual(afterRestart.status, .signedIn)
+        XCTAssertEqual(try harness.tokenStore.load()?.account, account)
+    }
+
+    func testAHarnessSharesNothingAndLeavesNothingBehind() throws {
+        let other = MacSignInHarness()
+        defer { other.cleanUp() }
+        try harness.saveSignIn(.a)
+        try harness.savePending()
+        XCTAssertNil(try other.tokenStore.load())
+        XCTAssertNil(try other.pendingStore.load())
+
+        let key = CodexFinishedSignInMarker.key
+        for name in [harness.suiteName, other.suiteName] {
+            CodexFinishedSignInMarker(suiteName: name).flowID = name
+        }
+        MacAccountURLProtocolStub.handler = { _ in .init(status: 200) }
+
+        harness.cleanUp()
+
+        XCTAssertNil(MacAccountURLProtocolStub.handler)
+        XCTAssertNil(UserDefaults(suiteName: harness.suiteName)?.string(forKey: key))
+        XCTAssertEqual(UserDefaults(suiteName: other.suiteName)?.string(forKey: key), other.suiteName)
     }
 
     func testSignInFailuresSayWhetherTheCodeStillWorks() async throws {
@@ -704,6 +760,7 @@ final class MacAccountURLProtocolStub: URLProtocol, @unchecked Sendable {
     struct Reply: Sendable {
         var status: Int
         var body = ""
+        var headers: [String: String]?
     }
 
     /// Nil from the handler leaves the request without an answer.
@@ -717,7 +774,7 @@ final class MacAccountURLProtocolStub: URLProtocol, @unchecked Sendable {
             guard let handler = Self.handler else { throw URLError(.unsupportedURL) }
             guard let reply = try handler(request), let url = request.url,
                   let response = HTTPURLResponse(
-                    url: url, statusCode: reply.status, httpVersion: "HTTP/1.1", headerFields: [:]
+                    url: url, statusCode: reply.status, httpVersion: "HTTP/1.1", headerFields: reply.headers ?? [:]
                   ) else { return }
             client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
             client?.urlProtocol(self, didLoad: Data(reply.body.utf8))

@@ -64,17 +64,17 @@ public enum CodexQuotaPercentFormatter {
     }
 
     public static func accessibilityText(usedPercent: Double?, direction: CodexQuotaDisplayDirection) -> String {
-        guard let value = value(usedPercent: usedPercent, direction: direction) else { return "Unknown" }
+        guard value(usedPercent: usedPercent, direction: direction) != nil else { return unknownText }
+        return "\(accessibilityAmount(usedPercent: usedPercent, direction: direction)) \(direction.accessibilityLabel)"
+    }
+
+    /// `text` in words, for speech that already names the direction or the series.
+    public static func accessibilityAmount(usedPercent: Double?, direction: CodexQuotaDisplayDirection) -> String {
+        guard let value = value(usedPercent: usedPercent, direction: direction) else { return unknownText }
         let rounded = Int(value.rounded(.toNearestOrAwayFromZero))
-        let amount: String
-        if rounded == 0, value > 0 {
-            amount = "less than 1 percent"
-        } else if rounded == 100, value < 100 {
-            amount = "more than 99 percent"
-        } else {
-            amount = "\(rounded) percent"
-        }
-        return "\(amount) \(direction.accessibilityLabel)"
+        if rounded == 0, value > 0 { return "less than 1 percent" }
+        if rounded == 100, value < 100 { return "more than 99 percent" }
+        return "\(rounded) percent"
     }
 
     /// A projection can exceed 100%, so unlike a reading it keeps its number ("115%"). Anything

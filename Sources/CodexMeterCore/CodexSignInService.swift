@@ -263,7 +263,7 @@ public actor CodexSignInService {
                     operation: { [self] tokens in
                         try await refresh(tokens: tokens)
                     },
-                    revoke: { [self] in _ = revokeRefreshToken(of: $0) }
+                    revoke: renewalRevocation
                 )
                 switch refreshResult {
                 case .ready(let refreshedGeneration, let refreshedTokens):
@@ -386,7 +386,7 @@ public actor CodexSignInService {
                 operation: { [self] tokens in
                     try await refresh(tokens: tokens)
                 },
-                revoke: { [self] in _ = revokeRefreshToken(of: $0) }
+                revoke: renewalRevocation
             )
             switch refreshResult {
             case .ready(let refreshedGeneration, let refreshedTokens):
@@ -627,8 +627,26 @@ public actor CodexSignInService {
         _ = waiter
     }
 
+    /// A pending save may outlive this service. Keep only what the request needs.
+    private nonisolated var renewalRevocation: @Sendable (CodexSignInTokens) -> Void {
+        { [session, beginActivity, issuer, clientID] tokens in
+            _ = Self.revokeRefreshToken(
+                of: tokens, session: session, beginActivity: beginActivity, issuer: issuer, clientID: clientID
+            )
+        }
+    }
+
     /// Sends the revocation of the Codex client. A sign-out does not depend on its result.
     private nonisolated func revokeRefreshToken(of tokens: CodexSignInTokens) -> Task<Void, Never>? {
+        Self.revokeRefreshToken(
+            of: tokens, session: session, beginActivity: beginActivity, issuer: issuer, clientID: clientID
+        )
+    }
+
+    private nonisolated static func revokeRefreshToken(
+        of tokens: CodexSignInTokens, session: URLSession, beginActivity: @escaping CodexActivity,
+        issuer: URL, clientID: String
+    ) -> Task<Void, Never>? {
         guard tokens.hasUsableRefreshToken,
               let payload = try? JSONEncoder().encode(
                 RevokeTokenRequest(token: tokens.refreshToken, clientID: clientID)
@@ -717,8 +735,7 @@ public actor CodexSignInService {
 
     private func exchange(approved: CodexApprovedAuthRecord) async throws -> CodexSignInTokens {
         let url = issuer.appending(path: "oauth/token")
-        var components = URLComponents()
-        components.queryItems = [
+        let fields = [
             URLQueryItem(name: "grant_type", value: "authorization_code"),
             URLQueryItem(name: "code", value: approved.authorizationCode),
             URLQueryItem(name: "redirect_uri", value: issuer.appending(path: "deviceauth/callback").absoluteString),
@@ -728,7 +745,7 @@ public actor CodexSignInService {
 
         var request = URLRequest(url: url, timeoutInterval: Self.requestTimeout)
         request.httpMethod = "POST"
-        request.httpBody = components.percentEncodedQuery?.data(using: .utf8)
+        request.httpBody = Self.formBody(fields)
         request.setValue("application/x-www-form-urlencoded", forHTTPHeaderField: "Content-Type")
 
         let response = try JSONDecoder().decode(
@@ -741,8 +758,7 @@ public actor CodexSignInService {
     private func refresh(tokens: CodexSignInTokens) async throws -> CodexSignInTokens {
         guard tokens.hasUsableRefreshToken else { throw CodexSignInError.notSignedIn }
         let url = issuer.appending(path: "oauth/token")
-        var components = URLComponents()
-        components.queryItems = [
+        let fields = [
             URLQueryItem(name: "grant_type", value: "refresh_token"),
             URLQueryItem(name: "refresh_token", value: tokens.refreshToken),
             URLQueryItem(name: "client_id", value: clientID)
@@ -750,7 +766,7 @@ public actor CodexSignInService {
 
         var request = URLRequest(url: url, timeoutInterval: Self.requestTimeout)
         request.httpMethod = "POST"
-        request.httpBody = components.percentEncodedQuery?.data(using: .utf8)
+        request.httpBody = Self.formBody(fields)
         request.setValue("application/x-www-form-urlencoded", forHTTPHeaderField: "Content-Type")
 
         let response = try JSONDecoder().decode(
@@ -758,6 +774,15 @@ public actor CodexSignInService {
             from: try await data(for: request)
         )
         return try CodexSignInTokens(response: response, previous: tokens)
+    }
+
+    /// Encodes fields as `application/x-www-form-urlencoded`, in their order.
+    static func formBody(_ fields: [URLQueryItem]) -> Data? {
+        var components = URLComponents()
+        components.queryItems = fields
+        // URLComponents leaves a plus sign as it is, and form data reads that as a space. A percent sign in a
+        // value is already escaped here, so nothing is encoded twice.
+        return components.percentEncodedQuery?.replacingOccurrences(of: "+", with: "%2B").data(using: .utf8)
     }
 
     private func data(for request: URLRequest) async throws -> Data {

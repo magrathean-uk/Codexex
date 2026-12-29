@@ -213,6 +213,24 @@ final class CodexRateLimitPayloadMapperTests: XCTestCase {
         }
     }
 
+    func testAReplyWithoutAPlanNameKeepsTheSavedPlanAndIdentity() throws {
+        let saved = CodexAccount(authType: "chatGPT", email: "person@example.invalid", planType: "plus", workspaceHash: "abc")
+        for missing in ["null", #""""#, #"" \t\n ""#, #""___""#, #""-""#, #""unknown""#, #""Unknown""#, #""UNKNOWN""#,
+                        #"" unknown ""#, #""_unknown_""#] {
+            let snapshot = try mapped("{\"plan_type\":\(missing)}", account: saved)
+            XCTAssertEqual(snapshot.account, saved, missing)
+            XCTAssertEqual(snapshot.account.displayPlan, "Plus", missing)
+        }
+        for (named, plan) in [("pro", "PRO"), ("some_new_plan", "SOME_NEW_PLAN"), ("unknown_plan", "UNKNOWN_PLAN")] {
+            let snapshot = try mapped("{\"plan_type\":\"\(named)\"}", account: saved)
+            XCTAssertEqual(
+                snapshot.account,
+                CodexAccount(authType: "chatGPT", email: "person@example.invalid", planType: plan, workspaceHash: "abc"),
+                named
+            )
+        }
+    }
+
     func testPartOfAnUnexpectedTypeDoesNotDiscardTheWindows() throws {
         for part in [#""credits":[]"#, #""credits":"12.50""#, #""plan_type":7"#, #""spend_control":true"#,
                      #""rate_limit_reached_type":[]"#] {
@@ -296,6 +314,23 @@ final class CodexRateLimitPayloadMapperTests: XCTestCase {
             )
             XCTAssertEqual(snapshot.codexLimit?.fiveHourWindow?.usedPercent, primaryValid ? 23 : nil)
             XCTAssertEqual(snapshot.codexLimit?.weeklyWindow?.usedPercent, primaryValid ? nil : 37)
+        }
+    }
+
+    func testARejectedOrUnreadableWindowIsRecordedWithoutPlacingItsPartner() throws {
+        for partner in [#"{}"#, #"{"used_percent":null}"#, #"{"reset_at":1800345600}"#, "[]", #""soon""#] {
+            for (length, isTagged) in [(#","limit_window_seconds":604800"#, true), ("", false)] {
+                // Two readable windows without a length are placed by position; see the test above.
+                if isTagged == false, partner.hasPrefix("{") { continue }
+                let limit = try XCTUnwrap(CodexRateLimitPayloadMapper.snapshot(
+                    from: Data("{\"rate_limit\":{\"primary_window\":{\"used_percent\":37\(length)},\"secondary_window\":\(partner)}}".utf8),
+                    account: CodexAccount(authType: "chatgpt", email: nil, planType: "PLUS")
+                ).codexLimit)
+                XCTAssertEqual(limit.untaggedWindowFallback, .disabled, partner)
+                XCTAssertNil(limit.fiveHourWindow, partner)
+                XCTAssertEqual(limit.weeklyWindow?.usedPercent, isTagged ? 37 : nil, partner)
+                XCTAssertEqual(limit.unknownPeriodWindow?.usedPercent, isTagged ? nil : 37, partner)
+            }
         }
     }
 

@@ -21,6 +21,11 @@ public struct CodexLiveActivityAttributes: Codable, Hashable, Sendable {
         public let fiveHourUsedFraction: Double?
         /// Optional so earlier activities decode as full detail. When true, no presentation shows a figure.
         public let isDiscreet: Bool?
+        /// The percentages as the reading had them. Dividing by 100 and multiplying back moves some half
+        /// points: 14.5 becomes 14.499999999999998 and shows 14%. Optional, because activities created by
+        /// earlier app versions carry only the fractions.
+        public let weeklyReportedUsedPercent: Double?
+        public let fiveHourReportedUsedPercent: Double?
 
         public var discreetEnabled: Bool { isDiscreet ?? false }
 
@@ -30,14 +35,16 @@ public struct CodexLiveActivityAttributes: Codable, Hashable, Sendable {
             CodexQuotaDisplayDirection(showsUsedQuota: showsUsedQuota)
         }
 
-        /// Unrounded used percent for the weekly window, from the preserved fraction.
+        /// Unrounded used percent for the weekly window, or the fraction of an earlier activity.
         public var weeklyUsedPercent: Double {
-            max(0, min(1, weeklyUsedFraction)) * 100
+            if let weeklyReportedUsedPercent { return max(0, min(100, weeklyReportedUsedPercent)) }
+            return max(0, min(1, weeklyUsedFraction)) * 100
         }
 
-        /// Unrounded five-hour used percent. Activities saved before precision was published
-        /// fall back to the rounded remaining integer.
+        /// Unrounded five-hour used percent. Earlier activities fall back to the fraction, and those saved
+        /// before precision was published to the rounded remaining integer.
         public var fiveHourUsedPercent: Double? {
+            if let fiveHourReportedUsedPercent { return max(0, min(100, fiveHourReportedUsedPercent)) }
             if let fiveHourUsedFraction {
                 return max(0, min(1, fiveHourUsedFraction)) * 100
             }
@@ -54,7 +61,9 @@ public struct CodexLiveActivityAttributes: Codable, Hashable, Sendable {
             showsUsedQuota: Bool = false,
             lastUpdatedAt: Date? = nil,
             fiveHourUsedFraction: Double? = nil,
-            isDiscreet: Bool? = nil
+            isDiscreet: Bool? = nil,
+            weeklyReportedUsedPercent: Double? = nil,
+            fiveHourReportedUsedPercent: Double? = nil
         ) {
             self.isDiscreet = (isDiscreet ?? false) ? true : nil
             self.weeklyPercentLeft = weeklyPercentLeft
@@ -66,6 +75,8 @@ public struct CodexLiveActivityAttributes: Codable, Hashable, Sendable {
             self.showsUsedQuota = showsUsedQuota
             self.lastUpdatedAt = lastUpdatedAt
             self.fiveHourUsedFraction = fiveHourUsedFraction
+            self.weeklyReportedUsedPercent = weeklyReportedUsedPercent
+            self.fiveHourReportedUsedPercent = fiveHourReportedUsedPercent
         }
 
         /// The same reading with the current display settings. It becomes stale when a check that
@@ -81,7 +92,9 @@ public struct CodexLiveActivityAttributes: Codable, Hashable, Sendable {
                 showsUsedQuota: showsUsedQuota,
                 lastUpdatedAt: lastUpdatedAt,
                 fiveHourUsedFraction: fiveHourUsedFraction,
-                isDiscreet: discreet
+                isDiscreet: discreet,
+                weeklyReportedUsedPercent: weeklyReportedUsedPercent,
+                fiveHourReportedUsedPercent: fiveHourReportedUsedPercent
             )
         }
     }
@@ -126,7 +139,9 @@ public enum CodexLiveActivityPresentation {
             showsUsedQuota: showUsedQuota,
             lastUpdatedAt: snapshot.capturedAt,
             fiveHourUsedFraction: fiveHour.map { $0.clampedUsedPercent / 100 },
-            isDiscreet: discreet
+            isDiscreet: discreet,
+            weeklyReportedUsedPercent: weeklyUsed,
+            fiveHourReportedUsedPercent: fiveHour?.clampedUsedPercent
         )
     }
 

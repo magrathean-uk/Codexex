@@ -16,6 +16,13 @@ struct CodexQuotaNotification: Identifiable, Sendable, Equatable {
     let title: String
     let body: String
     let fingerprint: String
+    /// From this moment the notice is no longer true, so it must not be handed over. Nil when no reset is known.
+    var expiresAt: Date?
+
+    /// Asked again after each wait, because the moment can pass between planning a notice and handing it over.
+    func isTimely(at now: Date) -> Bool {
+        expiresAt.map { $0 > now } ?? true
+    }
 }
 
 /// A notification that should be delivered at a known future time.
@@ -54,6 +61,15 @@ struct CodexQuotaNotificationPreferences: Sendable, Equatable {
         self.weeklyForecastEnabled = weeklyForecastEnabled
     }
 
+    func isOn(_ kind: CodexQuotaNotificationKind) -> Bool {
+        guard isEnabled else { return false }
+        return switch kind {
+        case .fiveHourPressure: fiveHourPressureEnabled
+        case .fiveHourResetSoon: resetReminderEnabled
+        case .weeklyForecastRisk: weeklyForecastEnabled
+        }
+    }
+
     /// Notifications are on; `defaults` holds which kinds the person kept.
     init(choicesIn defaults: UserDefaults, discreet: Bool) {
         func isOn(_ kind: CodexQuotaNotificationKind) -> Bool {
@@ -72,14 +88,23 @@ struct CodexQuotaNotificationPreferences: Sendable, Equatable {
 struct CodexQuotaNotificationReceipts: Sendable, Equatable {
     static let empty = CodexQuotaNotificationReceipts(deliveredFingerprints: [:])
     private static let accountKey = "account"
+    private static let unconfirmedResetReminderKey = "unconfirmedResetReminder"
 
     let deliveredFingerprints: [CodexQuotaNotificationKind: String]
     /// Opaque account scope the fingerprints belong to; nil for receipts written before scoping.
     let accountScope: String?
+    /// The reset reminder was written down before the system answered. If the app quits in between, only the
+    /// system knows whether it has the reminder.
+    let isResetReminderUnconfirmed: Bool
 
-    init(deliveredFingerprints: [CodexQuotaNotificationKind: String], accountScope: String? = nil) {
+    init(
+        deliveredFingerprints: [CodexQuotaNotificationKind: String],
+        accountScope: String? = nil,
+        isResetReminderUnconfirmed: Bool = false
+    ) {
         self.deliveredFingerprints = deliveredFingerprints
         self.accountScope = accountScope
+        self.isResetReminderUnconfirmed = isResetReminderUnconfirmed && deliveredFingerprints[.fiveHourResetSoon] != nil
     }
 
     init(rawFingerprints: [String: String]) {
@@ -88,8 +113,11 @@ struct CodexQuotaNotificationReceipts: Sendable, Equatable {
             guard let kind = CodexQuotaNotificationKind(rawValue: rawKind) else { continue }
             resolved[kind] = fingerprint
         }
-        deliveredFingerprints = resolved
-        accountScope = rawFingerprints[Self.accountKey]
+        self.init(
+            deliveredFingerprints: resolved,
+            accountScope: rawFingerprints[Self.accountKey],
+            isResetReminderUnconfirmed: rawFingerprints[Self.unconfirmedResetReminderKey] != nil
+        )
     }
 
     var rawFingerprints: [String: String] {
@@ -98,6 +126,7 @@ struct CodexQuotaNotificationReceipts: Sendable, Equatable {
         })
         // Kept without fingerprints too: a later reading without a scope still belongs to this account.
         if let accountScope { raw[Self.accountKey] = accountScope }
+        if isResetReminderUnconfirmed { raw[Self.unconfirmedResetReminderKey] = "true" }
         return raw
     }
 
@@ -107,7 +136,8 @@ struct CodexQuotaNotificationReceipts: Sendable, Equatable {
         guard let scope else { return accountScope == nil ? self : .empty }
         return CodexQuotaNotificationReceipts(
             deliveredFingerprints: belongsToOtherAccount(than: scope) || accountScope == nil ? [:] : deliveredFingerprints,
-            accountScope: scope.rawValue
+            accountScope: scope.rawValue,
+            isResetReminderUnconfirmed: isResetReminderUnconfirmed
         )
     }
 
@@ -120,7 +150,11 @@ struct CodexQuotaNotificationReceipts: Sendable, Equatable {
     func removing(_ kind: CodexQuotaNotificationKind) -> CodexQuotaNotificationReceipts {
         var updated = deliveredFingerprints
         updated[kind] = nil
-        return CodexQuotaNotificationReceipts(deliveredFingerprints: updated, accountScope: accountScope)
+        return CodexQuotaNotificationReceipts(
+            deliveredFingerprints: updated,
+            accountScope: accountScope,
+            isResetReminderUnconfirmed: isResetReminderUnconfirmed
+        )
     }
 
     func hasDelivered(_ notification: CodexQuotaNotification) -> Bool {
@@ -131,7 +165,19 @@ struct CodexQuotaNotificationReceipts: Sendable, Equatable {
     func recording(_ notification: CodexQuotaNotification) -> CodexQuotaNotificationReceipts {
         var updated = deliveredFingerprints
         updated[notification.kind] = notification.fingerprint
-        return CodexQuotaNotificationReceipts(deliveredFingerprints: updated, accountScope: accountScope)
+        return CodexQuotaNotificationReceipts(
+            deliveredFingerprints: updated,
+            accountScope: accountScope,
+            isResetReminderUnconfirmed: notification.kind == .fiveHourResetSoon ? false : isResetReminderUnconfirmed
+        )
+    }
+
+    func markingResetReminder(unconfirmed: Bool) -> CodexQuotaNotificationReceipts {
+        CodexQuotaNotificationReceipts(
+            deliveredFingerprints: deliveredFingerprints,
+            accountScope: accountScope,
+            isResetReminderUnconfirmed: unconfirmed
+        )
     }
 }
 
@@ -154,6 +200,7 @@ enum CodexQuotaNotificationPlanner {
         var locale: Locale = .autoupdatingCurrent
     }
 
+    /// `now` is the moment of the decision, not of the reading: a check can wait long enough for a reset to pass.
     static func plan(
         snapshot: CodexSnapshot?,
         insights: CodexUsageInsights?,
@@ -274,7 +321,10 @@ enum CodexQuotaNotificationPlanner {
             title = window.clampedUsedPercent >= 100 ? "5-hour allowance used up" : "5-hour allowance running low"
             body = "5-hour window was \(measuredUse(window)) used \(lastCheck(snapshot.capturedAt, reference: now, formatting: formatting)). \(reset)"
         }
-        return CodexQuotaNotification(id: fingerprint, kind: .fiveHourPressure, title: title, body: body, fingerprint: fingerprint)
+        return CodexQuotaNotification(
+            id: fingerprint, kind: .fiveHourPressure, title: title, body: body, fingerprint: fingerprint,
+            expiresAt: window.resetsAt?.addingTimeInterval(-pressureResetGuardSeconds)
+        )
     }
 
     private static func resetSoonNotification(
@@ -293,7 +343,7 @@ enum CodexQuotaNotificationPlanner {
         }
 
         let secondsUntilReset = resetsAt.timeIntervalSince(now)
-        guard secondsUntilReset >= 0,
+        guard secondsUntilReset > 0,
               secondsUntilReset <= resetSoonSeconds else {
             return nil
         }
@@ -370,17 +420,30 @@ enum CodexQuotaNotificationPlanner {
         return resetsAt.addingTimeInterval(-resetSoonSeconds) <= now
     }
 
-    /// Whether a delivered notice describes a window that is over or that the latest reading no longer reports.
+    /// Whether a delivered notice describes a window that is over, has moved, or belongs to a period that the
+    /// account no longer has. A window without a reset time says nothing about the notice, which then stays.
     static func isOutdated(fingerprint: String, snapshot: CodexSnapshot, now: Date) -> Bool {
-        guard let kind = fingerprint.split(separator: "|").first.flatMap({ CodexQuotaNotificationKind(rawValue: String($0)) }),
-              let noticeReset = resetDate(in: fingerprint) else { return false }
-        if noticeReset <= now { return true }
+        guard let kind = fingerprint.split(separator: "|").first.flatMap({ CodexQuotaNotificationKind(rawValue: String($0)) })
+        else { return false }
+        let noticeReset = resetDate(in: fingerprint)
+        if let noticeReset, noticeReset <= now { return true }
+        guard let limit = snapshot.codexLimit else { return false }
         let window = switch kind {
-        case .fiveHourPressure, .fiveHourResetSoon: snapshot.codexLimit?.fiveHourWindow
-        case .weeklyForecastRisk: snapshot.codexLimit?.weeklyWindow
+        case .fiveHourPressure, .fiveHourResetSoon: limit.fiveHourWindow
+        case .weeklyForecastRisk: limit.weeklyWindow
         }
-        guard let currentReset = window?.resetsAt else { return false }
+        guard let window else { return showsEveryPeriod(limit) }
+        guard let noticeReset, let currentReset = window.resetsAt else { return false }
         return abs(currentReset.timeIntervalSince(noticeReset)) > resetSkewTolerance
+    }
+
+    /// Whether a period that is missing from this reading is gone, rather than left out of an incomplete reply.
+    /// A complete reply fills the first place, also for a weekly-only account, has no rejected window, and gives
+    /// the length of any window that is neither five hours nor a week. A reply with credits alone shows no period.
+    private static func showsEveryPeriod(_ limit: CodexLimit) -> Bool {
+        guard limit.primary != nil, limit.untaggedWindowFallback == nil else { return false }
+        guard let other = limit.unknownPeriodWindow else { return true }
+        return other.otherPeriodName != nil
     }
 
     private static func resetSoonNotification(
@@ -402,7 +465,10 @@ enum CodexQuotaNotificationPlanner {
             title = "5-hour window resets soon"
             body = "\(reset) Was \(measuredUse(window)) used \(lastCheck(snapshot.capturedAt, reference: describedAt, formatting: formatting))."
         }
-        return CodexQuotaNotification(id: fingerprint, kind: .fiveHourResetSoon, title: title, body: body, fingerprint: fingerprint)
+        return CodexQuotaNotification(
+            id: fingerprint, kind: .fiveHourResetSoon, title: title, body: body, fingerprint: fingerprint,
+            expiresAt: resetsAt
+        )
     }
 
     /// A projection is an estimate and needs current evidence: a known account, a fresh reading, a
@@ -451,7 +517,10 @@ enum CodexQuotaNotificationPlanner {
                 body = "Weekly window was \(measuredUse(weekly)) used \(lastCheck). Resets \(reset)."
             }
         }
-        return CodexQuotaNotification(id: fingerprint, kind: .weeklyForecastRisk, title: title, body: body, fingerprint: fingerprint)
+        return CodexQuotaNotification(
+            id: fingerprint, kind: .weeklyForecastRisk, title: title, body: body, fingerprint: fingerprint,
+            expiresAt: weeklyReset
+        )
     }
 
     /// The forecast when it supports a risk notice for this cycle. An estimate from earlier weeks alone

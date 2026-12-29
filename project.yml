@@ -205,12 +205,16 @@ targets:
         SWIFT_ACTIVE_COMPILATION_CONDITIONS: "$(inherited) DEBUG WIDGET_DESIGN_CAPTURE"
 
 schemes:
+  # Each iOS scheme names its executable. XcodeGen would otherwise pick the first target by name,
+  # which is a framework that cannot run.
   CodexMeteriOSStoreScreens:
     build:
       targets:
         CodexMeteriOS: all
         CodexMeterCoreiOS: all
         CodexMeterWidgets: all
+    run:
+      executable: CodexMeteriOS
     test:
       targets:
         - CodexMeteriOSTests
@@ -226,6 +230,8 @@ schemes:
         CodexMeteriOS: all
         CodexMeterCoreiOS: all
         CodexMeterWidgets: all
+    run:
+      executable: CodexMeteriOS
     test:
       targets:
         - CodexMeteriOSTests
@@ -251,6 +257,8 @@ schemes:
         CodexMeteriOS: all
         CodexMeterCoreiOS: all
         CodexMeterWidgets: all
+    run:
+      executable: CodexMeteriOS
     test:
       targets:
         - CodexMeteriOSTests

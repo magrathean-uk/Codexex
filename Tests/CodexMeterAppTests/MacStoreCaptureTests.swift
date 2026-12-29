@@ -30,7 +30,7 @@ final class MacStoreCaptureTests: XCTestCase {
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
         let model = makeIsolatedModel(
-            provider: QueuedLocalUsageProvider(), settingsStore: CodexAppSettingsStore(defaults: defaults))
+            provider: makeQueuedProvider(), settingsStore: CodexAppSettingsStore(defaults: defaults))
         model.setAppearanceMode(.dark)
         model.setMenuBarDisplayMode(.remaining)
         model.enablePreviewMode()

@@ -423,6 +423,9 @@ final class CodexiOSPushRegistrationManager: CodexiOSPushRegistering {
             guard let self,
                   self.desiredStateVersion == stateVersion,
                   self.defaults.bool(forKey: Self.enabledKey),
+                  // iOS can hand over a token again, or another one, while a request is running. Only the latest
+                  // is still wanted, and nothing is after the relay has accepted it.
+                  self.pendingDeviceToken == token,
                   self.registrationRetryNotBefore.map({ $0 <= Date() }) ?? true
             else {
                 return
@@ -442,36 +445,41 @@ final class CodexiOSPushRegistrationManager: CodexiOSPushRegistering {
                 try self.store.save(record)
                 try await self.register(record, deviceToken: token)
                 guard self.desiredStateVersion == stateVersion,
-                      self.defaults.bool(forKey: Self.enabledKey),
-                      self.pendingDeviceToken == token else {
+                      self.defaults.bool(forKey: Self.enabledKey) else {
                     return
                 }
-                self.pendingDeviceToken = nil
+                // The relay holds this token now, also when iOS has handed over another one meanwhile.
                 self.registeredAt = Date()
                 self.defaults.set(self.registeredAt, forKey: Self.registeredAtKey)
                 self.defaults.set(Self.tokenHash(token), forKey: Self.registeredTokenHashKey)
+                guard self.pendingDeviceToken == token else { return }
+                self.pendingDeviceToken = nil
                 self.setRegistrationState(.registered)
                 self.endRegistrationRetries()
             } catch {
                 guard self.desiredStateVersion == stateVersion,
-                      self.defaults.bool(forKey: Self.enabledKey),
-                      self.pendingDeviceToken == token else {
+                      self.defaults.bool(forKey: Self.enabledKey) else {
                     return
                 }
-                self.scheduleRegistrationRetry(after: error)
+                let refusal = error as? RegistrationRefusal
+                let isLatestToken = self.pendingDeviceToken == token
+                // The waiting time of the relay holds for every token, so one that replaced this one waits as well.
+                // Any other failure concerns only the replaced token, and the newer one goes out next.
+                guard isLatestToken || refusal?.retryAfter != nil else { return }
+                self.scheduleRegistrationRetry(after: refusal, isLatestToken: isLatestToken)
+                guard self.pendingDeviceToken != nil else { return }
                 self.setRegistrationState(.pending)
             }
         }
     }
 
     /// Waits twice as long after each failure, up to an hour, and at least as long as the relay asks.
-    /// After a permanent refusal only a foreground entry or a new device token tries again.
-    private func scheduleRegistrationRetry(after error: any Error) {
+    /// After a permanent refusal of the latest token only a foreground entry or a new device token tries again.
+    private func scheduleRegistrationRetry(after refusal: RegistrationRefusal?, isLatestToken: Bool) {
         retryTask?.cancel()
         retryTask = nil
-        let refusal = error as? RegistrationRefusal
         registrationRetryNotBefore = refusal?.retryAfter
-        guard refusal?.isPermanent != true else { return }
+        guard refusal?.isPermanent != true || isLatestToken == false else { return }
         let backoff = min(registrationRetryDelay * (1 << registrationFailureCount), Duration.seconds(3_600))
         registrationFailureCount = min(registrationFailureCount + 1, 7)
         let delay = max(backoff, Duration.seconds(refusal?.retryAfter?.timeIntervalSinceNow ?? 0))

@@ -464,16 +464,6 @@ enum CodexiOSQuotaDisplay {
     }
 }
 
-enum CodexiOSQuotaPresentation {
-    static func weeklyWindow(for limit: CodexLimit) -> CodexQuotaWindow? {
-        limit.weeklyWindow
-    }
-
-    static func fiveHourWindow(for limit: CodexLimit) -> CodexQuotaWindow? {
-        limit.fiveHourWindow
-    }
-}
-
 struct CodexiOSHistoryScreen: View {
     @AppStorage(CodexiOSSettingsKeys.defaultHistoryMode) private var mode = CodexiOSHistoryMode.dailyPeaks.rawValue
     @Bindable var model: CodexiOSModel
@@ -513,21 +503,25 @@ enum CodexiOSHistoryPresentation {
     static func emptyMessage(
         view: CodexHistoryViewModel, mode: CodexiOSHistoryMode, showFiveHour: Bool, failure: String? = nil
     ) -> String? {
+        let isEmpty = switch mode {
+        case .dailyPeaks: view.chart.isEmpty
+        case .monthly: view.monthly == nil
+        }
+        guard isEmpty else { return nil }
+        // Readings can remain that this selection does not show, so a failure is named whatever their number.
         switch view.availability(failure: failure) {
         case .firstUse:
             return "No observations yet. History builds each time quota is checked. Return to quota and tap Refresh to check now."
-        case .unavailable where view.sampleCount == 0:
+        case .unavailable:
             return "Usage history could not be read or saved, so no observations are shown. Your current quota is unaffected. Tap Refresh to try again."
         default:
             break
         }
         switch mode {
         case .dailyPeaks:
-            guard view.chart.isEmpty else { return nil }
             let series = showFiveHour ? "weekly or 5-hour" : "weekly"
             return "No \(series) observations in the last 30 days. History builds as quota is checked. Return to quota and tap Refresh to check now."
         case .monthly:
-            guard view.monthly == nil else { return nil }
             return "No weekly observations in the last 30 days. History builds as quota is checked. Return to quota and tap Refresh to check now."
         }
     }
@@ -607,13 +601,11 @@ private struct CodexiOSHistoryCard: View {
                     forecastRows(view, availability: availability, now: now)
                 }
             case .monthly:
-                VStack(alignment: .leading, spacing: 4) {
-                    if let month = view.monthly {
+                if let month = view.monthly {
+                    VStack(alignment: .leading, spacing: 4) {
                         chip("Highest day", CodexQuotaPercentFormatter.labeledText(usedPercent: month.peakPercent, direction: .used))
                         chip("Avg daily peak", CodexQuotaPercentFormatter.text(usedPercent: month.averageDailyPeakPercent, direction: .used))
                         chip("Observed", "\(month.dayCount) of 30 days")
-                    } else {
-                        chip("Data", "No weekly readings in 30 days")
                     }
                 }
             }
@@ -640,7 +632,7 @@ private struct CodexiOSHistoryCard: View {
     }
 }
 
-private struct CodexiOSHistoryGraph: View {
+struct CodexiOSHistoryGraph: View {
     let chart: CodexHistoryChart
 
     var body: some View {
@@ -682,7 +674,7 @@ private struct CodexiOSHistoryGraph: View {
         .accessibilityIdentifier("ios.dashboard.history.graph")
     }
 
-    private var accessibilitySummary: String {
+    var accessibilitySummary: String {
         [
             seriesSummary(name: "Weekly", points: chart.weeklyPoints, latest: chart.latestWeekly),
             chart.fiveHourPoints.isEmpty
@@ -696,7 +688,7 @@ private struct CodexiOSHistoryGraph: View {
         name: String, points: [CodexUsageHistoryPoint], latest: CodexUsageHistoryPoint?
     ) -> String {
         guard let latest else { return "\(name) data unavailable" }
-        let peak = points.map(\.usedPercent).max() ?? latest.usedPercent
+        let peak = points.lazy.map(\.usedPercent).max() ?? latest.usedPercent
         let range: String
         // A daily point sits at the start of its day, the latest reading at its own instant.
         if let first = points.first,
@@ -705,7 +697,11 @@ private struct CodexiOSHistoryGraph: View {
         } else {
             range = latest.date.formatted(date: .abbreviated, time: .omitted)
         }
-        return "\(name) latest \(Int(latest.usedPercent.rounded())) percent, peak \(Int(peak.rounded())) percent, \(range)"
+        return "\(name) latest \(amount(latest.usedPercent)), peak \(amount(peak)), \(range)"
+    }
+
+    private func amount(_ percent: Double) -> String {
+        CodexQuotaPercentFormatter.accessibilityAmount(usedPercent: percent, direction: .used)
     }
 }
 

@@ -1,22 +1,28 @@
 import Foundation
 
 public enum CodexLocalUsageIndex {
-    public static let currentVersion = 7
+    /// Version 7 and earlier stored a missing limit percentage as zero.
+    /// Version 7 and earlier read an empty running total as zero and left out the requests behind it.
+    public static let currentVersion = 8
 
+    /// `pendingLineByteCount` is the length of the unfinished last line that the previous read ended with.
     public static func plan(
         previous: CodexLocalUsageFileState?,
-        current: CodexLocalUsageFileState
+        current: CodexLocalUsageFileState,
+        pendingLineByteCount: Int = 0
     ) -> CodexLocalUsageReadPlan {
         guard let previous else { return .fullRead }
         guard previous.inode == current.inode else { return .fullRead }
+        // The saved index rounds dates by a fraction of a microsecond, so an equal date can differ slightly.
+        let hasSameDate = abs(current.modifiedAt.timeIntervalSince(previous.modifiedAt)) <= 0.001
+        // The read reached the end of the file. A read that stopped at its budget ends before that.
+        if hasSameDate, current.size == previous.size + UInt64(max(0, pendingLineByteCount)) { return .skip }
         if current.size < previous.size { return .fullRead }
         if current.size > previous.size {
             guard previous.appendFingerprint != nil else { return .fullRead }
             return .append(fromOffset: previous.size)
         }
-        // The saved index rounds dates by a fraction of a microsecond, so an equal date can differ slightly.
-        if abs(current.modifiedAt.timeIntervalSince(previous.modifiedAt)) > 0.001 { return .fullRead }
-        return .skip
+        return hasSameDate ? .skip : .fullRead
     }
 }
 
@@ -28,6 +34,8 @@ public struct CodexLocalUsageIndexSnapshot: Codable, Sendable, Equatable {
     public let parserStates: [String: CodexLocalUsageParserState]
     public let entries: [CodexLocalUsageEntry]
     public let omittedEntryCountsByFile: [String: Int]
+    /// The newest row that was left out of each file, to see when there is room for it again.
+    public let newestOmittedRowsByFile: [String: CodexLocalUsageRowPosition]
 
     public init(
         version: Int = CodexLocalUsageIndex.currentVersion,
@@ -36,7 +44,8 @@ public struct CodexLocalUsageIndexSnapshot: Codable, Sendable, Equatable {
         files: [String: CodexLocalUsageFileState],
         parserStates: [String: CodexLocalUsageParserState] = [:],
         entries: [CodexLocalUsageEntry],
-        omittedEntryCountsByFile: [String: Int] = [:]
+        omittedEntryCountsByFile: [String: Int] = [:],
+        newestOmittedRowsByFile: [String: CodexLocalUsageRowPosition] = [:]
     ) {
         self.version = version
         self.capturedAt = capturedAt
@@ -50,6 +59,7 @@ public struct CodexLocalUsageIndexSnapshot: Codable, Sendable, Equatable {
                 result[pair.key] = count
             }
         }
+        self.newestOmittedRowsByFile = newestOmittedRowsByFile
     }
 }
 
@@ -114,7 +124,8 @@ public actor CodexLocalUsageIndexStore {
         if result.index.files != previous?.files
             || result.index.parserStates != previous?.parserStates
             || result.index.entries != previous?.entries
-            || result.index.omittedEntryCountsByFile != previous?.omittedEntryCountsByFile {
+            || result.index.omittedEntryCountsByFile != previous?.omittedEntryCountsByFile
+            || result.index.newestOmittedRowsByFile != previous?.newestOmittedRowsByFile {
             hasUnsavedChanges = true
         }
         cachedSnapshot = result.index

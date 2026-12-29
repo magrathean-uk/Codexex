@@ -40,6 +40,8 @@ require_file project.yml
 require_file AppStore/Codexex.entitlements
 require_file AppStore/CodexexXPCService.entitlements
 require_file Scripts/check-codexex-companions.sh
+require_file Scripts/check-release-versions.sh
+require_file Scripts/compare-release-versions.py
 require_file Sources/CodexMeterCore/CodexSignInService.swift
 require_file Sources/CodexMeterCore/CodexCredentialStore.swift
 require_file Sources/CodexMeterCore/CodexMacAccountSession.swift
@@ -71,6 +73,21 @@ require_text "### Archive and export" docs/development/runbook.md
 require_text "umask 022" docs/development/runbook.md
 grep -Eq 'MARKETING_VERSION: [0-9]+\.[0-9]+\.[0-9]+' project.yml || fail "missing marketing version"
 grep -Eq 'CURRENT_PROJECT_VERSION: [1-9][0-9]*' project.yml || fail "missing positive build number"
+# Run and Profile must name the app. A scheme without it leaves the executable to each person's own choice.
+python3 - <<'PY'
+import xml.etree.ElementTree as ET
+for scheme, app in (
+    ("CodexMeterApp", "CodexMeterApp"),
+    ("CodexMeteriOS", "CodexMeteriOS"),
+    ("CodexMeteriOSDesignReview", "CodexMeteriOS"),
+    ("CodexMeteriOSStoreScreens", "CodexMeteriOS"),
+):
+    root = ET.parse(f"CodexMeter.xcodeproj/xcshareddata/xcschemes/{scheme}.xcscheme").getroot()
+    for action in ("LaunchAction", "ProfileAction"):
+        target = root.find(f"{action}/BuildableProductRunnable/BuildableReference")
+        if target is None or target.get("BlueprintName") != app:
+            raise SystemExit(f"release-smoke: {scheme} {action} does not run the app; check project.yml and regenerate the Xcode project")
+PY
 release_version="$(sed -nE 's/^ *MARKETING_VERSION: ([0-9.]+).*/\1/p' project.yml | head -n 1)"
 for release_platform in IOS MACOS; do
   release_metadata="fastlane/metadata/up-6762058457/$release_platform/en-US"
@@ -98,44 +115,22 @@ if git grep -n -i -F -- "$legacy_bucket_term" -- . ':(exclude)fastlane/metadata'
 fi
 
 bash Scripts/check-codexex-companions.sh
+bash Scripts/check-release-versions.sh
 
 if command -v xcodebuild >/dev/null 2>&1; then
-  # An archive takes its numbers from the generated project, which can be older than project.yml.
-  check_versions() {
-    python3 -c '
-import json, re, sys
-spec = open("project.yml").read()
-targets = {row["target"]: row["buildSettings"] for row in json.load(sys.stdin)}
-pairs = []
-for name in sys.argv[1:]:
-    settings = targets.get(name, {})
-    version = settings.get("MARKETING_VERSION", "")
-    build = settings.get("CURRENT_PROJECT_VERSION", "")
-    if not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", version) or not re.fullmatch(r"[1-9][0-9]*", build):
-        raise SystemExit(f"release-smoke: invalid Release version for {name}")
-    # A target without its own number uses the first one in the file, which is the shared setting.
-    block = re.search(rf"(?ms)^  {name}:\n(.*?)^  \w", spec).group(1)
-    for key, actual in (("MARKETING_VERSION", version), ("CURRENT_PROJECT_VERSION", build)):
-        expected = (re.search(rf"{key}: (\S+)", block) or re.search(rf"{key}: (\S+)", spec)).group(1)
-        if actual != expected:
-            raise SystemExit(f"release-smoke: {name} has {key} {actual} but project.yml has {expected}; regenerate the Xcode project")
-    pairs.append((version, build))
-if len(set(pairs)) != 1:
-    raise SystemExit("release-smoke: iOS app and widget versions differ")
-names = " and ".join(sys.argv[1:])
-print(f"release-smoke: {names} Release version {version} ({build})")
-' "$@"
-  }
-  xcodebuild -project CodexMeter.xcodeproj \
+  # Read both platforms before comparing, so that a difference between them shows.
+  mac_settings="$(xcodebuild -project CodexMeter.xcodeproj \
     -scheme CodexMeterApp \
     -configuration Release \
     -destination 'platform=macOS' \
-    -showBuildSettings -json | check_versions CodexMeterApp
-  xcodebuild -project CodexMeter.xcodeproj \
+    -showBuildSettings -json)"
+  ios_settings="$(xcodebuild -project CodexMeter.xcodeproj \
     -scheme CodexMeteriOS \
     -configuration Release \
     -sdk iphoneos \
-    -showBuildSettings -json | check_versions CodexMeteriOS CodexMeterWidgets
+    -showBuildSettings -json)"
+  python3 Scripts/compare-release-versions.py project.yml \
+    <(printf '%s\n' "$mac_settings") <(printf '%s\n' "$ios_settings")
 else
   echo "release-smoke: xcodebuild unavailable; skipped Xcode build-settings smoke"
 fi

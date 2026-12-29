@@ -67,7 +67,7 @@ public struct MonitoringWidgetSnapshot: Codable, Equatable, Sendable {
                 .isStale(at: now, resetDates: [weeklyResetAt, fiveHourResetAt])
     }
 
-    /// The next instant `quotaIsStale` can flip without new data.
+    /// The next instant a reading can turn old without new data.
     public func nextQuotaDeadline(after now: Date) -> Date? {
         CodexQuotaFreshness(observedAt: quotaUpdatedAt, ageLimit: effectiveAgeLimit, refreshFailed: quotaStale)
             .nextDeadline(after: now, resetDates: [weeklyResetAt, fiveHourResetAt])
@@ -77,7 +77,7 @@ public struct MonitoringWidgetSnapshot: Codable, Equatable, Sendable {
 
     private func isExpired(_ date: Date?, at now: Date) -> Bool {
         guard let date else { return true }
-        return now.timeIntervalSince(date) >= effectiveAgeLimit || date > now.addingTimeInterval(60)
+        return now.timeIntervalSince(date) >= effectiveAgeLimit || date > now.addingTimeInterval(CodexQuotaFreshness.futureTolerance)
     }
 
     public var isValid: Bool {

@@ -2,7 +2,6 @@
 import AppKit
 import Foundation
 import Observation
-import ServiceManagement
 import UserNotifications
 import CodexMeterCore
 
@@ -13,6 +12,8 @@ protocol CodexQuotaResetReminderScheduling {
     /// Adds the reminder in place of any pending one. Returns whether the system accepted it.
     func scheduleResetReminder(_ reminder: CodexQuotaScheduledNotification) async -> Bool
     func cancelResetReminder()
+    /// The fingerprints of the reset reminder that the system holds, waiting or already shown.
+    func heldResetReminderFingerprints() async -> [String]
 }
 
 extension CodexUserNotificationDelivery: CodexQuotaResetReminderScheduling {
@@ -22,11 +23,13 @@ extension CodexUserNotificationDelivery: CodexQuotaResetReminderScheduling {
     @MainActor
     func scheduleResetReminder(_ reminder: CodexQuotaScheduledNotification) async -> Bool {
         // Never asks: an unanswered prompt would hold the refresh that waits for this request.
-        guard await authorizationState(requestIfNeeded: false) == .authorized else { return false }
+        guard await authorizationState(requestIfNeeded: false) == .authorized,
+              reminder.notification.isTimely(at: Date()) else { return false }
         let content = UNMutableNotificationContent()
         content.title = reminder.notification.title
         content.body = reminder.notification.body
         content.sound = .default
+        content.userInfo = [Self.fingerprintKey: reminder.notification.fingerprint]
         let trigger = UNTimeIntervalNotificationTrigger(
             timeInterval: max(1, reminder.fireDate.timeIntervalSinceNow),
             repeats: false
@@ -46,6 +49,11 @@ extension CodexUserNotificationDelivery: CodexQuotaResetReminderScheduling {
         UNUserNotificationCenter.current().removePendingNotificationRequests(
             withIdentifiers: [Self.resetReminderIdentifier]
         )
+    }
+
+    @MainActor
+    func heldResetReminderFingerprints() async -> [String] {
+        await heldFingerprints(identifier: Self.resetReminderIdentifier)
     }
 }
 
@@ -88,6 +96,9 @@ final class CodexMenuBarModel {
     private(set) var showWeeklyInMenubar: Bool
     private(set) var menuBarDisplayMode: CodexMenuBarDisplayMode
     private(set) var appearanceMode: CodexAppearanceMode
+    /// Why the index of a stopped folder is still on disk. Kept apart from the dashboard, which sample data and a
+    /// reset replace, until the index is deleted or a folder is chosen.
+    private var localIndexFailure: String?
     private(set) var diagnosticsStatusMessage: String?
     private(set) var diagnosticsCopyFailed = false
     private(set) var hasCompletedOnboarding: Bool
@@ -104,6 +115,7 @@ final class CodexMenuBarModel {
     private let historyRepository: CodexHistoryRepository
     private let notificationDelivery: any CodexQuotaNotificationDelivering
     private let deviceAuthPollingConfiguration: CodexDeviceAuthPollingConfiguration
+    private let loginItemStatus: @MainActor () -> CodexLoginItemStatus
     private let openURL: @MainActor (URL) -> Bool
     private let clock: CodexMenuBarClock
     private let refreshCoordinator = CodexRefreshCoordinator()
@@ -119,6 +131,7 @@ final class CodexMenuBarModel {
     private var openPermissionRequest: Int?
     private var lastAPIRefreshAt: Date?
     private var resetReminderUpdate: Task<Void, Never>?
+    private var noticeDelivery: Task<Void, Never>?
 
     init(
         service: any CodexServiceClient = CodexXPCClient(),
@@ -129,6 +142,7 @@ final class CodexMenuBarModel {
         deviceAuthPollingConfiguration: CodexDeviceAuthPollingConfiguration = .production,
         clock: CodexMenuBarClock = .live,
         apiMonitor: OpenAIMonitorModel? = nil,
+        loginItemStatus: @escaping @MainActor () -> CodexLoginItemStatus = { CodexLaunchAtLoginManager.status },
         openURL: @escaping @MainActor (URL) -> Bool = { NSWorkspace.shared.open($0) }
     ) {
         self.service = service
@@ -139,6 +153,7 @@ final class CodexMenuBarModel {
         self.deviceAuthPollingConfiguration = deviceAuthPollingConfiguration
         self.clock = clock
         self.apiMonitor = apiMonitor ?? OpenAIMonitorModel()
+        self.loginItemStatus = loginItemStatus
         self.openURL = openURL
         settingsStore.settleMenuBarDisplayMode()
         let settings = settingsStore.snapshot()
@@ -191,7 +206,10 @@ final class CodexMenuBarModel {
         }
         return dashboard.localUsageSummary
     }
-    var localUsageLoadState: CodexLocalUsageLoadState { dashboard.localUsageLoadState }
+    var localUsageLoadState: CodexLocalUsageLoadState {
+        if let localIndexFailure, isLocalUsageStopped, previewModeEnabled == false { return .unavailable(localIndexFailure) }
+        return dashboard.localUsageLoadState
+    }
     /// macOS shows its question, or is about to, and has no answer yet.
     var isRequestingNotificationPermission: Bool {
         openPermissionRequest == notificationPermissionGeneration
@@ -208,12 +226,6 @@ final class CodexMenuBarModel {
         case .authorized, .notDetermined, .unknown:
             return nil
         }
-    }
-    var localIntelligenceSummary: CodexLocalIntelligenceSummary? {
-        CodexLocalIntelligence.summary(
-            insights: usageInsights,
-            localUsage: localUsageSummary
-        )
     }
     var shouldDimStatusItem: Bool { lastError != nil || isDataStale }
     /// Observation age and reset expiry only; a refresh failure is reported separately by `lastError`.
@@ -257,12 +269,13 @@ final class CodexMenuBarModel {
         // Alerts that are on without an answer from macOS ask once here, never inside a refresh.
         refreshNotificationAuthorization(requestIfNeeded: quotaNotificationsEnabled)
         if isLocalUsageStopped { deleteLocalUsageIndex() }
+        removeResetReminderLeftByAnEarlierRun()
 
         if previewModeEnabled {
             authSession.apply(.previewEnabled)
             dashboard.applyPreview(now: Date())
         } else {
-            await loadHistoryOfLastAccount()
+            await loadHistoryOfLastAccount(generation: refreshCoordinator.token())
             await refreshNow(manual: true)
         }
 
@@ -270,8 +283,9 @@ final class CodexMenuBarModel {
     }
 
     /// The readings on this Mac can be shown before a check succeeds, such as after a launch without a connection.
-    private func loadHistoryOfLastAccount() async {
-        let generation = refreshCoordinator.token()
+    /// The caller takes `generation` before it queues this, so a queued load never belongs to a later state.
+    private func loadHistoryOfLastAccount(generation: Int) async {
+        guard refreshCoordinator.isCurrent(generation) else { return }
         let history = await historyRepository.load(scope: settingsStore.lastAccountScope)
         // Signed out or switched to sample data meanwhile.
         guard refreshCoordinator.isCurrent(generation) else { return }
@@ -281,9 +295,10 @@ final class CodexMenuBarModel {
     func refreshNow(manual: Bool = false) async {
         guard isResetInProgress == false else { return }
         guard isSigningOut == false, isCancellingPendingSignIn == false else { return }
+        // A reading of the account that is still saved would end the sign-in that has just started.
+        let isAwaitingApproval = hasUsableDeviceCode || isSigningIn
         if manual == false {
-            // A reading of the account that is still saved would end the sign-in that has just started.
-            guard hasUsableDeviceCode == false, isSigningIn == false,
+            guard isAwaitingApproval == false,
                   refreshBackoff.allowsAutomaticRefresh(now: clock.now()) else { return }
         }
         guard dashboard.isRefreshing == false else { return }
@@ -295,13 +310,16 @@ final class CodexMenuBarModel {
         }
 
         refreshAPIConnection(manual: manual)
+        startLocalUsageRefresh()
+        // The API connection and local activity do not depend on the ChatGPT account.
+        guard isAwaitingApproval == false else { return }
+
         let generation = refreshCoordinator.token()
+        let historyGeneration = historyRepository.generation
         CodexLog.refresh.log("refresh start generation=\(generation, privacy: .public)")
         dashboard.isRefreshing = true
         // An invalidated check has given up this mark, and a newer check may hold it.
         defer { if refreshCoordinator.isCurrent(generation) { dashboard.isRefreshing = false } }
-
-        startLocalUsageRefresh()
 
         do {
             let response = try await service.fetchSnapshotResponse()
@@ -309,20 +327,24 @@ final class CodexMenuBarModel {
 
             if let result = response.snapshot {
                 CodexLog.refresh.log("refresh success snapshot")
-                let updatedHistory = await historyRepository.append(snapshot: result)
+                let updatedHistory = await historyRepository.append(
+                    snapshot: result, generation: historyGeneration)
                 guard refreshCoordinator.isCurrent(generation) else { return }
                 dashboard.applySnapshot(result, historyState: updatedHistory)
                 if let scope = result.accountScope { settingsStore.setLastAccountScope(scope) }
                 authSession.apply(.signedIn)
                 completeOnboarding()
                 scheduleStaleDeadline()
+                // Saving can outlast a reset. No deadline is left for that one, so the insights are judged again here.
+                let shownAt = clock.now()
+                if quotaFreshness.anyResetPassed(quotaResetDates, at: shownAt) { dashboard.refreshInsights(now: shownAt) }
                 refreshBackoff.recordSuccess()
                 removeNoticesOfPreviousAccount(for: result)
                 await removeOutdatedNotices(for: result)
                 guard refreshCoordinator.isCurrent(generation) else { return }
-                await updateResetReminder(snapshot: result, now: result.capturedAt, generation: generation)
+                await updateResetReminder(snapshot: result, generation: generation)
                 guard refreshCoordinator.isCurrent(generation) else { return }
-                await deliverQuotaNotificationsIfNeeded(snapshot: result)
+                await deliverQuotaNotificationsIfNeeded(snapshot: result, generation: generation)
             } else {
                 CodexLog.refresh.log(
                     "refresh no snapshot authMode=\(String(describing: response.authMode), privacy: .public)"
@@ -331,7 +353,7 @@ final class CodexMenuBarModel {
                 if let message = response.errorMessage {
                     let failureClass = CodexRefreshBackoff.classify(
                         errorCode: response.errorCode, errorMessage: message)
-                    recordFailure(failureClass, manual: manual)
+                    recordFailure(failureClass, retryAfter: response.retryAfter, manual: manual)
                 } else {
                     refreshBackoff.recordSuccess()
                 }
@@ -351,8 +373,10 @@ final class CodexMenuBarModel {
         return Date().timeIntervalSince(createdAt) < deviceAuthPollingConfiguration.timeoutSeconds
     }
 
-    private func recordFailure(_ failureClass: CodexRefreshBackoff.FailureClass, manual: Bool) {
-        refreshBackoff.recordFailure(failureClass, now: clock.now())
+    private func recordFailure(
+        _ failureClass: CodexRefreshBackoff.FailureClass, retryAfter: Date? = nil, manual: Bool
+    ) {
+        refreshBackoff.recordFailure(failureClass, retryAfter: retryAfter, now: clock.now())
         // The timer still waits for the interval that was right before this check.
         if manual, failureClass == .unreachable { restartRefreshLoop() }
     }
@@ -468,17 +492,23 @@ final class CodexMenuBarModel {
         checkPendingChatGPTSignIn()
     }
 
+    /// Whether the code is on the clipboard now.
+    @discardableResult
     func copyAuthCode(
         write: (String) -> Bool = { text in
             NSPasteboard.general.clearContents()
             return NSPasteboard.general.setString(text, forType: .string)
         }
-    ) {
-        guard let code = authDeviceCode, isCancellingPendingSignIn == false else { return }
-        _ = write(code)
-        // The button shows that the code was copied; a running check keeps its state.
-        guard isSigningIn == false else { return }
-        authSession.apply(.pollingPending(CodexSignInApprovalOutcome.codeCopied.message))
+    ) -> Bool {
+        guard let code = authDeviceCode, isCancellingPendingSignIn == false else { return false }
+        let copied = write(code)
+        // The button shows whether the code was copied; a running check keeps its state.
+        guard isSigningIn == false else { return copied }
+        // An error of an earlier check would hide what to do now.
+        if copied == false { dashboard.setError(nil) }
+        authSession.apply(.pollingPending(
+            copied ? CodexSignInApprovalOutcome.codeCopied.message : CodexSignInApprovalOutcome.copyFailedMessage))
+        return copied
     }
 
     func setLaunchAtLoginEnabled(
@@ -490,7 +520,7 @@ final class CodexMenuBarModel {
         launchAtLoginNeedsApproval = result.requiresApproval
 
         if result.requiresApproval {
-            launchAtLoginStatusMessage = "Allow Codexex under Login Items in System Settings."
+            launchAtLoginStatusMessage = Self.launchAtLoginApprovalMessage
         } else if let errorMessage = result.errorMessage, result.isEnabled != enabled {
             launchAtLoginStatusMessage = "Could not update launch at login. \(errorMessage)"
         } else {
@@ -499,17 +529,25 @@ final class CodexMenuBarModel {
     }
 
     /// The login item can be allowed or removed in System Settings.
-    func refreshLaunchAtLoginStatus(
-        isEnabled: Bool = CodexLaunchAtLoginManager.syncStoredState(),
-        requiresApproval: Bool = SMAppService.mainApp.status == .requiresApproval
-    ) {
+    func refreshLaunchAtLoginStatus() {
+        let status = loginItemStatus()
+        settingsStore.setLaunchAtLoginEnabled(status.isEnabled)
+        refreshLaunchAtLoginStatus(isEnabled: status.isEnabled, requiresApproval: status.requiresApproval)
+    }
+
+    func refreshLaunchAtLoginStatus(isEnabled: Bool, requiresApproval: Bool) {
         launchAtLoginEnabled = isEnabled
+        let wasWaitingForApproval = launchAtLoginNeedsApproval
+        launchAtLoginNeedsApproval = requiresApproval
         // An update failure stays visible; an approval instruction ends when no approval is pending.
-        if isEnabled || (launchAtLoginNeedsApproval && requiresApproval == false) {
-            launchAtLoginNeedsApproval = false
+        if requiresApproval {
+            launchAtLoginStatusMessage = Self.launchAtLoginApprovalMessage
+        } else if isEnabled || wasWaitingForApproval {
             launchAtLoginStatusMessage = nil
         }
     }
+
+    private static let launchAtLoginApprovalMessage = "Allow Codexex under Login Items in System Settings."
 
     func setAutoRefreshEnabled(_ enabled: Bool) {
         autoRefreshEnabled = enabled
@@ -552,11 +590,7 @@ final class CodexMenuBarModel {
             self.quotaNotificationsEnabled = granted
             self.settingsStore.setQuotaNotificationsEnabled(granted)
             if granted, let snapshot = self.snapshot {
-                await self.updateResetReminder(
-                    snapshot: snapshot,
-                    now: self.clock.now(),
-                    generation: self.refreshCoordinator.token()
-                )
+                await self.updateResetReminder(snapshot: snapshot, generation: self.refreshCoordinator.token())
             } else if granted == false {
                 self.cancelResetReminder()
             }
@@ -575,8 +609,8 @@ final class CodexMenuBarModel {
         if enabled == false { cancelResetReminder() }
         guard let snapshot else { return }
         let generation = refreshCoordinator.token()
-        Task { @MainActor [weak self, clock] in
-            await self?.updateResetReminder(snapshot: snapshot, now: clock.now(), generation: generation)
+        Task { @MainActor [weak self] in
+            await self?.updateResetReminder(snapshot: snapshot, generation: generation)
         }
     }
 
@@ -613,6 +647,7 @@ final class CodexMenuBarModel {
     private func setLocalUsageStopped(_ stopped: Bool) {
         isLocalUsageStopped = stopped
         settingsStore.setLocalUsageStopped(stopped)
+        if stopped == false { localIndexFailure = nil }
     }
 
     /// Repeated at each launch while local activity is stopped, in case the app ended before the file was gone.
@@ -620,12 +655,12 @@ final class CodexMenuBarModel {
         Task { @MainActor [weak self, localUsageProvider] in
             do {
                 try await localUsageProvider.deleteLocalUsageIndex()
+                self?.localIndexFailure = nil
             } catch {
                 CodexLog.refresh.error(
                     "local usage index deletion failed message=\(error.localizedDescription, privacy: .private)")
-                guard let self, self.isLocalUsageStopped, self.previewModeEnabled == false else { return }
-                self.dashboard.localUsageLoadState = .unavailable(
-                    "Local activity is off, but its saved index could not be deleted. Codexex tries again at the next launch.")
+                guard let self, self.isLocalUsageStopped else { return }
+                self.localIndexFailure = "Local activity is off, but its saved index could not be deleted. Codexex tries again at the next launch."
             }
         }
     }
@@ -698,7 +733,7 @@ final class CodexMenuBarModel {
     }
 
     func snoozeSummary(_ summary: PopupSummaryPresentation) {
-        let expiry = CodexSummarySnooze.expiryDate(snapshot: snapshot) ?? Date().addingTimeInterval(60 * 60)
+        let expiry = CodexSummarySnooze.expiryDate()
         let fingerprint = CodexSummarySnooze.fingerprint(for: summary)
         summarySnoozeFingerprint = fingerprint
         summarySnoozeExpiresAt = expiry
@@ -742,14 +777,14 @@ final class CodexMenuBarModel {
         previewModeEnabled = false
         apiMonitor.setPreview(false)
         authSession.apply(.previewDisabled)
-        dashboard.clearSnapshot(keepHistory: false, keepLocalUsage: false)
+        dashboard.clearSnapshot(keepLocalUsage: false)
         restartRefreshLoop()
         scheduleStaleDeadline()
 
         guard refreshAfterDisable else { return }
         let generation = refreshCoordinator.token()
         Task { @MainActor [weak self] in
-            await self?.loadHistoryOfLastAccount()
+            await self?.loadHistoryOfLastAccount(generation: generation)
             guard let self, self.refreshCoordinator.isCurrent(generation) else { return }
             await self.refreshNow(manual: true)
         }
@@ -784,7 +819,7 @@ final class CodexMenuBarModel {
                 guard self.refreshCoordinator.isCurrent(generation), self.isSigningOut else { return }
                 CodexLog.auth.log("signOut complete")
                 // The active subscription series leaves the display; it stays on disk under its own scope.
-                dashboard.clearSnapshot(keepHistory: false)
+                dashboard.clearSnapshot()
                 settingsStore.setLastAccountScope(nil)
                 cancelResetReminder()
                 authSession.apply(.signedOut("Signed out."))
@@ -803,6 +838,7 @@ final class CodexMenuBarModel {
     func beginAppReset() {
         didResetRemoveSignIn = false
         isResetInProgress = true
+        historyRepository.close()
         lifecycle.refreshLoopTask?.cancel()
         lifecycle.refreshLoopTask = nil
         lifecycle.localUsageTask?.cancel()
@@ -818,6 +854,7 @@ final class CodexMenuBarModel {
     func cancelAppReset() {
         guard isResetInProgress else { return }
         isResetInProgress = false
+        historyRepository.reopen(discardingUnsaved: didResetRemoveSignIn)
         // The reset stopped these, and their answers no longer count. Each can be started again.
         if didResetRemoveSignIn {
             forgetDeletedData()
@@ -853,7 +890,7 @@ final class CodexMenuBarModel {
         summarySnoozeFingerprint = settings.summarySnoozeFingerprint
         summarySnoozeExpiresAt = settings.summarySnoozeExpiresAt
         guard previewModeEnabled == false else { return }
-        dashboard.clearSnapshot(keepHistory: false, keepLocalUsage: false)
+        dashboard.clearSnapshot(keepLocalUsage: false)
         authSession.apply(.signedOut("Signed out."))
         // Leaving sample data makes the monitor read again what is saved, which can be nothing.
         apiMonitor.setPreview(true)
@@ -876,6 +913,8 @@ final class CodexMenuBarModel {
     func clearHelperStateForAppReset(
         clearWebsiteData: @MainActor () async -> Void = { await OpenAIBillingWebsiteData.clear() }
     ) async -> String? {
+        // A check can still be saving its reading, which would create the deleted folder again.
+        await historyRepository.finishRunningWrite()
         apiMonitor.setUnofficialBalanceEnabled(false)
         await clearWebsiteData()
         CodexLog.auth.log("reset helper sign-out start")
@@ -886,6 +925,13 @@ final class CodexMenuBarModel {
         do {
             try await service.signOut()
             didResetRemoveSignIn = true
+            // A cancelled scan can still save its index in the same folder. This waits for it.
+            do {
+                try await localUsageProvider.deleteLocalUsageIndex()
+                localIndexFailure = nil
+            } catch {
+                // An earlier failure stays shown, and the next launch tries again while reading is stopped.
+            }
             CodexLog.auth.log("reset helper sign-out complete")
             return nil
         } catch {
@@ -909,7 +955,7 @@ final class CodexMenuBarModel {
                 dashboard.setError(nil)
                 return
             }
-            dashboard.clearSnapshot(keepHistory: false)
+            dashboard.clearSnapshot()
             dashboard.setError(nil)
             cancelResetReminder()
             authSession.apply(CodexAuthFlow.signedOutEvent(for: response))
@@ -1084,29 +1130,33 @@ final class CodexMenuBarModel {
     ///
     /// Every reminder shares one system identifier, so updates run one at a time: a call left over
     /// from an earlier session finishes, and cleans up after itself, before a newer one schedules.
-    private func updateResetReminder(snapshot: CodexSnapshot, now: Date, generation: Int) async {
-        guard allowsResetReminder(generation: generation) else { return }
+    private func updateResetReminder(snapshot: CodexSnapshot, generation: Int) async {
+        guard allowsNotices(generation: generation) else { return }
         let previous = resetReminderUpdate
         let update = Task { @MainActor [weak self] in
             await previous?.value
-            await self?.applyResetReminder(snapshot: snapshot, now: now, generation: generation)
+            await self?.applyResetReminder(snapshot: snapshot, generation: generation)
         }
         resetReminderUpdate = update
         await update.value
     }
 
-    private func allowsResetReminder(generation: Int) -> Bool {
+    private func allowsNotices(generation: Int) -> Bool {
         refreshCoordinator.isCurrent(generation) && quotaNotificationsEnabled && previewModeEnabled == false
     }
 
-    private func applyResetReminder(snapshot: CodexSnapshot, now: Date, generation: Int) async {
-        guard allowsResetReminder(generation: generation),
+    private func applyResetReminder(snapshot: CodexSnapshot, generation: Int) async {
+        guard allowsNotices(generation: generation),
               let scheduler = notificationDelivery as? any CodexQuotaResetReminderScheduling else {
             return
         }
         // A reading that names no account says nothing about a reminder planned for a known one.
         guard snapshot.accountScope != nil || settingsStore.quotaNotificationReceipts.accountScope == nil else { return }
+        await settleUnconfirmedResetReminder(with: scheduler)
+        guard allowsNotices(generation: generation) else { return }
 
+        // Read here and not at the reading: saving it, or an earlier update, can outlast the reset.
+        let now = clock.now()
         // Worded without figures: usage can move, or the discreet preference can be turned on,
         // between scheduling and delivery.
         let preferences = settingsStore.quotaNotificationPreferences(discreet: true)
@@ -1138,13 +1188,15 @@ final class CodexMenuBarModel {
             now: now
         )
         // Recorded before the request, so a reminder the system accepted as the app quit can still be
-        // cancelled after a relaunch.
-        recordResetReminder(reminder, snapshot: snapshot)
+        // cancelled after a relaunch. Until the answer it is unconfirmed, unless the system already has the
+        // reminder for this reset.
+        recordResetReminder(
+            reminder, snapshot: snapshot, unconfirmed: receipts.hasDelivered(reminder.notification) == false)
         let accepted = await scheduler.scheduleResetReminder(reminder)
 
         // Signed out, switched to sample data or turned off while the system handled the request. That
         // may already have removed the receipt, so the request is removed without consulting it.
-        guard allowsResetReminder(generation: generation), isQuotaNotificationEnabled(.fiveHourResetSoon) else {
+        guard allowsNotices(generation: generation), isQuotaNotificationEnabled(.fiveHourResetSoon) else {
             removeResetReminder(from: scheduler)
             return
         }
@@ -1158,9 +1210,40 @@ final class CodexMenuBarModel {
     }
 
     /// The receipt also keeps a check inside the last minutes from announcing the same reset again.
-    private func recordResetReminder(_ reminder: CodexQuotaScheduledNotification, snapshot: CodexSnapshot) {
-        let receipts = quotaNotificationReceipts(for: snapshot)
-        settingsStore.setQuotaNotificationReceipts(receipts.recording(reminder.notification))
+    private func recordResetReminder(
+        _ reminder: CodexQuotaScheduledNotification, snapshot: CodexSnapshot, unconfirmed: Bool = false
+    ) {
+        let receipts = quotaNotificationReceipts(for: snapshot).recording(reminder.notification)
+        settingsStore.setQuotaNotificationReceipts(receipts.markingResetReminder(unconfirmed: unconfirmed))
+    }
+
+    /// The app quit while the system handled a request, so the receipt alone does not show whether a reminder
+    /// will arrive. Without this question, a check inside the last minutes would skip one that was never set.
+    /// Updates run one at a time, so no request of this run is open here.
+    private func settleUnconfirmedResetReminder(with scheduler: any CodexQuotaResetReminderScheduling) async {
+        let receipts = settingsStore.quotaNotificationReceipts
+        guard receipts.isResetReminderUnconfirmed,
+              let recorded = receipts.deliveredFingerprints[.fiveHourResetSoon] else { return }
+        let held = await scheduler.heldResetReminderFingerprints()
+        // Turned off or signed out during the question.
+        guard settingsStore.quotaNotificationReceipts == receipts else { return }
+        if held.contains(where: { CodexQuotaNotificationPlanner.nameSameReset($0, recorded) }) {
+            settingsStore.setQuotaNotificationReceipts(receipts.markingResetReminder(unconfirmed: false))
+        } else {
+            // What the system may still hold is for a reset that has since moved.
+            removeResetReminder(from: scheduler)
+        }
+    }
+
+    /// Turning the reminder off, signing out or changing the account forgets it at once, also while the system
+    /// still handles the request. If the app quits then, the system can keep a reminder that nothing records.
+    private func removeResetReminderLeftByAnEarlierRun() {
+        let isWanted = quotaNotificationsEnabled && previewModeEnabled == false
+            && isQuotaNotificationEnabled(.fiveHourResetSoon)
+        let isRecorded = settingsStore.quotaNotificationReceipts.deliveredFingerprints[.fiveHourResetSoon] != nil
+        guard isWanted == false || isRecorded == false,
+              let scheduler = notificationDelivery as? any CodexQuotaResetReminderScheduling else { return }
+        removeResetReminder(from: scheduler)
     }
 
     /// Removes the pending reset reminder and forgets it, so a later check can plan it again.
@@ -1180,28 +1263,46 @@ final class CodexMenuBarModel {
         )
     }
 
-    private func deliverQuotaNotificationsIfNeeded(snapshot: CodexSnapshot) async {
-        guard quotaNotificationsEnabled,
-              previewModeEnabled == false else {
-            return
+    /// Two accounts can have a notice of the same name, so deliveries run one at a time: one left over from an
+    /// earlier session takes its notice back before a newer one is handed over.
+    private func deliverQuotaNotificationsIfNeeded(snapshot: CodexSnapshot, generation: Int) async {
+        guard allowsNotices(generation: generation) else { return }
+        let previous = noticeDelivery
+        let delivery = Task { @MainActor [weak self] in
+            await previous?.value
+            await self?.deliverQuotaNotifications(snapshot: snapshot, generation: generation)
         }
+        noticeDelivery = delivery
+        await delivery.value
+    }
 
+    private func deliverQuotaNotifications(snapshot: CodexSnapshot, generation: Int) async {
+        guard allowsNotices(generation: generation) else { return }
+        let discreet = settingsStore.discreetSummariesEnabled
         let plan = CodexQuotaNotificationPlanner.plan(
             snapshot: snapshot,
             insights: dashboard.usageInsights,
-            preferences: settingsStore.quotaNotificationPreferences(
-                discreet: settingsStore.discreetSummariesEnabled),
+            preferences: settingsStore.quotaNotificationPreferences(discreet: discreet),
             receipts: quotaNotificationReceipts(for: snapshot),
-            now: snapshot.capturedAt
+            now: clock.now()
         )
-        guard plan.notifications.isEmpty == false else { return }
-
-        let results = await notificationDelivery.deliver(plan.notifications)
-        var receipts = quotaNotificationReceipts(for: snapshot)
-        for result in results where result.delivered {
-            receipts = receipts.recording(result.notification)
+        for notification in plan.notifications {
+            // Signed out, switched to sample data, turned off or made discreet, also while macOS handles a notice.
+            func isWanted() -> Bool {
+                allowsNotices(generation: generation) && isQuotaNotificationEnabled(notification.kind)
+                    && settingsStore.discreetSummariesEnabled == discreet
+            }
+            guard isWanted() else { continue }
+            let results = await notificationDelivery.deliver([notification])
+            guard results.contains(where: \.delivered) else { continue }
+            if isWanted() {
+                let receipts = quotaNotificationReceipts(for: snapshot)
+                settingsStore.setQuotaNotificationReceipts(receipts.recording(notification))
+            } else {
+                // Without a receipt, a later check can announce it again.
+                notificationDelivery.remove(notification)
+            }
         }
-        settingsStore.setQuotaNotificationReceipts(receipts)
     }
 
     func refreshNotificationAuthorization(requestIfNeeded: Bool = false) {
@@ -1307,9 +1408,11 @@ final class CodexMenuBarModel {
             lifecycle.deviceAuthPollTask = nil
             // Only the next reading names this account; what is shown or remembered can belong to another one.
             settingsStore.setLastAccountScope(nil)
-            dashboard.clearSnapshot(keepHistory: false)
+            dashboard.clearSnapshot()
             authSession.apply(.signedIn)
             completeOnboarding()
+            // A wait that OpenAI asked for concerned the previous account.
+            refreshBackoff = CodexRefreshBackoff()
             CodexLog.auth.log("sign-in complete; refreshing snapshot")
             await refreshNow(manual: true)
             return .signedIn
@@ -1340,7 +1443,9 @@ final class CodexMenuBarModel {
 }
 
 private struct PendingSignInStillWaiting: Error {}
-private struct HelperOperationTimedOut: Error {}
+private struct HelperOperationTimedOut: LocalizedError {
+    var errorDescription: String? { CodexXPCClient.silenceMessage }
+}
 
 struct CodexMenuBarClock: Sendable {
     let now: @Sendable () -> Date
@@ -1366,31 +1471,57 @@ struct CodexDeviceAuthPollingConfiguration: Sendable, Equatable {
     )
 }
 
+/// Waits no longer than `timeout`, also when the operation ignores its cancel. What it returns later counts no more.
+@MainActor
 private func withHelperTimeout<T: Sendable>(
     _ timeout: Duration,
     operation: @escaping @MainActor () async throws -> T,
     onTimeout: @escaping @MainActor () -> Void
 ) async throws -> T {
-    try await withThrowingTaskGroup(of: T.self) { group in
-        group.addTask {
-            try await operation()
-        }
-        group.addTask {
-            try await Task.sleep(for: timeout)
-            throw HelperOperationTimedOut()
-        }
-
+    let answer = HelperAnswer<T>()
+    let call = Task {
         do {
-            let value = try await group.next()!
-            group.cancelAll()
-            return value
-        } catch is HelperOperationTimedOut {
-            group.cancelAll()
-            await onTimeout()
-            throw HelperOperationTimedOut()
+            answer.settle(.success(try await operation()))
         } catch {
-            group.cancelAll()
-            throw error
+            answer.settle(.failure(error))
+        }
+    }
+    let limit = Task {
+        try await Task.sleep(for: timeout)
+        guard answer.settle(.failure(HelperOperationTimedOut())) else { return }
+        call.cancel()
+        onTimeout()
+    }
+    defer { limit.cancel() }
+    return try await withTaskCancellationHandler {
+        try await withCheckedThrowingContinuation { answer.wait($0) }
+    } onCancel: {
+        call.cancel()
+        Task { @MainActor in answer.settle(.failure(CancellationError())) }
+    }
+}
+
+/// The first result of a call that has a time limit.
+@MainActor
+private final class HelperAnswer<T: Sendable> {
+    private var result: Result<T, any Error>?
+    private var waiter: CheckedContinuation<T, any Error>?
+
+    /// False if there already was a result.
+    @discardableResult
+    func settle(_ result: Result<T, any Error>) -> Bool {
+        guard self.result == nil else { return false }
+        self.result = result
+        waiter?.resume(with: result)
+        waiter = nil
+        return true
+    }
+
+    func wait(_ continuation: CheckedContinuation<T, any Error>) {
+        if let result {
+            continuation.resume(with: result)
+        } else {
+            waiter = continuation
         }
     }
 }

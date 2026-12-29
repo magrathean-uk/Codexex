@@ -40,7 +40,8 @@ enum CodexLocalIntelligence {
         case .safe:
             "Safe"
         case .tooEarly:
-            "Learning"
+            // More readings do not end a pause, so it is not called learning.
+            weekly?.evidence == .historyUnavailable ? "Paused" : "Learning"
         }
 
         let rangeText = weekly.flatMap(likelyRangeText)
@@ -129,6 +130,9 @@ enum CodexLocalIntelligence {
         }
         if let weekly, weekly.isUsedUp {
             return "Used up"
+        }
+        if burnSignal == nil, weekly?.evidence == .historyUnavailable {
+            return "History unavailable"
         }
         return rangeText ?? burnSignal?.title ?? weekly?.confidence.label ?? "Learning"
     }

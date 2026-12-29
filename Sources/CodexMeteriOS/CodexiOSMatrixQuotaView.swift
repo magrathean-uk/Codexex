@@ -55,7 +55,7 @@ struct CodexiOSMatrixQuotaView: View {
     @State private var dragStartSpeed = matrixDefaultSpeedMultiplier
     @State private var density = matrixDefaultDensity
     @State private var dragStartDensity = matrixDefaultDensity
-    @State private var dragAxis: MatrixDragAxis?
+    @State private var dragAxisLock = MatrixDragAxisLock()
     @State private var phaseAnchor = MatrixPhaseAnchor(
         time: Date().timeIntervalSinceReferenceDate,
         basePhase: 0,
@@ -212,10 +212,7 @@ struct CodexiOSMatrixQuotaView: View {
     private var dragGesture: some Gesture {
         DragGesture(minimumDistance: 4)
             .onChanged { value in
-                // One parameter per gesture: the first movement picks the axis and a diagonal drag keeps it.
-                let axis = dragAxis ?? MatrixDragAxis.dominant(for: value.translation)
-                dragAxis = axis
-                switch axis {
+                switch dragAxisLock.axis(for: value.translation) {
                 case .horizontal:
                     density = matrixDensity(from: dragStartDensity, horizontalTranslation: value.translation.width)
                 case .vertical:
@@ -223,7 +220,7 @@ struct CodexiOSMatrixQuotaView: View {
                 }
             }
             .onEnded { _ in
-                dragAxis = nil
+                dragAxisLock.release()
                 dragStartSpeed = speedMultiplier
                 dragStartDensity = density
             }

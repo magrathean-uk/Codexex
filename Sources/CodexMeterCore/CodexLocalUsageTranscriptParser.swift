@@ -51,25 +51,25 @@ private extension CodexLocalUsageParserState {
         if raw.type == "session_meta" {
             // A forked session starts with its own header; the history it copies repeats the parent's.
             guard sessionID == nil else { return nil }
-            sessionID = raw.payload.id?.boundedNonEmpty(maxCharacters: 512)
-            forkedFromID = raw.payload.forkedFromID?.boundedNonEmpty(maxCharacters: 512)
-            projectPath = raw.payload.cwd?.boundedNonEmpty(maxCharacters: 1_024) ?? projectPath
+            sessionID = raw.payload.id?.value?.boundedNonEmpty(maxCharacters: 512)
+            forkedFromID = raw.payload.forkedFromID?.value?.boundedNonEmpty(maxCharacters: 512)
+            projectPath = raw.payload.cwd?.value?.boundedNonEmpty(maxCharacters: 1_024) ?? projectPath
             return nil
         }
 
         if raw.type == "turn_context" {
-            let nextTurnID = raw.payload.turnID?.boundedNonEmpty(maxCharacters: 512) ?? turnID
+            let nextTurnID = raw.payload.turnID?.value?.boundedNonEmpty(maxCharacters: 512) ?? turnID
             if nextTurnID != turnID {
                 currentTurnCommandCount = 0
             }
             turnID = nextTurnID
-            projectPath = raw.payload.cwd?.boundedNonEmpty(maxCharacters: 1_024) ?? projectPath
-            model = raw.payload.model?.boundedNonEmpty(maxCharacters: 256) ?? model
+            projectPath = raw.payload.cwd?.value?.boundedNonEmpty(maxCharacters: 1_024) ?? projectPath
+            model = raw.payload.model?.value?.boundedNonEmpty(maxCharacters: 256) ?? model
             return nil
         }
 
-        if raw.payload.type == "exec_command_end",
-           let currentTurn = raw.payload.turnID?.boundedNonEmpty(maxCharacters: 512) ?? turnID {
+        if raw.payload.type?.value == "exec_command_end",
+           let currentTurn = raw.payload.turnID?.value?.boundedNonEmpty(maxCharacters: 512) ?? turnID {
             if currentTurn != turnID {
                 turnID = currentTurn
                 currentTurnCommandCount = 0
@@ -78,7 +78,7 @@ private extension CodexLocalUsageParserState {
             return nil
         }
 
-        guard raw.payload.type == "token_count",
+        guard raw.payload.type?.value == "token_count",
               let timestamp = parseDate(raw.timestamp),
               let usage = raw.payload.info?.lastTokenUsage,
               usage.hasAnyTokens else {
@@ -86,7 +86,7 @@ private extension CodexLocalUsageParserState {
         }
 
         let tokens = usage.tokens
-        let rowTotal = raw.payload.info?.totalTokenUsage?.contextTokens
+        let rowTotal = raw.payload.info?.totalTokenUsage?.cumulativeTotal
         let isRepeated = rowTotal != nil && rowTotal == cumulativeTotalTokens
         cumulativeTotalTokens = rowTotal
         // Codex writes the row again when only the limits have changed. The row after a compaction has
@@ -95,25 +95,25 @@ private extension CodexLocalUsageParserState {
             return nil
         }
 
-        let entryTurnID = raw.payload.turnID?.boundedNonEmpty(maxCharacters: 512) ?? turnID
-        let entrySessionID = raw.payload.sessionID?.boundedNonEmpty(maxCharacters: 512)
+        let entryTurnID = raw.payload.turnID?.value?.boundedNonEmpty(maxCharacters: 512) ?? turnID
+        let entrySessionID = raw.payload.sessionID?.value?.boundedNonEmpty(maxCharacters: 512)
             ?? sessionID
             ?? sessionIDFromSourcePath(sourcePath)
             ?? "\(sourcePath)#\(lineNumber)"
-        let entryProjectPath = raw.payload.cwd?.boundedNonEmpty(maxCharacters: 1_024) ?? projectPath
-        let entryModel = raw.payload.model?.boundedNonEmpty(maxCharacters: 256) ?? model ?? "unknown"
+        let entryProjectPath = raw.payload.cwd?.value?.boundedNonEmpty(maxCharacters: 1_024) ?? projectPath
+        let entryModel = raw.payload.model?.value?.boundedNonEmpty(maxCharacters: 256) ?? model ?? "unknown"
         var commandCount = 0
         if entryTurnID == turnID {
             // The summaries add up all rows, so a command belongs to one row only.
             commandCount = currentTurnCommandCount
             currentTurnCommandCount = 0
         }
-        let contextWindowPercent = raw.payload.info?.modelContextWindow.flatMap { window -> Double? in
+        let contextWindowPercent = raw.payload.info?.modelContextWindow?.value.flatMap { window -> Double? in
             guard window > 0 else { return nil }
             return min(100, (Double(usage.contextTokens) / Double(window)) * 100)
         }
 
-        let rawRateLimits = raw.payload.rateLimits ?? raw.rateLimits
+        let rawRateLimits = raw.payload.rateLimits?.value ?? raw.rateLimits?.value
         let rateLimits = rawRateLimits?.summary(contextWindowPercent: contextWindowPercent)
             ?? contextWindowPercent.map {
                 CodexLocalRateLimits(primary: nil, secondary: nil, planType: nil, contextWindowPercent: $0)
@@ -142,16 +142,30 @@ private extension CodexLocalUsageParserState {
 
     private func parseDate(_ value: String?) -> Date? {
         guard let value else { return nil }
-        return (try? Self.fractionalISO8601.parse(value)) ?? (try? Self.plainISO8601.parse(value))
+        guard let date = (try? Self.fractionalISO8601.parse(value)) ?? (try? Self.plainISO8601.parse(value)) else {
+            return nil
+        }
+        // The date as the saved index gives it back, so that rows of one moment stay equal after a relaunch.
+        return Date(timeIntervalSince1970: date.timeIntervalSince1970)
     }
 
+}
+
+/// An optional value that must not make the whole line, and the usage on it, unreadable.
+/// Nil when it has another type.
+private struct Readable<Value: Decodable>: Decodable {
+    let value: Value?
+
+    init(from decoder: Decoder) throws {
+        value = try? Value(from: decoder)
+    }
 }
 
 private struct RawLine: Decodable {
     let timestamp: String?
     let type: String?
     let payload: RawPayload
-    let rateLimits: RawRateLimits?
+    let rateLimits: Readable<RawRateLimits>?
 
     enum CodingKeys: String, CodingKey {
         case timestamp
@@ -165,31 +179,31 @@ private struct RawLine: Decodable {
         timestamp = try container.decodeIfPresent(String.self, forKey: .timestamp)
         type = try container.decodeIfPresent(String.self, forKey: .type)
         payload = try container.decodeIfPresent(RawPayload.self, forKey: .payload) ?? RawPayload()
-        rateLimits = try container.decodeIfPresent(RawRateLimits.self, forKey: .rateLimits)
+        rateLimits = try container.decodeIfPresent(Readable<RawRateLimits>.self, forKey: .rateLimits)
     }
 }
 
 private struct RawPayload: Decodable {
-    let id: String?
-    let type: String?
-    let sessionID: String?
-    let forkedFromID: String?
-    let turnID: String?
-    let cwd: String?
-    let model: String?
+    let id: Readable<String>?
+    let type: Readable<String>?
+    let sessionID: Readable<String>?
+    let forkedFromID: Readable<String>?
+    let turnID: Readable<String>?
+    let cwd: Readable<String>?
+    let model: Readable<String>?
     let info: RawInfo?
-    let rateLimits: RawRateLimits?
+    let rateLimits: Readable<RawRateLimits>?
 
     init(
-        id: String? = nil,
-        type: String? = nil,
-        sessionID: String? = nil,
-        forkedFromID: String? = nil,
-        turnID: String? = nil,
-        cwd: String? = nil,
-        model: String? = nil,
+        id: Readable<String>? = nil,
+        type: Readable<String>? = nil,
+        sessionID: Readable<String>? = nil,
+        forkedFromID: Readable<String>? = nil,
+        turnID: Readable<String>? = nil,
+        cwd: Readable<String>? = nil,
+        model: Readable<String>? = nil,
         info: RawInfo? = nil,
-        rateLimits: RawRateLimits? = nil
+        rateLimits: Readable<RawRateLimits>? = nil
     ) {
         self.id = id
         self.type = type
@@ -218,7 +232,7 @@ private struct RawPayload: Decodable {
 private struct RawInfo: Decodable {
     let lastTokenUsage: RawTokenUsage?
     let totalTokenUsage: RawTokenUsage?
-    let modelContextWindow: Int?
+    let modelContextWindow: Readable<Int>?
 
     enum CodingKeys: String, CodingKey {
         case lastTokenUsage = "last_token_usage"
@@ -240,6 +254,14 @@ private struct RawTokenUsage: Decodable {
 
     var contextTokens: Int {
         max(0, totalTokens ?? codexSaturatingNonnegativeAdd(inputTokens ?? 0, outputTokens ?? 0))
+    }
+
+    /// What the session has used in total, or nil when the row does not say. A request has just used
+    /// tokens, so zero is not a real total, and half of a sum can stay equal while the other half grows.
+    var cumulativeTotal: Int? {
+        guard totalTokens != nil || (inputTokens != nil && outputTokens != nil),
+              contextTokens > 0 else { return nil }
+        return contextTokens
     }
 
     var tokens: CodexLocalTokenUsage {
@@ -266,15 +288,15 @@ private struct RawTokenUsage: Decodable {
 }
 
 private struct RawRateLimits: Decodable {
-    let primary: RawRateLimitWindow?
-    let secondary: RawRateLimitWindow?
-    let planType: String?
+    let primary: Readable<RawRateLimitWindow>?
+    let secondary: Readable<RawRateLimitWindow>?
+    let planType: Readable<String>?
 
     func summary(contextWindowPercent: Double?) -> CodexLocalRateLimits {
         CodexLocalRateLimits(
-            primary: primary?.summary,
-            secondary: secondary?.summary,
-            planType: planType?.boundedNonEmpty(maxCharacters: 128),
+            primary: primary?.value?.summary,
+            secondary: secondary?.value?.summary,
+            planType: planType?.value?.boundedNonEmpty(maxCharacters: 128),
             contextWindowPercent: contextWindowPercent
         )
     }
@@ -287,15 +309,16 @@ private struct RawRateLimits: Decodable {
 }
 
 private struct RawRateLimitWindow: Decodable {
+    /// A window whose percentage cannot be read is unavailable as a whole, and not at zero.
     let usedPercent: Double?
-    let windowMinutes: Int?
-    let resetsAt: Double?
+    let windowMinutes: Readable<Int>?
+    let resetsAt: Readable<Double>?
 
     var summary: CodexLocalRateLimitWindow {
         CodexLocalRateLimitWindow(
-            usedPercent: usedPercent ?? 0,
-            windowMinutes: windowMinutes,
-            resetsAt: resetsAt.map(Date.init(timeIntervalSince1970:))
+            usedPercent: usedPercent,
+            windowMinutes: windowMinutes?.value,
+            resetsAt: resetsAt?.value.map(Date.init(timeIntervalSince1970:))
         )
     }
 

@@ -163,7 +163,11 @@ struct OpenAIMonitorView: View {
                     if let impact = monitor.replacementImpact(for: kind) { Text(impact).font(.caption).foregroundStyle(.secondary) }
                     if let kind = monitor.pendingReplacementKind { ProgressView("Verifying \(OpenAIReplacementImpact.name(kind)); the saved connection stays in use…").controlSize(.small) }
                     else if isVerifyingFirstKey { ProgressView("Verifying…").controlSize(.small) }
-                    if let error = monitor.replacementError { Text(error).font(.caption).foregroundStyle(.red) }
+                    if let error = monitor.replacementError {
+                        Text(error).font(.caption).foregroundStyle(.red)
+                        Button("Dismiss") { monitor.dismissReplacementError(); key = "" }
+                            .accessibilityLabel("Dismiss the failed replacement")
+                    }
                     HStack {
                         Button("Save and verify") {
                             if monitor.hasKey { confirmingReplacement = true } else { saveKey() }

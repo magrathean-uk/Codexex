@@ -113,8 +113,9 @@ final class CodexiOSDesignRenderTests: XCTestCase {
                     let name = "\(fixtureName)-\(configuration.name)-\(scheme == .dark ? "dark" : "light")"
                     let image = try await capture(view, configuration: configuration, scheme: scheme, defaults: defaults,
                         scrollToBottom: fixtureName == "settings-bottom")
-                    let png = try XCTUnwrap(image.pngData())
-                    if let output { try png.write(to: output.appendingPathComponent(name + ".png"), options: .atomic) }
+                    if let output {
+                        try XCTUnwrap(image.pngData()).write(to: output.appendingPathComponent(name + ".png"), options: .atomic)
+                    }
                     let attachment = XCTAttachment(image: image)
                     attachment.name = name
                     attachment.lifetime = .keepAlways

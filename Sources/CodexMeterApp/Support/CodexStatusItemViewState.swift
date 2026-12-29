@@ -78,12 +78,13 @@ struct CodexStatusItemViewState: Equatable {
             : signedOut ? "Not signed in"
             : model.snapshot == nil ? "No reading" : "Live"
         hasError = model.lastError != nil
-        nextTimedUpdate = StatusBarLabel.nextTitleChange(
+        let awaited = StatusBarLabel.awaitedResets(
             snapshot: model.snapshot,
             showFiveHour: model.showFiveHourInMenubar,
             showWeekly: model.showWeeklyInMenubar,
             now: now
         )
+        nextTimedUpdate = StatusBarLabel.nextTitleChange(awaited: awaited, now: now)
         let baseTitle = StatusBarLabel.makeTitle(
             snapshot: model.snapshot,
             isRefreshing: model.isRefreshing,
@@ -93,6 +94,7 @@ struct CodexStatusItemViewState: Equatable {
             showWeekly: model.showWeeklyInMenubar,
             insights: model.usageInsights,
             isSignedOut: signedOut,
+            awaited: awaited,
             now: now
         )
         let sourcedTitle = model.previewModeEnabled ? "Sample " + baseTitle : baseTitle
@@ -133,6 +135,7 @@ struct CodexPopupSizingState: Equatable {
     let isAPIOnly: Bool
     let hasError: Bool
     let hasHistoryFailure: Bool
+    let hasUnassignedHistory: Bool
     let appearance: CodexAppearanceMode
     /// The room on the screen that holds the menu bar item, which differs between displays.
     let maxHeight: CGFloat
@@ -151,6 +154,7 @@ struct CodexPopupSizingState: Equatable {
         isAPIOnly = false
         hasError = false
         hasHistoryFailure = false
+        hasUnassignedHistory = false
         appearance = .system
         maxHeight = 0
     }
@@ -165,9 +169,10 @@ struct CodexPopupSizingState: Equatable {
         hasLocalUsageCard = model.localUsageSummary != nil
         limitCount = model.snapshot?.limits.count ?? 0
         hasHistory = model.usageHistory.isEmpty == false
-        hasVisibleSummary = model.popupSummary != nil && model.isCurrentSummarySnoozed == false
+        hasVisibleSummary = model.popupSummary.map { !model.isSummarySnoozed($0) } ?? false
         hasError = model.lastError != nil || model.apiMonitor.error != nil
         hasHistoryFailure = model.usageHistoryFailure != nil
+        hasUnassignedHistory = !model.previewModeEnabled && model.unassignedHistoryCount > 0
         appearance = model.appearanceMode
     }
 }

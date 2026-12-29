@@ -116,7 +116,7 @@ public struct OpenAIAPIClient: Sendable {
         let usagePages = try await pages(path: "/v1/organization/usage/completions", key: key, start: usageStart, end: now, width: "1h", groupBy: "model", limit: "48")
         let costPages = try await pages(path: "/v1/organization/costs", key: key, start: costStart, end: now, width: "1d", groupBy: nil, limit: "7")
         var usage = OpenAIAPIUsage()
-        for result in usagePages.flatMap(\.data).flatMap(\.results) {
+        for result in usagePages.lazy.flatMap(\.data).flatMap(\.results) {
             guard let input = result.inputTokens, let output = result.outputTokens, let count = result.requests,
                   input >= 0, output >= 0, count >= 0, (result.cachedInputTokens ?? 0) >= 0 else { throw OpenAIAPIError.malformedResponse }
             try Self.add(input, to: &usage.inputTokens)
@@ -133,7 +133,7 @@ public struct OpenAIAPIClient: Sendable {
             usage.byModel[model] = modelCount
         }
         var costs: [String: Decimal] = [:]
-        for result in costPages.flatMap(\.data).flatMap(\.results) {
+        for result in costPages.lazy.flatMap(\.data).flatMap(\.results) {
             guard let amount = result.amount, amount.currency.utf8.count == 3,
                   amount.currency.unicodeScalars.allSatisfy({ (65...90).contains($0.value) || (97...122).contains($0.value) }),
                   !amount.value.isNaN else { throw OpenAIAPIError.malformedResponse }
@@ -185,8 +185,13 @@ public struct OpenAIAPIClient: Sendable {
         let response: HTTPURLResponse
         try Task.checkCancellation()
         do { (data, response) = try await transport(request) }
-        catch is CancellationError { throw CancellationError() }
-        catch { throw OpenAIAPIError.unavailable }
+        catch {
+            // URLSession reports a cancelled request as a URL error, which is not a connection problem.
+            if Task.isCancelled || error is CancellationError || (error as? URLError)?.code == .cancelled { throw CancellationError() }
+            throw OpenAIAPIError.unavailable
+        }
+        // A transport can still finish after the cancellation, and its answer must not become a result.
+        try Task.checkCancellation()
         guard response.url?.scheme == "https", response.url?.host == "api.openai.com", response.url?.port == nil else { throw OpenAIAPIError.unavailable }
         switch response.statusCode {
         case 200: guard data.count <= 8_388_608 else { throw OpenAIAPIError.malformedResponse }; return data

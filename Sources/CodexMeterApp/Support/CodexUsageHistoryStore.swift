@@ -107,6 +107,41 @@ private struct CodexUsageHistoryFileMark: Equatable {
 
 private struct CodexOversizedHistoryError: Error {}
 
+/// Whether the store may use its file. It answers at once, also while the store is busy, so a call that
+/// waits its turn finds it closed.
+private final class CodexUsageHistoryGate: @unchecked Sendable {
+    private let lock = NSLock()
+    private var isClosed = false
+    private var discardsUnsaved = false
+    private var generation = 0
+
+    var currentGeneration: Int { lock.withLock { generation } }
+
+    func close() {
+        lock.withLock {
+            isClosed = true
+            generation += 1
+        }
+    }
+
+    func reopen(discardingUnsaved: Bool) {
+        lock.withLock {
+            isClosed = false
+            if discardingUnsaved { discardsUnsaved = true }
+        }
+    }
+
+    /// Nil while closed, and for work asked for before the last close. Otherwise whether to forget what is only
+    /// in memory, which is asked for once.
+    func enter(generation asked: Int?) -> Bool? {
+        lock.withLock {
+            guard isClosed == false, asked == nil || asked == generation else { return nil }
+            defer { discardsUnsaved = false }
+            return discardsUnsaved
+        }
+    }
+}
+
 /// One entry of a damaged file. An entry that cannot be read does not take the others with it.
 private struct CodexRescuedHistoryEntry: Decodable {
     let sample: CodexUsageHistorySample?
@@ -126,7 +161,8 @@ actor CodexUsageHistoryStore {
     private let compactedBucketDuration: TimeInterval = 30 * 60
     private let duplicateSampleInterval: TimeInterval = 15 * 60
     private let hardSampleCap = 10_000
-    private let maximumHistoryFileBytes: UInt64 = 32 * 1_024 * 1_024
+    /// For reading and writing: a larger file would be set aside as damaged at the next start.
+    private let maximumHistoryFileBytes: UInt64
     private let unsavedSampleCap = 1_000
     private var persistenceFailureDescription: String?
     /// Set when a damaged file was replaced, and handed out once.
@@ -135,6 +171,7 @@ actor CodexUsageHistoryStore {
     private var cached: (mark: CodexUsageHistoryFileMark, samples: [CodexUsageHistorySample])?
     /// Readings that no save has stored yet. They join the file with the next save that works.
     private var unsavedSamples: [CodexUsageHistorySample] = []
+    private nonisolated let gate = CodexUsageHistoryGate()
 
     /// The last file that could not be decoded. Deleted by `clear()` and once every reading in it has expired.
     private var damagedFileURL: URL {
@@ -144,9 +181,11 @@ actor CodexUsageHistoryStore {
     init(
         fileManager: FileManager = .default,
         fileURL: URL? = nil,
-        secureParentDirectory: Bool? = nil
+        secureParentDirectory: Bool? = nil,
+        maximumFileBytes: UInt64 = 32 * 1_024 * 1_024
     ) {
         self.fileManager = fileManager
+        self.maximumHistoryFileBytes = maximumFileBytes
         self.secureParentDirectory = secureParentDirectory ?? (fileURL == nil)
         if let fileURL {
             self.fileURL = fileURL
@@ -159,11 +198,39 @@ actor CodexUsageHistoryStore {
         self.fileURL = directory.appendingPathComponent("usage-history.json")
     }
 
+    /// Keeps the file and its folder untouched from now on, because a reset is about to delete them. One call
+    /// can still be running: `finishRunningCall()` returns after it.
+    nonisolated func close() { gate.close() }
+
+    /// The reset did not finish. `discardingUnsaved` forgets the readings in memory, because the reset had
+    /// already deleted data and they must not come back with the next save.
+    nonisolated func reopen(discardingUnsaved: Bool) { gate.reopen(discardingUnsaved: discardingUnsaved) }
+
+    /// Take this when work is asked for and pass it on. A later close then rejects the work, also after a reopen.
+    nonisolated var generation: Int { gate.currentGeneration }
+
+    /// Each call uses the file without giving way to another one, so this one comes after a call that runs now.
+    func finishRunningCall() {}
+
+    /// False while the store is closed, and for work from before the last close.
+    private func enter(generation: Int? = nil) -> Bool {
+        guard let discardsUnsaved = gate.enter(generation: generation) else { return false }
+        if discardsUnsaved {
+            unsavedSamples.removeAll()
+            cached = nil
+            persistenceFailureDescription = nil
+            damageReport = nil
+        }
+        return true
+    }
+
     /// Samples for one account. With no active account the series is empty; other accounts'
     /// samples and unassigned legacy samples stay on disk but are never returned here.
-    func load(now: Date = Date(), scope: CodexAccountScope?) async -> [CodexUsageHistorySample] {
+    func load(
+        now: Date = Date(), scope: CodexAccountScope?, generation: Int? = nil
+    ) async -> [CodexUsageHistorySample] {
         // Without an account the file is read as well, so that expired readings leave it.
-        let samples = loadSamples(now: now, scope: scope)
+        let samples = loadSamples(now: now, scope: scope, generation: generation)
         guard let scope else { return [] }
         return samples.filter { $0.accountScope == scope.rawValue }
     }
@@ -177,8 +244,21 @@ actor CodexUsageHistoryStore {
         )
     }
 
-    func appendResult(snapshot: CodexSnapshot, now: Date = Date()) async -> CodexUsageHistoryResult {
-        let samples = await append(snapshot: snapshot, now: now)
+    /// `loadResult` for the launch, before the first check. The report of a damaged file is handed out only
+    /// once, so it is left for that check.
+    func launchResult(now: Date = Date(), scope: CodexAccountScope?) async -> CodexUsageHistoryResult {
+        let samples = await load(now: now, scope: scope)
+        return CodexUsageHistoryResult(
+            samples: samples,
+            failure: scope == nil ? nil : persistenceFailure(),
+            unassignedCount: unassignedCount
+        )
+    }
+
+    func appendResult(
+        snapshot: CodexSnapshot, now: Date = Date(), generation: Int? = nil
+    ) async -> CodexUsageHistoryResult {
+        let samples = await append(snapshot: snapshot, now: now, generation: generation)
         return CodexUsageHistoryResult(samples: samples, failure: takeFailure(), unassignedCount: unassignedCount)
     }
 
@@ -187,17 +267,23 @@ actor CodexUsageHistoryStore {
         loadSamples(now: now, scope: nil)
     }
 
-    private func loadSamples(now: Date, scope: CodexAccountScope?) -> [CodexUsageHistorySample] {
+    private func loadSamples(
+        now: Date, scope: CodexAccountScope?, generation: Int? = nil
+    ) -> [CodexUsageHistorySample] {
+        guard enter(generation: generation) else { return [] }
         do {
             return try withExclusiveFileLock {
-                removeExpiredDamagedCopyLocked()
+                removeExpiredDamagedCopyLocked(now: now)
                 let stored = try readSamplesLocked()
-                let samples = trim(assigningEarlierReadings(in: addingUnsaved(to: stored), to: scope), now: now)
-                // Readings from the future mean that the clock is behind, so this is no moment to delete any.
-                let clockIsBehind = stored.contains { $0.capturedAt > now.addingTimeInterval(futureTolerance) }
-                if samples != stored, clockIsBehind == false {
-                    saveLocked(samples)
-                } else if clockIsBehind == false {
+                let known = addingUnsaved(to: stored)
+                let assigned = assigningEarlierReadings(in: known, to: scope)
+                let samples = trim(assigned, now: now)
+                let kept = samples + readingsAheadOfClock(in: assigned, now: now)
+                if kept != stored {
+                    // Without a save the file still offers the earlier readings to every workspace, so none gets them.
+                    // A save that does not fit still stores the new marks, which the cache then holds.
+                    guard saveLocked(kept, assigned: assigned, now: now) else { return trim(addingUnsaved(to: cached?.samples ?? stored), now: now, includeSavedLatest: true) }
+                } else {
                     unsavedSamples.removeAll()
                     persistenceFailureDescription = nil
                 }
@@ -205,18 +291,22 @@ actor CodexUsageHistoryStore {
             }
         } catch {
             recordPersistenceFailure(error, operation: "load")
-            return trim(assigningEarlierReadings(in: addingUnsaved(to: cached?.samples ?? []), to: scope), now: now)
+            return trim(addingUnsaved(to: cached?.samples ?? []), now: now)
         }
     }
 
-    func append(snapshot: CodexSnapshot, now: Date = Date()) async -> [CodexUsageHistorySample] {
+    func append(
+        snapshot: CodexSnapshot, now: Date = Date(), generation: Int? = nil
+    ) async -> [CodexUsageHistorySample] {
         let fiveHour = snapshot.codexLimit?.fiveHourWindow.map(CodexUsageHistoryWindow.init(from:))
         let weekly = snapshot.codexLimit?.weeklyWindow.map(CodexUsageHistoryWindow.init(from:))
         let codexCreditsBalance = snapshot.codexLimit?.credits?.balance
         let scope = snapshot.accountScope
-        // A reading without an account identity cannot be attributed, so it is not recorded.
-        guard let scope else { return [] }
-        guard fiveHour != nil || weekly != nil else { return await load(now: now, scope: scope) }
+        // A reading without an account identity cannot be attributed, so it is not recorded. What has expired
+        // still leaves the file.
+        guard let scope else { return await load(now: now, scope: nil, generation: generation) }
+        guard fiveHour != nil || weekly != nil else { return await load(now: now, scope: scope, generation: generation) }
+        guard enter(generation: generation) else { return [] }
 
         let newSample = CodexUsageHistorySample(
             capturedAt: snapshot.capturedAt,
@@ -229,16 +319,27 @@ actor CodexUsageHistoryStore {
 
         do {
             return try withExclusiveFileLock {
-                let known = addingUnsaved(to: try readSamplesLocked())
+                removeExpiredDamagedCopyLocked(now: now)
+                let stored = try readSamplesLocked()
+                let known = addingUnsaved(to: stored)
                 let takesOverReadings = holdsEarlierReadings(known, of: scope)
-                var samples = trim(assigningEarlierReadings(in: known, to: scope), now: now)
+                var assigned = assigningEarlierReadings(in: known, to: scope)
+                var samples = trim(assigned, now: now)
                 let existing = samples.last { $0.accountScope == newSample.accountScope }
                 if shouldSkipAppend(existing: existing, incoming: newSample) == false {
                     keepUntilSaved(newSample)
-                    samples = trim(samples + [newSample], now: now)
+                    assigned.append(newSample)
+                    samples = trim(assigned, now: now)
                 }
-                if takesOverReadings || unsavedSamples.isEmpty == false {
-                    saveLocked(samples)
+                // A repeated reading adds nothing, but what has expired still has to leave the file. While the
+                // clock is behind, a repeated reading deletes nothing.
+                let clockIsBehind = stored.contains { $0.capturedAt > now.addingTimeInterval(futureTolerance) }
+                let hasExpiredReadings = clockIsBehind == false && samples != stored
+                if takesOverReadings || unsavedSamples.isEmpty == false || hasExpiredReadings {
+                    let kept = samples + readingsAheadOfClock(in: assigned, now: now)
+                    guard saveLocked(kept, assigned: assigned, now: now) else {
+                        return appendWithoutSaving(newSample, to: cached?.samples ?? stored, now: now)
+                    }
                 } else {
                     persistenceFailureDescription = nil
                 }
@@ -246,21 +347,32 @@ actor CodexUsageHistoryStore {
             }
         } catch {
             recordPersistenceFailure(error, operation: "add to")
-            var samples = assigningEarlierReadings(in: addingUnsaved(to: cached?.samples ?? []), to: scope)
-                .filter { $0.accountScope == newSample.accountScope }
-            if shouldSkipAppend(existing: samples.last, incoming: newSample) == false {
-                keepUntilSaved(newSample)
-                samples.append(newSample)
-            }
-            return trim(samples, now: now)
+            return appendWithoutSaving(newSample, to: cached?.samples ?? [], now: now)
         }
+    }
+
+    /// The series of the new reading's account when it could not be saved. Earlier readings stay unassigned:
+    /// the file may still offer them to another workspace.
+    private func appendWithoutSaving(
+        _ newSample: CodexUsageHistorySample,
+        to stored: [CodexUsageHistorySample],
+        now: Date
+    ) -> [CodexUsageHistorySample] {
+        var samples = addingUnsaved(to: stored).filter { $0.accountScope == newSample.accountScope }
+        if shouldSkipAppend(existing: samples.last, incoming: newSample) == false {
+            keepUntilSaved(newSample)
+            samples.append(newSample)
+        }
+        return trim(samples, now: now, includeSavedLatest: true)
     }
 
     func persistenceFailure() -> String? {
         persistenceFailureDescription ?? damageReport
     }
 
+    /// Does nothing while the store is closed.
     func clear() throws {
+        guard enter() else { return }
         unsavedSamples.removeAll()
         try withExclusiveFileLock {
             cached = nil
@@ -306,7 +418,8 @@ actor CodexUsageHistoryStore {
     }
 
     /// Readings from before workspaces were told apart belong to the first workspace that is seen
-    /// with the same email address. They change their mark, so no later workspace can take them.
+    /// with the same email address. They change their mark, so no later workspace can take them. Use the
+    /// result only once it is saved: until then another workspace, store or launch still finds the old mark.
     private func assigningEarlierReadings(
         in samples: [CodexUsageHistorySample],
         to scope: CodexAccountScope?
@@ -324,13 +437,30 @@ actor CodexUsageHistoryStore {
         incoming: CodexUsageHistorySample
     ) -> Bool {
         guard let existing else { return false }
-        guard existing.fiveHour == incoming.fiveHour,
-              existing.weekly == incoming.weekly,
+        guard Self.asStored(existing.fiveHour) == Self.asStored(incoming.fiveHour),
+              Self.asStored(existing.weekly) == Self.asStored(incoming.weekly),
               Self.planMark(existing.planType) == Self.planMark(incoming.planType),
               existing.codexCreditsBalance == incoming.codexCreditsBalance else {
             return false
         }
-        return abs(existing.capturedAt.timeIntervalSince(incoming.capturedAt)) < duplicateSampleInterval
+        let gap = Self.asStored(existing.capturedAt).timeIntervalSince(Self.asStored(incoming.capturedAt))
+        return abs(gap) < duplicateSampleInterval
+    }
+
+    /// The file keeps whole seconds. Duplicates are compared that way, so the decision does not depend
+    /// on whether the earlier reading is still in memory or was read back.
+    private static func asStored(_ date: Date) -> Date {
+        Date(timeIntervalSince1970: date.timeIntervalSince1970.rounded(.down))
+    }
+
+    private static func asStored(_ window: CodexUsageHistoryWindow?) -> CodexUsageHistoryWindow? {
+        window.map {
+            CodexUsageHistoryWindow(
+                usedPercent: $0.usedPercent,
+                windowDurationMinutes: $0.windowDurationMinutes,
+                resetsAt: $0.resetsAt.map(asStored)
+            )
+        }
     }
 
     private func readSamplesLocked() throws -> [CodexUsageHistorySample] {
@@ -373,32 +503,61 @@ actor CodexUsageHistoryStore {
     }
 
     /// Every reading in the copy is older than its last change, so the copy expires with that date.
-    private func removeExpiredDamagedCopyLocked() {
+    private func removeExpiredDamagedCopyLocked(now: Date) {
         guard let attributes = try? fileManager.attributesOfItem(atPath: damagedFileURL.path),
               let changedAt = attributes[.modificationDate] as? Date,
-              changedAt < Date().addingTimeInterval(-retention) else { return }
+              changedAt < now.addingTimeInterval(-retention) else { return }
         try? fileManager.removeItem(at: damagedFileURL)
     }
 
-    private func saveLocked(_ samples: [CodexUsageHistorySample]) {
+    /// False when the samples may not have been stored.
+    private func saveLocked(
+        _ samples: [CodexUsageHistorySample], assigned: [CodexUsageHistorySample], now: Date
+    ) -> Bool {
         do {
-            try writeLocked(samples)
+            try writeLocked(samples, fallback: (assigned, now))
             unsavedSamples.removeAll()
             persistenceFailureDescription = nil
+            return true
         } catch {
             recordPersistenceFailure(error, operation: "save")
+            return false
         }
     }
 
-    private func writeLocked(_ samples: [CodexUsageHistorySample]) throws {
+    private func writeLocked(
+        _ samples: [CodexUsageHistorySample],
+        fallback: (assigned: [CodexUsageHistorySample], now: Date)? = nil
+    ) throws {
         try? CodexSecureAtomicFile.removeUnfinishedWrites(to: fileURL)
         let data = try JSONEncoder.codexHistoryEncoder.encode(samples)
+        guard UInt64(data.count) <= maximumHistoryFileBytes else {
+            if let fallback { try writeWithoutWaitingLocked(fallback.assigned, now: fallback.now) }
+            throw NSError(
+                domain: "CodexUsageHistoryStore",
+                code: 2,
+                userInfo: [NSLocalizedDescriptionKey: "Usage history has reached its size limit."]
+            )
+        }
         try CodexSecureAtomicFile.write(
             data,
             to: fileURL,
             secureParentDirectory: secureParentDirectory
         )
         cached = (try? historyFileMark()).map { (mark: $0, samples: samples) }
+    }
+
+    /// The new readings wait for a save that fits. What was stored is saved without them, so that expired
+    /// readings leave the file and a workspace keeps the earlier readings that it took over.
+    private func writeWithoutWaitingLocked(_ samples: [CodexUsageHistorySample], now: Date) throws {
+        // A save can fail after it has replaced the file, so a waiting reading may be stored already.
+        let waiting = Set(unsavedSamples.map(\.id)).subtracting(cached?.samples.map(\.id) ?? [])
+        // Compact again without the rejected readings so they cannot displace a saved window.
+        let durable = samples.filter { waiting.contains($0.id) == false }
+        guard durable.count < samples.count else { return }
+        let stored = trim(durable, now: now) + readingsAheadOfClock(in: durable, now: now)
+        guard stored != cached?.samples else { return }
+        try writeLocked(stored)
     }
 
     /// Nil when there is no file.
@@ -539,20 +698,30 @@ actor CodexUsageHistoryStore {
         )
     }
 
+    /// Readings of any owner that are later than the clock. The clock is behind then, so they are neither
+    /// shown nor used, but they stay stored until it is right again.
+    private func readingsAheadOfClock(in samples: [CodexUsageHistorySample], now: Date) -> [CodexUsageHistorySample] {
+        let futureCutoff = now.addingTimeInterval(futureTolerance)
+        return samples.filter { $0.capturedAt > futureCutoff }.sorted { $0.capturedAt < $1.capturedAt }
+    }
+
     /// Retention and compaction run per owner so one account's peaks never absorb another's.
-    private func trim(_ samples: [CodexUsageHistorySample], now: Date) -> [CodexUsageHistorySample] {
+    private func trim(_ samples: [CodexUsageHistorySample], now: Date, includeSavedLatest: Bool = false) -> [CodexUsageHistorySample] {
+        // The usual history has one owner and needs no groups.
+        guard let first = samples.first, samples.contains(where: { $0.accountScope != first.accountScope }) else {
+            return trimSingleOwner(samples, now: now, includeSavedLatest: includeSavedLatest)
+        }
         var order: [String?] = []
         var groups: [String?: [CodexUsageHistorySample]] = [:]
         for sample in samples {
             if groups[sample.accountScope] == nil { order.append(sample.accountScope) }
             groups[sample.accountScope, default: []].append(sample)
         }
-        if order.count <= 1 { return trimSingleOwner(samples, now: now) }
-        let merged = order.flatMap { trimSingleOwner(groups[$0] ?? [], now: now) }
+        let merged = order.flatMap { trimSingleOwner(groups[$0] ?? [], now: now, includeSavedLatest: includeSavedLatest) }
         return merged.sorted { $0.capturedAt < $1.capturedAt }
     }
 
-    private func trimSingleOwner(_ samples: [CodexUsageHistorySample], now: Date) -> [CodexUsageHistorySample] {
+    private func trimSingleOwner(_ samples: [CodexUsageHistorySample], now: Date, includeSavedLatest: Bool) -> [CodexUsageHistorySample] {
         let cutoff = now.addingTimeInterval(-self.retention)
         let futureCutoff = now.addingTimeInterval(self.futureTolerance)
         var retained = samples.filter { $0.capturedAt >= cutoff && $0.capturedAt <= futureCutoff }
@@ -560,6 +729,15 @@ actor CodexUsageHistoryStore {
             pair.0.capturedAt > pair.1.capturedAt
         }) {
             retained.sort { $0.capturedAt < $1.capturedAt }
+        }
+
+        // The newest reading of each window is the one the app calls latest. A bucket keeps it beside its
+        // peaks, because a reset can leave it lower than an earlier reading of the same half hour. The newest
+        // saved one is kept as well: a waiting reading may never be saved.
+        let waiting = Set(unsavedSamples.map(\.id))
+        let seriesToKeep = includeSavedLatest ? [retained, retained.filter { !waiting.contains($0.id) }] : [retained]
+        let newest = seriesToKeep.flatMap { series in
+            [series.last { $0.fiveHour != nil }, series.last { $0.weekly != nil }].compactMap { $0 }
         }
 
         let fullResolutionCutoff = now.addingTimeInterval(-fullResolutionRetention)
@@ -579,22 +757,24 @@ actor CodexUsageHistoryStore {
             if peaks.isEmpty {
                 peaks = [bucket[bucket.count - 1]]
             }
-            var uniquePeaks: [CodexUsageHistorySample] = []
-            var seenIDs = Set<UUID>()
-            for peak in peaks.sorted(by: { $0.capturedAt < $1.capturedAt }) {
-                guard uniquePeaks.contains(peak) == false else { continue }
-                if seenIDs.insert(peak.id).inserted {
-                    uniquePeaks.append(peak)
-                } else {
-                    uniquePeaks.append(peak.copy(id: UUID(), accountScope: peak.accountScope))
-                }
+            peaks += bucket.filter(newest.contains)
+            var kept: [CodexUsageHistorySample] = []
+            for sample in peaks.sorted(by: { $0.capturedAt < $1.capturedAt }) where kept.contains(sample) == false {
+                kept.append(sample)
             }
-            compacted.append(contentsOf: uniquePeaks)
+            // Only now: a reading with a new ID would no longer equal its other copies.
+            var seenIDs = Set<UUID>()
+            compacted += kept.map { sample in
+                seenIDs.insert(sample.id).inserted
+                    ? sample
+                    : sample.copy(id: UUID(), accountScope: sample.accountScope)
+            }
             bucket.removeAll(keepingCapacity: true)
         }
 
         for sample in retained {
-            guard sample.capturedAt < fullResolutionCutoff else {
+            // A reading that no save has stored takes no other one's place yet.
+            guard sample.capturedAt < fullResolutionCutoff, waiting.contains(sample.id) == false else {
                 flushBucket()
                 bucketIndex = nil
                 compacted.append(sample)

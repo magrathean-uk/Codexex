@@ -69,9 +69,9 @@ Scripts/check-codexex-companions.sh
 Scripts/install-codexex-companions.sh
 ```
 
-`codexex-status.sh` emits JSON derived from local session logs, including token totals, session summaries, usage signals, reset windows, plan type, and context-window pressure. The hook command records event metadata: event, working directory, tool, session ID, turn ID, and status. Working directory paths and identifiers can still be sensitive. It appends one JSONL file per day under `CODEXEX_HOOK_LOG_DIR`, or `$XDG_STATE_HOME/codexex/hooks` when that is unset, or the temporary directory when neither is set.
+`codexex-status.sh` emits JSON derived from local session logs, including token totals, session summaries, usage signals, reset windows, plan type, and context-window pressure. `unreadableEntries` counts the token rows it left out because a part of them was malformed, so totals of zero with a count here mean unavailable, not unused. The hook command records event metadata: event, working directory, tool, session ID, turn ID, and status. Working directory paths and identifiers can still be sensitive. It appends one JSONL file per day under `CODEXEX_HOOK_LOG_DIR`, or `$XDG_STATE_HOME/codexex/hooks` when that is unset, or the temporary directory when neither is set.
 
-The installer uses `CODEX_HOME`, or `~/.codex` by default. It backs up an existing `hooks.json`, then replaces the `SessionStart`, `PermissionRequest`, `PostToolUse`, and `Stop` entries with Codexex commands. It may also back up and append a feature setting to an existing `config.toml`. Review those changes and the resulting TOML before using the hooks; installation is optional and changes user configuration. The installer copies `codexex-hook-event.sh` into the same folder and the commands run that copy, so the checkout can move. Run the installer again after the script has changed.
+The installer uses `CODEX_HOME`, or `~/.codex` by default. It backs up an existing `hooks.json`, then replaces the `SessionStart`, `PermissionRequest`, `PostToolUse`, and `Stop` entries with Codexex commands. It may also back up and append a feature setting to an existing `config.toml`. It prepares and checks all files before it switches the first one, and puts the previous files back if a switch fails. Each run makes backups with names of their own. Python 3.11 or later also checks the TOML; an older Python cannot. Review those changes and the resulting TOML before using the hooks; installation is optional and changes user configuration. The installer copies `codexex-hook-event.sh` into the same folder and the commands run that copy, so the checkout can move. Run the installer again after the script has changed.
 
 Build or test the app target:
 
@@ -95,8 +95,8 @@ each supporting small and medium sizes; the subscription widget also supports
 the circular, rectangular and inline Lock Screen sizes. The phone publishes a
 display-only atomic App Group cache; the extension never reads credentials or
 calls a provider. Successful source refreshes reload the timelines, while future
-entries age the cached observation. Installed widgets also qualify for
-BGAppRefresh without an active Live Activity. Keep the app and widget extension
+entries age the cached observation. Installed widgets whose source can still be
+checked also qualify for BGAppRefresh without an active Live Activity. Keep the app and widget extension
 provisioned for `group.com.magrathean.CodexexApp`.
 
 WidgetKit timeline requests and BGAppRefresh grants are opportunistic, not a
@@ -217,6 +217,10 @@ After a change of the Sentry pin, run `Scripts/generate-third-party-notices.py` 
 checkout of the pinned sentry-cocoa revision. It writes the licence texts that both apps
 show under About.
 
+A call to the service that brings no answer within two minutes fails, and the app opens a new
+connection for the next one. The service still finishes what it is doing, and its connections
+share one view of the sign-in. The sign-in window waits only 15 seconds for each check.
+
 The hardened runtime applies only to a build with a real signing identity. On the
 signed archive, confirm before a release that sign-in works, and that an existing
 sign-in from an earlier version survives the update.
@@ -234,7 +238,7 @@ Keep review-facing copy in those files. Do not recreate `FEATURES.md`, `APP_REVI
 
 Before the next version is submitted, retake every set from the release commit. Most pictures in `AppStore/Screenshots/2027-01-ios27/` were taken before the redesign of 19 December 2026 and show an older popup, dashboard, history and settings on Mac, iPhone and iPad. No picture shows the menu bar meter, a widget, the Live Activity or a notification, so add pictures of those. `capture.zsh` has no scenes for these four yet: `all` only retakes the existing ones. Add each scene to `CodexiOSStoreRenderTests` or `MacStoreCaptureTests` and its caption to `copy/<family>.json` first.
 
-The script needs ImageMagick (`magick`) and `asc-screens` besides the build tools. Check that `magick -version` answers before you start, because the script replaces the raw pictures before it first calls it.
+The script needs zsh, Python 3, ImageMagick (`magick`) and `asc-screens` besides the build tools, and stops before the first build if one is missing. It builds each set in a hidden folder beside the old one and replaces the old one only when every requested family has all pictures that `copy/<family>.json` names, in the right size. After a failure the old pictures are unchanged. `bash Scripts/check-store-capture.sh` tests this with stand-ins, without a build or a capture.
 
 ```bash
 SIMULATOR=<booted iOS simulator UDID> zsh AppStore/Screenshots/2027-01-ios27/capture.zsh all
@@ -320,7 +324,7 @@ Run the release guard before archiving:
 Scripts/release-smoke.sh
 ```
 
-This combines static checks and build-settings checks. It is not full UI proof and runs no tests. It checks the project source of truth, App Store entitlements, the shared sign-in files, `LSUIElement`, review metadata and privacy text, and that the versions in the generated Xcode project match `project.yml` when `xcodebuild` is available.
+This combines static checks and build-settings checks. It is not full UI proof and runs no app tests. It checks the project source of truth, App Store entitlements, the shared sign-in files, `LSUIElement`, review metadata and privacy text, and, when `xcodebuild` is available, that the Mac app, the iOS app and the widgets in the generated Xcode project all carry the shared version and build number of `project.yml`. `Scripts/check-release-versions.sh` tests that comparison with made-up numbers and needs no Xcode.
 
 ## Guardrails
 

@@ -57,7 +57,6 @@ struct CodexAPIBalanceWidget: Widget {
 struct MonitoringHomeWidgetView: View {
     static let backgroundColor = Color(uiColor: .secondarySystemBackground)
     @Environment(\.widgetFamily) private var environmentFamily
-    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     let entry: MonitoringWidgetEntry
     let showsAPI: Bool
     #if DEBUG
@@ -70,6 +69,34 @@ struct MonitoringHomeWidgetView: View {
         return environmentFamily
         #endif
     }
+
+    var body: some View {
+        // Built here, once per render and only for the widget's own product. Never store it on the entry or in
+        // `init`: its clock and day texts follow the time zone in force when the view is drawn.
+        MonitoringHomeWidgetContent(
+            presentation: showsAPI
+                ? .api(entry.snapshot.apiPresentation(now: entry.date))
+                : .quota(entry.snapshot.quotaPresentation(now: entry.date)),
+            family: family,
+            link: showsAPI ? entry.snapshot.apiLink : entry.snapshot.quotaLink,
+            isPreview: entry.snapshot.isPreview
+        )
+    }
+}
+
+/// The one presentation that a widget shows.
+private enum MonitoringHomeWidgetPresentation {
+    case quota(MonitoringQuotaPresentation)
+    case api(MonitoringAPIPresentation)
+}
+
+private struct MonitoringHomeWidgetContent: View {
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    let presentation: MonitoringHomeWidgetPresentation
+    let family: WidgetFamily
+    let link: MonitoringWidgetLink
+    let isPreview: Bool
+
     private var isAccessory: Bool {
         switch family {
         case .accessoryCircular, .accessoryRectangular, .accessoryInline: true
@@ -78,17 +105,35 @@ struct MonitoringHomeWidgetView: View {
     }
     private let accent = CodexMeterDesign.Tone.allowance.color
     private var compactText: Bool { dynamicTypeSize.isAccessibilitySize }
-    private var quota: MonitoringQuotaPresentation { entry.snapshot.quotaPresentation(now: entry.date) }
-    private var api: MonitoringAPIPresentation { entry.snapshot.apiPresentation(now: entry.date) }
-    private var link: MonitoringWidgetLink { showsAPI ? entry.snapshot.apiLink : entry.snapshot.quotaLink }
-    private var isStale: Bool { showsAPI ? api.isStale : quota.isStale }
-    private var hasObservation: Bool { (showsAPI ? api.observedAt : quota.observedAt) != nil }
-    private var checkedText: String { showsAPI ? api.checkedText : quota.checkedText }
+    private var showsAPI: Bool {
+        switch presentation {
+        case .quota: false
+        case .api: true
+        }
+    }
+    private var isStale: Bool {
+        switch presentation {
+        case .quota(let quota): quota.isStale
+        case .api(let api): api.isStale
+        }
+    }
+    private var hasObservation: Bool {
+        switch presentation {
+        case .quota(let quota): quota.observedAt != nil
+        case .api(let api): api.observedAt != nil
+        }
+    }
+    private var checkedText: String {
+        switch presentation {
+        case .quota(let quota): quota.checkedText
+        case .api(let api): api.checkedText
+        }
+    }
 
     var body: some View {
         layout
             .foregroundStyle(.primary)
-            .containerBackground(for: .widget) { isAccessory ? Color.clear : Self.backgroundColor }
+            .containerBackground(for: .widget) { isAccessory ? Color.clear : MonitoringHomeWidgetView.backgroundColor }
             .accessibilityElement(children: .ignore)
             .accessibilityLabel(showsAPI ? "Codexex API balance" : "Codexex subscription quota")
             .accessibilityValue(accessibilitySummary)
@@ -97,35 +142,42 @@ struct MonitoringHomeWidgetView: View {
     }
 
     @ViewBuilder private var layout: some View {
-        switch family {
-        case .accessoryCircular: circular
-        case .accessoryRectangular: rectangular
-        case .accessoryInline: inline
-        default:
-            VStack(alignment: .leading, spacing: compactText ? 4 : 6) {
-                header
-                if showsAPI { apiContent } else { quotaContent }
-                Spacer(minLength: 0)
-                footer
+        switch presentation {
+        case .quota(let quota):
+            switch family {
+            case .accessoryCircular: circular(quota)
+            case .accessoryRectangular: rectangular(quota)
+            case .accessoryInline: inline(quota)
+            default: home { quotaContent(quota) }
             }
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        case .api(let api):
+            home { apiContent(api) }
         }
+    }
+
+    private func home<Content: View>(@ViewBuilder content: () -> Content) -> some View {
+        VStack(alignment: .leading, spacing: compactText ? 4 : 6) {
+            header
+            content()
+            Spacer(minLength: 0)
+            footer
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
     }
 
     // MARK: Lock Screen (subscription only)
 
-    /// "Sample" or "Stale": what qualifies the reading, for layouts without a footer.
-    private var readingMark: String? {
-        if entry.snapshot.isPreview { return "Sample" }
-        return isStale && hasObservation ? "Stale" : nil
-    }
-
-    @ViewBuilder private var circular: some View {
-        if !quota.isDiscreet, let row = quota.limiting {
-            Gauge(value: row.leftFraction) {
-                Text(readingMark ?? (row.period == .fiveHour ? "5h" : "Wk")).minimumScaleFactor(0.5)
+    @ViewBuilder private func circular(_ quota: MonitoringQuotaPresentation) -> some View {
+        if let reading = quota.circular {
+            Gauge(value: reading.leftFraction) {
+                Text(reading.periodText).minimumScaleFactor(0.5)
             } currentValueLabel: {
-                Text(row.leftText).minimumScaleFactor(0.5)
+                VStack(spacing: 0) {
+                    Text(reading.leftText)
+                    if let mark = reading.mark { Text(mark).font(.caption2.weight(.semibold)) }
+                }
+                .lineLimit(1)
+                .minimumScaleFactor(0.5)
             }
             .gaugeStyle(.accessoryCircular)
             .privacySensitive()
@@ -137,7 +189,7 @@ struct MonitoringHomeWidgetView: View {
         }
     }
 
-    private var rectangular: some View {
+    private func rectangular(_ quota: MonitoringQuotaPresentation) -> some View {
         VStack(alignment: .leading, spacing: 1) {
             HStack(alignment: .firstTextBaseline, spacing: 4) {
                 if quota.isDiscreet {
@@ -148,7 +200,7 @@ struct MonitoringHomeWidgetView: View {
                     Text("Quota unavailable").font(.headline).widgetAccentable()
                 }
                 Spacer(minLength: 0)
-                if let readingMark { Text(readingMark).font(.caption2.weight(.semibold)) }
+                if let mark = quota.readingMark { Text(mark).font(.caption2.weight(.semibold)) }
             }
             if let row = quota.limiting {
                 Text(quota.isDiscreet ? "\(row.name) · \(row.resetShortText)" : row.resetShortText).font(.caption)
@@ -160,8 +212,8 @@ struct MonitoringHomeWidgetView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
     }
 
-    @ViewBuilder private var inline: some View {
-        let mark = readingMark.map { "\($0) · " } ?? ""
+    @ViewBuilder private func inline(_ quota: MonitoringQuotaPresentation) -> some View {
+        let mark = quota.readingMark.map { "\($0) · " } ?? ""
         if quota.isDiscreet {
             Label(mark + quota.level.title, systemImage: quota.level.systemImage)
         } else if let row = quota.limiting {
@@ -184,7 +236,7 @@ struct MonitoringHomeWidgetView: View {
                 .lineLimit(1)
                 .minimumScaleFactor(0.8)
             Spacer(minLength: 0)
-            if entry.snapshot.isPreview {
+            if isPreview {
                 Text("Sample data").font(.caption2.weight(.semibold)).foregroundStyle(.secondary).lineLimit(1)
             } else if isStale && hasObservation {
                 Text("Stale").font(.caption2.weight(.semibold)).foregroundStyle(CodexMeterDesign.Tone.attention.color).lineLimit(1)
@@ -193,7 +245,7 @@ struct MonitoringHomeWidgetView: View {
     }
 
     @ViewBuilder private var footer: some View {
-        if entry.snapshot.isPreview {
+        if isPreview {
             Text("Sample data, not your account").font(.caption2).foregroundStyle(.secondary).lineLimit(1)
         } else if hasObservation {
             // Day + clock + relative age, so yesterday's check never reads as today's.
@@ -214,7 +266,7 @@ struct MonitoringHomeWidgetView: View {
 
     // MARK: API
 
-    @ViewBuilder private var apiContent: some View {
+    @ViewBuilder private func apiContent(_ api: MonitoringAPIPresentation) -> some View {
         if api.isDiscreet {
             discreetBlock(title: api.discreetTitle, detail: api.discreetDetail)
         } else if let amount = api.amountText {
@@ -234,9 +286,9 @@ struct MonitoringHomeWidgetView: View {
 
     // MARK: Quota
 
-    @ViewBuilder private var quotaContent: some View {
+    @ViewBuilder private func quotaContent(_ quota: MonitoringQuotaPresentation) -> some View {
         if quota.isDiscreet {
-            discreetQuota
+            discreetQuota(quota)
         } else if !quota.hasValue {
             unavailable("Quota unavailable")
         } else if family == .systemMedium {
@@ -280,7 +332,7 @@ struct MonitoringHomeWidgetView: View {
             .minimumScaleFactor(0.7)
     }
 
-    private var discreetQuota: some View {
+    private func discreetQuota(_ quota: MonitoringQuotaPresentation) -> some View {
         VStack(alignment: .leading, spacing: 4) {
             discreetBlock(title: quota.level.title, detail: quota.level.detail)
             if family == .systemMedium {
@@ -311,18 +363,21 @@ struct MonitoringHomeWidgetView: View {
 
     private var accessibilitySummary: String {
         var parts: [String] = []
-        if showsAPI {
+        switch presentation {
+        case .api(let api):
             if api.isDiscreet { parts.append(api.discreetTitle) }
             else { parts.append(api.amountText.map { "\($0) remaining in US dollars" } ?? "Balance unavailable") }
-        } else if quota.isDiscreet {
-            parts.append(quota.level.title)
-            parts.append(contentsOf: quota.rows.map { "\($0.name). \($0.resetShortText)" })
-        } else if quota.hasValue {
-            parts.append(contentsOf: quota.rows.map { "\($0.name) \($0.leftText) left. \($0.resetLongText)" })
-        } else {
-            parts.append("Quota unavailable")
+        case .quota(let quota):
+            if quota.isDiscreet {
+                parts.append(quota.level.title)
+                parts.append(contentsOf: quota.rows.map { "\($0.name). \($0.resetShortText)" })
+            } else if quota.hasValue {
+                parts.append(contentsOf: quota.rows.map { "\($0.name) \($0.leftText) left. \($0.resetLongText)" })
+            } else {
+                parts.append("Quota unavailable")
+            }
         }
-        if entry.snapshot.isPreview {
+        if isPreview {
             parts.append("Sample data")
         } else if hasObservation {
             parts.append(isStale ? "Stale. Update needed" : "Up to date")

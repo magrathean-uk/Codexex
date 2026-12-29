@@ -1,4 +1,5 @@
 import Foundation
+import XCTest
 import CodexMeterCore
 @testable import CodexMeterApp
 
@@ -59,20 +60,56 @@ struct SyntheticFailure: LocalizedError {
     var errorDescription: String? { "synthetic failure" }
 }
 
-/// Each scan waits until the test finishes it, so scans can complete out of order.
+/// Finds no local activity and answers at once, for tests in which scans play no part.
+struct IdleLocalUsageProvider: CodexLocalUsageProviding {
+    static let result = CodexLocalUsageFetchResult.unavailable("No local activity in this test.")
+
+    func fetchLocalUsageSummary() async -> CodexLocalUsageFetchResult { Self.result }
+}
+
+/// Each scan waits until the test finishes it, so scans can complete out of order. A cancelled scan waits as well,
+/// because a real one can still answer late. `XCTestCase.makeQueuedProvider()` creates it and ends what is left.
 actor QueuedLocalUsageProvider: CodexLocalUsageProviding {
-    private var continuations: [CheckedContinuation<CodexLocalUsageFetchResult, Never>] = []
-    var startedCount: Int { continuations.count }
+    private var held: [Int: CheckedContinuation<CodexLocalUsageFetchResult, Never>] = [:]
+    private var isDrained = false
+    private(set) var startedCount = 0
     private(set) var deletionCount = 0
+    var heldCount: Int { held.count }
 
     func deleteLocalUsageIndex() async throws { deletionCount += 1 }
 
     func fetchLocalUsageSummary() async -> CodexLocalUsageFetchResult {
-        await withCheckedContinuation { continuations.append($0) }
+        let index = startedCount
+        startedCount += 1
+        guard isDrained == false else { return IdleLocalUsageProvider.result }
+        return await withCheckedContinuation { held[index] = $0 }
     }
 
     func finish(_ index: Int, with result: CodexLocalUsageFetchResult) {
-        continuations[index].resume(returning: result)
+        guard let scan = held.removeValue(forKey: index) else {
+            return XCTFail("Scan \(index) is not waiting. \(startedCount) have started.")
+        }
+        scan.resume(returning: result)
+    }
+
+    /// Ends every scan that still waits, and any that starts later.
+    func drain() {
+        isDrained = true
+        for scan in held.values { scan.resume(returning: IdleLocalUsageProvider.result) }
+        held = [:]
+    }
+}
+
+extension XCTestCase {
+    /// The scans that a test holds end with the test, also when it fails or throws.
+    func makeQueuedProvider() -> QueuedLocalUsageProvider {
+        let provider = QueuedLocalUsageProvider()
+        addTeardownBlock {
+            await provider.drain()
+            let left = await provider.heldCount
+            XCTAssertEqual(left, 0)
+        }
+        return provider
     }
 }
 
@@ -119,30 +156,203 @@ func makeIsolatedAPIMonitor(savedKey: Bool = false, isAccepted: Bool = false) ->
         persist: { _ in }, delete: {}, loadConsent: { false }, persistConsent: { _ in })
 }
 
-/// Settings, history, API connection and notices of its own; nothing here belongs to the person who runs the tests.
+/// Something whose end is known, so that what its isolated models store can go with it.
+protocol IsolatedStorageOwner {
+    @MainActor func removeAfterTest(_ storage: IsolatedModelStorage)
+}
+
+extension XCTestCase: IsolatedStorageOwner {
+    /// Runs after the test, also when it fails or throws.
+    @MainActor
+    func removeAfterTest(_ storage: IsolatedModelStorage) {
+        addTeardownBlock { await storage.remove() }
+    }
+}
+
+extension IsolatedStorageOwner {
+    /// Settings, history, API connection and notices of its own; nothing here belongs to the person who runs the
+    /// tests. Models with the same `suite` stand for launches of one installation, which share what is stored.
+    @MainActor
+    func makeIsolatedModel(
+        service: any CodexServiceClient = ScriptedService(),
+        provider: any CodexLocalUsageProviding,
+        suite: String = UUID().uuidString,
+        settingsStore: CodexAppSettingsStore? = nil,
+        historyRepository: CodexHistoryRepository? = nil,
+        notificationDelivery: any CodexQuotaNotificationDelivering = AcceptingNotificationDelivery(),
+        deviceAuthPollingConfiguration: CodexDeviceAuthPollingConfiguration = .production,
+        clock: CodexMenuBarClock = .live,
+        apiMonitor: OpenAIMonitorModel? = nil,
+        loginItemStatus: @escaping @MainActor () -> CodexLoginItemStatus = {
+            CodexLoginItemStatus(isEnabled: false, requiresApproval: false)
+        },
+        openURL: @escaping @MainActor (URL) -> Bool = { _ in true }
+    ) -> CodexMenuBarModel {
+        let storage = IsolatedModelStorage(suite: suite)
+        removeAfterTest(storage)
+        return CodexMenuBarModel(
+            service: service,
+            localUsageProvider: provider,
+            settingsStore: settingsStore ?? storage.makeSettingsStore(),
+            historyRepository: historyRepository ?? storage.historyRepository,
+            notificationDelivery: notificationDelivery,
+            deviceAuthPollingConfiguration: deviceAuthPollingConfiguration,
+            clock: clock,
+            apiMonitor: apiMonitor ?? makeIsolatedAPIMonitor(),
+            loginItemStatus: loginItemStatus,
+            openURL: openURL)
+    }
+}
+
+/// What the isolated models of one `suite` store: a folder for the history, and settings if a test asks for them.
 @MainActor
-func makeIsolatedModel(
-    service: any CodexServiceClient = ScriptedService(),
-    provider: any CodexLocalUsageProviding,
-    suite: String = UUID().uuidString,
-    settingsStore: CodexAppSettingsStore? = nil,
-    notificationDelivery: any CodexQuotaNotificationDelivering = AcceptingNotificationDelivery(),
-    deviceAuthPollingConfiguration: CodexDeviceAuthPollingConfiguration = .production,
-    clock: CodexMenuBarClock = .live,
-    apiMonitor: OpenAIMonitorModel? = nil,
-    openURL: @escaping @MainActor (URL) -> Bool = { _ in true }
-) -> CodexMenuBarModel {
-    let defaults = UserDefaults(suiteName: "MacSourceTests.\(suite)")!
-    defaults.removePersistentDomain(forName: "MacSourceTests.\(suite)")
-    let history = FileManager.default.temporaryDirectory.appendingPathComponent("history-\(suite).json")
-    return CodexMenuBarModel(
-        service: service,
-        localUsageProvider: provider,
-        settingsStore: settingsStore ?? CodexAppSettingsStore(defaults: defaults),
-        historyRepository: CodexHistoryRepository(store: CodexUsageHistoryStore(fileURL: history)),
-        notificationDelivery: notificationDelivery,
-        deviceAuthPollingConfiguration: deviceAuthPollingConfiguration,
-        clock: clock,
-        apiMonitor: apiMonitor ?? makeIsolatedAPIMonitor(),
-        openURL: openURL)
+final class IsolatedModelStorage {
+    let historyRepository: CodexHistoryRepository
+    private let suite: String
+    private let history: CodexUsageHistoryStore
+    private var defaults: UserDefaults?
+
+    init(suite: String) {
+        self.suite = suite
+        history = CodexUsageHistoryStore(fileURL: Self.historyURL(suite: suite))
+        historyRepository = CodexHistoryRepository(store: history)
+    }
+
+    /// In a folder of its own, because the store keeps a lock and copies beside the file.
+    nonisolated static func historyURL(suite: String) -> URL {
+        FileManager.default.temporaryDirectory
+            .appendingPathComponent("MacSourceTests-\(suite)", isDirectory: true)
+            .appendingPathComponent("history-\(suite).json")
+    }
+
+    nonisolated static func defaultsName(suite: String) -> String { "MacSourceTests.\(suite)" }
+
+    /// `earlierSuite` gives the new settings a copy of what an earlier model saved in its own.
+    func makeSettingsStore(copying earlierSuite: String? = nil) -> CodexAppSettingsStore {
+        let name = Self.defaultsName(suite: suite)
+        let defaults = UserDefaults(suiteName: name)!
+        self.defaults = defaults
+        if let earlierSuite,
+           let saved = defaults.persistentDomain(forName: Self.defaultsName(suite: earlierSuite)) {
+            defaults.setPersistentDomain(saved, forName: name)
+        }
+        return CodexAppSettingsStore(defaults: defaults)
+    }
+
+    func remove() async {
+        history.close()
+        await history.finishRunningCall()
+        try? FileManager.default.removeItem(at: Self.historyURL(suite: suite).deletingLastPathComponent())
+        defaults?.removePersistentDomain(forName: Self.defaultsName(suite: suite))
+    }
+}
+
+@MainActor
+final class IsolatedModelStorageTests: XCTestCase {
+    func testALaterLaunchReadsWhatTheFirstOneStoredAndNothingIsLeftAfterwards() async {
+        let suite = UUID().uuidString
+        expectNothingLeftAfterTheTest(of: suite)
+        let reading = currentReading()
+        let first = makeIsolatedModel(
+            service: ScriptedService(snapshot: reading), provider: IsolatedLocalUsageProvider(), suite: suite)
+        first.setRefreshIntervalSeconds(900)
+        await first.refreshNow(manual: true)
+        XCTAssertEqual(first.usageHistory.count, 1)
+
+        let second = makeIsolatedModel(provider: IsolatedLocalUsageProvider(), suite: suite)
+        XCTAssertEqual(second.refreshIntervalSeconds, 900)
+        let storage = IsolatedModelStorage(suite: suite)
+        removeAfterTest(storage)
+        let stored = await storage.historyRepository.load(snapshot: reading)
+        XCTAssertEqual(stored.samples.map(\.id), first.usageHistory.map(\.id))
+    }
+
+    func testATestThatThrowsLeavesNothing() async throws {
+        let suite = UUID().uuidString
+        expectNothingLeftAfterTheTest(of: suite)
+        let model = makeIsolatedModel(
+            service: ScriptedService(snapshot: currentReading()), provider: IsolatedLocalUsageProvider(), suite: suite)
+        await model.refreshNow(manual: true)
+        XCTAssertTrue(isStored(suite))
+
+        // Only the error below is expected. What the teardown finds still counts as a failure.
+        XCTExpectFailure("The test ends early.", issueMatcher: { $0.type == .thrownError })
+        throw SyntheticFailure()
+    }
+
+    func testAReadingThatArrivesAfterTheTestIsNotStored() async {
+        let suite = UUID().uuidString
+        let storage = IsolatedModelStorage(suite: suite)
+        storage.makeSettingsStore().setRefreshIntervalSeconds(900)
+        _ = await storage.historyRepository.append(snapshot: currentReading())
+        XCTAssertTrue(isStored(suite))
+        XCTAssertTrue(hasSavedSettings(suite))
+
+        await storage.remove()
+        let late = await storage.historyRepository.append(snapshot: currentReading())
+        XCTAssertTrue(late.samples.isEmpty)
+        XCTAssertNil(late.failure)
+        XCTAssertFalse(isStored(suite))
+        XCTAssertFalse(hasSavedSettings(suite))
+    }
+
+    /// Teardown blocks run in reverse order, so this comes before the models of the test are made.
+    private func expectNothingLeftAfterTheTest(of suite: String) {
+        addTeardownBlock { @MainActor in
+            XCTAssertFalse(self.isStored(suite))
+            XCTAssertFalse(self.hasSavedSettings(suite))
+        }
+    }
+
+    private func isStored(_ suite: String) -> Bool {
+        FileManager.default.fileExists(
+            atPath: IsolatedModelStorage.historyURL(suite: suite).deletingLastPathComponent().path)
+    }
+
+    private func hasSavedSettings(_ suite: String) -> Bool {
+        let name = IsolatedModelStorage.defaultsName(suite: suite)
+        return UserDefaults.standard.persistentDomain(forName: name)?.isEmpty == false
+    }
+
+    /// Of today, because the history drops readings that are far from the real date.
+    private func currentReading() -> CodexSnapshot {
+        let base = SyntheticSnapshots.snapshot()
+        return CodexSnapshot(
+            capturedAt: Date(), executablePath: base.executablePath, account: base.account, limits: base.limits)
+    }
+}
+
+@MainActor
+final class LocalIndexDeletionAtResetTests: XCTestCase {
+    func testAResetThatDeletesTheIndexDropsTheEarlierFailure() async throws {
+        let model = makeIsolatedModel(provider: DeletableOnSecondTryProvider())
+        func saysNotDeleted() -> Bool { model.localUsageSettingsDetail.contains("could not be deleted") }
+        model.stopReadingLocalSessions()
+        for _ in 0..<200 where saysNotDeleted() == false { try await Task.sleep(for: .milliseconds(10)) }
+        XCTAssertTrue(saysNotDeleted(), model.localUsageSettingsDetail)
+
+        // The reset deletes the index and then does not finish, so the app keeps running.
+        model.beginAppReset()
+        let failure = await model.clearHelperStateForAppReset(clearWebsiteData: {})
+        XCTAssertNil(failure)
+        model.cancelAppReset()
+
+        XCTAssertTrue(model.isLocalUsageStopped)
+        XCTAssertFalse(saysNotDeleted(), model.localUsageSettingsDetail)
+    }
+}
+
+private actor DeletableOnSecondTryProvider: CodexLocalUsageProviding {
+    private var deletions = 0
+
+    func fetchLocalUsageSummary() async -> CodexLocalUsageFetchResult { .unavailable("Synthetic.") }
+
+    func deleteLocalUsageIndex() async throws {
+        deletions += 1
+        if deletions == 1 { throw CocoaError(.fileWriteNoPermission) }
+    }
+}
+
+private struct IsolatedLocalUsageProvider: CodexLocalUsageProviding {
+    func fetchLocalUsageSummary() async -> CodexLocalUsageFetchResult { .unavailable("Synthetic.") }
 }

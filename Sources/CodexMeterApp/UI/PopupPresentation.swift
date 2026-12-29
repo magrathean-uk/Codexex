@@ -73,11 +73,18 @@ enum PopupPresentation {
         return "\(latestText) · daily peak \(CodexQuotaPercentFormatter.text(usedPercent: peak, direction: .used))"
     }
 
+    /// Whether the popup has anything to say about history. Readings that name no account are never
+    /// shown, but the section stays so that it can explain why they are missing.
+    static func showsHistorySection(readingCount: Int, hasFailure: Bool, unassignedCount: Int) -> Bool {
+        readingCount > 0 || hasFailure || unassignedCount > 0
+    }
+
     /// Copy for the history header: a short headline, then one detail line that sits apart from
     /// the mode selector.
     static func historyForecast(
         _ forecast: CodexUsageForecast,
         availability: CodexHistoryAvailability,
+        hasUnassignedReadings: Bool = false,
         now: Date,
         timeZone: TimeZone = .autoupdatingCurrent
     ) -> PopupHistoryForecastPresentation {
@@ -91,7 +98,10 @@ enum PopupPresentation {
         case .firstUse:
             return PopupHistoryForecastPresentation(
                 headline: "First readings",
-                detail: availability.explanation,
+                // The card says below that earlier readings are hidden, so there is a history.
+                detail: hasUnassignedReadings
+                    ? "No readings for this account yet. History builds each time quota is checked; estimates need a few readings in one cycle."
+                    : availability.explanation,
                 showsProjection: false
             )
         case .learning:
@@ -126,6 +136,22 @@ enum PopupPresentation {
                 showsProjection: forecast.currentPercent != nil
             )
         }
+    }
+
+    /// The range beside the cycle chart, or nil when there is none or the history has a gap.
+    static func historyLikelyRange(
+        _ forecast: CodexUsageForecast,
+        availability: CodexHistoryAvailability
+    ) -> String? {
+        guard availability != .unavailable,
+              forecast.evidence == .currentCycle,
+              forecast.isMeasuredZeroPressure == false,
+              let lower = forecast.likelyLowerPercent,
+              let upper = forecast.likelyUpperPercent,
+              upper - lower >= 2 else {
+            return nil
+        }
+        return "\(Int(lower.rounded()))-\(Int(upper.rounded()))%"
     }
 
     private static func capitalized(_ text: String) -> String {
@@ -166,12 +192,15 @@ enum PopupPresentation {
 
         if weekly.confidence == .tooEarly || weekly.confidence == .learning,
            fiveHourSeverity.rawValue < CodexQuotaSeverity.watch.rawValue {
+            let isPaused = weekly.evidence == .historyUnavailable
             return PopupSummaryPresentation(
                 severity: .tooEarly,
-                title: CodexQuotaSeverity.tooEarly.title,
-                message: weekly.confidence == .tooEarly
-                    ? "Not enough cycle data yet."
-                    : "Still learning this cycle.",
+                title: isPaused ? "Paused" : CodexQuotaSeverity.tooEarly.title,
+                message: isPaused
+                    ? "Usage history is unavailable."
+                    : weekly.confidence == .tooEarly
+                        ? "Not enough cycle data yet."
+                        : "Still learning this cycle.",
                 supportingLabel: "Weekly pace",
                 supportingValue: weekly.message,
                 supportingDetail: weekly.detail,

@@ -59,11 +59,12 @@ func codexSaturatingNonnegativeAdd(_ lhs: Int, _ rhs: Int) -> Int {
 }
 
 public struct CodexLocalRateLimitWindow: Codable, Sendable, Equatable {
-    public let usedPercent: Double
+    /// Nil when the session file names a window without its percentage. That is not zero usage.
+    public let usedPercent: Double?
     public let windowMinutes: Int?
     public let resetsAt: Date?
 
-    public init(usedPercent: Double, windowMinutes: Int?, resetsAt: Date?) {
+    public init(usedPercent: Double?, windowMinutes: Int?, resetsAt: Date?) {
         self.usedPercent = usedPercent
         self.windowMinutes = windowMinutes
         self.resetsAt = resetsAt
@@ -127,6 +128,25 @@ public struct CodexLocalUsageEntry: Codable, Sendable, Equatable, Identifiable {
         self.commandCount = max(0, commandCount)
         self.rateLimits = rateLimits
         self.cumulativeTotalTokens = cumulativeTotalTokens
+    }
+}
+
+/// The place of a row in the order in which rows are kept: by time, then by ID for rows of one moment.
+public struct CodexLocalUsageRowPosition: Codable, Sendable, Equatable, Comparable {
+    public let timestamp: Date
+    public let id: String
+
+    public init(timestamp: Date, id: String) {
+        self.timestamp = timestamp
+        self.id = id
+    }
+
+    init(_ entry: CodexLocalUsageEntry) {
+        self.init(timestamp: entry.timestamp, id: entry.id)
+    }
+
+    public static func < (lhs: Self, rhs: Self) -> Bool {
+        lhs.timestamp != rhs.timestamp ? lhs.timestamp < rhs.timestamp : lhs.id < rhs.id
     }
 }
 
@@ -390,6 +410,8 @@ public struct CodexLocalUsageCoverage: Codable, Sendable, Equatable {
     public let bytesRead: UInt64
     public let retainedEntryCount: Int
     public let omittedEntryCount: Int
+    /// A folder inside the sessions folder could not be listed, so there can be files that nobody counted.
+    public let hasUnlistedFolder: Bool
 
     public init(
         isKnown: Bool = true,
@@ -398,7 +420,8 @@ public struct CodexLocalUsageCoverage: Codable, Sendable, Equatable {
         discoveredFileCount: Int,
         bytesRead: UInt64,
         retainedEntryCount: Int = 0,
-        omittedEntryCount: Int = 0
+        omittedEntryCount: Int = 0,
+        hasUnlistedFolder: Bool = false
     ) {
         self.isKnown = isKnown
         self.indexedFileCount = max(0, indexedFileCount)
@@ -407,9 +430,14 @@ public struct CodexLocalUsageCoverage: Codable, Sendable, Equatable {
         self.bytesRead = bytesRead
         self.retainedEntryCount = max(0, retainedEntryCount)
         self.omittedEntryCount = max(0, omittedEntryCount)
+        self.hasUnlistedFolder = hasUnlistedFolder
     }
 
     public var isComplete: Bool {
+        coversEveryDiscoveredFile && hasUnlistedFolder == false
+    }
+
+    private var coversEveryDiscoveredFile: Bool {
         isKnown
             && isSelectedSetIndexed
             && selectedFileCount >= discoveredFileCount
@@ -422,6 +450,10 @@ public struct CodexLocalUsageCoverage: Codable, Sendable, Equatable {
 
     public var label: String {
         guard isKnown else { return "Coverage unavailable" }
+        return hasUnlistedFolder ? "\(filesLabel) · a folder could not be read" : filesLabel
+    }
+
+    private var filesLabel: String {
         guard discoveredFileCount > 0 else { return "No session files" }
         if omittedEntryCount > 0 {
             let retained = "Latest \(Self.count(retainedEntryCount, "row"))"
@@ -433,8 +465,10 @@ public struct CodexLocalUsageCoverage: Codable, Sendable, Equatable {
                 : "\(selectedFileCount) of \(Self.count(discoveredFileCount, "file"))"
             return "\(retained) · \(fileScope)"
         }
-        if isComplete {
-            return discoveredFileCount == 1 ? "1 file" : "All \(discoveredFileCount) files"
+        if coversEveryDiscoveredFile {
+            return discoveredFileCount == 1 || hasUnlistedFolder
+                ? Self.count(discoveredFileCount, "file")
+                : "All \(discoveredFileCount) files"
         }
         return isSelectedSetIndexed
             ? "Latest \(selectedFileCount) of \(Self.count(discoveredFileCount, "file"))"
@@ -453,6 +487,7 @@ public struct CodexLocalUsageCoverage: Codable, Sendable, Equatable {
         case bytesRead
         case retainedEntryCount
         case omittedEntryCount
+        case hasUnlistedFolder
     }
 
     public init(from decoder: Decoder) throws {
@@ -464,7 +499,8 @@ public struct CodexLocalUsageCoverage: Codable, Sendable, Equatable {
             discoveredFileCount: try values.decode(Int.self, forKey: .discoveredFileCount),
             bytesRead: try values.decode(UInt64.self, forKey: .bytesRead),
             retainedEntryCount: try values.decodeIfPresent(Int.self, forKey: .retainedEntryCount) ?? 0,
-            omittedEntryCount: try values.decodeIfPresent(Int.self, forKey: .omittedEntryCount) ?? 0
+            omittedEntryCount: try values.decodeIfPresent(Int.self, forKey: .omittedEntryCount) ?? 0,
+            hasUnlistedFolder: try values.decodeIfPresent(Bool.self, forKey: .hasUnlistedFolder) ?? false
         )
     }
 
@@ -524,19 +560,23 @@ public struct CodexLocalUsageFileState: Codable, Sendable, Equatable {
     public let size: UInt64
     public let modifiedAt: Date
     public let appendFingerprint: String?
+    /// True when the last scan that saw the file could not read all of it. Nil in the index of an earlier version.
+    public let isUnfinished: Bool?
 
     public init(
         path: String,
         inode: UInt64,
         size: UInt64,
         modifiedAt: Date,
-        appendFingerprint: String? = nil
+        appendFingerprint: String? = nil,
+        isUnfinished: Bool? = nil
     ) {
         self.path = path
         self.inode = inode
         self.size = size
         self.modifiedAt = modifiedAt
         self.appendFingerprint = appendFingerprint
+        self.isUnfinished = isUnfinished
     }
 }
 

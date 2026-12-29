@@ -207,8 +207,12 @@ public final class CodexMacAccountSession: CodexAccountSession {
             return failed(.signInExpired, "Your ChatGPT sign-in expired or was revoked. Sign in again.", authMode: nil)
         case .superseded:
             throw CancellationError()
-        case .unavailable:
-            return response(for: check.failure ?? CodexQuotaFailure(stage: .quota, kind: .other))
+        case .unavailable(_, _, let retry):
+            let reply = response(for: check.failure ?? CodexQuotaFailure(stage: .quota, kind: .other))
+            return CodexServiceSnapshotResponse(
+                authMode: reply.authMode, snapshot: nil, errorMessage: reply.errorMessage,
+                errorCode: reply.errorCode, retryAfter: retry.retryAfter
+            )
         }
     }
 

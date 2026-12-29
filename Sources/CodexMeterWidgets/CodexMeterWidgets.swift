@@ -323,12 +323,33 @@ private struct QuotaUsageView: View {
 extension CodexWidgetDesignFixtures {
     static var activityBackground: Color { QuotaUsageView.backgroundColor }
 
-    /// The exact lock-screen and expanded-island content; no ActivityKit request is made.
+    /// The exact Lock Screen content; no ActivityKit request is made.
     static func activity(
         state: CodexLiveActivityAttributes.ContentState,
         isStale: Bool
     ) -> some View {
         QuotaUsageView(state: state, isStale: isStale)
+    }
+
+    enum IslandRegion: CaseIterable { case leading, trailing, bottom }
+
+    /// The exact content of the three expanded regions. Their arrangement is an approximation, because only
+    /// iOS decides the real shape and margins of the island. An `omitted` region keeps its space but draws nothing.
+    static func expandedIsland(
+        state: CodexLiveActivityAttributes.ContentState,
+        isStale: Bool,
+        omitting omitted: IslandRegion? = nil
+    ) -> some View {
+        let display = CodexLiveActivityDisplay(state: state, isStale: isStale, now: .now)
+        return VStack(alignment: .leading, spacing: 8) {
+            HStack(alignment: .top, spacing: 8) {
+                ExpandedAmountView(display: display).opacity(omitted == .leading ? 0 : 1)
+                Spacer(minLength: 0)
+                ExpandedResetView(display: display).opacity(omitted == .trailing ? 0 : 1)
+            }
+            ExpandedFooterView(display: display).opacity(omitted == .bottom ? 0 : 1)
+        }
+        .padding(16)
     }
 }
 #endif

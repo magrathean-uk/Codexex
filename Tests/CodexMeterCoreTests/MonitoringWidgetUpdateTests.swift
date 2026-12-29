@@ -40,6 +40,39 @@ import Testing
         #expect(MonitoringWidgetSnapshot.changedKinds(from: before, to: after) == [MonitoringWidgetStore.quotaKind])
     }
 
+    /// Two synthetic accounts with the same value in different periods: a period or mark of the first one
+    /// that stayed behind would show on the second one's reading.
+    @Test func accountSwitchTakesOverNeitherPeriodNorMarkNorPercentage() throws {
+        func account(_ email: String, fiveHour: Double? = nil, weekly: Double? = nil, at date: Date) -> CodexSnapshot {
+            CodexSnapshot(capturedAt: date, executablePath: "Synthetic",
+                account: .init(authType: "chatGPT", email: email, planType: "plus"),
+                limits: [.init(id: "codex", rawLimitName: nil, bucket: .codex,
+                    primary: fiveHour.map { .init(usedPercent: $0, windowDurationMinutes: 300, resetsAt: now.addingTimeInterval(3_600)) },
+                    secondary: weekly.map { .init(usedPercent: $0, windowDurationMinutes: 10_080, resetsAt: now.addingTimeInterval(86_400)) },
+                    credits: nil)])
+        }
+        let first = MonitoringWidgetSnapshot.merged(current: nil, update: .init(quota: .updated(.init(
+            snapshot: account("first@example.invalid", fiveHour: 85.5, at: now.addingTimeInterval(-600)), isStale: true))), now: now)
+        #expect(first.quotaPresentation(now: now).circular == .init(periodText: "5h", leftText: "15%", leftFraction: 0.145, mark: "Stale"))
+        let signedOut = MonitoringWidgetSnapshot.merged(current: first, update: .init(quota: .cleared), now: now)
+        #expect(signedOut.quotaPresentation(now: now).circular == nil)
+
+        let second = account("second@example.invalid", weekly: 85.5, at: now)
+        for held in [first, signedOut] {
+            let shown = MonitoringWidgetSnapshot.merged(current: held, update: .init(quota: .updated(.init(snapshot: second, isStale: false))), now: now)
+                .quotaPresentation(now: now)
+            #expect(shown.rows.map(\.period) == [.weekly])
+            #expect(shown.circular == .init(periodText: "Wk", leftText: "15%", leftFraction: 0.145, mark: nil))
+        }
+
+        // The Live Activity of the second account is built from its own reading alone.
+        let earlier = try #require(CodexLiveActivityPresentation.state(
+            snapshot: account("first@example.invalid", fiveHour: 14.5, weekly: 28.5, at: now), showFiveHour: true))
+        #expect(earlier.fiveHourUsedPercent == 14.5 && earlier.weeklyUsedPercent == 28.5)
+        let activity = try #require(CodexLiveActivityPresentation.state(snapshot: second, showFiveHour: true))
+        #expect(activity.weeklyUsedPercent == 85.5 && activity.fiveHourUsedPercent == nil)
+    }
+
     @Test func apiOnlySuccessKeepsQuotaAndItsAge() {
         let before = installed()
         let after = MonitoringWidgetSnapshot.merged(current: before, update: .init(api: .updated(api("1.10", at: now))))

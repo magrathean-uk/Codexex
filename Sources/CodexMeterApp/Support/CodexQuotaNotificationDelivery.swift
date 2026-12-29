@@ -11,6 +11,8 @@ struct CodexQuotaNotificationDeliveryResult: Sendable, Equatable {
 protocol CodexQuotaNotificationDelivering: Sendable {
     func deliver(_ notifications: [CodexQuotaNotification]) async -> [CodexQuotaNotificationDeliveryResult]
     func authorizationState(requestIfNeeded: Bool) async -> CodexNotificationAuthorizationState
+    /// Takes back one notice that was handed over but is no longer wanted.
+    func remove(_ notification: CodexQuotaNotification)
     /// Notices describe one account, so they leave Notification Centre with it.
     func removeAllDelivered()
     /// Removes the notices of windows that are over, so none is left beside the one of the next window.
@@ -24,12 +26,16 @@ extension CodexQuotaNotificationDelivering {
         .authorized
     }
 
+    func remove(_ notification: CodexQuotaNotification) {}
     func removeAllDelivered() {}
     func removeOutdated(snapshot: CodexSnapshot, receipts: CodexQuotaNotificationReceipts, now: Date) async {}
     func removeAll() { removeAllDelivered() }
 }
 
 final class CodexUserNotificationDelivery: CodexQuotaNotificationDelivering, @unchecked Sendable {
+    /// Where a request carries its fingerprint, so the app can ask later which reset it is for.
+    static let fingerprintKey = "fingerprint"
+
     private let centerProvider: @Sendable () -> UNUserNotificationCenter
 
     init(centerProvider: @escaping @Sendable () -> UNUserNotificationCenter = { .current() }) {
@@ -47,6 +53,11 @@ final class CodexUserNotificationDelivery: CodexQuotaNotificationDelivering, @un
 
         var results: [CodexQuotaNotificationDeliveryResult] = []
         for notification in notifications {
+            // The permission check and the notices before this one can outlast it.
+            guard notification.isTimely(at: Date()) else {
+                results.append(CodexQuotaNotificationDeliveryResult(notification: notification, delivered: false))
+                continue
+            }
             let content = UNMutableNotificationContent()
             content.title = notification.title
             content.body = notification.body
@@ -77,6 +88,12 @@ final class CodexUserNotificationDelivery: CodexQuotaNotificationDelivering, @un
         }
     }
 
+    func remove(_ notification: CodexQuotaNotification) {
+        let center = centerProvider()
+        center.removePendingNotificationRequests(withIdentifiers: [notification.id])
+        center.removeDeliveredNotifications(withIdentifiers: [notification.id])
+    }
+
     func removeAllDelivered() {
         centerProvider().removeAllDeliveredNotifications()
     }
@@ -100,6 +117,37 @@ final class CodexUserNotificationDelivery: CodexQuotaNotificationDelivering, @un
         let center = centerProvider()
         center.removeAllPendingNotificationRequests()
         center.removeAllDeliveredNotifications()
+    }
+
+    /// What macOS holds under one name, waiting or already shown. A request of an earlier version carries no
+    /// fingerprint and is left out.
+    func heldFingerprints(identifier: String) async -> [String] {
+        let center = centerProvider()
+        // The waiting ones first: a reminder that is shown between the two questions is then still found.
+        let pending = await pendingFingerprints(identifier: identifier, center: center)
+        return await pending + deliveredFingerprints(identifier: identifier, center: center)
+    }
+
+    private func pendingFingerprints(identifier: String, center: UNUserNotificationCenter) async -> [String] {
+        await withCheckedContinuation { continuation in
+            center.getPendingNotificationRequests { requests in
+                continuation.resume(returning: Self.fingerprints(in: requests, identifier: identifier))
+            }
+        }
+    }
+
+    private func deliveredFingerprints(identifier: String, center: UNUserNotificationCenter) async -> [String] {
+        await withCheckedContinuation { continuation in
+            center.getDeliveredNotifications { notifications in
+                continuation.resume(
+                    returning: Self.fingerprints(in: notifications.map(\.request), identifier: identifier))
+            }
+        }
+    }
+
+    private static func fingerprints(in requests: [UNNotificationRequest], identifier: String) -> [String] {
+        requests.filter { $0.identifier == identifier }
+            .compactMap { $0.content.userInfo[fingerprintKey] as? String }
     }
 
     /// Never asks: an unanswered prompt would hold the refresh that waits for this delivery.
