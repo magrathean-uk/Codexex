@@ -435,6 +435,38 @@ final class PopupReferenceRenderTests: XCTestCase {
         }
     }
 
+    func testPopupFiltersItsHistoryOnceForEachEvaluation() async {
+        let model = makeIsolatedModel(
+            service: RenderSuccessfulService(now: Date()),
+            provider: RenderLocalUsageProvider()
+        )
+        var view = PopupRootView(model: model)
+        let keepAssignedReadings = view.keepAssignedReadings
+        var passes = 0
+        view.keepAssignedReadings = { samples in
+            passes += 1
+            return keepAssignedReadings(samples)
+        }
+
+        _ = view.body
+        XCTAssertEqual(passes, 0, "Without an account there is no history to filter")
+
+        await model.refreshNow(manual: true)
+        XCTAssertEqual(model.usageHistory.count, 1)
+        _ = view.body
+        XCTAssertEqual(passes, 1, "Both layouts share one filtered history")
+        _ = view.body
+        XCTAssertEqual(passes, 2)
+
+        model.enablePreviewMode()
+        _ = view.body
+        XCTAssertEqual(passes, 2, "Sample data is shown as it is")
+
+        let unassigned = CodexUsageHistorySample(capturedAt: Date(), fiveHour: nil, weekly: nil)
+        let assigned = CodexUsageHistorySample(capturedAt: Date(), fiveHour: nil, weekly: nil, accountScope: "a")
+        XCTAssertEqual(keepAssignedReadings([unassigned, assigned]), [assigned])
+    }
+
     func testLivePopupFooterRendersVisibleActionRail() async throws {
         let now = Date(timeIntervalSince1970: 1_800_000_000)
         let suiteName = "PopupReferenceRenderTests.\(UUID().uuidString)"
