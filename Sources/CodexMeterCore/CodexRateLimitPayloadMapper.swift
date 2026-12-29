@@ -143,8 +143,7 @@ private struct WhamUsagePayload: Decodable {
     }
 
     var knownPlanType: String? {
-        guard let planType, planType.isEmpty == false, planType != "unknown" else { return nil }
-        return planType
+        CodexPlanMark.isMissing(planType) ? nil : planType
     }
 
     /// The reached type names the cause more closely than the spending flag, so it comes first.

@@ -53,6 +53,11 @@ public enum CodexPlanMark {
         let key = CodexPlan.key(planType)
         return key.isEmpty ? nil : earlierNames[key] ?? key
     }
+
+    /// Whether the text names no plan: nothing but separators, or "unknown" in any spelling.
+    static func isMissing(_ planType: String?) -> Bool {
+        ["", "unknown"].contains(CodexPlan.key(planType))
+    }
 }
 
 /// OpenAI's own plan labels, keyed by the server value and the earlier Mac helper's variant name alike.
@@ -94,7 +99,7 @@ private enum CodexPlan {
 
     static func label(_ planType: String?) -> String? {
         if let plan = known(planType) { return plan.label }
-        guard let planType, ["", "unknown"].contains(key(planType)) == false else { return nil }
+        guard let planType, CodexPlanMark.isMissing(planType) == false else { return nil }
         let words = planType
             .replacingOccurrences(
                 of: #"(?<=\p{Ll})(?=\p{Lu})|(?<=\p{Lu})(?=\p{Lu}\p{Ll})"#,
