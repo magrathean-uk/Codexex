@@ -246,8 +246,12 @@ final class CodexiOSModel {
     /// True when any source that can be refreshed was last tried at least `interval` ago (or never).
     /// After a temporary failure a source is due sooner.
     func isRefreshDue(interval: TimeInterval, now: Date? = nil) -> Bool {
-        let date = now ?? self.now()
-        return isQuotaCheckDue(interval: interval, now: date) || isAPICheckDue(interval: interval, now: date)
+        let due = dueSources(interval: interval, now: now ?? self.now())
+        return due.quota || due.api
+    }
+
+    private func dueSources(interval: TimeInterval, now: Date) -> (quota: Bool, api: Bool) {
+        (isQuotaCheckDue(interval: interval, now: now), isAPICheckDue(interval: interval, now: now))
     }
 
     private func isQuotaCheckDue(interval: TimeInterval, now: Date) -> Bool {
@@ -287,12 +291,11 @@ final class CodexiOSModel {
     func refreshDueSources() async {
         adoptStoredRetryDeadline()
         let date = now()
-        guard isResetting == false, canAutoRefresh,
-              isRefreshDue(interval: liveActivityCadence, now: date) else { return }
-        let includeAPIMonitor = isAPICheckDue(interval: liveActivityCadence, now: date)
-        if isQuotaCheckDue(interval: liveActivityCadence, now: date) {
-            await refresh(includeAPIMonitor: includeAPIMonitor, prioritizeQuota: false, automatic: true)
-        } else {
+        guard isResetting == false, canAutoRefresh else { return }
+        let due = dueSources(interval: liveActivityCadence, now: date)
+        if due.quota {
+            await refresh(includeAPIMonitor: due.api, prioritizeQuota: false, automatic: true)
+        } else if due.api {
             checkAPI(automatic: true)
         }
     }

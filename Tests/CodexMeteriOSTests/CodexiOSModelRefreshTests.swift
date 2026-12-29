@@ -151,6 +151,32 @@ final class CodexiOSModelRefreshTests: XCTestCase {
         XCTAssertFalse(makeModel(service: ScriptedService([]), defaults: defaults).isRetryCoolingDown)
     }
 
+    func testOnlyTheAPIIsCheckedWhenQuotaMustWait() async {
+        let clock = SteppedTestClock(start)
+        let requests = LockedCounter()
+        let api = OpenAIMonitorModel(client: OpenAIAPIClient(transport: { _ in
+            requests.increment()
+            throw OpenAIAPIError.unauthorized
+        }), load: { .init(key: "sk-test-refused", kind: .regular) }, persist: { _ in }, delete: {},
+            loadConsent: { false }, persistConsent: { _ in }, clock: { MainActor.assumeIsolated { clock.date } })
+        let service = ScriptedService([.unavailable(
+            message: "Wait.", hasStoredCredentials: true,
+            retry: .init(retryAfter: start.addingTimeInterval(600), isTransient: true)
+        )])
+        let model = makeModel(service: service, api: api, clock: clock)
+        await model.refresh()
+        await api.waitForPendingRequest()
+        XCTAssertEqual(requests.value, 1)
+
+        clock.date += 300
+        await model.refreshDueSources()
+        await api.waitForPendingRequest()
+        let checks = await service.checks
+        XCTAssertEqual(checks, 1)
+        XCTAssertEqual(requests.value, 2)
+        XCTAssertTrue(model.isRetryCoolingDown)
+    }
+
     func testEachSourceIsDueByItsOwnLastTry() async {
         let clock = SteppedTestClock(start)
         let interval: TimeInterval = 3_600
