@@ -23,12 +23,41 @@ extension CodexServiceClient {
     func cancelPendingOperations() {}
 }
 
+/// The part of an XPC connection that the client uses, so that a test can stand in for the service.
+protocol CodexXPCConnecting {
+    func proxy(_ onError: @escaping @Sendable (any Error) -> Void) -> Any
+    func invalidate()
+}
+
+private struct CodexLiveXPCConnection: CodexXPCConnecting {
+    let connection: NSXPCConnection
+
+    func proxy(_ onError: @escaping @Sendable (any Error) -> Void) -> Any {
+        connection.remoteObjectProxyWithErrorHandler { onError($0) }
+    }
+
+    func invalidate() { connection.invalidate() }
+}
+
 final class CodexXPCClient: CodexServiceClient, @unchecked Sendable {
+    /// Opens a connection. The closure it gets reports that the connection is interrupted or invalid.
+    typealias Connect = (_ onFailure: @escaping @Sendable () -> Void) -> any CodexXPCConnecting
+
+    /// The service ends each of its requests within 30 seconds, and a check makes at most a few of them.
+    /// So nothing that still works takes this long.
+    static let answerLimit: TimeInterval = 120
+
     private let queue = DispatchQueue(label: "Codexex.xpc.client")
-    private let serviceName = "com.magrathean.CodexexApp.CodexexXPCService"
-    private var connection: NSXPCConnection?
+    private let connect: Connect
+    private let answerLimit: TimeInterval
+    private var connection: (any CodexXPCConnecting)?
     /// Counts the connections, so that a late failure of an earlier one leaves the current one open.
     private var connectionID: UInt64 = 0
+
+    init(answerLimit: TimeInterval = CodexXPCClient.answerLimit, connect: @escaping Connect = CodexXPCClient.openConnection) {
+        self.answerLimit = answerLimit
+        self.connect = connect
+    }
 
     deinit {
         connection?.invalidate()
@@ -72,7 +101,7 @@ final class CodexXPCClient: CodexServiceClient, @unchecked Sendable {
             // Without a connection there is nothing to cancel.
             guard let self, let connection = self.connection else { return }
             let connectionID = self.connectionID
-            guard let service = connection.remoteObjectProxyWithErrorHandler({ error in
+            guard let service = connection.proxy({ error in
                 CodexLog.helper.error("xpc cancel failed message=\(error.localizedDescription, privacy: .public)")
                 self.invalidateConnection(connectionID)
             }) as? CodexXPCServiceProtocol else {
@@ -103,6 +132,7 @@ final class CodexXPCClient: CodexServiceClient, @unchecked Sendable {
                     let service = try self.serviceProxyLocked { error in
                         reply.resume(throwing: error)
                     }
+                    self.endLocked(reply, afterSilenceOf: self.connectionID)
                     operation(service) { data, message in
                         if let message {
                             reply.resume(throwing: Self.helperError(message))
@@ -136,6 +166,7 @@ final class CodexXPCClient: CodexServiceClient, @unchecked Sendable {
                     let service = try self.serviceProxyLocked { error in
                         reply.resume(throwing: error)
                     }
+                    self.endLocked(reply, afterSilenceOf: self.connectionID)
                     operation(service) { message in
                         if let message {
                             reply.resume(throwing: Self.helperError(message))
@@ -150,10 +181,22 @@ final class CodexXPCClient: CodexServiceClient, @unchecked Sendable {
         }
     }
 
+    /// Gives up on a call without an answer, and on its connection, so that the next call opens a new one.
+    /// The service still finishes and saves what it is doing: all its connections share one view of the sign-in.
+    private func endLocked<T>(_ reply: CodexXPCReplyBox<T>, afterSilenceOf connectionID: UInt64) {
+        queue.asyncAfter(deadline: .now() + answerLimit) { [weak self] in
+            guard let caller = reply.take() else { return }
+            CodexLog.helper.error("xpc call ended without an answer")
+            // Queue this first, so that a retry by the caller does not use the silent connection.
+            self?.invalidateConnection(connectionID)
+            caller.resume(throwing: Self.helperError("The sign-in service did not answer. Try again."))
+        }
+    }
+
     private func serviceProxyLocked(errorHandler: @escaping @Sendable (Error) -> Void) throws -> CodexXPCServiceProtocol {
         let connection = connectionLocked()
         let connectionID = self.connectionID
-        guard let service = connection.remoteObjectProxyWithErrorHandler({ error in
+        guard let service = connection.proxy({ error in
             // Queue this first, so that a retry by the caller does not use the failed connection.
             self.invalidateConnection(connectionID)
             errorHandler(error)
@@ -163,25 +206,30 @@ final class CodexXPCClient: CodexServiceClient, @unchecked Sendable {
         return service
     }
 
-    private func connectionLocked() -> NSXPCConnection {
+    private func connectionLocked() -> any CodexXPCConnecting {
         if let connection {
             return connection
         }
 
         self.connectionID &+= 1
         let connectionID = self.connectionID
-        let connection = NSXPCConnection(serviceName: serviceName)
-        connection.remoteObjectInterface = NSXPCInterface(with: CodexXPCServiceProtocol.self)
-        connection.interruptionHandler = { [weak self] in
-            CodexLog.helper.error("xpc connection interrupted")
+        let connection = connect { [weak self] in
             self?.invalidateConnection(connectionID)
         }
-        connection.invalidationHandler = { [weak self] in
-            self?.invalidateConnection(connectionID)
-        }
-        connection.resume()
         self.connection = connection
         return connection
+    }
+
+    private static func openConnection(onFailure: @escaping @Sendable () -> Void) -> any CodexXPCConnecting {
+        let connection = NSXPCConnection(serviceName: "com.magrathean.CodexexApp.CodexexXPCService")
+        connection.remoteObjectInterface = NSXPCInterface(with: CodexXPCServiceProtocol.self)
+        connection.interruptionHandler = {
+            CodexLog.helper.error("xpc connection interrupted")
+            onFailure()
+        }
+        connection.invalidationHandler = onFailure
+        connection.resume()
+        return CodexLiveXPCConnection(connection: connection)
     }
 
     private func invalidateConnection(_ failedID: UInt64) {
@@ -217,7 +265,8 @@ private final class CodexXPCReplyBox<T: Sendable>: @unchecked Sendable {
         take()?.resume(throwing: error)
     }
 
-    private func take() -> CheckedContinuation<T, Error>? {
+    /// Nil once the call has had its answer.
+    func take() -> CheckedContinuation<T, Error>? {
         lock.lock()
         defer { lock.unlock() }
         let continuation = self.continuation

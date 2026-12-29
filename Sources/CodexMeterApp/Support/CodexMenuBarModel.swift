@@ -1366,31 +1366,57 @@ struct CodexDeviceAuthPollingConfiguration: Sendable, Equatable {
     )
 }
 
+/// Waits no longer than `timeout`, also when the operation ignores its cancel. What it returns later counts no more.
+@MainActor
 private func withHelperTimeout<T: Sendable>(
     _ timeout: Duration,
     operation: @escaping @MainActor () async throws -> T,
     onTimeout: @escaping @MainActor () -> Void
 ) async throws -> T {
-    try await withThrowingTaskGroup(of: T.self) { group in
-        group.addTask {
-            try await operation()
-        }
-        group.addTask {
-            try await Task.sleep(for: timeout)
-            throw HelperOperationTimedOut()
-        }
-
+    let answer = HelperAnswer<T>()
+    let call = Task {
         do {
-            let value = try await group.next()!
-            group.cancelAll()
-            return value
-        } catch is HelperOperationTimedOut {
-            group.cancelAll()
-            await onTimeout()
-            throw HelperOperationTimedOut()
+            answer.settle(.success(try await operation()))
         } catch {
-            group.cancelAll()
-            throw error
+            answer.settle(.failure(error))
+        }
+    }
+    let limit = Task {
+        try await Task.sleep(for: timeout)
+        guard answer.settle(.failure(HelperOperationTimedOut())) else { return }
+        call.cancel()
+        onTimeout()
+    }
+    defer { limit.cancel() }
+    return try await withTaskCancellationHandler {
+        try await withCheckedThrowingContinuation { answer.wait($0) }
+    } onCancel: {
+        call.cancel()
+        Task { @MainActor in answer.settle(.failure(CancellationError())) }
+    }
+}
+
+/// The first result of a call that has a time limit.
+@MainActor
+private final class HelperAnswer<T: Sendable> {
+    private var result: Result<T, any Error>?
+    private var waiter: CheckedContinuation<T, any Error>?
+
+    /// False if there already was a result.
+    @discardableResult
+    func settle(_ result: Result<T, any Error>) -> Bool {
+        guard self.result == nil else { return false }
+        self.result = result
+        waiter?.resume(with: result)
+        waiter = nil
+        return true
+    }
+
+    func wait(_ continuation: CheckedContinuation<T, any Error>) {
+        if let result {
+            continuation.resume(with: result)
+        } else {
+            waiter = continuation
         }
     }
 }
