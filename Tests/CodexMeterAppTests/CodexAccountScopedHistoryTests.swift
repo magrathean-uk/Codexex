@@ -87,6 +87,59 @@ final class CodexAccountScopedHistoryTests: XCTestCase {
         XCTAssertNotNil(firstCheck.failure)
     }
 
+    func testLaunchReadsSeriesAndUnassignedCountTogether() async throws {
+        let url = fileURL()
+        defer { try? FileManager.default.removeItem(at: url.deletingLastPathComponent()) }
+        let earlier = CodexUsageHistoryStore(fileURL: url)
+        let a = snapshot(email: "a@example.invalid", at: now, used: 40)
+        let b = snapshot(email: "b@example.invalid", at: now, used: 5)
+        for reading in [a, b] { _ = await earlier.append(snapshot: reading, now: now) }
+        // A reading from before accounts were told apart.
+        let legacy = #"{"id":"\#(UUID().uuidString)","capturedAt":"2027-01-15T07:00:00Z","fiveHour":{"usedPercent":88}}"#
+        let stored = try String(contentsOf: url, encoding: .utf8)
+        try Data("[\(legacy),\(stored.dropFirst())".utf8).write(to: url)
+
+        let repository = CodexHistoryRepository(store: CodexUsageHistoryStore(fileURL: url))
+        for (reading, used) in [(a, 40.0), (b, 5), (a, 40)] {
+            let state = await repository.load(scope: reading.accountScope, now: now)
+            XCTAssertEqual(state.samples.map { $0.fiveHour?.usedPercent }, [used])
+            XCTAssertEqual(state.unassignedCount, 1)
+            XCTAssertNil(state.failure)
+        }
+
+        // Another store replaces the file. Both values then come from the new one.
+        let later = now.addingTimeInterval(60)
+        try Data("[\(stored.dropFirst())".utf8).write(to: url)
+        _ = await earlier.append(snapshot: snapshot(email: "a@example.invalid", at: later, used: 45), now: later)
+        let replaced = await repository.load(scope: a.accountScope, now: later)
+        XCTAssertEqual(replaced.samples.map { $0.fiveHour?.usedPercent }, [40, 45])
+        XCTAssertEqual(replaced.unassignedCount, 0)
+
+        // Without an account nothing is shown, and expired readings still leave the file.
+        let signedOut = await repository.load(scope: nil, now: now.addingTimeInterval(91 * 86_400))
+        XCTAssertTrue(signedOut.samples.isEmpty)
+        XCTAssertNil(signedOut.failure)
+        XCTAssertEqual(try String(contentsOf: url, encoding: .utf8), "[]")
+    }
+
+    func testLaunchReportsAFileThatCannotBeRead() async throws {
+        let url = fileURL()
+        defer { try? FileManager.default.removeItem(at: url.deletingLastPathComponent()) }
+        // A folder in place of the file cannot be read, and it is not damaged history either.
+        try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
+        let repository = CodexHistoryRepository(store: CodexUsageHistoryStore(fileURL: url))
+        let scope = snapshot(email: "a@example.invalid", at: now, used: 0).accountScope
+
+        for _ in 0..<2 {
+            let state = await repository.load(scope: scope, now: now)
+            XCTAssertNotNil(state.failure)
+            XCTAssertTrue(state.samples.isEmpty)
+            XCTAssertEqual(state.unassignedCount, 0)
+        }
+        let signedOut = await repository.load(scope: nil, now: now)
+        XCTAssertNil(signedOut.failure)
+    }
+
     func testNoActiveAccountShowsNoSeries() async throws {
         let url = fileURL()
         defer { try? FileManager.default.removeItem(at: url.deletingLastPathComponent()) }
