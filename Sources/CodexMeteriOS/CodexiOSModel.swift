@@ -523,7 +523,10 @@ final class CodexiOSModel {
         // A saved sign-in needs no code, so its quota check does not wait for one to become readable.
         let account = await service.savedAccount()
         guard startupIsCurrent(accountGeneration: generation, previewModeAtStart: false) else { return .ended }
-        guard account == nil else { return .absent }
+        guard account == nil else {
+            unreadSignInGeneration = nil
+            return .absent
+        }
         return await recoverPendingSignIn(accountGeneration: generation)
     }
 
