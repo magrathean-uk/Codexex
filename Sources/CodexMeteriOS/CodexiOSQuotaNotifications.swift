@@ -275,11 +275,14 @@ final class CodexiOSQuotaNotificationScheduler {
             let late = CodexQuotaNotificationPlanner.plan(
                 snapshot: snapshot, insights: nil, preferences: latest, receipts: updated, now: scheduledAt
             ).notifications.first { $0.kind == .fiveHourResetSoon }
-            if wasPlanned == false, let late, late.isTimely(at: now()),
-               await submit(late, fireDate: nil, discreet: latest.discreet, now: now(), isWanted: isWanted) {
+            if wasPlanned == false, let late, late.isTimely(at: now()) {
+                receipts = updated
+                let delivered = await submit(
+                    late, fireDate: nil, discreet: latest.discreet, now: now(), isWanted: isWanted
+                )
                 guard isWanted() else { return }
                 updated = currentReceipts()
-                updated = updated.recording(late)
+                if delivered { updated = updated.recording(late) }
             }
         }
         receipts = updated
