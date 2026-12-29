@@ -173,29 +173,6 @@ final class CodexiOSPresentationTests: XCTestCase {
         }
     }
 
-    func testHistoryEmptyStatesExplainObservationsAndRefresh() {
-        for mode in CodexiOSHistoryMode.allCases {
-            let message = emptyMessage(samples: [], mode: mode, showFiveHour: true)
-            XCTAssertNotNil(message)
-            XCTAssertTrue(message?.contains("observations") == true)
-            XCTAssertTrue(message?.contains("Refresh") == true)
-        }
-    }
-
-    func testHistoryKeepsOneAndMultipleRealWeeklySamples() throws {
-        let now = Date()
-        let samples = [historySample(at: now.addingTimeInterval(-86_400), used: 23), historySample(at: now, used: 47)]
-        for history in [Array(samples.suffix(1)), samples] {
-            for mode in CodexiOSHistoryMode.allCases {
-                XCTAssertNil(emptyMessage(samples: history, mode: mode, showFiveHour: false, now: now))
-            }
-            let month = try XCTUnwrap(CodexUsageHistoryAnalytics.monthlyHistory(from: history, series: .weekly, now: now))
-            XCTAssertEqual(month.peakPercent, 47)
-            XCTAssertEqual(month.sampleCount, history.count)
-            XCTAssertEqual(CodexUsageHistoryAnalytics.points(from: history, series: .weekly).last?.usedPercent, 47)
-        }
-    }
-
     func testHistoryFailureExplainsAnEmptySelectionThatStillHoldsOtherReadings() {
         let now = Date()
         let fiveHourOnly = CodexUsageHistorySample(
@@ -267,6 +244,29 @@ final class CodexiOSPresentationTests: XCTestCase {
         try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: folder.path)
         let afterSave = await check(minute: 60)
         XCTAssertEqual(namesFailure(afterSave), [false, false])
+    }
+
+    func testHistoryEmptyStatesExplainObservationsAndRefresh() {
+        for mode in CodexiOSHistoryMode.allCases {
+            let message = emptyMessage(samples: [], mode: mode, showFiveHour: true)
+            XCTAssertNotNil(message)
+            XCTAssertTrue(message?.contains("observations") == true)
+            XCTAssertTrue(message?.contains("Refresh") == true)
+        }
+    }
+
+    func testHistoryKeepsOneAndMultipleRealWeeklySamples() throws {
+        let now = Date()
+        let samples = [historySample(at: now.addingTimeInterval(-86_400), used: 23), historySample(at: now, used: 47)]
+        for history in [Array(samples.suffix(1)), samples] {
+            for mode in CodexiOSHistoryMode.allCases {
+                XCTAssertNil(emptyMessage(samples: history, mode: mode, showFiveHour: false, now: now))
+            }
+            let month = try XCTUnwrap(CodexUsageHistoryAnalytics.monthlyHistory(from: history, series: .weekly, now: now))
+            XCTAssertEqual(month.peakPercent, 47)
+            XCTAssertEqual(month.sampleCount, history.count)
+            XCTAssertEqual(CodexUsageHistoryAnalytics.points(from: history, series: .weekly).last?.usedPercent, 47)
+        }
     }
 
     func testHistoryEmptyStateMatchesVisibleSeriesAndMonthWindow() {
