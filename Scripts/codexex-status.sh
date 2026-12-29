@@ -90,9 +90,21 @@ def uncached_tokens(usage):
     # Every request sends the whole session again, so a limit counts tokens without the cached input.
     return max(0, usage["inputTokens"] - usage["cachedInputTokens"]) + usage["outputTokens"]
 
+def reported_total(usage):
+    # Without a total, the input and the output add up to it. With none of the three, or with a count
+    # that is not a whole number, it stays unknown.
+    if usage.get("total_tokens") is not None:
+        return usage["total_tokens"]
+    parts = [usage.get(name) for name in ("input_tokens", "cached_input_tokens", "output_tokens")]
+    if any(part is not None and type(part) is not int for part in parts):
+        return None
+    given, _, output = parts
+    if given is None and output is None:
+        return None
+    return max(0, given or 0) + max(0, output or 0)
+
 rows = []
 parent_of = {}
-rows_by_session = {}
 
 paths.sort(reverse=True)
 
@@ -139,11 +151,11 @@ for _, _, path in paths[:max_files]:
                 try:
                     info = mapping(payload.get("info"))
                     usage = mapping(info.get("last_token_usage"))
-                    total = counter(usage.get("total_tokens")) or 0
+                    total = counter(reported_total(usage)) or 0
                     reported_input = counter(usage.get("input_tokens"))
                     cached_input_tokens = counter(usage.get("cached_input_tokens")) or 0
                     reported_output = counter(usage.get("output_tokens"))
-                    reported_cumulative = counter(mapping(info.get("total_token_usage")).get("total_tokens"))
+                    reported_cumulative = counter(reported_total(mapping(info.get("total_token_usage"))))
                 except ValueError:
                     totals["unreadableEntries"] += 1
                     continue
@@ -162,7 +174,6 @@ for _, _, path in paths[:max_files]:
                 counts = None
                 if cumulative_total is not None:
                     counts = (cumulative_total, input_tokens, cached_input_tokens, output_tokens, total)
-                    rows_by_session.setdefault(session_id, set()).add(counts)
                 command_count = 0
                 if not is_repeated:
                     # The session adds up all rows, so a command belongs to one row only.
@@ -187,10 +198,16 @@ for _, _, path in paths[:max_files]:
     except OSError:
         continue
 
+# Only the rows of a parent are compared, so no other session needs a set.
+parent_rows = {parent: set() for parent in parent_of.values()}
+for row in rows:
+    if row["counts"] is not None and row["sessionID"] in parent_rows:
+        parent_rows[row["sessionID"]].add(row["counts"])
+
 for row in rows:
     # A forked session starts with a copy of its parent's rows, with new times. They count for the parent.
     parent = parent_of.get(row["path"])
-    if parent != row["sessionID"] and row["counts"] in rows_by_session.get(parent, ()):
+    if parent != row["sessionID"] and row["counts"] in parent_rows.get(parent, ()):
         continue
     # A resumed session is the newest file while its readings are still old, so the time
     # of the reading decides. Codex writes it in one form that sorts as text.
