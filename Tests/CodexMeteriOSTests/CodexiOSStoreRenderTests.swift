@@ -51,12 +51,7 @@ final class CodexiOSStoreRenderTests: XCTestCase {
         await quota.start(); await weekly.start(); await onboarding.start()
         quota.snapshot = CodexiOSPreviewData.snapshot(now: reference, planType: "PLUS")
         let dashboard = try XCTUnwrap(quota.snapshot)
-        quota.usageHistory = Array(CodexiOSPreviewData.history(now: reference).dropLast()) + [
-            CodexUsageHistorySample(capturedAt: dashboard.capturedAt,
-                fiveHour: dashboard.codexLimit?.fiveHourWindow.map(CodexUsageHistoryWindow.init(from:)),
-                weekly: dashboard.codexLimit?.weeklyWindow.map(CodexUsageHistoryWindow.init(from:)),
-                codexCreditsBalance: dashboard.codexLimit?.credits?.balance)
-        ]
+        quota.usageHistory = CodexiOSPreviewData.history(for: dashboard)
         XCTAssertEqual(quota.usageHistory.last?.fiveHour?.usedPercent, dashboard.codexLimit?.fiveHourWindow?.usedPercent)
         XCTAssertEqual(quota.usageHistory.last?.weekly?.usedPercent, dashboard.codexLimit?.weeklyWindow?.usedPercent)
         weekly.snapshot = CodexiOSPreviewData.snapshot(now: reference, planType: "PRO")

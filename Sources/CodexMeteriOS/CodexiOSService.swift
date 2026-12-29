@@ -19,8 +19,6 @@ typealias CodexiOSTokenStore = CodexTokenStore
 typealias CodexiOSPendingAuthRecord = CodexPendingAuthRecord
 typealias CodexiOSApprovedAuthRecord = CodexApprovedAuthRecord
 typealias CodexiOSPendingAuthStore = CodexPendingAuthStore
-typealias CodexiOSCredentialRefreshResult = CodexCredentialRefreshResult
-typealias CodexiOSPendingAuthResumeAction = CodexPendingAuthResumeAction
 typealias CodexiOSCredentialCoordinator = CodexCredentialCoordinator
 
 private let codexiOSKeychainService = "com.magrathean.CodexexApp.iOS"

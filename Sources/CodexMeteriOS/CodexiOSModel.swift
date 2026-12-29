@@ -937,7 +937,7 @@ final class CodexiOSModel {
         let preview = CodexiOSPreviewData.snapshot(planType: previewPlanType)
         snapshot = preview
         lastUpdatedAt = preview.capturedAt
-        usageHistory = CodexiOSPreviewData.history(now: preview.capturedAt, planType: previewPlanType)
+        usageHistory = CodexiOSPreviewData.history(for: preview)
         usageHistoryFailure = nil
         unassignedHistoryCount = 0
         errorMessage = nil
