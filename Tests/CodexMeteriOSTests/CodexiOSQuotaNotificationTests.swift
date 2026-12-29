@@ -500,6 +500,79 @@ final class CodexiOSQuotaNotificationTests: XCTestCase {
         XCTAssertEqual(reminder?.title, "Codexex: 5-hour reset ahead")
     }
 
+    func testDiscreetChangesDoNotRepeatAnAnnouncedReset() async {
+        let center = RecordingNotificationCenter()
+        let clock = SteppedTestClock(now)
+        let (model, _, _) = makeModelWithDefaults(
+            center: center,
+            enabled: true,
+            snapshot: makeSnapshot(fiveHourUsed: 92, resetOffset: 10 * 60),
+            clock: { clock.date }
+        )
+        await model.refresh()
+        XCTAssertNotNil(center.delivered[resetSoonID])
+
+        // The reading grows older while the switch is used. Ten minutes in, the reset itself passes.
+        for (minutes, discreet) in [(0.0, true), (1, false), (2, true), (10, false), (11, true)] {
+            clock.date = now.addingTimeInterval(minutes * 60)
+            await model.discreetExternalSummaryDidChange(discreet)
+            XCTAssertNil(center.delivered[resetSoonID], "The notice with a figure has to go.")
+        }
+
+        XCTAssertEqual(center.added.map(\.identifier), [resetSoonID])
+        XCTAssertTrue(center.pending.isEmpty)
+    }
+
+    func testDiscreetChangeReplacesAReminderOnlyUntilItIsDue() async {
+        let center = RecordingNotificationCenter()
+        let scheduler = makeScheduler(center: center)
+        let reading = makeSnapshot(fiveHourUsed: 80, resetOffset: 2 * 60 * 60)
+        await scheduler.update(snapshot: reading, insights: nil, now: now)
+
+        await scheduler.discreetPreferenceChanged(
+            discreet: true, snapshot: reading, insights: nil, now: now.addingTimeInterval(104 * 60))
+        XCTAssertEqual(center.added.count, 2)
+        XCTAssertEqual(center.pending[resetSoonID]?.fireDate, now.addingTimeInterval(105 * 60))
+
+        // It arrives at 105 minutes.
+        for minutes in [105.0, 110] {
+            await scheduler.discreetPreferenceChanged(
+                discreet: true, snapshot: reading, insights: nil, now: now.addingTimeInterval(minutes * 60))
+        }
+        XCTAssertEqual(center.added.count, 2)
+
+        // The next window is a new announcement.
+        await scheduler.discreetPreferenceChanged(
+            discreet: true, snapshot: makeSnapshot(fiveHourUsed: 75, resetOffset: 7 * 60 * 60),
+            insights: nil, now: now.addingTimeInterval(3 * 60 * 60))
+        XCTAssertEqual(center.added.count, 3)
+        XCTAssertEqual(center.pending[resetSoonID]?.fireDate, now.addingTimeInterval(7 * 60 * 60 - 15 * 60))
+    }
+
+    func testDiscreetChangesKeepTheAnnouncedResetsOfTwoAccountsApart() async {
+        let center = RecordingNotificationCenter()
+        let scheduler = makeScheduler(center: center)
+        let first = makeSnapshot(fiveHourUsed: 80, resetOffset: 10 * 60, email: "first@example.com")
+        let second = makeSnapshot(fiveHourUsed: 80, resetOffset: 10 * 60, email: "second@example.com")
+        await scheduler.update(snapshot: first, insights: nil, now: now)
+
+        // The other account has the same reset time. Its own reminder is still sent, and only once.
+        for (minute, discreet) in [(1.0, true), (2, false), (3, true)] {
+            await scheduler.discreetPreferenceChanged(
+                discreet: discreet, snapshot: second, insights: nil, now: now.addingTimeInterval(minute * 60))
+        }
+        XCTAssertEqual(center.added.map(\.identifier), [resetSoonID, resetSoonID])
+
+        // A reminder of the first account that is still pending makes way for one of the second.
+        let laterFirst = makeSnapshot(fiveHourUsed: 80, resetOffset: 6 * 60 * 60, email: "first@example.com")
+        let laterSecond = makeSnapshot(fiveHourUsed: 80, resetOffset: 7 * 60 * 60, email: "second@example.com")
+        await scheduler.update(snapshot: laterFirst, insights: nil, now: now.addingTimeInterval(60 * 60))
+        await scheduler.discreetPreferenceChanged(
+            discreet: true, snapshot: laterSecond, insights: nil, now: now.addingTimeInterval(61 * 60))
+        XCTAssertEqual(center.added.count, 4)
+        XCTAssertEqual(center.pending[resetSoonID]?.fireDate, now.addingTimeInterval(7 * 60 * 60 - 15 * 60))
+    }
+
     func testRevokedPermissionRemovesPendingReminders() async {
         let center = RecordingNotificationCenter()
         let (model, _) = makeModel(
@@ -638,11 +711,11 @@ final class CodexiOSQuotaNotificationTests: XCTestCase {
             loadConsent: { false }, persistConsent: { _ in })
     }
 
-    private func makeSnapshot(fiveHourUsed: Double, resetOffset: TimeInterval) -> CodexSnapshot {
+    private func makeSnapshot(fiveHourUsed: Double, resetOffset: TimeInterval, email: String? = nil) -> CodexSnapshot {
         CodexSnapshot(
             capturedAt: now,
             executablePath: "Codexex iOS Tests",
-            account: CodexAccount(authType: "chatgpt", email: nil, planType: "PLUS"),
+            account: CodexAccount(authType: "chatgpt", email: email, planType: "PLUS"),
             limits: [
                 CodexLimit(
                     id: "codex",
