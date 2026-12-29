@@ -76,8 +76,6 @@ actor QueuedLocalUsageProvider: CodexLocalUsageProviding {
     private(set) var deletionCount = 0
     var heldCount: Int { held.count }
 
-    fileprivate init() {}
-
     func deleteLocalUsageIndex() async throws { deletionCount += 1 }
 
     func fetchLocalUsageSummary() async -> CodexLocalUsageFetchResult {
