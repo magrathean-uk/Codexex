@@ -115,6 +115,8 @@ final class CodexiOSModel {
     private(set) var isUpdatingQuotaNotifications = false
     private var disabledQuotaNotificationKinds: Set<CodexQuotaNotificationKind>
     private var quotaNotificationChoiceTask: Task<Void, Never>?
+    /// Tells the latest change of the reminder switch from one that a reset has ended.
+    private var quotaNotificationChange = 0
     /// Background App Refresh is off or restricted, so no check runs while the app is closed.
     private(set) var isBackgroundRefreshBlocked = false
     /// The first launch check has ended. Later checks show their progress in place.
@@ -126,6 +128,9 @@ final class CodexiOSModel {
     /// Separate from the account generation, so a cancelled request cannot end the progress of the next one.
     private var signInOperation = 0
     private var startTask: Task<Void, Never>?
+    /// The account state in which storage did not say whether a sign-in code is waiting. The next check asks
+    /// again, and a sign-in, sign-out, reset or preview ends it, because each starts another account state.
+    private var unreadSignInGeneration: UInt64?
     /// The reading rebuilt from history at launch, if one was shown.
     private var restoredReading: CodexSnapshot?
     private var retriesTransientAccountFailure = false
@@ -372,42 +377,48 @@ final class CodexiOSModel {
             await updateLiveActivity(with: snapshot)
             return
         }
+        switch await recoverPendingSignIn(accountGeneration: accountGeneration) {
+        case .resumed: await checkSignIn()
+        case .absent: await refresh(automatic: true)
+        case .ended: return
+        }
+    }
+
+    private enum PendingSignInRecovery {
+        /// The code is back on screen.
+        case resumed
+        /// No code is waiting, so the quota check decides.
+        case absent
+        /// The outcome is already on screen, or the account state has changed meanwhile.
+        case ended
+    }
+
+    private func recoverPendingSignIn(accountGeneration: UInt64) async -> PendingSignInRecovery {
         do {
             let pending = try await service.recoverPendingSignIn()
-            guard startupIsCurrent(
-                accountGeneration: accountGeneration,
-                previewModeAtStart: previewModeAtStart
-            ) else { return }
-            if let pending {
-                // This code can have been used in the browser before the app closed.
-                applyPendingSignIn(pending, pageWasOpened: true, message: "Resuming ChatGPT sign-in.")
-                await checkSignIn()
-                return
-            }
+            guard startupIsCurrent(accountGeneration: accountGeneration, previewModeAtStart: false) else { return .ended }
+            unreadSignInGeneration = nil
+            guard let pending else { return .absent }
+            // This code can have been used in the browser before the app closed.
+            applyPendingSignIn(pending, pageWasOpened: true, message: "Resuming ChatGPT sign-in.")
+            return .resumed
         } catch {
-            guard startupIsCurrent(
-                accountGeneration: accountGeneration,
-                previewModeAtStart: previewModeAtStart
-            ) else { return }
+            guard startupIsCurrent(accountGeneration: accountGeneration, previewModeAtStart: false) else { return .ended }
+            retriesTransientAccountFailure = false
             if error as? CodexiOSError == .signInExpired {
+                unreadSignInGeneration = nil
                 clearPendingSignIn()
                 liveAccountState = .signedOut
-                retriesTransientAccountFailure = false
                 errorMessage = nil
                 signInApproval = .expired
                 statusMessage = CodexiOSError.signInExpired.localizedDescription
             } else {
+                unreadSignInGeneration = accountGeneration
                 liveAccountState = .unavailable
-                retriesTransientAccountFailure = false
                 applyError(message(for: error))
             }
-            return
+            return .ended
         }
-        guard startupIsCurrent(
-            accountGeneration: accountGeneration,
-            previewModeAtStart: previewModeAtStart
-        ) else { return }
-        await refresh(automatic: true)
     }
 
     /// Shows the newest stored reading of the saved account, with its own check time, while that
@@ -489,6 +500,15 @@ final class CodexiOSModel {
             applyPreviewSnapshot()
             return
         }
+        let resumedSignIn = await checkSources(
+            includeAPIMonitor: includeAPIMonitor, prioritizeQuota: prioritizeQuota, automatic: automatic
+        )
+        // Only now, because a completed sign-in starts a check of its own. A background wake leaves the code alone.
+        if resumedSignIn, prioritizeQuota == false { await checkSignIn() }
+    }
+
+    /// Returns true when it found the sign-in code that could not be read at launch.
+    private func checkSources(includeAPIMonitor: Bool, prioritizeQuota: Bool, automatic: Bool) async -> Bool {
         let generation = accountOperationGeneration
         refreshGeneration = generation
         isRefreshing = true
@@ -509,13 +529,28 @@ final class CodexiOSModel {
         // API never delays the subscription reading (and the inverse). In the foreground both start
         // together; a short background budget reads the subscription first, then the API.
         if includeAPIMonitor && !prioritizeQuota { checkAPI(automatic: automatic) }
-        await checkSubscription(generation: generation)
-        guard !Task.isCancelled, generation == accountOperationGeneration, !previewModeEnabled else { return }
+        let recovery = await retryPendingSignInRecovery(generation: generation)
+        if recovery == .absent { await checkSubscription(generation: generation) }
+        guard !Task.isCancelled, generation == accountOperationGeneration, !previewModeEnabled else { return false }
         if includeAPIMonitor && prioritizeQuota {
             // The person may have started the running request, so the end of a wake's time must not stop it.
             let startedRequest = checkAPI(automatic: automatic)
             await apiMonitor.waitForPendingRequest(ownsRequest: startedRequest)
         }
+        return recovery == .resumed
+    }
+
+    /// Without this, the quota check would find no sign-in and report signed out while a code is still waiting.
+    private func retryPendingSignInRecovery(generation: UInt64) async -> PendingSignInRecovery {
+        guard unreadSignInGeneration == generation else { return .absent }
+        // A saved sign-in needs no code, so its quota check does not wait for one to become readable.
+        let account = await service.savedAccount()
+        guard startupIsCurrent(accountGeneration: generation, previewModeAtStart: false) else { return .ended }
+        guard account == nil else {
+            unreadSignInGeneration = nil
+            return .absent
+        }
+        return await recoverPendingSignIn(accountGeneration: generation)
     }
 
     /// Asks once more when another check renewed or removed the sign-in meanwhile, but never a third time.
@@ -827,6 +862,9 @@ final class CodexiOSModel {
         widgetPublisher.clear()
         defer { isResetting = false }
         accountOperationGeneration &+= 1
+        // iOS may still be asking for permission; its answer belongs to the choice that this reset removes.
+        quotaNotificationChange += 1
+        isUpdatingQuotaNotifications = false
         invalidateLiveActivityOperations()
         backgroundRefreshScheduler.cancel()
         notificationScheduler.clear()
@@ -1201,9 +1239,11 @@ final class CodexiOSModel {
     }
 
     func setQuotaNotificationsEnabled(_ enabled: Bool) async {
-        guard isUpdatingQuotaNotifications == false else { return }
+        guard isUpdatingQuotaNotifications == false, isResetting == false else { return }
+        quotaNotificationChange += 1
+        let change = quotaNotificationChange
         isUpdatingQuotaNotifications = true
-        defer { isUpdatingQuotaNotifications = false }
+        defer { if change == quotaNotificationChange { isUpdatingQuotaNotifications = false } }
 
         guard enabled else {
             notificationScheduler.isEnabled = false
@@ -1215,6 +1255,7 @@ final class CodexiOSModel {
 
         // The only place that may show the system permission prompt.
         let state = await notificationScheduler.authorizationState(requestIfNeeded: true)
+        guard change == quotaNotificationChange else { return }
         quotaNotificationAuthorizationState = state
         guard state == .authorized else {
             notificationScheduler.isEnabled = false
