@@ -86,7 +86,7 @@ private extension CodexLocalUsageParserState {
         }
 
         let tokens = usage.tokens
-        let rowTotal = raw.payload.info?.totalTokenUsage?.contextTokens
+        let rowTotal = raw.payload.info?.totalTokenUsage?.cumulativeTotal
         let isRepeated = rowTotal != nil && rowTotal == cumulativeTotalTokens
         cumulativeTotalTokens = rowTotal
         // Codex writes the row again when only the limits have changed. The row after a compaction has
@@ -113,7 +113,7 @@ private extension CodexLocalUsageParserState {
             return min(100, (Double(usage.contextTokens) / Double(window)) * 100)
         }
 
-        let rawRateLimits = raw.payload.rateLimits ?? raw.rateLimits
+        let rawRateLimits = raw.payload.rateLimits?.value ?? raw.rateLimits?.value
         let rateLimits = rawRateLimits?.summary(contextWindowPercent: contextWindowPercent)
             ?? contextWindowPercent.map {
                 CodexLocalRateLimits(primary: nil, secondary: nil, planType: nil, contextWindowPercent: $0)
@@ -142,16 +142,29 @@ private extension CodexLocalUsageParserState {
 
     private func parseDate(_ value: String?) -> Date? {
         guard let value else { return nil }
-        return (try? Self.fractionalISO8601.parse(value)) ?? (try? Self.plainISO8601.parse(value))
+        guard let date = (try? Self.fractionalISO8601.parse(value)) ?? (try? Self.plainISO8601.parse(value)) else {
+            return nil
+        }
+        // The date as the saved index gives it back, so that rows of one moment stay equal after a relaunch.
+        return Date(timeIntervalSince1970: date.timeIntervalSince1970)
     }
 
+}
+
+/// An optional value that must not make the whole line unreadable. Nil when it has another type.
+private struct Readable<Value: Decodable>: Decodable {
+    let value: Value?
+
+    init(from decoder: Decoder) throws {
+        value = try? Value(from: decoder)
+    }
 }
 
 private struct RawLine: Decodable {
     let timestamp: String?
     let type: String?
     let payload: RawPayload
-    let rateLimits: RawRateLimits?
+    let rateLimits: Readable<RawRateLimits>?
 
     enum CodingKeys: String, CodingKey {
         case timestamp
@@ -165,7 +178,7 @@ private struct RawLine: Decodable {
         timestamp = try container.decodeIfPresent(String.self, forKey: .timestamp)
         type = try container.decodeIfPresent(String.self, forKey: .type)
         payload = try container.decodeIfPresent(RawPayload.self, forKey: .payload) ?? RawPayload()
-        rateLimits = try container.decodeIfPresent(RawRateLimits.self, forKey: .rateLimits)
+        rateLimits = try container.decodeIfPresent(Readable<RawRateLimits>.self, forKey: .rateLimits)
     }
 }
 
@@ -178,7 +191,7 @@ private struct RawPayload: Decodable {
     let cwd: String?
     let model: String?
     let info: RawInfo?
-    let rateLimits: RawRateLimits?
+    let rateLimits: Readable<RawRateLimits>?
 
     init(
         id: String? = nil,
@@ -189,7 +202,7 @@ private struct RawPayload: Decodable {
         cwd: String? = nil,
         model: String? = nil,
         info: RawInfo? = nil,
-        rateLimits: RawRateLimits? = nil
+        rateLimits: Readable<RawRateLimits>? = nil
     ) {
         self.id = id
         self.type = type
@@ -242,6 +255,14 @@ private struct RawTokenUsage: Decodable {
         max(0, totalTokens ?? codexSaturatingNonnegativeAdd(inputTokens ?? 0, outputTokens ?? 0))
     }
 
+    /// What the session has used in total, or nil when the row does not say. A request has just used
+    /// tokens, so zero is not a real total, and half of a sum can stay equal while the other half grows.
+    var cumulativeTotal: Int? {
+        guard totalTokens != nil || (inputTokens != nil && outputTokens != nil),
+              contextTokens > 0 else { return nil }
+        return contextTokens
+    }
+
     var tokens: CodexLocalTokenUsage {
         let output = outputTokens ?? 0
         let input = inputTokens ?? 0
@@ -266,15 +287,15 @@ private struct RawTokenUsage: Decodable {
 }
 
 private struct RawRateLimits: Decodable {
-    let primary: RawRateLimitWindow?
-    let secondary: RawRateLimitWindow?
-    let planType: String?
+    let primary: Readable<RawRateLimitWindow>?
+    let secondary: Readable<RawRateLimitWindow>?
+    let planType: Readable<String>?
 
     func summary(contextWindowPercent: Double?) -> CodexLocalRateLimits {
         CodexLocalRateLimits(
-            primary: primary?.summary,
-            secondary: secondary?.summary,
-            planType: planType?.boundedNonEmpty(maxCharacters: 128),
+            primary: primary?.value?.summary,
+            secondary: secondary?.value?.summary,
+            planType: planType?.value?.boundedNonEmpty(maxCharacters: 128),
             contextWindowPercent: contextWindowPercent
         )
     }
@@ -287,15 +308,16 @@ private struct RawRateLimits: Decodable {
 }
 
 private struct RawRateLimitWindow: Decodable {
+    /// A window whose percentage cannot be read is unavailable as a whole, and not at zero.
     let usedPercent: Double?
-    let windowMinutes: Int?
-    let resetsAt: Double?
+    let windowMinutes: Readable<Int>?
+    let resetsAt: Readable<Double>?
 
     var summary: CodexLocalRateLimitWindow {
         CodexLocalRateLimitWindow(
             usedPercent: usedPercent ?? 0,
-            windowMinutes: windowMinutes,
-            resetsAt: resetsAt.map(Date.init(timeIntervalSince1970:))
+            windowMinutes: windowMinutes?.value,
+            resetsAt: resetsAt?.value.map(Date.init(timeIntervalSince1970:))
         )
     }
 

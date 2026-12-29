@@ -36,7 +36,16 @@ public enum CodexLocalUsageDirectoryReader {
            previous.files.count == selected.count,
            previous.entries.count <= max(0, maximumRetainedEntries),
            selected.allSatisfy({
-               CodexLocalUsageIndex.plan(previous: previous.files[$0.url.path], current: $0.state) == .skip
+               CodexLocalUsageIndex.plan(
+                   previous: previous.files[$0.url.path],
+                   current: $0.state,
+                   pendingLineByteCount: previous.parserStates[$0.url.path]?.pendingLineByteCount ?? 0
+               ) == .skip
+                   && hasOmittedRowThatFits(
+                       omittedRows(of: $0.url.path, in: previous),
+                       into: previous.entries,
+                       limit: maximumRetainedEntries
+                   ) == false
            }) {
             let coverage = CodexLocalUsageCoverage(
                 indexedFileCount: previousSummary.coverage.indexedFileCount,
@@ -58,14 +67,13 @@ public enum CodexLocalUsageDirectoryReader {
             )
         }
 
-        let selectedPaths = Set(selected.map { $0.url.path })
         let previousEntries = Dictionary(grouping: previous?.entries ?? [], by: \.sourcePath)
         let retentionLimit = max(0, maximumRetainedEntries)
 
         var nextFiles: [String: CodexLocalUsageFileState] = [:]
         var nextParserStates: [String: CodexLocalUsageParserState] = [:]
         var nextEntries: [CodexLocalUsageEntry] = []
-        var nextOmittedEntryCounts: [String: Int] = [:]
+        var nextOmittedRows: [String: OmittedRows] = [:]
         var bytesRead: UInt64 = 0
         var pendingPaths: Set<String> = []
         var readError = selection.folderError
@@ -76,10 +84,93 @@ public enum CodexLocalUsageDirectoryReader {
             nextFiles[path] = oldFile
             nextParserStates[path] = previous?.parserStates[path] ?? CodexLocalUsageParserState()
             nextEntries.append(contentsOf: previousEntries[path] ?? [])
-            carryOmittedEntryCount(
-                from: previous,
+            nextOmittedRows[path] = omittedRows(of: path, in: previous)
+        }
+
+        func readFromStart(_ candidate: SessionFileCandidate) throws -> StreamReadResult {
+            try streamEntries(
+                from: candidate.url,
+                startingAt: 0,
+                fileSize: candidate.state.size,
+                expectedInode: candidate.state.inode,
+                maximumBytes: maximumBytes - bytesRead,
+                maximumRetainedEntries: retentionLimit,
+                initialState: CodexLocalUsageParserState()
+            )
+        }
+
+        /// `oldEntries` are the rows that are known from the same content, and the read began after
+        /// `readLineCount` lines. When a file is read again from its start, the rows behind the place
+        /// where the read stopped stay until a later read gets there.
+        func record(
+            _ read: StreamReadResult,
+            of candidate: SessionFileCandidate,
+            after oldEntries: [CodexLocalUsageEntry] = [],
+            readLineCount: Int = 0,
+            omitted: OmittedRows? = nil
+        ) {
+            let path = candidate.url.path
+            bytesRead += read.bytesRead
+            nextFiles[path] = CodexLocalUsageFileState(
                 path: path,
-                into: &nextOmittedEntryCounts
+                inode: candidate.state.inode,
+                size: read.committedOffset,
+                modifiedAt: candidate.state.modifiedAt,
+                appendFingerprint: read.appendFingerprint
+            )
+            nextParserStates[path] = read.parserState
+            let reachedEnd = read.committedOffset + UInt64(max(0, read.parserState.pendingLineByteCount))
+                >= candidate.state.size
+            nextEntries.append(contentsOf: oldEntries.filter { entry in
+                let line = lineNumber(of: entry)
+                return line <= readLineCount
+                    || (reachedEnd == false && line > read.parserState.parsedLineCount)
+            })
+            nextEntries.append(contentsOf: read.entries)
+            nextOmittedRows[path] = OmittedRows.sum(omitted, read.omitted)
+        }
+
+        /// Reads on from `file`, or from the start when the content that was read before has changed.
+        func readOn(
+            _ candidate: SessionFileCandidate,
+            from offset: UInt64,
+            of file: CodexLocalUsageFileState?,
+            state: CodexLocalUsageParserState,
+            after oldEntries: [CodexLocalUsageEntry],
+            omitted: OmittedRows?
+        ) throws {
+            do {
+                let read = try streamEntries(
+                    from: candidate.url,
+                    startingAt: offset,
+                    fileSize: candidate.state.size,
+                    expectedInode: candidate.state.inode,
+                    maximumBytes: maximumBytes - bytesRead,
+                    maximumRetainedEntries: retentionLimit,
+                    initialState: state,
+                    expectedPreviousFingerprint: file.flatMap { file in
+                        file.appendFingerprint.map { (file.size, $0) }
+                    }
+                )
+                record(
+                    read,
+                    of: candidate,
+                    after: oldEntries,
+                    readLineCount: state.parsedLineCount,
+                    omitted: omitted
+                )
+            } catch SessionFileReadError.fingerprintMismatch {
+                record(try readFromStart(candidate), of: candidate)
+            }
+        }
+
+        func sortAndTrimEntries() {
+            nextEntries.sort(by: isOlder)
+            trimOldestEntries(
+                &nextEntries,
+                to: retentionLimit,
+                parserStates: nextParserStates,
+                omittedRows: &nextOmittedRows
             )
         }
 
@@ -87,93 +178,37 @@ public enum CodexLocalUsageDirectoryReader {
             let path = candidate.url.path
             let oldFile = previous?.files[path]
             let oldParserState = previous?.parserStates[path] ?? CodexLocalUsageParserState()
-            let oldEntries = previousEntries[path] ?? []
-            let plan = CodexLocalUsageIndex.plan(previous: oldFile, current: candidate.state)
-            let remainingBudget = maximumBytes > bytesRead ? maximumBytes - bytesRead : 0
+            let plan = CodexLocalUsageIndex.plan(
+                previous: oldFile,
+                current: candidate.state,
+                pendingLineByteCount: oldParserState.pendingLineByteCount
+            )
 
             switch plan {
             case .skip:
                 keepPreviousRead(of: path)
 
             case .fullRead:
-                guard remainingBudget > 0 else {
+                guard maximumBytes > bytesRead else {
                     keepPreviousRead(of: path)
                     pendingPaths.insert(path)
                     return
                 }
-                let read = try streamEntries(
-                    from: candidate.url,
-                    startingAt: 0,
-                    fileSize: candidate.state.size,
-                    expectedInode: candidate.state.inode,
-                    maximumBytes: remainingBudget,
-                    maximumRetainedEntries: retentionLimit,
-                    initialState: CodexLocalUsageParserState()
-                )
-                bytesRead += read.bytesRead
-                nextFiles[path] = CodexLocalUsageFileState(
-                    path: path,
-                    inode: candidate.state.inode,
-                    size: read.committedOffset,
-                    modifiedAt: candidate.state.modifiedAt,
-                    appendFingerprint: read.appendFingerprint
-                )
-                nextParserStates[path] = read.parserState
-                nextEntries.append(contentsOf: read.entries)
-                if read.omittedEntryCount > 0 {
-                    nextOmittedEntryCounts[path] = read.omittedEntryCount
-                }
+                record(try readFromStart(candidate), of: candidate)
 
             case .append(let offset):
-                guard remainingBudget > 0 else {
+                guard maximumBytes > bytesRead else {
                     keepPreviousRead(of: path)
                     return
                 }
-                let read: StreamReadResult
-                do {
-                    read = try streamEntries(
-                        from: candidate.url,
-                        startingAt: offset,
-                        fileSize: candidate.state.size,
-                        expectedInode: candidate.state.inode,
-                        maximumBytes: remainingBudget,
-                        maximumRetainedEntries: retentionLimit,
-                        initialState: oldParserState,
-                        expectedPreviousFingerprint: oldFile.flatMap { file in
-                            file.appendFingerprint.map { (file.size, $0) }
-                        }
-                    )
-                } catch SessionFileReadError.fingerprintMismatch {
-                    read = try streamEntries(
-                        from: candidate.url,
-                        startingAt: 0,
-                        fileSize: candidate.state.size,
-                        expectedInode: candidate.state.inode,
-                        maximumBytes: remainingBudget,
-                        maximumRetainedEntries: retentionLimit,
-                        initialState: CodexLocalUsageParserState()
-                    )
-                }
-                bytesRead += read.bytesRead
-                nextFiles[path] = CodexLocalUsageFileState(
-                    path: path,
-                    inode: candidate.state.inode,
-                    size: read.committedOffset,
-                    modifiedAt: candidate.state.modifiedAt,
-                    appendFingerprint: read.appendFingerprint
+                try readOn(
+                    candidate,
+                    from: offset,
+                    of: oldFile,
+                    state: oldParserState,
+                    after: previousEntries[path] ?? [],
+                    omitted: omittedRows(of: path, in: previous)
                 )
-                nextParserStates[path] = read.parserState
-                if read.startedAtOffset > 0 {
-                    nextEntries.append(contentsOf: oldEntries)
-                }
-                nextEntries.append(contentsOf: read.entries)
-                let oldOmitted = read.startedAtOffset > 0
-                    ? previous?.omittedEntryCountsByFile[path] ?? 0
-                    : 0
-                let totalOmitted = codexSaturatingNonnegativeAdd(oldOmitted, read.omittedEntryCount)
-                if totalOmitted > 0 {
-                    nextOmittedEntryCounts[path] = totalOmitted
-                }
             }
         }
 
@@ -190,23 +225,47 @@ public enum CodexLocalUsageDirectoryReader {
                 readError = error
             }
         }
+        sortAndTrimEntries()
+
+        // A deleted or rewritten file can leave room for rows that were left out before. The file with
+        // the newest of them comes first, because it can fill the room without the others.
+        let filesWithOmittedRows = selected
+            .compactMap { candidate in nextOmittedRows[candidate.url.path].map { (candidate, $0) } }
+            .sorted { $0.1.newest > $1.1.newest }
+            .map(\.0)
+        for candidate in filesWithOmittedRows {
+            try Task.checkCancellation()
+            let path = candidate.url.path
+            guard pendingPaths.contains(path) == false,
+                  let file = nextFiles[path],
+                  hasOmittedRowThatFits(nextOmittedRows[path], into: nextEntries, limit: retentionLimit)
+            else { continue }
+            guard maximumBytes > bytesRead else {
+                pendingPaths.insert(path)
+                continue
+            }
+            let entriesBefore = nextEntries
+            nextEntries.removeAll { $0.sourcePath == path }
+            do {
+                try readOn(
+                    candidate,
+                    from: 0,
+                    of: file,
+                    state: CodexLocalUsageParserState(),
+                    after: entriesBefore.filter { $0.sourcePath == path },
+                    omitted: nil
+                )
+                sortAndTrimEntries()
+            } catch let error as CancellationError {
+                throw error
+            } catch {
+                nextEntries = entriesBefore
+                pendingPaths.insert(path)
+                readError = error
+            }
+        }
         // When the readable files hold no usage, the usage is unavailable and not zero.
         if nextEntries.isEmpty, let readError { throw readError }
-
-        nextEntries = nextEntries
-            .filter { selectedPaths.contains($0.sourcePath) }
-            .sorted { lhs, rhs in
-                if lhs.timestamp != rhs.timestamp { return lhs.timestamp < rhs.timestamp }
-                return lhs.id < rhs.id
-            }
-        trimOldestEntries(
-            &nextEntries,
-            to: retentionLimit,
-            omittedEntryCounts: &nextOmittedEntryCounts
-        )
-        nextOmittedEntryCounts = nextOmittedEntryCounts.filter {
-            selectedPaths.contains($0.key) && $0.value > 0
-        }
 
         let indexedFileCount = selected.reduce(into: 0) { count, candidate in
             let path = candidate.url.path
@@ -225,7 +284,7 @@ public enum CodexLocalUsageDirectoryReader {
             discoveredFileCount: selection.discoveredFileCount,
             bytesRead: bytesRead,
             retainedEntryCount: nextEntries.count,
-            omittedEntryCount: nextOmittedEntryCounts.values.reduce(0, codexSaturatingNonnegativeAdd)
+            omittedEntryCount: nextOmittedRows.values.map(\.count).reduce(0, codexSaturatingNonnegativeAdd)
         )
         let index = CodexLocalUsageIndexSnapshot(
             capturedAt: capturedAt,
@@ -233,7 +292,8 @@ public enum CodexLocalUsageDirectoryReader {
             files: nextFiles,
             parserStates: nextParserStates,
             entries: nextEntries,
-            omittedEntryCountsByFile: nextOmittedEntryCounts
+            omittedEntryCountsByFile: nextOmittedRows.mapValues(\.count),
+            newestOmittedRowsByFile: nextOmittedRows.mapValues(\.newest)
         )
         return IncrementalResult(
             summary: summary(of: index, in: rootURL, capturedAt: capturedAt, coverage: coverage),
@@ -382,7 +442,7 @@ public enum CodexLocalUsageDirectoryReader {
 
         var parserState = initialState
         var entries: [CodexLocalUsageEntry] = []
-        var omittedEntryCount = 0
+        var omitted: OmittedRows?
         let replayByteCount = UInt64(
             min(max(0, parserState.pendingLineByteCount), maximumBufferedLineBytes)
         )
@@ -459,7 +519,7 @@ public enum CodexLocalUsageDirectoryReader {
                         entry,
                         to: &entries,
                         maximumRetainedEntries: maximumRetainedEntries,
-                        omittedEntryCount: &omittedEntryCount
+                        omitted: &omitted
                     )
                 }
             }
@@ -487,7 +547,7 @@ public enum CodexLocalUsageDirectoryReader {
                     entry,
                     to: &entries,
                     maximumRetainedEntries: maximumRetainedEntries,
-                    omittedEntryCount: &omittedEntryCount
+                    omitted: &omitted
                 )
             }
             buffer.removeAll(keepingCapacity: false)
@@ -501,7 +561,7 @@ public enum CodexLocalUsageDirectoryReader {
         trimOldestEntries(
             &entries,
             to: maximumRetainedEntries,
-            omittedEntryCount: &omittedEntryCount
+            omitted: &omitted
         )
 
         let fingerprint = try appendFingerprint(
@@ -511,10 +571,9 @@ public enum CodexLocalUsageDirectoryReader {
         return StreamReadResult(
             entries: entries,
             parserState: parserState,
-            startedAtOffset: offset,
             committedOffset: committedOffset,
             bytesRead: bytesRead,
-            omittedEntryCount: omittedEntryCount,
+            omitted: omitted,
             appendFingerprint: fingerprint
         )
     }
@@ -601,10 +660,10 @@ public enum CodexLocalUsageDirectoryReader {
         _ entry: CodexLocalUsageEntry,
         to entries: inout [CodexLocalUsageEntry],
         maximumRetainedEntries: Int,
-        omittedEntryCount: inout Int
+        omitted: inout OmittedRows?
     ) {
         guard maximumRetainedEntries > 0 else {
-            omittedEntryCount = codexSaturatingNonnegativeAdd(omittedEntryCount, 1)
+            omitted = .sum(omitted, OmittedRows(count: 1, newest: CodexLocalUsageRowPosition(entry)))
             return
         }
         entries.append(entry)
@@ -614,7 +673,7 @@ public enum CodexLocalUsageDirectoryReader {
             trimOldestEntries(
                 &entries,
                 to: maximumRetainedEntries,
-                omittedEntryCount: &omittedEntryCount
+                omitted: &omitted
             )
         }
     }
@@ -622,52 +681,91 @@ public enum CodexLocalUsageDirectoryReader {
     private static func trimOldestEntries(
         _ entries: inout [CodexLocalUsageEntry],
         to limit: Int,
-        omittedEntryCount: inout Int
+        omitted: inout OmittedRows?
     ) {
         guard limit != .max, entries.count > limit else { return }
-        entries.sort { lhs, rhs in
-            if lhs.timestamp != rhs.timestamp { return lhs.timestamp < rhs.timestamp }
-            return lhs.id < rhs.id
-        }
+        entries.sort(by: isOlder)
         let removalCount = entries.count - limit
+        omitted = .sum(omitted, OmittedRows(
+            count: removalCount,
+            newest: CodexLocalUsageRowPosition(entries[removalCount - 1])
+        ))
         entries = Array(entries.dropFirst(removalCount))
-        omittedEntryCount = codexSaturatingNonnegativeAdd(omittedEntryCount, removalCount)
     }
 
+    /// `entries` are sorted, with the oldest first. A row behind the place where the read of its file
+    /// stopped is read again later, so it is not counted yet.
     private static func trimOldestEntries(
         _ entries: inout [CodexLocalUsageEntry],
         to limit: Int,
-        omittedEntryCounts: inout [String: Int]
+        parserStates: [String: CodexLocalUsageParserState],
+        omittedRows: inout [String: OmittedRows]
     ) {
         guard limit != .max, entries.count > limit else { return }
         let removalCount = entries.count - limit
-        for entry in entries.prefix(removalCount) {
-            omittedEntryCounts[entry.sourcePath] = codexSaturatingNonnegativeAdd(
-                omittedEntryCounts[entry.sourcePath] ?? 0,
-                1
+        for entry in entries.prefix(removalCount)
+        where lineNumber(of: entry) <= parserStates[entry.sourcePath]?.parsedLineCount ?? 0 {
+            omittedRows[entry.sourcePath] = .sum(
+                omittedRows[entry.sourcePath],
+                OmittedRows(count: 1, newest: CodexLocalUsageRowPosition(entry))
             )
         }
         entries = Array(entries.dropFirst(removalCount))
     }
 
-    private static func carryOmittedEntryCount(
-        from previous: CodexLocalUsageIndexSnapshot?,
-        path: String,
-        into counts: inout [String: Int]
-    ) {
-        let count = previous?.omittedEntryCountsByFile[path] ?? 0
-        if count > 0 {
-            counts[path] = count
+    private static func isOlder(_ lhs: CodexLocalUsageEntry, _ rhs: CodexLocalUsageEntry) -> Bool {
+        if lhs.timestamp != rhs.timestamp { return lhs.timestamp < rhs.timestamp }
+        return lhs.id < rhs.id
+    }
+
+    private static func omittedRows(
+        of path: String,
+        in index: CodexLocalUsageIndexSnapshot?
+    ) -> OmittedRows? {
+        guard let index, let count = index.omittedEntryCountsByFile[path] else { return nil }
+        // Without a position the rows count as new, so that the file is read again.
+        let newest = index.newestOmittedRowsByFile[path]
+            ?? CodexLocalUsageRowPosition(timestamp: .distantFuture, id: "")
+        return OmittedRows(count: count, newest: newest)
+    }
+
+    /// True when a scan without an index would keep a row that is left out now. `entries` are the rows
+    /// that are kept, with the oldest first.
+    private static func hasOmittedRowThatFits(
+        _ omitted: OmittedRows?,
+        into entries: [CodexLocalUsageEntry],
+        limit: Int
+    ) -> Bool {
+        guard limit > 0, let omitted else { return false }
+        guard entries.count >= limit, let oldest = entries.first else { return true }
+        return omitted.newest > CodexLocalUsageRowPosition(oldest)
+    }
+
+    /// The transcript parser ends the ID of a row with its line number.
+    private static func lineNumber(of entry: CodexLocalUsageEntry) -> Int {
+        Int(Substring(entry.id.utf8.dropFirst(entry.sourcePath.utf8.count + 1))) ?? 0
+    }
+
+    /// The rows of a file that were read but are not kept.
+    private struct OmittedRows {
+        let count: Int
+        let newest: CodexLocalUsageRowPosition
+
+        static func sum(_ lhs: OmittedRows?, _ rhs: OmittedRows?) -> OmittedRows? {
+            guard let lhs, let rhs else { return lhs ?? rhs }
+            return OmittedRows(
+                count: codexSaturatingNonnegativeAdd(lhs.count, rhs.count),
+                newest: max(lhs.newest, rhs.newest)
+            )
         }
     }
 
     private struct StreamReadResult {
         let entries: [CodexLocalUsageEntry]
         let parserState: CodexLocalUsageParserState
-        let startedAtOffset: UInt64
         let committedOffset: UInt64
         let bytesRead: UInt64
-        let omittedEntryCount: Int
+        let omitted: OmittedRows?
         let appendFingerprint: String
     }
 
