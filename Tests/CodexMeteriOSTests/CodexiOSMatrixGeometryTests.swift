@@ -80,6 +80,17 @@ final class CodexiOSMatrixGeometryTests: XCTestCase {
         XCTAssertEqual(b.maxY, b.points.map(\.y).max())
     }
 
+    func testBoundaryExtremaUseOnlyDrawnPointsEvenWhenBothAreAboveTheBase() {
+        // Halfway through the taper band the vertical offset is halved.
+        let wave = MatrixWaveBoundary(
+            size: size, baseSurface: 24, time: 0, horizontalTilt: 0,
+            verticalTilt: -1, reduceMotion: true, sampleCount: 0
+        )
+        XCTAssertEqual(wave.points, [CGPoint(x: 0, y: 20), CGPoint(x: size.width, y: 20)])
+        XCTAssertEqual(wave.minY, 20)
+        XCTAssertEqual(wave.maxY, 20)
+    }
+
     // MARK: Row skipping
 
     func testRowsFullyAboveTheWaveAreSkippedWithAGlyphMargin() throws {
