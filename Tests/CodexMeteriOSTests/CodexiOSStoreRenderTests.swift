@@ -49,18 +49,10 @@ final class CodexiOSStoreRenderTests: XCTestCase {
         let weekly = makeModel(defaults: weeklyPreferences, directory: directory)
         let onboarding = makeModel(defaults: onboardingPreferences, directory: directory)
         await quota.start(); await weekly.start(); await onboarding.start()
-        quota.snapshot = CodexiOSPreviewData.snapshot(now: reference, planType: "PLUS")
-        let dashboard = try XCTUnwrap(quota.snapshot)
-        quota.usageHistory = Array(CodexiOSPreviewData.history(now: reference).dropLast()) + [
-            CodexUsageHistorySample(capturedAt: dashboard.capturedAt,
-                fiveHour: dashboard.codexLimit?.fiveHourWindow.map(CodexUsageHistoryWindow.init(from:)),
-                weekly: dashboard.codexLimit?.weeklyWindow.map(CodexUsageHistoryWindow.init(from:)),
-                codexCreditsBalance: dashboard.codexLimit?.credits?.balance)
-        ]
-        XCTAssertEqual(quota.usageHistory.last?.fiveHour?.usedPercent, dashboard.codexLimit?.fiveHourWindow?.usedPercent)
-        XCTAssertEqual(quota.usageHistory.last?.weekly?.usedPercent, dashboard.codexLimit?.weeklyWindow?.usedPercent)
-        weekly.snapshot = CodexiOSPreviewData.snapshot(now: reference, planType: "PRO")
-        weekly.usageHistory = quota.usageHistory
+        showSample(plan: "PLUS", at: reference, in: quota)
+        showSample(plan: "PRO", at: reference, in: weekly)
+        try assertHistoryMatchesDisplayedSample(quota)
+        try assertHistoryMatchesDisplayedSample(weekly)
         let api = makeAPI(connected: true)
         api.refresh(); await api.waitForPendingRequest()
         XCTAssertTrue(api.isValidated)
@@ -93,6 +85,51 @@ final class CodexiOSStoreRenderTests: XCTestCase {
                 if let folder { try XCTUnwrap(image.pngData()).write(to: folder.appendingPathComponent(name + ".png"), options: .atomic) }
             }
         }
+    }
+
+    /// Runs without the opt-in, because it needs no picture.
+    func testStoreSamplesMatchTheDisplayedPlan() throws {
+        let suite = "CodexexStoreSamples.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(suite)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let reference = Date(timeIntervalSince1970: 1_800_000_000)
+        for (plan, hasFiveHour) in [("PLUS", true), ("PRO", false)] {
+            let model = makeModel(defaults: defaults, directory: directory)
+            showSample(plan: plan, at: reference, in: model)
+            try assertHistoryMatchesDisplayedSample(model)
+            XCTAssertEqual(model.lastUpdatedAt, reference, plan)
+            XCTAssertEqual(model.snapshot?.showsFiveHourLimit, hasFiveHour, plan)
+            XCTAssertEqual(model.usageHistory.contains { $0.fiveHour != nil }, hasFiveHour, plan)
+        }
+    }
+
+    /// One reading supplies the headline, the update time and the newest history sample.
+    private func showSample(plan: String, at reference: Date, in model: CodexiOSModel) {
+        let snapshot = CodexiOSPreviewData.snapshot(now: reference, planType: plan)
+        let history = CodexiOSPreviewData.history(now: reference, planType: plan)
+        model.snapshot = snapshot
+        model.lastUpdatedAt = snapshot.capturedAt
+        // The earlier samples always have a five-hour window, also for a plan that shows none.
+        model.usageHistory = snapshot.showsFiveHourLimit ? history : history.map {
+            CodexUsageHistorySample(id: $0.id, capturedAt: $0.capturedAt, fiveHour: nil,
+                weekly: $0.weekly, codexCreditsBalance: $0.codexCreditsBalance)
+        }
+    }
+
+    private func assertHistoryMatchesDisplayedSample(
+        _ model: CodexiOSModel, file: StaticString = #filePath, line: UInt = #line
+    ) throws {
+        let snapshot = try XCTUnwrap(model.snapshot, file: file, line: line)
+        let latest = try XCTUnwrap(model.usageHistory.last, file: file, line: line)
+        let limit = try XCTUnwrap(snapshot.codexLimit, file: file, line: line)
+        XCTAssertEqual(model.lastUpdatedAt, snapshot.capturedAt, file: file, line: line)
+        XCTAssertEqual(latest.capturedAt, snapshot.capturedAt, file: file, line: line)
+        XCTAssertNotNil(latest.weekly, file: file, line: line)
+        XCTAssertEqual(latest.weekly, limit.weeklyWindow.map(CodexUsageHistoryWindow.init(from:)), file: file, line: line)
+        XCTAssertEqual(latest.fiveHour, limit.fiveHourWindow.map(CodexUsageHistoryWindow.init(from:)), file: file, line: line)
+        XCTAssertEqual(latest.codexCreditsBalance, limit.credits?.balance, file: file, line: line)
     }
 
     private func pushed<V: View>(parent: String, _ screen: V) -> AnyView {
