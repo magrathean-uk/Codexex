@@ -54,6 +54,15 @@ struct CodexQuotaNotificationPreferences: Sendable, Equatable {
         self.weeklyForecastEnabled = weeklyForecastEnabled
     }
 
+    func isOn(_ kind: CodexQuotaNotificationKind) -> Bool {
+        guard isEnabled else { return false }
+        return switch kind {
+        case .fiveHourPressure: fiveHourPressureEnabled
+        case .fiveHourResetSoon: resetReminderEnabled
+        case .weeklyForecastRisk: weeklyForecastEnabled
+        }
+    }
+
     /// Notifications are on; `defaults` holds which kinds the person kept.
     init(choicesIn defaults: UserDefaults, discreet: Bool) {
         func isOn(_ kind: CodexQuotaNotificationKind) -> Bool {
