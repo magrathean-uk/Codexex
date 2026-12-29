@@ -238,10 +238,22 @@ final class CodexiOSModelTests: XCTestCase {
         let history = CodexUsageHistoryStore(fileURL: root.appendingPathComponent("usage-history.json"))
         // Stored check times keep whole seconds.
         let now = Date(timeIntervalSince1970: floor(Date().timeIntervalSince1970))
-        let earlier = makeHistorySnapshot(capturedAt: now.addingTimeInterval(-7_200), usedPercent: 12)
-        let last = makeHistorySnapshot(capturedAt: now.addingTimeInterval(-3_600), usedPercent: 34)
-        let otherAccount = makeHistorySnapshot(
-            capturedAt: now.addingTimeInterval(-60), usedPercent: 90, email: "history-b@example.test"
+        let earlier = makePeriodSnapshot(
+            capturedAt: now.addingTimeInterval(-7_200),
+            fiveHour: fiveHourWindow(used: 10, resetsAt: now.addingTimeInterval(-3_700)),
+            weekly: weeklyWindow(used: 12, resetsAt: now.addingTimeInterval(3 * 86_400))
+        )
+        // Nothing used in one period and a third in the other, so that neither can stand in for the other.
+        let last = makePeriodSnapshot(
+            capturedAt: now.addingTimeInterval(-3_600),
+            fiveHour: fiveHourWindow(used: 0, resetsAt: now.addingTimeInterval(5_400)),
+            weekly: weeklyWindow(used: 34, resetsAt: now.addingTimeInterval(3 * 86_400))
+        )
+        let otherAccount = makePeriodSnapshot(
+            capturedAt: now.addingTimeInterval(-60),
+            fiveHour: fiveHourWindow(used: 90, resetsAt: now.addingTimeInterval(600)),
+            weekly: weeklyWindow(used: 95, resetsAt: now.addingTimeInterval(86_400)),
+            email: "history-b@example.test"
         )
         for snapshot in [earlier, last, otherAccount] { _ = await history.append(snapshot: snapshot) }
         let gate = SnapshotFetchGate()
@@ -255,11 +267,15 @@ final class CodexiOSModelTests: XCTestCase {
         XCTAssertTrue(model.isCheckingSavedAccount)
         XCTAssertFalse(CodexiOSShellView.showsLaunchLoading(for: model, hasCompletedOnboarding: true))
         XCTAssertTrue(CodexiOSShellView.showsLaunchLoading(for: model, hasCompletedOnboarding: false))
+        XCTAssertNotEqual(last.accountScope, otherAccount.accountScope)
+        XCTAssertEqual(model.activeAccountScope, last.accountScope)
+        XCTAssertEqual(model.snapshot?.accountScope, last.accountScope)
         XCTAssertEqual(model.snapshot?.capturedAt, last.capturedAt)
         XCTAssertEqual(model.lastUpdatedAt, last.capturedAt)
-        XCTAssertEqual(model.snapshot?.codexLimit?.weeklyWindow?.usedPercent, 34)
-        XCTAssertEqual(model.snapshot?.codexLimit?.fiveHourWindow?.usedPercent, 34)
-        XCTAssertEqual(model.usageHistory.compactMap { $0.weekly?.usedPercent }, [12, 34])
+        XCTAssertEqual(model.snapshot?.codexLimit?.fiveHourWindow, last.codexLimit?.primary)
+        XCTAssertEqual(model.snapshot?.codexLimit?.weeklyWindow, last.codexLimit?.secondary)
+        XCTAssertEqual(model.usageHistory.map { $0.fiveHour?.usedPercent }, [10, 0])
+        XCTAssertEqual(model.usageHistory.map { $0.weekly?.usedPercent }, [12, 34])
 
         let fresh = makeHistorySnapshot(capturedAt: now, usedPercent: 41)
         await gate.release(snapshot: fresh)
@@ -268,6 +284,42 @@ final class CodexiOSModelTests: XCTestCase {
         XCTAssertTrue(model.isSignedIn)
         XCTAssertEqual(model.snapshot, fresh)
         XCTAssertEqual(model.lastUpdatedAt, fresh.capturedAt)
+    }
+
+    func testColdStartKeepsAMissingOrEndedPeriodApartFromTheOtherOne() async {
+        let now = Date(timeIntervalSince1970: floor(Date().timeIntervalSince1970))
+        let fiveHour = fiveHourWindow(used: 0, resetsAt: now.addingTimeInterval(5_400))
+        let weekly = weeklyWindow(used: 34, resetsAt: now.addingTimeInterval(3 * 86_400))
+        let ended = fiveHourWindow(used: 7, resetsAt: now.addingTimeInterval(-600))
+        let cases: [(name: String, fiveHour: CodexQuotaWindow?, weekly: CodexQuotaWindow?)] = [
+            ("no 5-hour period", nil, weekly), ("no weekly period", fiveHour, nil), ("5-hour reset passed", ended, weekly)
+        ]
+        for stored in cases {
+            let last = makePeriodSnapshot(
+                capturedAt: now.addingTimeInterval(-3_600), fiveHour: stored.fiveHour, weekly: stored.weekly
+            )
+            await holdingTheLaunchCheck(stored: last, account: last.account) { model in
+                XCTAssertEqual(model.activeAccountScope, last.accountScope, stored.name)
+                XCTAssertEqual(model.lastUpdatedAt, last.capturedAt, stored.name)
+                // A missing period stays missing, and one that has ended keeps its amount and its own reset.
+                XCTAssertEqual(model.snapshot?.codexLimit?.fiveHourWindow, stored.fiveHour, stored.name)
+                XCTAssertEqual(model.snapshot?.codexLimit?.weeklyWindow, stored.weekly, stored.name)
+            }
+        }
+        XCTAssertEqual(CodexiOSResetDashboardView.resetText(for: ended.resetsAt, now: now), CodexTimeText.resetPassed)
+        XCTAssertNotEqual(CodexiOSResetDashboardView.resetText(for: weekly.resetsAt, now: now), CodexTimeText.resetPassed)
+    }
+
+    func testColdStartShowsNothingOfAnotherAccountWhileTheCheckRuns() async {
+        let stored = makeHistorySnapshot(capturedAt: Date(), usedPercent: 34)
+        let saved = CodexAccount(authType: "chatgpt", email: "history-b@example.test", planType: "pro")
+        await holdingTheLaunchCheck(stored: stored, account: saved) { model in
+            XCTAssertEqual(model.activeAccountScope, CodexAccountScope(account: saved))
+            XCTAssertNil(model.snapshot)
+            XCTAssertNil(model.lastUpdatedAt)
+            XCTAssertTrue(model.usageHistory.isEmpty)
+            XCTAssertTrue(CodexiOSShellView.showsLaunchLoading(for: model, hasCompletedOnboarding: true))
+        }
     }
 
     func testOfflineColdStartKeepsLastReadingWithoutRepublishingIt() async throws {
@@ -458,9 +510,14 @@ final class CodexiOSModelTests: XCTestCase {
         }
         await waitUntil { await liveActivity.recordedCalls().contains(.start(showFiveHour: true)) }
 
-        await model.startLiveActivity()
+        // In its own task: a second start that is let through waits for the first one, which this gate still holds.
+        let secondStart = Task { @MainActor in
+            await model.startLiveActivity()
+        }
+        await waitForEnd(of: secondStart)
         await startGate.release()
         await firstStart.value
+        await secondStart.value
 
         let calls = await liveActivity.recordedCalls()
         XCTAssertEqual(calls, [.start(showFiveHour: true)])
@@ -1203,25 +1260,57 @@ final class CodexiOSModelTests: XCTestCase {
     }
 
     func testStartAgainGetsANewCodeWhileACheckIsRunning() async {
-        let reply = LiveActivityCallGate()
-        let service = StubCodexiOSService(pollHandler: { _ in
-            await reply.wait()
-            return .pending("Still waiting.")
-        })
-        let model = CodexiOSModel.forTests(service: service)
-        await model.beginSignIn()
-        let check = Task { @MainActor in await model.checkSignIn() }
-        await waitUntil { await service.pollCallCount() > 0 }
+        let lateReplies: [(name: String, reply: @Sendable () throws -> CodexiOSPollResult)] = [
+            ("pending", { .pending("Reply to the first code.") }),
+            ("approved", { .signedIn }),
+            ("expired", { throw CodexiOSError.signInExpired })
+        ]
+        for late in lateReplies {
+            let flows = SignInFlowRecorder()
+            let gate = LiveActivityCallGate()
+            let service = StubCodexiOSService(
+                beginHandler: { await flows.begin() },
+                pollHandler: { flowID in
+                    await flows.record("poll \(flowID)")
+                    guard flowID == "flow-1" else { return .pending("Reply to the second code.") }
+                    await gate.wait()
+                    return try late.reply()
+                },
+                cancelHandler: { await flows.record("cancel") }
+            )
+            let model = CodexiOSModel.forTests(service: service)
+            func expectTheSecondFlow(_ moment: String, line: UInt = #line) {
+                let moment = "\(late.name) reply, \(moment)"
+                XCTAssertTrue(model.hasPendingSignIn, moment, line: line)
+                XCTAssertEqual(model.flowID, "flow-2", moment, line: line)
+                XCTAssertEqual(model.deviceCode, "CODE-0002", moment, line: line)
+                XCTAssertTrue(model.isSignInCodePresented, moment, line: line)
+                XCTAssertEqual(model.signInApproval, .waiting, moment, line: line)
+                XCTAssertEqual(model.statusMessage, "Copy the code, then open your browser to enter it.", moment, line: line)
+                XCTAssertNil(model.errorMessage, moment, line: line)
+                XCTAssertFalse(model.isSigningIn, moment, line: line)
+            }
+            await model.beginSignIn()
+            XCTAssertEqual(model.deviceCode, "CODE-0001")
+            let check = Task { @MainActor in await model.checkSignIn() }
+            // The recorded call, not the count: the count rises before the call is in the list.
+            await waitUntil { await flows.calls.contains("poll flow-1") }
 
-        await model.restartSignIn()
+            let restart = Task { @MainActor in await model.restartSignIn() }
+            await waitForEnd(of: restart)
+            expectTheSecondFlow("before it arrives")
+            await gate.release()
+            await restart.value
+            await check.value
 
-        XCTAssertTrue(model.hasPendingSignIn)
-        XCTAssertEqual(model.deviceCode, "CODE-0000")
-        XCTAssertFalse(model.isSigningIn)
-        await reply.release()
-        await check.value
-        XCTAssertTrue(model.hasPendingSignIn)
-        XCTAssertFalse(model.isSigningIn)
+            expectTheSecondFlow("after it arrived")
+            let fetchCount = await service.fetchCallCount()
+            XCTAssertEqual(fetchCount, 0, "A late \(late.name) reply must not start the quota check of the new flow.")
+            await model.checkSignIn()
+            XCTAssertEqual(model.statusMessage, "Reply to the second code.")
+            let calls = await flows.calls
+            XCTAssertEqual(calls, ["begin flow-1", "poll flow-1", "cancel", "begin flow-2", "poll flow-2"], late.name)
+        }
     }
 
     func testOnboardingAnswersTheWidgetsRequestToConnect() async {
@@ -1312,6 +1401,10 @@ final class CodexiOSModelTests: XCTestCase {
         model.enablePreviewMode()
         let previewSnapshot = model.snapshot
         await recoverGate.release()
+        // The start must end while updates are held. If a sample update is let through, it waits at that gate,
+        // so the gate opens before anything that could wait for it.
+        await waitForEnd(of: start)
+        await updateGate.release()
         await start.value
         await waitUntil { await liveActivity.recordedCalls().contains(.stop) }
         let pollCount = await service.pollCallCount()
@@ -1325,8 +1418,15 @@ final class CodexiOSModelTests: XCTestCase {
         XCTAssertFalse(model.isLiveActivityRunning)
         XCTAssertEqual(pollCount, 0)
 
-        await updateGate.release()
         await waitUntil { model.isLiveActivityTransitioning == false }
+    }
+
+    func testAWaitForAStateThatNeverComesEndsAtItsLimit() async {
+        let began = Date()
+        let came = await comes(within: 0.2) { false }
+        XCTAssertFalse(came)
+        XCTAssertGreaterThanOrEqual(Date().timeIntervalSince(began), 0.2)
+        XCTAssertLessThan(Date().timeIntervalSince(began), 5)
     }
 
     func testModelsUseOneProcessHistoryWriterByDefault() {
@@ -1824,28 +1924,54 @@ final class CodexiOSModelTests: XCTestCase {
         email: String = "history-a@example.test",
         resetsAt: Date? = nil
     ) -> CodexSnapshot {
+        makePeriodSnapshot(
+            capturedAt: capturedAt,
+            fiveHour: fiveHourWindow(used: usedPercent, resetsAt: resetsAt),
+            weekly: weeklyWindow(used: usedPercent, resetsAt: resetsAt),
+            email: email
+        )
+    }
+
+    private func makePeriodSnapshot(
+        capturedAt: Date,
+        fiveHour: CodexQuotaWindow?,
+        weekly: CodexQuotaWindow?,
+        email: String = "history-a@example.test"
+    ) -> CodexSnapshot {
         CodexSnapshot(
             capturedAt: capturedAt,
             executablePath: "Codexex iOS Tests",
             account: CodexAccount(authType: "chatgpt", email: email, planType: "pro"),
             limits: [
-                CodexLimit(
-                    id: "codex",
-                    rawLimitName: "Codex",
-                    bucket: .codex,
-                    primary: CodexQuotaWindow(
-                        usedPercent: usedPercent,
-                        windowDurationMinutes: 300,
-                        resetsAt: resetsAt
-                    ),
-                    secondary: CodexQuotaWindow(
-                        usedPercent: usedPercent,
-                        windowDurationMinutes: 10_080,
-                        resetsAt: resetsAt
-                    )
-                )
+                CodexLimit(id: "codex", rawLimitName: "Codex", bucket: .codex, primary: fiveHour, secondary: weekly)
             ]
         )
+    }
+
+    private func fiveHourWindow(used: Double, resetsAt: Date?) -> CodexQuotaWindow {
+        CodexQuotaWindow(usedPercent: used, windowDurationMinutes: 300, resetsAt: resetsAt)
+    }
+
+    private func weeklyWindow(used: Double, resetsAt: Date?) -> CodexQuotaWindow {
+        CodexQuotaWindow(usedPercent: used, windowDurationMinutes: 10_080, resetsAt: resetsAt)
+    }
+
+    /// Starts the app with one stored reading and runs `body` while the check of `account` still waits for its answer.
+    private func holdingTheLaunchCheck(
+        stored: CodexSnapshot, account: CodexAccount, _ body: (CodexiOSModel) -> Void
+    ) async {
+        let history = makeTemporaryHistoryStore()
+        _ = await history.append(snapshot: stored)
+        let gate = SnapshotFetchGate()
+        let service = StubCodexiOSService(outcomeHandler: { await gate.wait() }, storedAccount: account)
+        let model = CodexiOSModel.forTests(service: service, historyStore: history)
+        let start = Task { @MainActor in await model.start() }
+        await waitUntil { await service.fetchCallCount() > 0 }
+        XCTAssertTrue(model.isCheckingSavedAccount)
+        body(model)
+        await gate.release(snapshot: stored)
+        await start.value
+        try? await history.clear()
     }
 }
 
@@ -1911,21 +2037,47 @@ private func makeTemporaryHistoryStore() -> CodexUsageHistoryStore {
         loadConsent: { false }, persistConsent: { _ in })
 }
 
-/// Waits until the condition holds. After the limit the test fails instead of hanging the run.
+/// Waits until the condition holds. After the limit the test fails with the last `state` instead of hanging the
+/// run. Returns whether the condition came, for a test that cannot go on without it.
 @MainActor
+@discardableResult
 func waitUntil(
     timeout: TimeInterval = 10,
+    state: (@MainActor () async -> String)? = nil,
     file: StaticString = #filePath,
     line: UInt = #line,
     _ condition: @MainActor () async -> Bool
-) async {
-    let deadline = Date().addingTimeInterval(timeout)
+) async -> Bool {
+    if await comes(within: timeout, condition) { return true }
+    let last = await state?()
+    XCTFail(
+        "The expected state did not come within \(timeout) seconds." + (last.map { " Last state: \($0)" } ?? ""),
+        file: file, line: line
+    )
+    return false
+}
+
+/// Whether the condition holds at some moment before the limit.
+@MainActor
+func comes(within limit: TimeInterval, _ condition: @MainActor () async -> Bool) async -> Bool {
+    let deadline = Date().addingTimeInterval(limit)
     while await condition() == false {
-        guard Date() < deadline else {
-            return XCTFail("The expected state did not come within \(timeout) seconds.", file: file, line: line)
-        }
+        guard Date() < deadline else { return false }
         try? await Task.sleep(for: .milliseconds(5))
     }
+    return true
+}
+
+/// Fails the test when the task does not end by itself, for example because it waits at a gate that the test
+/// still holds. The test can then open the gate and go on.
+@MainActor
+func waitForEnd(of task: Task<Void, Never>, file: StaticString = #filePath, line: UInt = #line) async {
+    let ended = LockedCounter()
+    Task {
+        await task.value
+        ended.increment()
+    }
+    await waitUntil(state: { "the task is still running" }, file: file, line: line) { ended.value > 0 }
 }
 
 @MainActor private struct SilentNotificationCenter: CodexiOSNotificationCenter {
@@ -1969,7 +2121,7 @@ private actor SnapshotOutcomeQueue {
 }
 
 actor SnapshotFetchGate {
-    private var continuation: CheckedContinuation<CodexiOSSnapshotOutcome, Never>?
+    private var waiting: [CheckedContinuation<CodexiOSSnapshotOutcome, Never>] = []
     private var queuedOutcome: CodexiOSSnapshotOutcome?
 
     func wait() async -> CodexiOSSnapshotOutcome {
@@ -1977,15 +2129,15 @@ actor SnapshotFetchGate {
             self.queuedOutcome = nil
             return queuedOutcome
         }
-        return await withCheckedContinuation { continuation = $0 }
+        return await withCheckedContinuation { waiting.append($0) }
     }
 
+    /// Answers the check that has waited longest, or the next one when none waits.
     func release(snapshot: CodexSnapshot) {
-        if let continuation {
-            self.continuation = nil
-            continuation.resume(returning: .loaded(snapshot))
-        } else {
+        if waiting.isEmpty {
             queuedOutcome = .loaded(snapshot)
+        } else {
+            waiting.removeFirst().resume(returning: .loaded(snapshot))
         }
     }
 }
@@ -2002,19 +2154,36 @@ actor FailingFirstSignOut {
 }
 
 actor LiveActivityCallGate {
-    private var continuation: CheckedContinuation<Void, Never>?
+    private var waiting: [CheckedContinuation<Void, Never>] = []
     private var isReleased = false
 
     func wait() async {
         guard isReleased == false else { return }
-        await withCheckedContinuation { continuation = $0 }
+        await withCheckedContinuation { waiting.append($0) }
     }
 
+    /// Lets every caller through, also one that a fault sent here in addition.
     func release() {
         isReleased = true
-        continuation?.resume()
-        continuation = nil
+        waiting.forEach { $0.resume() }
+        waiting = []
     }
+}
+
+/// Issues another flow at each start, and records which flow each call was about.
+private actor SignInFlowRecorder {
+    private(set) var calls: [String] = []
+    private var issued = 0
+
+    func begin() -> CodexiOSDeviceAuthStart {
+        issued += 1
+        record("begin flow-\(issued)")
+        return CodexiOSDeviceAuthStart(
+            flowID: "flow-\(issued)", verificationURL: CodexiOSService.verificationURL, userCode: "CODE-000\(issued)"
+        )
+    }
+
+    func record(_ call: String) { calls.append(call) }
 }
 
 @MainActor
@@ -2095,6 +2264,7 @@ actor StubCodexiOSLiveActivityManager: CodexiOSLiveActivityManaging {
 
     private var state: CodexiOSLiveActivityRuntimeState
     private let startState: CodexiOSLiveActivityRuntimeState
+    private let startError: (any Error)?
     private let startGate: LiveActivityCallGate?
     private let recoverGate: LiveActivityCallGate?
     private let updateGate: LiveActivityCallGate?
@@ -2106,6 +2276,7 @@ actor StubCodexiOSLiveActivityManager: CodexiOSLiveActivityManaging {
     init(
         state: CodexiOSLiveActivityRuntimeState,
         startState: CodexiOSLiveActivityRuntimeState? = nil,
+        startError: (any Error)? = nil,
         startGate: LiveActivityCallGate? = nil,
         recoverGate: LiveActivityCallGate? = nil,
         updateGate: LiveActivityCallGate? = nil,
@@ -2113,6 +2284,7 @@ actor StubCodexiOSLiveActivityManager: CodexiOSLiveActivityManaging {
     ) {
         self.state = state
         self.startState = startState ?? state
+        self.startError = startError
         self.startGate = startGate
         self.recoverGate = recoverGate
         self.updateGate = updateGate
@@ -2135,6 +2307,7 @@ actor StubCodexiOSLiveActivityManager: CodexiOSLiveActivityManaging {
         readings.append(Reading(snapshot))
         showUsedQuotaValues.append(showUsedQuota)
         if let startGate { await startGate.wait() }
+        if let startError { throw startError }
         state = startState
         return state
     }

@@ -79,6 +79,40 @@ final class CodexiOSPresentationTests: XCTestCase {
         XCTAssertEqual(CodexiOSResetDashboardView.resetText(for: reset, now: now), "Reset passed · check again")
     }
 
+    /// Ten minutes after the check its age says nothing yet, so only the reset can make it old.
+    @MainActor func testAResetMakesARecentReadingStaleFromItsExactTimeOn() {
+        let captured = Date(timeIntervalSince1970: 1_700_000_000)
+        let reset = captured.addingTimeInterval(600)
+        let later = reset.addingTimeInterval(86_400)
+        func isStale(_ resetDates: [Date?], at now: Date) -> Bool {
+            CodexiOSResetDashboardView.staleMessage(
+                capturedAt: captured, resetDates: resetDates, error: nil, retryAvailableAt: nil, now: now
+            ) != nil
+        }
+        for (offset, passed) in [(-1.0, false), (0, true), (1, true)] {
+            let now = reset.addingTimeInterval(offset)
+            XCTAssertEqual(isStale([reset, later], at: now), passed, "5-hour reset, \(offset) s")
+            XCTAssertEqual(isStale([later, reset], at: now), passed, "Weekly reset, \(offset) s")
+            XCTAssertEqual(isStale([nil, reset], at: now), passed, "Only one reset known, \(offset) s")
+            XCTAssertEqual(CodexiOSResetDashboardView.resetText(for: reset, now: now) == CodexTimeText.resetPassed, passed)
+            XCTAssertFalse(isStale([nil, nil], at: now), "No reset, \(offset) s")
+            XCTAssertFalse(isStale([later], at: now), "Reset still ahead, \(offset) s")
+        }
+    }
+
+    @MainActor func testAgeAloneMakesAReadingStaleAtTheLimit() {
+        let captured = Date(timeIntervalSince1970: 1_700_000_000)
+        for resets in [[nil], [captured.addingTimeInterval(86_400)]] as [[Date?]] {
+            for (age, isOld) in [(1_799.0, false), (1_800, true)] {
+                let message = CodexiOSResetDashboardView.staleMessage(
+                    capturedAt: captured, resetDates: resets, error: nil, retryAvailableAt: nil,
+                    now: captured.addingTimeInterval(age), ageLimit: 1_800
+                )
+                XCTAssertEqual(message != nil, isOld, "\(age) s")
+            }
+        }
+    }
+
     @MainActor func testFreshAndUnknownResetDoNotInventStaleness() {
         let now = Date(timeIntervalSince1970: 1_700_000_000)
         let future = now.addingTimeInterval(3600)

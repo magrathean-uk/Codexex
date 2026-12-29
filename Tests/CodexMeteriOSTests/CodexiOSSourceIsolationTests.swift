@@ -21,12 +21,13 @@ final class CodexiOSSourceIsolationTests: XCTestCase {
         key: Bool,
         transport: @escaping @Sendable (URLRequest) async throws -> (Data, HTTPURLResponse) = { _ in
             throw OpenAIAPIError.unavailable
-        }
+        },
+        clock: @escaping () -> Date = Date.init
     ) -> OpenAIMonitorModel {
         OpenAIMonitorModel(
             client: OpenAIAPIClient(transport: transport),
             load: { key ? .init(key: "sk-test-isolation", kind: .regular) : nil },
-            persist: { _ in }, delete: {}, loadConsent: { false }, persistConsent: { _ in }
+            persist: { _ in }, delete: {}, loadConsent: { false }, persistConsent: { _ in }, clock: clock
         )
     }
 
@@ -92,11 +93,25 @@ final class CodexiOSSourceIsolationTests: XCTestCase {
     }
 
     func testAPIOnlyUserIsDueAfterTheConfiguredInterval() async {
+        let checkedAt = now
+        // A check that succeeds, because a failed one is repeated sooner than the interval.
+        let api = monitor(key: true, transport: { request in
+            (Data(#"{"data":[]}"#.utf8), HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!)
+        }, clock: { checkedAt })
         let model = makeModel(
             service: StubCodexiOSService(outcomeHandler: { .signedOut }),
-            widgets: IsolationWidgetRecorder(installed: false), api: monitor(key: true))
+            widgets: IsolationWidgetRecorder(installed: false), api: api)
         XCTAssertTrue(model.canAutoRefresh)
-        XCTAssertTrue(model.isRefreshDue(interval: 300, now: now))
+        XCTAssertTrue(model.isRefreshDue(interval: 300, now: checkedAt), "Never tried yet.")
+
+        await model.refresh()
+        await api.waitForPendingRequest()
+
+        XCTAssertNil(api.error)
+        XCTAssertEqual(api.lastTriedAt, checkedAt)
+        XCTAssertTrue(model.canAutoRefresh)
+        XCTAssertFalse(model.isRefreshDue(interval: 300, now: checkedAt.addingTimeInterval(299)))
+        XCTAssertTrue(model.isRefreshDue(interval: 300, now: checkedAt.addingTimeInterval(300)))
     }
 
     func testSavedAPIConnectionDoesNotMaskSubscriptionState() async {
@@ -140,24 +155,64 @@ final class CodexiOSSourceIsolationTests: XCTestCase {
         XCTAssertNotNil(model.liveActivityStartUnavailableReason)
     }
 
-    func testLiveActivityStartFailureDoesNotMarkQuotaStale() async {
+    /// The manager throws in the first case and starts the activity in the second one.
+    func testLiveActivityStartFailureDoesNotMarkQuotaStale() async throws {
+        struct StartFailure: LocalizedError { var errorDescription: String? { "Synthetic start failure." } }
+        for failure in [StartFailure(), nil] {
+            let widgets = IsolationWidgetRecorder(installed: true)
+            let snapshot = CodexiOSPreviewData.snapshot(now: Date())
+            let activity = StubCodexiOSLiveActivityManager(
+                state: .init(isAvailable: true, activityID: nil),
+                startState: .init(isAvailable: true, activityID: "started"), startError: failure)
+            let model = makeModel(
+                service: StubCodexiOSService(outcomeHandler: { .loaded(snapshot) }),
+                widgets: widgets, activity: activity, api: monitor(key: false))
+            await model.refresh()
+            let published = try XCTUnwrap(widgets.last)
+            let history = model.usageHistory
+            await activity.resetCalls()
+
+            await model.startLiveActivity()
+            // Publishes what the model holds now, as the next change of it would.
+            model.refreshIntervalDidChange()
+
+            let calls = await activity.recordedCalls()
+            XCTAssertEqual(calls, [.start(showFiveHour: true)])
+            XCTAssertEqual(model.liveActivityMessage, failure?.errorDescription)
+            XCTAssertEqual(model.isLiveActivityRunning, failure == nil)
+            XCTAssertFalse(model.isLiveActivityTransitioning)
+            XCTAssertNil(model.errorMessage)
+            XCTAssertTrue(model.isSignedIn)
+            XCTAssertEqual(model.snapshot, snapshot)
+            XCTAssertEqual(model.lastUpdatedAt, snapshot.capturedAt)
+            XCTAssertEqual(model.usageHistory, history)
+            XCTAssertNotNil(published.weeklyPercentLeft)
+            XCTAssertEqual(published.quotaUpdatedAt, snapshot.capturedAt)
+            XCTAssertFalse(published.quotaStale)
+            XCTAssertEqual(widgets.last, published)
+        }
+    }
+
+    /// A quota without a confirmed weekly window cannot start an activity, so the manager is not asked.
+    func testAMissingWeeklyPeriodDoesNotMarkQuotaStale() async {
         let widgets = IsolationWidgetRecorder(installed: true)
         let service = StubCodexiOSService(outcomeHandler: { .loaded(CodexiOSPreviewData.snapshot(now: Date())) })
-        let model = makeModel(service: service, widgets: widgets, api: monitor(key: false))
-        await model.refresh()
-        // A quota without a confirmed weekly window cannot start an activity.
-        let defaults = UserDefaults(suiteName: "IsolationNoWeekly.\(UUID().uuidString)")!
-        let model2 = makeModel(
+        await makeModel(service: service, widgets: widgets, api: monitor(key: false)).refresh()
+        let activity = StubCodexiOSLiveActivityManager(state: .init(isAvailable: true, activityID: nil))
+        let model = makeModel(
             service: StubCodexiOSService(outcomeHandler: { .loaded(CodexSnapshot(
                 capturedAt: Date(), executablePath: "Synthetic", account: .init(authType: "chatGPT", email: "sample@example.invalid", planType: "plus"), limits: [])) }),
-            widgets: widgets, api: monitor(key: false), defaults: defaults)
-        await model2.refresh()
-        await model2.startLiveActivity()
+            widgets: widgets, activity: activity, api: monitor(key: false))
+        await model.refresh()
+        await activity.resetCalls()
 
-        XCTAssertNil(model2.errorMessage)
-        XCTAssertNotNil(model2.liveActivityMessage)
-        XCTAssertEqual(widgets.last?.quotaStale, false)
+        await model.startLiveActivity()
+
+        let calls = await activity.recordedCalls()
+        XCTAssertEqual(calls, [])
         XCTAssertNil(model.errorMessage)
+        XCTAssertNotNil(model.liveActivityMessage)
+        XCTAssertEqual(widgets.last?.quotaStale, false)
     }
 
     func testLeavingPreviewShowsCheckingUntilLiveDataArrives() {

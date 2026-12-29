@@ -460,23 +460,52 @@ final class CodexiOSModelRefreshTests: XCTestCase {
 
     func testLeavingSampleDataDuringACheckAsksAgainOnceThatCheckHasEnded() async throws {
         let gate = SnapshotFetchGate()
-        let answer = reading(at: start, used: 20)
+        // Distinct accounts, amounts and times, so that the answer to the first check cannot pass for the second.
+        let first = reading(email: "first@example.invalid", at: start.addingTimeInterval(-60), used: 92)
+        let second = reading(email: "second@example.invalid", at: start, used: 20)
         let service = StubCodexiOSService(outcomeHandler: { await gate.wait() })
-        let model = makeModel(service: service)
+        let history = makeHistory()
+        let widgets = WidgetStoreStandIn()
+        let activity = RecordingLiveActivity()
+        let model = makeModel(service: service, history: history, widgets: widgets, activity: activity)
+        func state() async -> String {
+            "\(await service.fetchCallCount()) fetches, refreshing: \(model.isRefreshing), account: \(model.liveAccountState)"
+        }
         let running = Task { await model.refresh() }
-        try await waitUntil { model.isRefreshing }
-        while await service.fetchCallCount() == 0 { try await Task.sleep(for: .milliseconds(5)) }
+        try await waitUntil(state: state) { await service.fetchCallCount() == 1 }
 
         model.enablePreviewMode()
         model.disablePreviewMode()
-        try await waitUntil { model.isLiveActivityTransitioning == false }
+        try await waitUntil(state: state) { model.isLiveActivityTransitioning == false }
         XCTAssertTrue(model.isCheckingSavedAccount)
-        await gate.release(snapshot: answer)
-        await running.value
-        await gate.release(snapshot: answer)
+        let checksWhileHeld = await service.fetchCallCount()
+        XCTAssertEqual(checksWhileHeld, 1, "The second check must wait for the end of the first.")
+        await gate.release(snapshot: first)
+        await waitForEnd(of: running)
+        try await waitUntil(state: state) { await service.fetchCallCount() == 2 }
 
-        try await waitUntil { model.isSignedIn }
-        XCTAssertEqual(model.snapshot, answer)
+        // The second check is still held, so whatever shows now came from the first one.
+        XCTAssertTrue(model.isCheckingSavedAccount)
+        XCTAssertNil(model.snapshot)
+        XCTAssertNil(model.lastUpdatedAt)
+        XCTAssertNil(model.activeAccountScope)
+        XCTAssertTrue(model.usageHistory.isEmpty)
+        await gate.release(snapshot: second)
+        try await waitUntil(state: state) { model.isSignedIn && model.isRefreshing == false }
+
+        XCTAssertEqual(model.snapshot, second)
+        XCTAssertEqual(model.lastUpdatedAt, second.capturedAt)
+        XCTAssertEqual(model.activeAccountScope, second.accountScope)
+        let stored = await history.loadAll(now: start)
+        XCTAssertEqual(stored.map(\.capturedAt), [second.capturedAt])
+        XCTAssertEqual(stored.map { $0.weekly?.usedPercent }, [20])
+        XCTAssertEqual(widgets.last?.quotaUpdatedAt, second.capturedAt)
+        XCTAssertEqual(widgets.last?.weeklyPercentLeft, 80)
+        XCTAssertFalse(widgets.published.contains { $0.quotaUpdatedAt == first.capturedAt })
+        let shown = await activity.shown
+        XCTAssertEqual(shown, [second])
+        let checks = await service.fetchCallCount()
+        XCTAssertEqual(checks, 2)
     }
 
     func testASupersededLaunchCheckIsRepeatedOnceAndThenOffersAnotherTry() async {
@@ -748,10 +777,11 @@ final class CodexiOSModelRefreshTests: XCTestCase {
         )
     }
 
-    private func waitUntil(_ condition: @MainActor () -> Bool) async throws {
-        let deadline = Date().addingTimeInterval(3)
-        while condition() == false, Date() < deadline { try await Task.sleep(for: .milliseconds(5)) }
-        XCTAssertTrue(condition())
+    private func waitUntil(
+        state: (@MainActor () async -> String)? = nil,
+        file: StaticString = #filePath, line: UInt = #line, _ condition: @MainActor () async -> Bool
+    ) async throws {
+        await CodexMeteriOSTests.waitUntil(timeout: 3, state: state, file: file, line: line, condition)
     }
 }
 
@@ -866,8 +896,9 @@ private actor RecordingLiveActivity: CodexiOSLiveActivityManaging {
 }
 
 @MainActor private final class WidgetStoreStandIn: CodexiOSWidgetPublishing {
+    private(set) var published: [MonitoringWidgetSnapshot] = []
     private(set) var last: MonitoringWidgetSnapshot?
-    func publish(_ value: MonitoringWidgetSnapshot) { last = value }
+    func publish(_ value: MonitoringWidgetSnapshot) { last = value; published.append(value) }
     func clear() { last = .empty }
     func hasInstalledWidgets() async -> Bool { true }
     func currentSnapshot() -> MonitoringWidgetSnapshot? { last }
