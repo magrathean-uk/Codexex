@@ -110,6 +110,7 @@ struct CodexDashboardState {
         usageInsights = CodexUsageHistoryAnalytics.insights(
             snapshot: snapshot,
             samples: usageHistory,
+            historyFailure: usageHistoryFailure,
             now: resetPassed ? now : snapshot?.capturedAt ?? lastUpdatedAt ?? now
         )
     }

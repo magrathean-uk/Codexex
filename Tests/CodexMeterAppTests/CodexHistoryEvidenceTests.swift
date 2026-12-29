@@ -303,6 +303,161 @@ final class CodexHistoryEvidenceTests: XCTestCase {
         XCTAssertEqual(CodexHistoryAvailability.resolve(sampleCount: 0, forecast: nil, failure: failed.failure), .unavailable)
     }
 
+    /// A failed save leaves enough readings for an estimate, but nobody can tell which ones are missing. The
+    /// header, the chips, the summary and the notices then say the same.
+    func testAFailedSavePausesTheEstimateEverywhereUntilItWorksAgain() async throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("evidence-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        func setPermissions(_ permissions: Int) throws {
+            try FileManager.default.setAttributes([.posixPermissions: NSNumber(value: permissions)], ofItemAtPath: folder.path)
+        }
+        defer {
+            try? setPermissions(0o700)
+            try? FileManager.default.removeItem(at: folder)
+        }
+        let repository = CodexHistoryRepository(
+            store: CodexUsageHistoryStore(fileURL: folder.appendingPathComponent("usage-history.json"))
+        )
+        let reset = now.addingTimeInterval(3 * 86_400)
+        func reading(hour: Double, used: Double, email: String, fiveHourUsed: Double) -> CodexSnapshot {
+            let date = now.addingTimeInterval(hour * 3_600)
+            return CodexSnapshot(
+                capturedAt: date,
+                executablePath: "test",
+                account: CodexAccount(authType: "chatGPT", email: email, planType: "pro"),
+                limits: [CodexLimit(
+                    id: "codex", rawLimitName: nil, bucket: .codex,
+                    primary: CodexQuotaWindow(
+                        usedPercent: fiveHourUsed, windowDurationMinutes: 300, resetsAt: date.addingTimeInterval(3 * 3_600)
+                    ),
+                    secondary: CodexQuotaWindow(usedPercent: used, windowDurationMinutes: 10_080, resetsAt: reset)
+                )]
+            )
+        }
+        func check(
+            hour: Double, used: Double, email: String = "a@example.invalid", fiveHourUsed: Double = 10
+        ) async throws -> (
+            state: CodexHistoryRepositoryState, headline: String, range: String?,
+            summary: PopupSummaryPresentation?, notices: [CodexQuotaNotificationKind]
+        ) {
+            let snapshot = reading(hour: hour, used: used, email: email, fiveHourUsed: fiveHourUsed)
+            let state = await repository.append(snapshot: snapshot, now: snapshot.capturedAt)
+            let view = CodexHistoryViewCache().view(.init(
+                samples: state.samples, mode: .cycle, showFiveHour: true,
+                expectedResetAt: reset, now: snapshot.capturedAt, calendar: calendar
+            ))
+            let availability = view.availability(failure: state.failure)
+            let plan = CodexQuotaNotificationPlanner.plan(
+                snapshot: snapshot, insights: state.insights, preferences: .enabled, receipts: .empty, now: snapshot.capturedAt
+            )
+            return (
+                state,
+                PopupPresentation.historyForecast(view.weeklyForecast, availability: availability, now: snapshot.capturedAt).headline,
+                PopupPresentation.historyLikelyRange(view.weeklyForecast, availability: availability),
+                CodexLocalIntelligence.popupSummary(
+                    insights: state.insights, localUsage: nil,
+                    fallback: PopupPresentation.summary(snapshot: snapshot, insights: state.insights, showFiveHour: true)
+                ),
+                plan.notifications.map(\.kind)
+            )
+        }
+
+        for step in 0..<8 { _ = try await check(hour: Double(step - 16) * 6, used: Double(20 + step * 8)) }
+        let healthy = try await check(hour: -6, used: 85)
+        XCTAssertNil(healthy.state.failure)
+        XCTAssertNotNil(healthy.range)
+        XCTAssertNotNil(healthy.state.insights?.weeklyPace.projectedPercentAtReset)
+        XCTAssertEqual(healthy.notices, [.weeklyForecastRisk])
+        XCTAssertEqual(healthy.summary?.severity, .risk)
+
+        try setPermissions(0o500)
+        let failed = try await check(hour: -5, used: 86, fiveHourUsed: 95)
+        XCTAssertNotNil(failed.state.failure)
+        XCTAssertEqual(failed.state.samples.count, 10, "The readings stay visible")
+        XCTAssertEqual(failed.headline, "History unavailable")
+        XCTAssertNil(failed.range)
+        let pace = try XCTUnwrap(failed.state.insights?.weeklyPace)
+        XCTAssertEqual(pace.message, "Estimates paused")
+        XCTAssertEqual(pace.currentPercent, 86, "The current reading stays")
+        XCTAssertNil(pace.projectedPercentAtReset)
+        XCTAssertFalse(pace.isMeasured)
+        // The 5-hour warning comes from the reading itself.
+        XCTAssertEqual(failed.notices, [.fiveHourPressure])
+
+        let calm = try await check(hour: -4.8, used: 87)
+        XCTAssertEqual(calm.summary?.title, "Paused")
+        XCTAssertEqual(calm.summary?.message, "Estimates paused.")
+        XCTAssertEqual(calm.summary?.supportingValue, "History unavailable")
+        XCTAssertEqual(calm.summary?.severity, .tooEarly)
+        XCTAssertTrue(calm.notices.isEmpty)
+
+        // Another account pauses as well while the failure lasts, and never shows a value of the first.
+        let second = try await check(hour: -4.5, used: 88, email: "b@example.invalid")
+        XCTAssertNotNil(second.state.failure)
+        XCTAssertEqual(second.state.samples.count, 1)
+        XCTAssertNil(second.range)
+        XCTAssertEqual(second.state.insights?.weeklyPace.message, "Estimates paused")
+        XCTAssertEqual(second.state.insights?.weeklyPace.currentPercent, 88)
+        XCTAssertEqual(second.summary?.title, "Paused")
+        XCTAssertTrue(second.notices.isEmpty)
+
+        // A full week needs no estimate, so it is named also during the failure.
+        let other = try await check(hour: -4, used: 100, email: "b@example.invalid")
+        XCTAssertNotNil(other.state.failure)
+        XCTAssertTrue(try XCTUnwrap(other.state.insights?.weeklyPace).isUsedUp)
+        XCTAssertEqual(other.notices, [.weeklyForecastRisk])
+
+        try setPermissions(0o700)
+        let recovered = try await check(hour: -3, used: 87)
+        XCTAssertNil(recovered.state.failure)
+        XCTAssertEqual(recovered.state.samples.count, 12)
+        XCTAssertNotNil(recovered.range)
+        XCTAssertNotNil(recovered.state.insights?.weeklyPace.projectedPercentAtReset)
+        XCTAssertEqual(recovered.notices, [.weeklyForecastRisk])
+    }
+
+    /// Readings of an earlier week can support an estimate. With a gap in the history they do not either.
+    func testOldReadingsGiveNoEstimateWhileHistoryIsUnavailable() throws {
+        let reset = now.addingTimeInterval(3 * 86_400)
+        var old: [CodexUsageHistorySample] = []
+        for week in (0..<4).reversed() {
+            let oldReset = reset.addingTimeInterval(-Double(week + 1) * 7 * 86_400)
+            for day in 1...6 {
+                old.append(sample(daysAgo: Double(7 * week + 11 - day), weekly: Double(day * 15), weeklyReset: oldReset))
+            }
+        }
+        let current = snapshot(weeklyUsed: 30, weeklyReset: reset)
+        for samples in [old, old + [sample(daysAgo: 0, weekly: 30, weeklyReset: reset)]] {
+            let healthy = try XCTUnwrap(CodexUsageHistoryAnalytics.insights(snapshot: current, samples: samples, now: now))
+            XCTAssertNotEqual(healthy.weeklyPace.evidence, .historyUnavailable)
+            let insights = try XCTUnwrap(CodexUsageHistoryAnalytics.insights(
+                snapshot: current, samples: samples, historyFailure: "synthetic failure", now: now
+            ))
+            let paused = insights.weeklyPace
+            XCTAssertEqual(paused.message, "Estimates paused")
+            XCTAssertNil(paused.projectedPercentAtReset)
+            XCTAssertNil(paused.likelyLowerPercent)
+            XCTAssertNil(paused.likelyUpperPercent)
+            let plan = CodexQuotaNotificationPlanner.plan(
+                snapshot: current, insights: insights, preferences: .enabled, receipts: .empty, now: now
+            )
+            XCTAssertTrue(plan.notifications.isEmpty)
+        }
+    }
+
+    func testAFailureNeverHidesThatTheResetHasPassed() throws {
+        var dashboard = CodexDashboardState()
+        dashboard.snapshot = snapshot(weeklyUsed: 80, weeklyReset: now.addingTimeInterval(60))
+        dashboard.usageHistoryFailure = "synthetic failure"
+        dashboard.refreshInsights(now: now)
+        XCTAssertEqual(dashboard.usageInsights?.weeklyPace.message, "Estimates paused")
+        dashboard.refreshInsights(now: now.addingTimeInterval(120))
+        XCTAssertEqual(dashboard.usageInsights?.weeklyPace.message, "Reset passed · check again")
+        dashboard.usageHistoryFailure = nil
+        dashboard.refreshInsights(now: now)
+        XCTAssertNotEqual(dashboard.usageInsights?.weeklyPace.message, "Estimates paused")
+    }
+
     @MainActor
     func testDiagnosticsNamesTheHistoryFailureInsteadOfACount() async throws {
         let suite = "history-failure-\(UUID().uuidString)"

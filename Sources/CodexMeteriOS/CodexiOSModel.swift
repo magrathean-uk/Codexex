@@ -1146,7 +1146,7 @@ final class CodexiOSModel {
             await notificationScheduler.discreetPreferenceChanged(
                 discreet: enabled,
                 snapshot: snapshot,
-                insights: CodexUsageHistoryAnalytics.insights(snapshot: snapshot, samples: usageHistory, now: snapshot.capturedAt),
+                insights: notificationInsights(for: snapshot),
                 now: now(),
                 isCurrent: readingIsCurrent
             )
@@ -1265,13 +1265,14 @@ final class CodexiOSModel {
               generation == accountOperationGeneration,
               // Forecast analysis exists only for notifications, so skip it when they are off.
               notificationScheduler.isEnabled else { return }
-        let insights = CodexUsageHistoryAnalytics.insights(
-            snapshot: snapshot,
-            samples: usageHistory,
-            now: snapshot.capturedAt
-        )
         await notificationScheduler.update(
-            snapshot: snapshot, insights: insights, now: now, isCurrent: readingIsCurrent
+            snapshot: snapshot, insights: notificationInsights(for: snapshot), now: now, isCurrent: readingIsCurrent
+        )
+    }
+
+    private func notificationInsights(for snapshot: CodexSnapshot) -> CodexUsageInsights? {
+        CodexUsageHistoryAnalytics.insights(
+            snapshot: snapshot, samples: usageHistory, historyFailure: usageHistoryFailure, now: snapshot.capturedAt
         )
     }
 

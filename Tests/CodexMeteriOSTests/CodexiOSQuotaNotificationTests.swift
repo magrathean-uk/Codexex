@@ -557,6 +557,72 @@ final class CodexiOSQuotaNotificationTests: XCTestCase {
         XCTAssertNil(center.delivered[pressureID])
     }
 
+    func testWeeklyForecastNoticeWaitsWhileHistoryCannotBeSaved() async throws {
+        let folder = FileManager.default.temporaryDirectory.appending(path: "codexex-notification-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        temporaryURLs.append(folder)
+        func setPermissions(_ permissions: Int) throws {
+            try FileManager.default.setAttributes([.posixPermissions: NSNumber(value: permissions)], ofItemAtPath: folder.path)
+        }
+        defer { try? setPermissions(0o700) }
+        // The store compares with the real clock, so these made-up readings are from the last days.
+        let start = Date()
+        func reading(hoursAgo: Double, weeklyUsed: Double) -> CodexSnapshot {
+            let date = start.addingTimeInterval(-hoursAgo * 3_600)
+            return CodexSnapshot(
+                capturedAt: date,
+                executablePath: "Codexex iOS Tests",
+                account: CodexAccount(authType: "chatgpt", email: "history@example.test", planType: "PLUS"),
+                limits: [CodexLimit(
+                    id: "codex", rawLimitName: "Codex", bucket: .codex,
+                    primary: CodexQuotaWindow(
+                        usedPercent: 95, windowDurationMinutes: 300, resetsAt: date.addingTimeInterval(4 * 3_600)
+                    ),
+                    secondary: CodexQuotaWindow(
+                        usedPercent: weeklyUsed, windowDurationMinutes: 10_080, resetsAt: start.addingTimeInterval(3 * 86_400)
+                    )
+                )]
+            )
+        }
+        let history = CodexUsageHistoryStore(fileURL: folder.appending(path: "usage-history.json"))
+        for step in 1...8 {
+            _ = await history.append(snapshot: reading(hoursAgo: Double(9 - step) * 10, weeklyUsed: Double(step) * 10))
+        }
+        let latest = reading(hoursAgo: 0, weeklyUsed: 88)
+        func noticesAfterACheck() async -> Set<String> {
+            let center = RecordingNotificationCenter()
+            let defaults = UserDefaults(suiteName: "CodexiOSQuotaNotificationTests.\(UUID().uuidString)")!
+            defaults.set(true, forKey: CodexiOSSettingsKeys.quotaNotificationsEnabled)
+            let model = CodexiOSModel(
+                service: NotificationStubService(snapshot: latest),
+                defaults: defaults,
+                historyStore: history,
+                liveActivityManager: StubCodexiOSLiveActivityManager(state: .init(isAvailable: false, activityID: nil)),
+                backgroundRefreshScheduler: StubBackgroundRefreshScheduler(),
+                pushRegistrationManager: NoopWakeRegistration(),
+                widgetPublisher: NoopWidgetPublisher(),
+                notificationCenter: center,
+                apiMonitor: makeIsolatedMonitor(),
+                openURLAction: { _ in true },
+                copyTextAction: { _ in },
+                now: { start }
+            )
+            await model.refresh()
+            return Set(center.added.map(\.identifier))
+        }
+        let weeklyID = CodexiOSQuotaNotificationIdentifier.identifier(for: .weeklyForecastRisk)
+
+        try setPermissions(0o500)
+        // The 5-hour warning comes from the reading itself and stays.
+        let whileFailing = await noticesAfterACheck()
+        XCTAssertTrue(whileFailing.contains(pressureID))
+        XCTAssertFalse(whileFailing.contains(weeklyID))
+
+        try setPermissions(0o700)
+        let recovered = await noticesAfterACheck()
+        XCTAssertTrue(recovered.contains(weeklyID))
+    }
+
     // MARK: Helpers
 
     private func waitUntil(_ condition: @MainActor () -> Bool) async throws {
