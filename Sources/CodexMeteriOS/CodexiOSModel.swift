@@ -1638,7 +1638,7 @@ final class CodexiOSModel {
 
     private var canRefreshBalanceWidget: Bool {
         // A key that could not be read is tried again while the widget still holds its balance.
-        apiMonitor.canCheckBalance || apiMonitor.credentialWentMissing || (!apiMonitor.hasKey && apiMonitor.error != nil
+        apiMonitor.canCheckBalance || (!apiMonitor.hasKey && apiMonitor.error != nil
             && widgetPublisher.currentSnapshot()?.apiRemainingUSD != nil)
     }
 

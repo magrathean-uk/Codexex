@@ -213,6 +213,41 @@ import CodexMeterCore
         }
     }
 
+    /// A missing credential keeps the wakes of a balance widget only while balance access could use a restored one.
+    @Test(arguments: [true, false]) func wakesLookForAMissingCredentialOnlyWithBalanceAccess(consent: Bool) async {
+        let credential = consent
+            ? OpenAIAPICredential(key: "sess-test-widget-only", kind: .billingSession)
+            : OpenAIAPICredential(key: "sk-test-widget-only", kind: .regular)
+        var saved: OpenAIAPICredential? = credential
+        let requests = LockedCounter()
+        let wakes = PendingWakeScheduler()
+        let service = StubCodexiOSService()
+        let api = OpenAIMonitorModel(client: OpenAIAPIClient(transport: { request in
+            requests.increment()
+            return (Data(#"{"total_available":2.37,"total_granted":5}"#.utf8),
+                    HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!)
+        }), load: { saved }, persist: { _ in }, delete: {}, loadConsent: { consent }, persistConsent: { _ in })
+        let model = makeWakeModel(kinds: [MonitoringWidgetStore.apiKind], wakes: wakes, service: service, api: api)
+        saved = nil
+        api.refresh()
+        #expect(api.credentialWentMissing)
+
+        wakes.schedule(cadence: 300)
+        _ = await model.refreshLiveActivityInBackground()
+        await updateWakes(of: model)
+        #expect(wakes.isPending == consent)
+        #expect(await service.fetchCallCount() == (consent ? 1 : 0))
+        #expect(requests.value == 0)
+
+        guard consent else { return }
+        saved = credential
+        _ = await model.refreshLiveActivityInBackground()
+        await updateWakes(of: model)
+        #expect(requests.value == 1)
+        #expect(api.balance?.remainingUSD == Decimal(string: "2.37"))
+        #expect(wakes.isPending)
+    }
+
     private func makeWakeModel(
         kinds: Set<String> = [], widgets: WidgetRecorder? = nil, wakes: PendingWakeScheduler,
         service: StubCodexiOSService, activityID: String? = nil, api: OpenAIMonitorModel? = nil
