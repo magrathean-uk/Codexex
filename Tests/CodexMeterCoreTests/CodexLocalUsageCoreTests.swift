@@ -1398,17 +1398,6 @@ final class CodexLocalUsageCoreTests: XCTestCase {
         )
     }
 
-    private func tokenRow(last: Int, cumulative: Int) -> String {
-        #"{"timestamp":"2026-05-06T09:01:10.000Z","type":"event_msg","payload":{"type":"token_count","info":{"last_token_usage":{"input_tokens":\#(last),"cached_input_tokens":0,"output_tokens":0,"total_tokens":\#(last)},"total_token_usage":{"total_tokens":\#(cumulative)}}}}"#
-    }
-
-    private func makePayload(session: String, total: Int) -> Data {
-        Data("""
-        {"timestamp":"2026-05-06T09:00:00.000Z","type":"session_meta","payload":{"id":"\(session)","cwd":"/Users/me/App"}}
-        {"timestamp":"2026-05-06T09:01:10.000Z","type":"event_msg","payload":{"type":"token_count","info":{"last_token_usage":{"input_tokens":\(total),"cached_input_tokens":0,"output_tokens":0,"reasoning_output_tokens":0,"total_tokens":\(total)}}}}
-        """.utf8)
-    }
-
     /// Reads the index file through a new store, because the store that wrote it answers from memory.
     private func assertSavedIndex(
         at indexURL: URL,
@@ -1428,6 +1417,17 @@ final class CodexLocalUsageCoreTests: XCTestCase {
         XCTAssertEqual(unchanged.coverage.bytesRead, 0, line: line)
         XCTAssertEqual(unchanged.sessions.map(\.id), [session], line: line)
         XCTAssertEqual(unchanged.total.totalTokens, total, line: line)
+    }
+
+    private func tokenRow(last: Int, cumulative: Int) -> String {
+        #"{"timestamp":"2026-05-06T09:01:10.000Z","type":"event_msg","payload":{"type":"token_count","info":{"last_token_usage":{"input_tokens":\#(last),"cached_input_tokens":0,"output_tokens":0,"total_tokens":\#(last)},"total_token_usage":{"total_tokens":\#(cumulative)}}}}"#
+    }
+
+    private func makePayload(session: String, total: Int) -> Data {
+        Data("""
+        {"timestamp":"2026-05-06T09:00:00.000Z","type":"session_meta","payload":{"id":"\(session)","cwd":"/Users/me/App"}}
+        {"timestamp":"2026-05-06T09:01:10.000Z","type":"event_msg","payload":{"type":"token_count","info":{"last_token_usage":{"input_tokens":\(total),"cached_input_tokens":0,"output_tokens":0,"reasoning_output_tokens":0,"total_tokens":\(total)}}}}
+        """.utf8)
     }
 
     private func makeTemporaryDirectory(prefix: String) throws -> URL {
