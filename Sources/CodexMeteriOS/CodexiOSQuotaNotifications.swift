@@ -301,19 +301,19 @@ final class CodexiOSQuotaNotificationScheduler {
         isCurrent: () -> Bool = { true }
     ) async {
         guard isEnabled else { return }
-        if discreet { removeNoticesWithFigures() }
+        if discreet { removeNoticesWithFigures(now: now) }
         await update(snapshot: snapshot, insights: insights, now: now, isCurrent: isCurrent)
     }
 
-    func removeNoticesWithFigures() {
+    func removeNoticesWithFigures(now: Date) {
         guard isEnabled else { return }
         center.removeDelivered(identifiers: CodexiOSQuotaNotificationIdentifier.all)
         // A reminder already pending was worded with figures; forget it so it is re-planned discreetly.
-        center.removePending(identifiers: [CodexiOSQuotaNotificationIdentifier.identifier(for: .fiveHourResetSoon)])
-        receipts = receipts.removing(.fiveHourResetSoon)
+        // One that was due has announced its reset, so its receipt stays and it is not sent again.
+        cancelResetReminder(now: now)
     }
 
-    /// The person turned the reset reminder off.
+    /// Removes the pending reset reminder: the person turned it off, or its wording has changed.
     func cancelResetReminder(now: Date) {
         center.removePending(identifiers: [CodexiOSQuotaNotificationIdentifier.identifier(for: .fiveHourResetSoon)])
         receipts = forgettingUndeliveredReminder(in: receipts, now: now)

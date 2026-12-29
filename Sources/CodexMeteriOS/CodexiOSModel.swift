@@ -1153,7 +1153,9 @@ final class CodexiOSModel {
             )
         }
         // Also without a checked reading: an earlier run can have left notices that name figures.
-        if enabled, previewModeEnabled == false, isResetting == false { notificationScheduler.removeNoticesWithFigures() }
+        if enabled, previewModeEnabled == false, isResetting == false {
+            notificationScheduler.removeNoticesWithFigures(now: now())
+        }
         if let snapshot = checkedSnapshot, readingIsCurrent(), previewModeEnabled == false, isResetting == false,
            notificationScheduler.isEnabled {
             await notificationScheduler.discreetPreferenceChanged(
