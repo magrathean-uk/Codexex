@@ -94,6 +94,107 @@ final class CodexMenuBarModelRecoveryTests: XCTestCase {
         XCTAssertNotNil(model.snapshot, "No automatic check until the person cancels the dead code.")
     }
 
+    /// macOS answers late, before or after it shows the notice, and the person has done something meanwhile.
+    func testANoticeThatIsAcceptedTooLateIsTakenBack() async throws {
+        enum Step: CaseIterable { case signOut, reset, preview, allOff, kindOff, discreet }
+        for holdsAnswer in [false, true] {
+            for step in Step.allCases {
+                let name = "\(step), \(holdsAnswer ? "shown" : "not yet shown")"
+                let (model, settings, defaults, delivery) = try makeAlertingModel(
+                    [Self.reading("a@example.invalid", 92)], delivery: LateNoticeDelivery(holdsAnswer: holdsAnswer))
+                let check = Task { await model.refreshNow(manual: true) }
+                try await waitUntil { delivery.isHolding }
+
+                switch step {
+                case .signOut:
+                    model.signOut()
+                    try await waitUntil { model.isSigningOut == false }
+                case .reset:
+                    model.beginAppReset()
+                    _ = await model.clearHelperStateForAppReset(clearWebsiteData: {})
+                    settings.removeAll()
+                    model.finishAppReset()
+                case .preview: model.enablePreviewMode()
+                case .allOff: model.setQuotaNotificationsEnabled(false)
+                case .kindOff: model.setQuotaNotification(.fiveHourPressure, enabled: false)
+                case .discreet: CodexDiscreetPreference.set(true, in: defaults)
+                }
+                delivery.release()
+                await check.value
+                try await waitUntil { delivery.isIdle }
+                try await Task.sleep(for: .milliseconds(20))
+
+                XCTAssertTrue(delivery.shown.isEmpty, name)
+                XCTAssertTrue(settings.quotaNotificationReceipts.deliveredFingerprints.isEmpty, name)
+                guard step == .discreet else { continue }
+                // Nothing was announced, so the next check says it in the new wording.
+                await model.refreshNow(manual: true)
+                XCTAssertEqual(delivery.shown.count, 1, name)
+                XCTAssertFalse(delivery.shown.values.contains { $0.body.contains("92%") }, name)
+            }
+        }
+    }
+
+    /// Both accounts reset at the same moment, so their notices have one name.
+    func testALateNoticeOfThePreviousAccountLeavesTheNextOneAlone() async throws {
+        for holdsAnswer in [false, true] {
+            let second = Self.reading("b@example.invalid", 95)
+            let (model, settings, _, delivery) = try makeAlertingModel(
+                [Self.reading("a@example.invalid", 92), second], delivery: LateNoticeDelivery(holdsAnswer: holdsAnswer))
+            let firstCheck = Task { await model.refreshNow(manual: true) }
+            try await waitUntil { delivery.isHolding }
+            model.signOut()
+            try await waitUntil { model.isSigningOut == false }
+            let secondCheck = Task { await model.refreshNow(manual: true) }
+            try await waitUntil { model.snapshot?.account.email == "b@example.invalid" }
+            try await Task.sleep(for: .milliseconds(20))
+            delivery.release()
+            await firstCheck.value
+            await secondCheck.value
+
+            XCTAssertEqual(delivery.shown.count, 1)
+            XCTAssertTrue(delivery.shown.values.allSatisfy { $0.body.contains("95%") })
+            XCTAssertEqual(settings.quotaNotificationReceipts.accountScope, second.accountScope?.rawValue)
+            XCTAssertEqual(Array(settings.quotaNotificationReceipts.deliveredFingerprints.keys), [.fiveHourPressure])
+
+            let sent = delivery.requestCount
+            await model.refreshNow(manual: true)
+            XCTAssertEqual(delivery.requestCount, sent, "Each window is announced once.")
+        }
+    }
+
+    func testANoticeThatMacOSRefusedIsSentAgain() async throws {
+        let (model, settings, _, delivery) = try makeAlertingModel(
+            [Self.reading("a@example.invalid", 92)], delivery: LateNoticeDelivery(holdsAnswer: nil))
+        delivery.refuses = true
+        await model.refreshNow(manual: true)
+        XCTAssertTrue(settings.quotaNotificationReceipts.deliveredFingerprints.isEmpty)
+        delivery.refuses = false
+        await model.refreshNow(manual: true)
+        XCTAssertEqual(delivery.shown.count, 1)
+    }
+
+    private func makeAlertingModel(
+        _ readings: [CodexSnapshot], delivery: LateNoticeDelivery
+    ) throws -> (CodexMenuBarModel, CodexAppSettingsStore, UserDefaults, LateNoticeDelivery) {
+        let suite = "ModelRecovery.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        addTeardownBlock { UserDefaults(suiteName: suite)?.removePersistentDomain(forName: suite) }
+        let settings = CodexAppSettingsStore(defaults: defaults)
+        settings.setQuotaNotificationsEnabled(true)
+        let model = makeIsolatedModel(
+            service: ReadingsInOrder(readings), provider: QueuedLocalUsageProvider(), settingsStore: settings,
+            notificationDelivery: delivery)
+        return (model, settings, defaults, delivery)
+    }
+
+    private static func reading(_ email: String, _ used: Double) -> CodexSnapshot {
+        let base = SyntheticSnapshots.snapshot(fiveHourUsed: used)
+        return CodexSnapshot(
+            capturedAt: base.capturedAt, executablePath: base.executablePath,
+            account: CodexAccount(authType: "chatGPT", email: email, planType: "PLUS"), limits: base.limits)
+    }
+
     private static let fast = CodexDeviceAuthPollingConfiguration(
         intervalSeconds: 0.01, timeoutSeconds: 5, requestTimeoutSeconds: 1)
 
@@ -105,6 +206,51 @@ final class CodexMenuBarModelRecoveryTests: XCTestCase {
         }
         XCTFail("Timed out")
     }
+}
+
+/// Holds the first notice, either before macOS shows it or before the app hears back.
+@MainActor private final class LateNoticeDelivery: CodexQuotaNotificationDelivering {
+    private(set) var shown: [String: CodexQuotaNotification] = [:]
+    private(set) var requestCount = 0
+    var refuses = false
+    private var holdsAnswer: Bool?
+    private var held: CheckedContinuation<Void, Never>?
+    private var running = 0
+    var isHolding: Bool { held != nil }
+    var isIdle: Bool { running == 0 }
+
+    /// Nil holds nothing.
+    init(holdsAnswer: Bool?) { self.holdsAnswer = holdsAnswer }
+
+    func release() { held?.resume(); held = nil }
+
+    func deliver(_ notifications: [CodexQuotaNotification]) async -> [CodexQuotaNotificationDeliveryResult] {
+        running += 1
+        defer { running -= 1 }
+        requestCount += notifications.count
+        let hold = holdsAnswer
+        holdsAnswer = nil
+        if hold == false { await withCheckedContinuation { held = $0 } }
+        if refuses == false { for notification in notifications { shown[notification.id] = notification } }
+        if hold == true { await withCheckedContinuation { held = $0 } }
+        return notifications.map { .init(notification: $0, delivered: refuses == false) }
+    }
+
+    nonisolated func remove(_ notification: CodexQuotaNotification) {
+        MainActor.assumeIsolated { shown[notification.id] = nil }
+    }
+    nonisolated func removeAllDelivered() { MainActor.assumeIsolated { shown = [:] } }
+}
+
+private actor ReadingsInOrder: CodexServiceClient {
+    private var readings: [CodexSnapshot]
+    init(_ readings: [CodexSnapshot]) { self.readings = readings }
+    func fetchSnapshotResponse() async throws -> CodexServiceSnapshotResponse {
+        .init(authMode: .chatGPT, snapshot: readings.count > 1 ? readings.removeFirst() : readings[0], errorMessage: nil)
+    }
+    func beginChatGPTSignIn() async throws -> CodexDeviceAuthStart { throw SyntheticFailure() }
+    func completeChatGPTSignIn(flowID: String) async throws -> CodexDeviceAuthPollResult { throw SyntheticFailure() }
+    func signOut() async throws {}
 }
 
 private actor RecoveryService: CodexServiceClient {

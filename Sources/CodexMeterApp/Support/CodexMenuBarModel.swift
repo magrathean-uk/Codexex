@@ -119,6 +119,7 @@ final class CodexMenuBarModel {
     private var openPermissionRequest: Int?
     private var lastAPIRefreshAt: Date?
     private var resetReminderUpdate: Task<Void, Never>?
+    private var noticeDelivery: Task<Void, Never>?
 
     init(
         service: any CodexServiceClient = CodexXPCClient(),
@@ -316,7 +317,7 @@ final class CodexMenuBarModel {
                 guard refreshCoordinator.isCurrent(generation) else { return }
                 await updateResetReminder(snapshot: result, now: result.capturedAt, generation: generation)
                 guard refreshCoordinator.isCurrent(generation) else { return }
-                await deliverQuotaNotificationsIfNeeded(snapshot: result)
+                await deliverQuotaNotificationsIfNeeded(snapshot: result, generation: generation)
             } else {
                 CodexLog.refresh.log(
                     "refresh no snapshot authMode=\(String(describing: response.authMode), privacy: .public)"
@@ -1079,7 +1080,7 @@ final class CodexMenuBarModel {
     /// Every reminder shares one system identifier, so updates run one at a time: a call left over
     /// from an earlier session finishes, and cleans up after itself, before a newer one schedules.
     private func updateResetReminder(snapshot: CodexSnapshot, now: Date, generation: Int) async {
-        guard allowsResetReminder(generation: generation) else { return }
+        guard allowsNotices(generation: generation) else { return }
         let previous = resetReminderUpdate
         let update = Task { @MainActor [weak self] in
             await previous?.value
@@ -1089,12 +1090,12 @@ final class CodexMenuBarModel {
         await update.value
     }
 
-    private func allowsResetReminder(generation: Int) -> Bool {
+    private func allowsNotices(generation: Int) -> Bool {
         refreshCoordinator.isCurrent(generation) && quotaNotificationsEnabled && previewModeEnabled == false
     }
 
     private func applyResetReminder(snapshot: CodexSnapshot, now: Date, generation: Int) async {
-        guard allowsResetReminder(generation: generation),
+        guard allowsNotices(generation: generation),
               let scheduler = notificationDelivery as? any CodexQuotaResetReminderScheduling else {
             return
         }
@@ -1138,7 +1139,7 @@ final class CodexMenuBarModel {
 
         // Signed out, switched to sample data or turned off while the system handled the request. That
         // may already have removed the receipt, so the request is removed without consulting it.
-        guard allowsResetReminder(generation: generation), isQuotaNotificationEnabled(.fiveHourResetSoon) else {
+        guard allowsNotices(generation: generation), isQuotaNotificationEnabled(.fiveHourResetSoon) else {
             removeResetReminder(from: scheduler)
             return
         }
@@ -1174,28 +1175,46 @@ final class CodexMenuBarModel {
         )
     }
 
-    private func deliverQuotaNotificationsIfNeeded(snapshot: CodexSnapshot) async {
-        guard quotaNotificationsEnabled,
-              previewModeEnabled == false else {
-            return
+    /// Two accounts can have a notice of the same name, so deliveries run one at a time: one left over from an
+    /// earlier session takes its notice back before a newer one is handed over.
+    private func deliverQuotaNotificationsIfNeeded(snapshot: CodexSnapshot, generation: Int) async {
+        guard allowsNotices(generation: generation) else { return }
+        let previous = noticeDelivery
+        let delivery = Task { @MainActor [weak self] in
+            await previous?.value
+            await self?.deliverQuotaNotifications(snapshot: snapshot, generation: generation)
         }
+        noticeDelivery = delivery
+        await delivery.value
+    }
 
+    private func deliverQuotaNotifications(snapshot: CodexSnapshot, generation: Int) async {
+        guard allowsNotices(generation: generation) else { return }
+        let discreet = settingsStore.discreetSummariesEnabled
         let plan = CodexQuotaNotificationPlanner.plan(
             snapshot: snapshot,
             insights: dashboard.usageInsights,
-            preferences: settingsStore.quotaNotificationPreferences(
-                discreet: settingsStore.discreetSummariesEnabled),
+            preferences: settingsStore.quotaNotificationPreferences(discreet: discreet),
             receipts: quotaNotificationReceipts(for: snapshot),
             now: snapshot.capturedAt
         )
-        guard plan.notifications.isEmpty == false else { return }
-
-        let results = await notificationDelivery.deliver(plan.notifications)
-        var receipts = quotaNotificationReceipts(for: snapshot)
-        for result in results where result.delivered {
-            receipts = receipts.recording(result.notification)
+        for notification in plan.notifications {
+            // Signed out, switched to sample data, turned off or made discreet, also while macOS handles a notice.
+            func isWanted() -> Bool {
+                allowsNotices(generation: generation) && isQuotaNotificationEnabled(notification.kind)
+                    && settingsStore.discreetSummariesEnabled == discreet
+            }
+            guard isWanted() else { continue }
+            let results = await notificationDelivery.deliver([notification])
+            guard results.contains(where: \.delivered) else { continue }
+            if isWanted() {
+                let receipts = quotaNotificationReceipts(for: snapshot)
+                settingsStore.setQuotaNotificationReceipts(receipts.recording(notification))
+            } else {
+                // Without a receipt, a later check can announce it again.
+                notificationDelivery.remove(notification)
+            }
         }
-        settingsStore.setQuotaNotificationReceipts(receipts)
     }
 
     func refreshNotificationAuthorization(requestIfNeeded: Bool = false) {
