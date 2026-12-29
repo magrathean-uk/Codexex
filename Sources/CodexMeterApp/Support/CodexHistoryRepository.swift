@@ -36,6 +36,8 @@ actor CodexHistoryRepository {
 
     nonisolated func reopen(discardingUnsaved: Bool) { store.reopen(discardingUnsaved: discardingUnsaved) }
 
+    nonisolated var generation: Int { store.generation }
+
     /// After `close()`, returns once a write that was already running has ended.
     nonisolated func finishRunningWrite() async { await store.finishRunningCall() }
 
@@ -58,9 +60,10 @@ actor CodexHistoryRepository {
 
     func append(
         snapshot: CodexSnapshot,
-        now: Date = Date()
+        now: Date = Date(),
+        generation: Int? = nil
     ) async -> CodexHistoryRepositoryState {
-        let result = await store.appendResult(snapshot: snapshot, now: now)
+        let result = await store.appendResult(snapshot: snapshot, now: now, generation: generation)
         return state(snapshot: snapshot, result: result, now: snapshot.capturedAt)
     }
 

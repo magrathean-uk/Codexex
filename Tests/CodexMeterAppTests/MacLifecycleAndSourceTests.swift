@@ -513,6 +513,49 @@ final class MacLifecycleAndSourceTests: XCTestCase {
         XCTAssertEqual(kept.samples.count, 1)
     }
 
+    func testAReadingAskedForBeforeAResetIsNotSavedAfterIt() async throws {
+        let (folder, files) = try makeHistoryFolder(holding: .folder)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let file = folder.appendingPathComponent("usage-history.json")
+        let repository = CodexHistoryRepository(store: CodexUsageHistoryStore(fileManager: files, fileURL: file))
+        let snapshot = currentSnapshot()
+        let service = SingleAnswerService(snapshot: snapshot)
+        let model = makeIsolatedModel(
+            service: service, provider: IdleLocalUsageProvider(), historyRepository: repository)
+        // Keeps the store busy, so that the reading of the check has to wait for its turn.
+        let running = Task { await repository.load(snapshot: snapshot) }
+        defer { files.release() }
+        try await waitUntil { files.isHolding }
+        let check = Task { await model.refreshNow(manual: true) }
+        try await waitUntil { service.hasAnswered }
+
+        model.beginAppReset()
+        model.cancelAppReset()
+        files.release()
+        _ = await running.value
+        await check.value
+
+        XCTAssertFalse(FileManager.default.fileExists(atPath: file.path))
+        let later = await repository.append(snapshot: snapshot, generation: repository.generation)
+        XCTAssertEqual(later.samples.count, 1, "Work asked for after the reset is saved.")
+    }
+
+    func testAClosedStoreDoesNotClearItsFile() async throws {
+        let (folder, _) = try makeHistoryFolder(holding: nil)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let file = folder.appendingPathComponent("usage-history.json")
+        let store = CodexUsageHistoryStore(fileURL: file)
+        _ = await store.append(snapshot: SyntheticSnapshots.snapshot(), now: SyntheticSnapshots.now)
+
+        store.close()
+        try await store.clear()
+        XCTAssertTrue(FileManager.default.fileExists(atPath: file.path))
+
+        store.reopen(discardingUnsaved: false)
+        try await store.clear()
+        XCTAssertFalse(FileManager.default.fileExists(atPath: file.path))
+    }
+
     /// A reading that could not be saved waits in memory. It goes with the file when a reset deletes that.
     func testAReadingInMemoryComesBackOnlyIfNothingWasDeleted() async throws {
         for wasDeleted in [false, true] {
@@ -790,6 +833,25 @@ private final class HeldFileManager: FileManager, @unchecked Sendable {
         hold(.write)
         try super.linkItem(at: srcURL, to: dstURL)
     }
+}
+
+/// Answers one check with a reading. It runs on the main actor, so a test that sees `hasAnswered` there
+/// knows that the model has gone on to save the reading.
+@MainActor
+private final class SingleAnswerService: CodexServiceClient {
+    private let snapshot: CodexSnapshot
+    private(set) var hasAnswered = false
+
+    init(snapshot: CodexSnapshot) { self.snapshot = snapshot }
+
+    func fetchSnapshotResponse() async throws -> CodexServiceSnapshotResponse {
+        guard hasAnswered == false else { throw SyntheticFailure() }
+        hasAnswered = true
+        return CodexServiceSnapshotResponse(authMode: .chatGPT, snapshot: snapshot, errorMessage: nil)
+    }
+    func beginChatGPTSignIn() async throws -> CodexDeviceAuthStart { throw SyntheticFailure() }
+    func completeChatGPTSignIn(flowID: String) async throws -> CodexDeviceAuthPollResult { throw SyntheticFailure() }
+    func signOut() async throws {}
 }
 
 private struct LockedSignOutService: CodexServiceClient {

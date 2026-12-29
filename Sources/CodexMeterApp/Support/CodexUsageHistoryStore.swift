@@ -113,8 +113,16 @@ private final class CodexUsageHistoryGate: @unchecked Sendable {
     private let lock = NSLock()
     private var isClosed = false
     private var discardsUnsaved = false
+    private var generation = 0
 
-    func close() { lock.withLock { isClosed = true } }
+    var currentGeneration: Int { lock.withLock { generation } }
+
+    func close() {
+        lock.withLock {
+            isClosed = true
+            generation += 1
+        }
+    }
 
     func reopen(discardingUnsaved: Bool) {
         lock.withLock {
@@ -123,10 +131,11 @@ private final class CodexUsageHistoryGate: @unchecked Sendable {
         }
     }
 
-    /// Nil while closed. Otherwise whether to forget what is only in memory, which is asked for once.
-    func enter() -> Bool? {
+    /// Nil while closed, and for work asked for before the last close. Otherwise whether to forget what is only
+    /// in memory, which is asked for once.
+    func enter(generation asked: Int?) -> Bool? {
         lock.withLock {
-            guard isClosed == false else { return nil }
+            guard isClosed == false, asked == nil || asked == generation else { return nil }
             defer { discardsUnsaved = false }
             return discardsUnsaved
         }
@@ -197,12 +206,15 @@ actor CodexUsageHistoryStore {
     /// already deleted data and they must not come back with the next save.
     nonisolated func reopen(discardingUnsaved: Bool) { gate.reopen(discardingUnsaved: discardingUnsaved) }
 
+    /// Take this when work is asked for and pass it on. A later close then rejects the work, also after a reopen.
+    nonisolated var generation: Int { gate.currentGeneration }
+
     /// Each call uses the file without giving way to another one, so this one comes after a call that runs now.
     func finishRunningCall() {}
 
-    /// False while the store is closed.
-    private func enter() -> Bool {
-        guard let discardsUnsaved = gate.enter() else { return false }
+    /// False while the store is closed, and for work from before the last close.
+    private func enter(generation: Int? = nil) -> Bool {
+        guard let discardsUnsaved = gate.enter(generation: generation) else { return false }
         if discardsUnsaved {
             unsavedSamples.removeAll()
             cached = nil
@@ -214,9 +226,11 @@ actor CodexUsageHistoryStore {
 
     /// Samples for one account. With no active account the series is empty; other accounts'
     /// samples and unassigned legacy samples stay on disk but are never returned here.
-    func load(now: Date = Date(), scope: CodexAccountScope?) async -> [CodexUsageHistorySample] {
+    func load(
+        now: Date = Date(), scope: CodexAccountScope?, generation: Int? = nil
+    ) async -> [CodexUsageHistorySample] {
         // Without an account the file is read as well, so that expired readings leave it.
-        let samples = loadSamples(now: now, scope: scope)
+        let samples = loadSamples(now: now, scope: scope, generation: generation)
         guard let scope else { return [] }
         return samples.filter { $0.accountScope == scope.rawValue }
     }
@@ -241,8 +255,10 @@ actor CodexUsageHistoryStore {
         )
     }
 
-    func appendResult(snapshot: CodexSnapshot, now: Date = Date()) async -> CodexUsageHistoryResult {
-        let samples = await append(snapshot: snapshot, now: now)
+    func appendResult(
+        snapshot: CodexSnapshot, now: Date = Date(), generation: Int? = nil
+    ) async -> CodexUsageHistoryResult {
+        let samples = await append(snapshot: snapshot, now: now, generation: generation)
         return CodexUsageHistoryResult(samples: samples, failure: takeFailure(), unassignedCount: unassignedCount)
     }
 
@@ -251,8 +267,10 @@ actor CodexUsageHistoryStore {
         loadSamples(now: now, scope: nil)
     }
 
-    private func loadSamples(now: Date, scope: CodexAccountScope?) -> [CodexUsageHistorySample] {
-        guard enter() else { return [] }
+    private func loadSamples(
+        now: Date, scope: CodexAccountScope?, generation: Int? = nil
+    ) -> [CodexUsageHistorySample] {
+        guard enter(generation: generation) else { return [] }
         do {
             return try withExclusiveFileLock {
                 removeExpiredDamagedCopyLocked(now: now)
@@ -277,16 +295,18 @@ actor CodexUsageHistoryStore {
         }
     }
 
-    func append(snapshot: CodexSnapshot, now: Date = Date()) async -> [CodexUsageHistorySample] {
+    func append(
+        snapshot: CodexSnapshot, now: Date = Date(), generation: Int? = nil
+    ) async -> [CodexUsageHistorySample] {
         let fiveHour = snapshot.codexLimit?.fiveHourWindow.map(CodexUsageHistoryWindow.init(from:))
         let weekly = snapshot.codexLimit?.weeklyWindow.map(CodexUsageHistoryWindow.init(from:))
         let codexCreditsBalance = snapshot.codexLimit?.credits?.balance
         let scope = snapshot.accountScope
         // A reading without an account identity cannot be attributed, so it is not recorded. What has expired
         // still leaves the file.
-        guard let scope else { return await load(now: now, scope: nil) }
-        guard fiveHour != nil || weekly != nil else { return await load(now: now, scope: scope) }
-        guard enter() else { return [] }
+        guard let scope else { return await load(now: now, scope: nil, generation: generation) }
+        guard fiveHour != nil || weekly != nil else { return await load(now: now, scope: scope, generation: generation) }
+        guard enter(generation: generation) else { return [] }
 
         let newSample = CodexUsageHistorySample(
             capturedAt: snapshot.capturedAt,
@@ -350,7 +370,9 @@ actor CodexUsageHistoryStore {
         persistenceFailureDescription ?? damageReport
     }
 
+    /// Does nothing while the store is closed.
     func clear() throws {
+        guard enter() else { return }
         unsavedSamples.removeAll()
         try withExclusiveFileLock {
             cached = nil

@@ -315,6 +315,7 @@ final class CodexMenuBarModel {
         guard isAwaitingApproval == false else { return }
 
         let generation = refreshCoordinator.token()
+        let historyGeneration = historyRepository.generation
         CodexLog.refresh.log("refresh start generation=\(generation, privacy: .public)")
         dashboard.isRefreshing = true
         // An invalidated check has given up this mark, and a newer check may hold it.
@@ -326,7 +327,8 @@ final class CodexMenuBarModel {
 
             if let result = response.snapshot {
                 CodexLog.refresh.log("refresh success snapshot")
-                let updatedHistory = await historyRepository.append(snapshot: result)
+                let updatedHistory = await historyRepository.append(
+                    snapshot: result, generation: historyGeneration)
                 guard refreshCoordinator.isCurrent(generation) else { return }
                 dashboard.applySnapshot(result, historyState: updatedHistory)
                 if let scope = result.accountScope { settingsStore.setLastAccountScope(scope) }
