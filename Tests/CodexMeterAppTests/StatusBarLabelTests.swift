@@ -200,6 +200,36 @@ final class StatusBarLabelTests: XCTestCase {
         XCTAssertNil(change(used: 95, reset: 42 * 60))
     }
 
+    func testOnlyAShownPeriodCountsDownAlsoWhenItsLengthIsUnknown() {
+        let now = SyntheticSnapshots.now
+        let bothUsedUp = SyntheticSnapshots.snapshot(
+            fiveHourUsed: 100, fiveHourReset: now.addingTimeInterval(42 * 60 + 10),
+            weeklyUsed: 100, weeklyReset: now.addingTimeInterval(3 * 86_400 + 5))
+        let unknown = CodexSnapshot(
+            capturedAt: now, executablePath: "/synthetic/codex", account: bothUsedUp.account,
+            limits: [CodexLimit(
+                id: "codex", rawLimitName: "Codex", bucket: .codex,
+                primary: CodexQuotaWindow(
+                    usedPercent: 100, windowDurationMinutes: nil, resetsAt: now.addingTimeInterval(42 * 60 + 10)),
+                secondary: nil)])
+        for (snapshot, showFiveHour, showWeekly, title, wait) in [
+            (unknown, true, true, "Quota resets 42m", 11),
+            (bothUsedUp, true, false, "5H resets 42m", 11),
+            (bothUsedUp, false, true, "W resets 3d", 6),
+            (bothUsedUp, false, false, "Codexex", nil),
+        ] as [(CodexSnapshot, Bool, Bool, String, TimeInterval?)] {
+            let awaited = StatusBarLabel.awaitedResets(
+                snapshot: snapshot, showFiveHour: showFiveHour, showWeekly: showWeekly, now: now)
+            XCTAssertEqual(
+                StatusBarLabel.makeTitle(
+                    snapshot: snapshot, isRefreshing: false, hasError: false, displayMode: .used,
+                    showFiveHour: showFiveHour, showWeekly: showWeekly, insights: nil, awaited: awaited, now: now),
+                title)
+            XCTAssertEqual(
+                StatusBarLabel.nextTitleChange(awaited: awaited, now: now)?.timeIntervalSince(now), wait, title)
+        }
+    }
+
     /// Follows the timer from a used-up week to its reset. The title must be right at each second, although it is
     /// built only when the timer fires.
     func testTheTimerMissesNoChangeOfTheCountdownAndSleepsWhileItShowsDays() {
