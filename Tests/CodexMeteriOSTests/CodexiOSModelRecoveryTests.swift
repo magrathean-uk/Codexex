@@ -151,6 +151,9 @@ final class CodexiOSModelRecoveryTests: XCTestCase {
         XCTAssertEqual(model.snapshot, loaded)
         XCTAssertFalse(model.hasPendingSignIn)
         XCTAssertFalse(model.isRefreshing)
+        let (checks, polls) = (await service.fetchCallCount(), await service.pollCallCount())
+        XCTAssertEqual(polls, 1, "The code that was waiting has to finish this sign-in.")
+        XCTAssertEqual(checks, 1)
     }
 
     func testEveryTryReadsTheCodeUntilStorageAnswers() async {
@@ -307,14 +310,14 @@ final class CodexiOSModelRecoveryTests: XCTestCase {
 
     func testRemindersCannotBeTurnedOnWhileAResetRuns() async {
         let defaults = makeDefaults()
-        let center = HeldPermissionCenter()
+        let center = RecordingNotificationCenter()
         let gate = LiveActivityCallGate()
         let service = StubCodexiOSService(signOutHandler: { await gate.wait() })
         let model = makeModel(service, defaults, center: center)
         let reset = Task { await model.resetApp() }
         await waitUntil { await service.signOutCallCount() == 1 }
         await model.setQuotaNotificationsEnabled(true)
-        XCTAssertEqual(center.waiting, 0)
+        XCTAssertEqual(center.statusChecks, 0)
         await gate.release()
         await reset.value
         XCTAssertNil(defaults.object(forKey: CodexiOSSettingsKeys.quotaNotificationsEnabled))
@@ -470,6 +473,7 @@ private enum AccountChange: CaseIterable {
     var waiting: Int { requests.count }
     func answer(_ state: CodexNotificationAuthorizationState) {
         self.state = state
+        guard requests.isEmpty == false else { return XCTFail("No permission request is waiting.") }
         requests.removeFirst().resume(returning: state)
     }
     func authorizationState(requestIfNeeded: Bool) async -> CodexNotificationAuthorizationState {
