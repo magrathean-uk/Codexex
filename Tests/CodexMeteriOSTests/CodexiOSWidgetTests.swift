@@ -214,13 +214,18 @@ import CodexMeterCore
     @Test func silentWakeRefreshesQuotaWithoutWaitingForAPIMonitor() async {
         let service = StubCodexiOSService(outcomeHandler: { .loaded(CodexiOSPreviewData.snapshot()) })
         let activity = StubCodexiOSLiveActivityManager(state: .init(isAvailable: true, activityID: "running"))
+        // Everything that a balance request needs is there: its widget, a billing session and the consent.
         let widgets = WidgetRecorder(installed: true)
+        let balanceCheckedAt = Date().addingTimeInterval(-60)
+        widgets.last = .init(apiRemainingUSD: 4, apiUpdatedAt: balanceCheckedAt)
         let scheduler = StubBackgroundRefreshScheduler()
-        let api = OpenAIMonitorModel(client: OpenAIAPIClient(transport: { _ in
-            Issue.record("Silent quota wake must not start an unrelated API request")
-            throw OpenAIAPIError.unavailable
-        }), load: { .init(key: "sk-test-widget-only", kind: .regular) },
-            persist: { _ in }, delete: {}, loadConsent: { false }, persistConsent: { _ in })
+        let requests = LockedCounter()
+        let api = OpenAIMonitorModel(client: OpenAIAPIClient(transport: { request in
+            requests.increment()
+            let reply = Data(#"{"total_available":2.37,"total_granted":5}"#.utf8)
+            return (reply, HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!)
+        }), load: { .init(key: "sess-test-widget-only", kind: .billingSession) },
+            persist: { _ in }, delete: {}, loadConsent: { true }, persistConsent: { _ in })
         let model = CodexiOSModel.forTests(service: service,
             defaults: UserDefaults(suiteName: "SilentWakeWidget.\(UUID().uuidString)")!,
             liveActivityManager: activity, backgroundRefreshScheduler: scheduler,
@@ -231,6 +236,16 @@ import CodexMeterCore
         #expect(await service.fetchCallCount() == 1)
         #expect(await activity.recordedCalls().contains(.update(showFiveHour: true)))
         #expect(!scheduler.scheduledCadences.isEmpty, "API widgets retain the BG refresh path")
+        #expect(requests.value == 0, "Silent quota wake must not start an unrelated API request")
+        #expect(widgets.last?.apiRemainingUSD == 4)
+        #expect(widgets.last?.apiUpdatedAt == balanceCheckedAt)
+
+        // The same model at an ordinary background refresh does ask for it.
+        #expect(await model.refreshLiveActivityInBackground())
+        #expect(await service.fetchCallCount() == 2)
+        #expect(requests.value == 1)
+        await publishesAPIReading(widgets, amount: Decimal(string: "2.37"), stale: false)
+        #expect(widgets.last?.apiUpdatedAt != balanceCheckedAt)
     }
 
     @Test func backgroundQuotaUpdatesBeforeAPIWidgetRequestAndSurvivesAPIFailure() async {

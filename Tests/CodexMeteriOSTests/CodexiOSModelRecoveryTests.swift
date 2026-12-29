@@ -31,7 +31,7 @@ final class CodexiOSModelRecoveryTests: XCTestCase {
         let center = HeldNotificationCenter()
         let model = makeModel(ScriptedService([.loaded(reading(used: 92))]), defaults, center: center)
         let check = Task { await model.refresh() }
-        while center.isHolding == false { try await Task.sleep(for: .milliseconds(5)) }
+        await waitUntil(state: { "refreshing: \(model.isRefreshing), account: \(model.liveAccountState)" }) { center.isHolding }
         model.setQuotaNotification(.fiveHourResetSoon, enabled: false)
         try await Task.sleep(for: .milliseconds(100))
         center.release()
@@ -110,7 +110,9 @@ final class CodexiOSModelRecoveryTests: XCTestCase {
         let service = HangingService()
         let model = makeModel(service, makeDefaults())
         let wake = Task { await model.refreshLiveActivityInBackground(refreshAPIWidgets: false) }
-        while await service.checks == 0 { try await Task.sleep(for: .milliseconds(5)) }
+        guard await waitUntil(
+            state: { "refreshing: \(model.isRefreshing), account: \(model.liveAccountState)" }, { await service.checks > 0 }
+        ) else { return wake.cancel() }
         await model.start()
         XCTAssertTrue(model.hasFinishedStart)
         wake.cancel()
@@ -222,7 +224,8 @@ private actor HangingService: CodexiOSServiceProtocol {
     private var held: CheckedContinuation<Void, Never>?
     private var hasHeld = false
     var isHolding: Bool { held != nil }
-    func release() { held?.resume(); held = nil }
+    /// A notice that comes only after this is not held.
+    func release() { hasHeld = true; held?.resume(); held = nil }
     func authorizationState(requestIfNeeded: Bool) async -> CodexNotificationAuthorizationState { .authorized }
     func add(_ request: CodexiOSNotificationRequest) async -> Bool {
         if hasHeld == false, request.fireDate == nil {
