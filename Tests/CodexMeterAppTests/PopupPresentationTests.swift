@@ -185,8 +185,34 @@ final class PopupPresentationTests: XCTestCase {
                 calendar: calendar,
                 locale: Locale(identifier: "en_GB")
             ),
-            "17 Dec to 15 Jan. 5-hour latest 61%, peak 72%. Weekly latest 47%, peak 83%."
+            "17 Dec to 15 Jan. 5-hour latest 61 percent, peak 72 percent. Weekly latest 47 percent, peak 83 percent."
         )
+    }
+
+    func testHistoryGraphSpeechKeepsTheLimitsOfTheLegend() {
+        let now = Date(timeIntervalSince1970: 1_768_478_400) // 2026-01-15 12:00 UTC
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(identifier: "UTC")!
+        func speech(latest: Double?, peak: Double) -> String {
+            let chart = CodexHistoryChart(
+                domain: CodexUsageHistoryAnalytics.trailingDomain(now: now, calendar: calendar),
+                fiveHourPoints: [],
+                weeklyPoints: [makeHistoryPoint(id: "peak", date: now.addingTimeInterval(-86_400), usedPercent: peak)],
+                latestFiveHour: nil,
+                latestWeekly: latest.map { makeHistoryPoint(id: "latest", date: now, usedPercent: $0) }
+            )
+            return PopupUsageHistoryAccessibility.graphAccessibilityValue(
+                chart: chart, calendar: calendar, locale: Locale(identifier: "en_GB"))
+        }
+
+        for (latest, peak, expected) in [
+            (0, 0, "Weekly latest 0 percent, peak 0 percent"),
+            (0.4, 99.6, "Weekly latest less than 1 percent, peak more than 99 percent"),
+            (12, 100, "Weekly latest 12 percent, peak 100 percent"),
+        ] as [(Double, Double, String)] {
+            XCTAssertEqual(speech(latest: latest, peak: peak), "17 Dec to 15 Jan. \(expected).")
+        }
+        XCTAssertEqual(speech(latest: nil, peak: 40), "17 Dec to 15 Jan. No usage data.")
     }
 
     private func makeSnapshot(credits: CodexCredits? = nil) -> CodexSnapshot {
