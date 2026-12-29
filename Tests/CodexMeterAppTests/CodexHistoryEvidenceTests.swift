@@ -564,6 +564,66 @@ final class CodexHistoryEvidenceTests: XCTestCase {
         XCTAssertEqual(appended.sampleCount, 6)
     }
 
+    /// What a view that is still open shows, checked against a view that starts with the same input. It keeps
+    /// one mode, because a change of the mode derives again anyway.
+    private func assertMatchesAFreshView(
+        _ cache: CodexHistoryViewCache,
+        _ mode: CodexHistoryViewMode,
+        samples: [CodexUsageHistorySample],
+        now: Date,
+        line: UInt = #line
+    ) {
+        let inputs = CodexHistoryViewCache.Inputs(
+            samples: samples, accountScope: "a", mode: mode, showFiveHour: true, now: now, calendar: calendar
+        )
+        XCTAssertEqual(cache.view(inputs), CodexHistoryViewCache().view(inputs), "\(mode)", line: line)
+    }
+
+    func testAChangedMiddleReadingReplacesTheViewAndTheForecast() {
+        let reset = now.addingTimeInterval(86_400)
+        let samples = (0..<6).map { index in
+            sample(daysAgo: Double(5 - index), weekly: Double(10 + index * 8), fiveHour: 5, weeklyReset: reset)
+        }
+        // A second store wrote the same number of readings with the same ends and another peak between them.
+        var replaced = samples
+        replaced[2] = CodexUsageHistorySample(
+            id: samples[2].id,
+            capturedAt: samples[2].capturedAt,
+            fiveHour: CodexUsageHistoryWindow(usedPercent: 95, windowDurationMinutes: 300, resetsAt: nil),
+            weekly: CodexUsageHistoryWindow(usedPercent: 60, windowDurationMinutes: 10_080, resetsAt: reset)
+        )
+        for mode in [CodexHistoryViewMode.dailyPeaks, .cycle, .monthly] {
+            let cache = CodexHistoryViewCache()
+            assertMatchesAFreshView(cache, mode, samples: samples, now: now)
+            assertMatchesAFreshView(cache, mode, samples: replaced, now: now)
+            XCTAssertEqual(cache.preparationCount, 2)
+
+            // Equal readings in other storage, as after a reload from the file, prepare nothing again.
+            assertMatchesAFreshView(cache, mode, samples: replaced.map { $0 }, now: now)
+            XCTAssertEqual(cache.preparationCount, 2)
+            XCTAssertEqual(cache.derivationCount, 2)
+        }
+    }
+
+    func testAReadingJustAheadOfTheClockBecomesTheLatestWhenItsTimeComes() {
+        let reset = now.addingTimeInterval(86_400)
+        let samples = [
+            sample(daysAgo: 1, weekly: 20, fiveHour: 5, weeklyReset: reset),
+            sample(daysAgo: -4.0 / 1_440, weekly: 30, fiveHour: 15, weeklyReset: reset)
+        ]
+        for mode in [CodexHistoryViewMode.dailyPeaks, .cycle, .monthly] {
+            let cache = CodexHistoryViewCache()
+            // Only the reading that is reached after four minutes derives the view again.
+            for (minute, derivations) in [(0.0, 1), (3, 1), (5, 2), (6, 2)] {
+                assertMatchesAFreshView(cache, mode, samples: samples, now: now.addingTimeInterval(minute * 60))
+                XCTAssertEqual(cache.derivationCount, derivations, "\(mode), minute \(minute)")
+            }
+            // A corrected clock takes it back.
+            assertMatchesAFreshView(cache, mode, samples: samples, now: now)
+            XCTAssertEqual(cache.preparationCount, 1)
+        }
+    }
+
     func testPreparedObservationsAreSortedAndMatchTheUncachedForecast() {
         let reset = now.addingTimeInterval(86_400)
         let shuffled = [3, 1, 5, 2, 4].map { sample(daysAgo: Double($0) / 4, weekly: Double(60 - $0 * 5), weeklyReset: reset) }

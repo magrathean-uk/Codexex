@@ -345,7 +345,9 @@ struct PopupRootView: View {
         // History belongs to the signed-in account; with no account there is no series, and
         // legacy unassigned readings never stand in for one.
         guard model.snapshot != nil || model.isSignedIn else { return [] }
-        return model.usageHistory.filter { $0.accountScope != nil }
+        // Without such a reading the same array goes on, so the view cache sees at once that nothing changed.
+        let history = model.usageHistory
+        return history.contains { $0.accountScope == nil } ? history.filter { $0.accountScope != nil } : history
     }
 
     private var presentedLocalUsageSummary: CodexLocalUsageSummary? {
