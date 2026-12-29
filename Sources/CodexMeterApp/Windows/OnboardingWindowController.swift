@@ -4,6 +4,8 @@ import SwiftUI
 
 @MainActor
 final class OnboardingWindowController: NSWindowController, NSWindowDelegate {
+    static let contentSize = NSSize(width: 560, height: 520)
+
     private let model: CodexMenuBarModel
 
     init(model: CodexMenuBarModel) {
@@ -35,7 +37,7 @@ final class OnboardingWindowController: NSWindowController, NSWindowDelegate {
         let window = NSWindow(contentViewController: hosting)
         window.styleMask = [.titled, .closable, .fullSizeContentView]
         window.title = "Welcome"
-        window.setContentSize(NSSize(width: 560, height: 520))
+        window.setContentSize(Self.contentSize)
         window.center()
         window.isReleasedWhenClosed = false
         window.delegate = self

@@ -16,9 +16,19 @@ final class CodexMeterDesignRolesTests: XCTestCase {
     func testEveryToneHasADistinctRole() {
         XCTAssertEqual(CodexMeterDesign.Tone.allCases.count, 4)
         XCTAssertEqual(Set(CodexMeterDesign.Tone.allCases.map(\.rawValue)).count, 4)
-        XCTAssertNotEqual(CodexMeterDesign.Tone.allowance.color, CodexMeterDesign.Tone.attention.color)
-        XCTAssertNotEqual(CodexMeterDesign.Tone.attention.color, CodexMeterDesign.Tone.exhausted.color)
-        XCTAssertNotEqual(CodexMeterDesign.Tone.allowance.color, CodexMeterDesign.Tone.unconfirmed.color)
+        for scheme in [ColorScheme.light, .dark] {
+            var environment = EnvironmentValues()
+            environment.colorScheme = scheme
+            let tones = CodexMeterDesign.Tone.allCases
+            for (index, tone) in tones.enumerated() {
+                for other in tones.dropFirst(index + 1) {
+                    XCTAssertNotEqual(
+                        tone.color.resolve(in: environment), other.color.resolve(in: environment),
+                        "\(tone) and \(other) look the same in \(scheme)"
+                    )
+                }
+            }
+        }
     }
 
     func testAllowanceToneIsExhaustedOnlyWhenNothingIsLeftOfTheCurrentWindow() {
@@ -36,7 +46,12 @@ final class CodexMeterDesignRolesTests: XCTestCase {
     func testHistorySeriesKeepStableDistinctIdentity() {
         XCTAssertEqual(CodexMeterDesign.Series.allCases.map(\.rawValue), ["weekly", "fiveHour"])
         XCTAssertNotEqual(CodexMeterDesign.Series.weekly.color, CodexMeterDesign.Series.fiveHour.color)
-        XCTAssertEqual(CodexMeterDesign.Series.weekly.color, CodexMeterDesign.Series.weekly.color)
+        XCTAssertEqual(CodexMeterDesign.Series.weekly.color, Color(red: 0.13, green: 0.84, blue: 0.91), "weekly is cyan")
+        XCTAssertEqual(
+            CodexMeterDesign.Series.fiveHour.color,
+            Color(red: 0.10, green: 0.15, blue: 1.00).opacity(0.42),
+            "five-hour is translucent blue"
+        )
     }
 
     func testReducedMotionRemovesTheValueTransition() {

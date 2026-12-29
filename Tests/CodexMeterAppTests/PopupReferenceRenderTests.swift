@@ -67,9 +67,6 @@ final class PopupReferenceRenderTests: XCTestCase {
     }
 
     func testReferencePopupRendersNonBlackGlassFrameInLightAndDark() throws {
-        setenv("CODEXEX_REFERENCE_RENDER", "1", 1)
-        defer { unsetenv("CODEXEX_REFERENCE_RENDER") }
-
         for appearanceMode in [CodexAppearanceMode.light, .dark] {
             let suiteName = "PopupReferenceRenderTests.\(UUID().uuidString)"
             let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
@@ -283,14 +280,14 @@ final class PopupReferenceRenderTests: XCTestCase {
 
     func testFailurePopupRendersReadablePrimaryAction() async throws {
         let model = makeIsolatedModel(
-            service: RenderFailingService(),
+            service: RenderFailingService.interruptedXPC,
             provider: RenderLocalUsageProvider()
         )
 
         await model.refreshNow(manual: true)
 
         XCTAssertEqual(model.statusCardTitle, "Couldn’t load quota")
-        XCTAssertEqual(model.statusCardMessage, "Codexex couldn’t start its bundled helper. Reopen the app or refresh quota.")
+        XCTAssertEqual(model.statusCardMessage, "Couldn’t communicate with a helper application.")
 
         let view = PopupRootView(
             model: model,
@@ -327,6 +324,19 @@ final class PopupReferenceRenderTests: XCTestCase {
             try XCTUnwrap(buttons.map(\.width).min()),
             accuracy: 0.5
         )
+    }
+
+    /// Versions before the XPC service started a bundled executable; its error keeps a readable message.
+    func testLegacyHelperFailureKeepsItsReadableMessage() async {
+        let model = makeIsolatedModel(
+            service: RenderFailingService.missingLegacyHelper,
+            provider: RenderLocalUsageProvider()
+        )
+
+        await model.refreshNow(manual: true)
+
+        XCTAssertEqual(model.statusCardTitle, "Couldn’t load quota")
+        XCTAssertEqual(model.statusCardMessage, "Codexex couldn’t start its bundled helper. Reopen the app or refresh quota.")
     }
 
     func testSignedOutPopupUsesOneRefreshAndEqualActionWidths() async throws {
@@ -453,7 +463,9 @@ final class PopupReferenceRenderTests: XCTestCase {
         let bitmap = try windowRenderedBitmap(for: view, width: GlassTokens.popupWidth, height: fittingSize.height)
         let sample = PixelSample(bitmap: bitmap)
 
-        if let outputPath = ProcessInfo.processInfo.environment["CODEXEX_FOOTER_RENDER_OUTPUT"] {
+        // Both names stay available, so an existing capture command keeps working.
+        for key in ["CODEXEX_FOOTER_RENDER_OUTPUT", "CODEXEX_WINDOW_FOOTER_RENDER_OUTPUT"] {
+            guard let outputPath = ProcessInfo.processInfo.environment[key] else { continue }
             let pngData = try XCTUnwrap(bitmap.representation(using: .png, properties: [:]))
             try pngData.write(to: URL(fileURLWithPath: outputPath), options: .atomic)
         }
@@ -466,45 +478,6 @@ final class PopupReferenceRenderTests: XCTestCase {
         let buttons = hostedButtonSnapshots(for: view, width: GlassTokens.popupWidth, height: fittingSize.height)
         XCTAssertEqual(buttons.filter { $0.title == "Refresh" }.count, 1, "one refresh location")
         XCTAssertGreaterThan(buttons.first { $0.title == "Refresh" }?.width ?? 0, 0)
-    }
-
-    func testWindowHostedPopupFooterRendersVisibleActionRail() async throws {
-        let now = Date(timeIntervalSince1970: 1_800_000_000)
-        let suiteName = "PopupReferenceRenderTests.\(UUID().uuidString)"
-        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
-        defaults.removePersistentDomain(forName: suiteName)
-        defer { defaults.removePersistentDomain(forName: suiteName) }
-        let model = makeIsolatedModel(
-            service: RenderSuccessfulService(now: now),
-            provider: RenderLocalUsageProvider(),
-            settingsStore: CodexAppSettingsStore(defaults: defaults)
-        )
-        model.setAppearanceMode(.dark)
-        await model.refreshNow(manual: true)
-
-        let view = PopupRootView(
-            model: model,
-            previewReferenceDate: now
-        )
-        let hostingController = NSHostingController(rootView: view)
-        let fittingSize = hostingController.sizeThatFits(
-            in: NSSize(width: GlassTokens.popupWidth, height: GlassTokens.popupMaxHeight)
-        )
-        let bitmap = try windowRenderedBitmap(
-            for: view,
-            width: GlassTokens.popupWidth,
-            height: fittingSize.height
-        )
-        let sample = PixelSample(bitmap: bitmap)
-
-        if let outputPath = ProcessInfo.processInfo.environment["CODEXEX_WINDOW_FOOTER_RENDER_OUTPUT"] {
-            let pngData = try XCTUnwrap(bitmap.representation(using: .png, properties: [:]))
-            try pngData.write(to: URL(fileURLWithPath: outputPath), options: .atomic)
-        }
-
-        let buttons = hostedButtonSnapshots(for: view, width: GlassTokens.popupWidth, height: fittingSize.height)
-        XCTAssertEqual(buttons.filter { $0.title == "Refresh" }.count, 1, "one refresh location")
-        XCTAssertGreaterThan(sample.accentGreenPixels, 300, "allowance rows draw their accent")
     }
 }
 
@@ -533,12 +506,24 @@ private struct RenderSuccessfulService: CodexServiceClient {
 }
 
 private struct RenderFailingService: CodexServiceClient {
+    /// What `CodexXPCClient` passes on when the service ends before it answers.
+    static let interruptedXPC = RenderFailingService(
+        domain: NSCocoaErrorDomain,
+        code: CocoaError.Code.xpcConnectionInterrupted.rawValue,
+        message: "Couldn’t communicate with a helper application."
+    )
+    static let missingLegacyHelper = RenderFailingService(
+        domain: "RenderFailingService",
+        code: 1,
+        message: "The file \"codexex-helper\" doesn't exist."
+    )
+
+    let domain: String
+    let code: Int
+    let message: String
+
     func fetchSnapshotResponse() async throws -> CodexServiceSnapshotResponse {
-        throw NSError(
-            domain: "RenderFailingService",
-            code: 1,
-            userInfo: [NSLocalizedDescriptionKey: "The file \"codexex-helper\" doesn't exist."]
-        )
+        throw NSError(domain: domain, code: code, userInfo: [NSLocalizedDescriptionKey: message])
     }
 
     func beginChatGPTSignIn() async throws -> CodexDeviceAuthStart {
