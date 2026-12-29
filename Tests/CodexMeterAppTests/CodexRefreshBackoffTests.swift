@@ -70,4 +70,79 @@ final class CodexRefreshBackoffTests: XCTestCase {
             XCTAssertEqual(backoff.automaticRefreshDelay(interval: 300, now: now), 300)
         }
     }
+
+    func testAWaitThatOpenAIAskedForHoldsAutomaticChecksBack() {
+        for (failure, requested, held) in [
+            (CodexRefreshBackoff.FailureClass.rateLimited, 1_800.0, 1_800.0),
+            (.unreachable, 1_800, 1_800),
+            (.other, 1_800, 1_800),
+            // The app's own wait after a rate limit is longer.
+            (.rateLimited, 30, 600),
+            // No wait is longer than a day.
+            (.rateLimited, 90 * 86_400, 86_400),
+        ] {
+            var backoff = CodexRefreshBackoff()
+            backoff.recordFailure(failure, retryAfter: now.addingTimeInterval(requested), now: now)
+            XCTAssertFalse(backoff.allowsAutomaticRefresh(now: now.addingTimeInterval(held - 1)), "\(failure) \(requested)")
+            XCTAssertTrue(backoff.allowsAutomaticRefresh(now: now.addingTimeInterval(held)), "\(failure) \(requested)")
+
+            backoff.recordSuccess()
+            XCTAssertEqual(backoff, CodexRefreshBackoff())
+            XCTAssertTrue(backoff.allowsAutomaticRefresh(now: now))
+        }
+    }
+
+    func testTheLoopKeepsItsIntervalAndEndsItWithTheRequestedWait() {
+        var backoff = CodexRefreshBackoff()
+        backoff.recordFailure(.unreachable, retryAfter: now.addingTimeInterval(700), now: now)
+        XCTAssertEqual(backoff.automaticRefreshDelay(interval: 300, now: now), 300)
+        XCTAssertEqual(backoff.automaticRefreshDelay(interval: 300, now: now.addingTimeInterval(600)), 100)
+        XCTAssertEqual(backoff.automaticRefreshDelay(interval: 300, now: now.addingTimeInterval(700)), 300)
+    }
+
+    func testAMissingOrPassedDateKeepsTheOwnWait() {
+        for retryAfter in [nil, now.addingTimeInterval(-60), now, .distantPast] {
+            var limited = CodexRefreshBackoff()
+            limited.recordFailure(.rateLimited, retryAfter: retryAfter, now: now)
+            XCTAssertFalse(limited.allowsAutomaticRefresh(now: now.addingTimeInterval(599)))
+            XCTAssertTrue(limited.allowsAutomaticRefresh(now: now.addingTimeInterval(600)))
+            XCTAssertEqual(limited.automaticRefreshDelay(interval: 3_600, now: now), 3_600)
+
+            var unreachable = CodexRefreshBackoff()
+            unreachable.recordFailure(.unreachable, retryAfter: retryAfter, now: now)
+            XCTAssertTrue(unreachable.allowsAutomaticRefresh(now: now))
+            XCTAssertEqual(unreachable.automaticRefreshDelay(interval: 300, now: now), 52)
+        }
+    }
+
+    func testARequestedWaitSurvivesALaterFailureThatNamesNoLaterDate() {
+        for failure in [CodexRefreshBackoff.FailureClass.unreachable, .other] {
+            for retryAfter in [nil, now.addingTimeInterval(-60), now.addingTimeInterval(1_530)] {
+                var backoff = CodexRefreshBackoff()
+                backoff.recordFailure(.rateLimited, retryAfter: now.addingTimeInterval(1_800), now: now)
+                for _ in 0..<5 {
+                    backoff.recordFailure(failure, retryAfter: retryAfter, now: now.addingTimeInterval(1_500))
+                }
+                XCTAssertFalse(backoff.allowsAutomaticRefresh(now: now.addingTimeInterval(1_799)))
+                XCTAssertTrue(backoff.allowsAutomaticRefresh(now: now.addingTimeInterval(1_800)))
+            }
+        }
+    }
+
+    func testALaterDateReplacesTheEarlierOne() {
+        var backoff = CodexRefreshBackoff()
+        backoff.recordFailure(.rateLimited, retryAfter: now.addingTimeInterval(1_800), now: now)
+        backoff.recordFailure(.unreachable, retryAfter: now.addingTimeInterval(2_400), now: now.addingTimeInterval(60))
+        XCTAssertFalse(backoff.allowsAutomaticRefresh(now: now.addingTimeInterval(2_399)))
+        XCTAssertTrue(backoff.allowsAutomaticRefresh(now: now.addingTimeInterval(2_400)))
+    }
+
+    func testACorrectedClockEndsARequestedWait() {
+        var backoff = CodexRefreshBackoff()
+        backoff.recordFailure(.rateLimited, retryAfter: now.addingTimeInterval(1_800), now: now)
+        XCTAssertFalse(backoff.allowsAutomaticRefresh(now: now.addingTimeInterval(-30)))
+        XCTAssertTrue(backoff.allowsAutomaticRefresh(now: now.addingTimeInterval(-7_200)))
+        XCTAssertEqual(backoff.automaticRefreshDelay(interval: 300, now: now.addingTimeInterval(-7_200)), 300)
+        XCTAssertTrue(backoff.allowsAutomaticRefresh(now: now.addingTimeInterval(7_200)))
+    }
 }

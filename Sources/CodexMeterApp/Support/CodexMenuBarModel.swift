@@ -326,7 +326,7 @@ final class CodexMenuBarModel {
                 if let message = response.errorMessage {
                     let failureClass = CodexRefreshBackoff.classify(
                         errorCode: response.errorCode, errorMessage: message)
-                    recordFailure(failureClass, manual: manual)
+                    recordFailure(failureClass, retryAfter: response.retryAfter, manual: manual)
                 } else {
                     refreshBackoff.recordSuccess()
                 }
@@ -346,8 +346,10 @@ final class CodexMenuBarModel {
         return Date().timeIntervalSince(createdAt) < deviceAuthPollingConfiguration.timeoutSeconds
     }
 
-    private func recordFailure(_ failureClass: CodexRefreshBackoff.FailureClass, manual: Bool) {
-        refreshBackoff.recordFailure(failureClass, now: clock.now())
+    private func recordFailure(
+        _ failureClass: CodexRefreshBackoff.FailureClass, retryAfter: Date? = nil, manual: Bool
+    ) {
+        refreshBackoff.recordFailure(failureClass, retryAfter: retryAfter, now: clock.now())
         // The timer still waits for the interval that was right before this check.
         if manual, failureClass == .unreachable { restartRefreshLoop() }
     }
@@ -1329,6 +1331,8 @@ final class CodexMenuBarModel {
             dashboard.clearSnapshot()
             authSession.apply(.signedIn)
             completeOnboarding()
+            // A wait that OpenAI asked for concerned the previous account.
+            refreshBackoff = CodexRefreshBackoff()
             CodexLog.auth.log("sign-in complete; refreshing snapshot")
             await refreshNow(manual: true)
             return .signedIn

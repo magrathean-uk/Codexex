@@ -32,17 +32,21 @@ public struct CodexServiceSnapshotResponse: Codable, Sendable, Equatable {
     public let errorMessage: String?
     /// Nil when the reply holds a reading, or when it comes from a service that sends no code.
     public let errorCode: CodexServiceErrorCode?
+    /// Until when OpenAI asked not to be asked again. Nil when it named no time, or from a service that sends none.
+    public let retryAfter: Date?
 
     public init(
         authMode: CodexAuthMode?,
         snapshot: CodexSnapshot?,
         errorMessage: String?,
-        errorCode: CodexServiceErrorCode? = nil
+        errorCode: CodexServiceErrorCode? = nil,
+        retryAfter: Date? = nil
     ) {
         self.authMode = authMode
         self.snapshot = snapshot
         self.errorMessage = errorMessage
         self.errorCode = errorCode
+        self.retryAfter = retryAfter
     }
 }
 
