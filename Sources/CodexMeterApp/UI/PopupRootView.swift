@@ -21,7 +21,7 @@ struct PopupRootView: View {
     var onContentSizeChange: () -> Void = {}
     /// Keeps the readings that name an account. A test puts a counter here.
     var keepAssignedReadings: ([CodexUsageHistorySample]) -> [CodexUsageHistorySample] = { samples in
-        samples.filter { $0.accountScope != nil }
+        samples.contains { $0.accountScope == nil } ? samples.filter { $0.accountScope != nil } : samples
     }
     private let previewReferenceDate: Date
 
@@ -198,6 +198,7 @@ struct PopupRootView: View {
                 showFiveHour: showsFiveHourHistory(history),
                 historyFailure: model.usageHistoryFailure,
                 expectedResetAt: presentedSnapshot?.codexLimit?.resolvedPeriods.weekly?.resetsAt,
+                hasCurrentReading: presentedSnapshot != nil,
                 unassignedCount: presentedUnassignedCount,
                 onHistoryModeChange: { model.setDefaultHistoryMode($0) }
             )
