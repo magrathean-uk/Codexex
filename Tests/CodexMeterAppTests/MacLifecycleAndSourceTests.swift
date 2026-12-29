@@ -283,6 +283,39 @@ final class MacLifecycleAndSourceTests: XCTestCase {
         XCTAssertTrue(result.message.contains("could not be deleted"))
     }
 
+    func testSettingsSaysWhenTheSavedIndexCouldNotBeDeleted() async throws {
+        let suite = UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: "MacStopTests.\(suite)"))
+        defer { defaults.removePersistentDomain(forName: "MacStopTests.\(suite)") }
+        let settings = CodexAppSettingsStore(defaults: defaults)
+        let service = ScriptedService(snapshot: SyntheticSnapshots.snapshot())
+        let cleanStop = "Not reading. Choose a folder to start again."
+
+        let provider = UndeletableIndexProvider(failures: 2)
+        let model = makeIsolatedModel(service: service, provider: provider, suite: suite, settingsStore: settings)
+        model.stopReadingLocalSessions()
+        XCTAssertEqual(model.localUsageSettingsDetail, cleanStop)
+        try await waitUntil { model.localUsageSettingsDetail != cleanStop }
+        XCTAssertTrue(model.localUsageSettingsDetail.contains("could not be deleted"), model.localUsageSettingsDetail)
+        XCTAssertTrue(model.localUsageSettingsDetail.contains("next launch"), model.localUsageSettingsDetail)
+
+        // A check does not hide the failure, and it reads no session.
+        await model.refreshNow(manual: true)
+        XCTAssertTrue(model.localUsageSettingsDetail.contains("could not be deleted"))
+
+        // The next launch fails again, and the one after that deletes the index.
+        for expectsFailure in [true, false] {
+            let relaunched = makeIsolatedModel(service: service, provider: provider, suite: suite, settingsStore: settings)
+            await relaunched.start()
+            let attempts = expectsFailure ? 2 : 3
+            try await waitUntil { await provider.deletions == attempts }
+            try await waitUntil { (relaunched.localUsageSettingsDetail != cleanStop) == expectsFailure }
+            XCTAssertTrue(relaunched.isLocalUsageStopped)
+        }
+        let scans = await provider.scans
+        XCTAssertEqual(scans, 0)
+    }
+
     func testResetStopsRefreshesAndCancelResumesThem() async throws {
         let sleeps = OSAllocatedUnfairLock(initialState: [TimeInterval]())
         let provider = QueuedLocalUsageProvider()
@@ -533,5 +566,24 @@ private final class PromptingNotificationDelivery: CodexQuotaNotificationDeliver
 
     nonisolated func removeAllDelivered() {
         removals.withLock { $0 += 1 }
+    }
+}
+
+/// Cannot delete the saved index the first few times.
+private actor UndeletableIndexProvider: CodexLocalUsageProviding {
+    private let failures: Int
+    private(set) var deletions = 0
+    private(set) var scans = 0
+
+    init(failures: Int) { self.failures = failures }
+
+    func fetchLocalUsageSummary() async -> CodexLocalUsageFetchResult {
+        scans += 1
+        return .unavailable("Nothing may be read.")
+    }
+
+    func deleteLocalUsageIndex() async throws {
+        deletions += 1
+        if deletions <= failures { throw CocoaError(.fileWriteNoPermission) }
     }
 }

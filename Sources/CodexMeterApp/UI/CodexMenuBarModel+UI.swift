@@ -5,8 +5,9 @@ extension CodexMenuBarModel {
     /// The selected folder with what was read from it; a previous folder's coverage never appears here.
     var localUsageSettingsDetail: String {
         if isLocalUsageStopped {
+            // The only failure while nothing is read: the saved index could not be deleted.
             if case .unavailable(let message) = localUsageLoadState { return message }
-            return "Off. Choose a folder to show local activity."
+            return "Not reading. Choose a folder to start again."
         }
         let path = codexSessionsPath ?? "~/.codex/sessions"
         let presentation = CodexLocalUsagePresentation.resolve(
