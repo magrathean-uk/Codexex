@@ -582,6 +582,285 @@ struct OpenAIMonitorRefreshGuardTests {
     }
 }
 
+@MainActor
+struct OpenAIMonitorSavedCredentialTests {
+    private let start = Date(timeIntervalSince1970: 1_800_000_000)
+    private let billing = OpenAIAPICredential(key: "sess-test-fixture", kind: .billingSession, organizationID: "org-first")
+
+    @Test func missingCredentialLeavesNothingOfItsConnection() async {
+        var now = start
+        var saved: OpenAIAPICredential? = billing
+        let monitor = makeMonitor(load: { saved }, clock: { now })
+        monitor.refresh()
+        await monitor.waitForPendingRequest()
+        #expect(monitor.canContinue && monitor.balance != nil)
+        saved = nil
+        now.addTimeInterval(61)
+        monitor.refresh()
+        #expect(!monitor.hasKey && !monitor.isValidated && !monitor.canContinue && !monitor.isRefreshing)
+        #expect(monitor.balance == nil && monitor.balanceError == nil && monitor.report == nil && monitor.error == nil)
+        #expect(monitor.validatedAt == nil && monitor.lastTriedAt == nil && monitor.organizationID == nil)
+        #expect(monitor.connectionStatus.phase == .notConnected)
+    }
+
+    @Test func lockedCredentialKeepsTheReadingAndARestoredOneIsCheckedAgain() async {
+        var now = start
+        var saved: OpenAIAPICredential? = billing
+        var failure: OpenAIAPICredentialStore.CredentialError?
+        let monitor = makeMonitor(load: { if let failure { throw failure }; return saved }, clock: { now })
+        monitor.refresh()
+        await monitor.waitForPendingRequest()
+        for expected in [OpenAIAPICredentialStore.CredentialError.locked, .unavailable] {
+            failure = expected
+            now.addTimeInterval(61)
+            monitor.refresh()
+            #expect(monitor.hasKey && monitor.balance?.fetchedAt == start && monitor.validatedAt == start)
+            #expect(monitor.error == expected.localizedDescription && !monitor.canContinue)
+        }
+        failure = nil
+        saved = nil
+        monitor.refresh()
+        #expect(!monitor.hasKey && monitor.balance == nil && monitor.error == nil)
+        // A read that fails now does not know whether the credential came back.
+        failure = .locked
+        monitor.refresh()
+        #expect(!monitor.hasKey && monitor.keyIsLocked)
+        failure = nil
+        saved = OpenAIAPICredential(key: "sk-test-other-account", kind: .regular)
+        monitor.refresh(automatic: true)
+        #expect(monitor.hasKey && !monitor.isValidated && monitor.balance == nil && monitor.organizationID == nil)
+        await monitor.waitForPendingRequest()
+        #expect(monitor.canContinue && monitor.keyKind == .regular && monitor.validatedAt == now)
+        #expect(monitor.balance == nil)
+    }
+
+    @Test func credentialThatWasLockedAtLaunchAndIsGoneIsNoLongerCalledLocked() {
+        var failure: OpenAIAPICredentialStore.CredentialError? = .locked
+        let monitor = makeMonitor(load: { if let failure { throw failure }; return nil }, clock: { start })
+        #expect(monitor.keyIsLocked)
+        // The text follows the latest read, and a confirmed absence ends it.
+        failure = .damaged
+        monitor.refresh()
+        #expect(monitor.error == OpenAIAPICredentialStore.CredentialError.damaged.localizedDescription)
+        failure = nil
+        monitor.refresh()
+        #expect(monitor.error == nil && !monitor.hasKey && !monitor.keyIsLocked)
+    }
+
+    @Test func refusedFirstKeyStaysReportedWhenNoCredentialIsSaved() async {
+        let monitor = makeMonitor(load: { nil }, clock: { start }, status: { _ in 401 })
+        monitor.saveKey("sk-test-first", kind: .regular)
+        await monitor.waitForPendingRequest()
+        monitor.refresh(automatic: true)
+        #expect(monitor.error == OpenAIAPIError.unauthorized.localizedDescription)
+        #expect(!monitor.canContinue && monitor.replacementError == nil)
+    }
+
+    @Test func explicitDisconnectNeverPicksACredentialUpAgain() async {
+        let monitor = makeMonitor(load: { billing }, clock: { start })
+        monitor.refresh()
+        await monitor.waitForPendingRequest()
+        monitor.disconnect()
+        monitor.refresh()
+        #expect(!monitor.hasKey && !monitor.isRefreshing)
+    }
+
+    @Test func refusedReplacementStaysReportedThroughChecksOfTheSavedKey() async {
+        var now = start
+        let offline = RefreshFailFlag()
+        let monitor = makeMonitor(load: { .init(key: "sk-test-saved", kind: .regular) }, clock: { now }) { request in
+            if offline.value { throw OpenAIAPIError.unavailable }
+            return request.value(forHTTPHeaderField: "Authorization")?.contains("sk-test-refused") == true ? 401 : 200
+        }
+        let refused = OpenAIAPIError.unauthorized.localizedDescription
+        let retained = refused + " " + OpenAIReplacementImpact.retainedNotice(current: .regular)
+        monitor.refresh()
+        await monitor.waitForPendingRequest()
+        monitor.saveKey("sk-test-refused", kind: .regular) { Issue.record("A refused key was reported as saved") }
+        await monitor.waitForPendingRequest()
+        #expect(monitor.replacementError == retained)
+
+        now.addTimeInterval(61)
+        monitor.refresh()
+        await monitor.waitForPendingRequest()
+        #expect(monitor.validatedAt == now && monitor.isValidated && monitor.error == nil)
+        #expect(monitor.replacementError == retained && !monitor.canContinue)
+
+        // The saved key fails too: both are reported, and it is no longer called connected.
+        offline.value = true
+        now.addTimeInterval(61)
+        monitor.refresh()
+        await monitor.waitForPendingRequest()
+        #expect(monitor.error == OpenAIAPIError.unavailable.localizedDescription)
+        #expect(monitor.replacementError == refused)
+
+        offline.value = false
+        now.addTimeInterval(61)
+        monitor.refresh()
+        await monitor.waitForPendingRequest()
+        #expect(monitor.replacementError == retained)
+        monitor.dismissReplacementError()
+        #expect(monitor.replacementError == nil && monitor.canContinue)
+    }
+
+    @Test(.timeLimit(.minutes(1))) func refusedReplacementOutlivesACancelledCheckAndAMissingCredential() async {
+        var now = start
+        var saved: OpenAIAPICredential? = .init(key: "sk-test-saved", kind: .regular)
+        let monitor = makeMonitor(load: { saved }, clock: { now }) { request in
+            if request.value(forHTTPHeaderField: "Authorization")?.contains("sk-test-refused") == true { return 401 }
+            try await Task.sleep(for: .seconds(3_600))
+            return 200
+        }
+        monitor.saveKey("sk-test-refused", kind: .regular)
+        await monitor.waitForPendingRequest()
+        monitor.refresh()
+        let wait = Task { await monitor.waitForPendingRequest() }
+        wait.cancel()
+        await wait.value
+        #expect(!monitor.isRefreshing && monitor.replacementError != nil)
+        saved = nil
+        now.addTimeInterval(61)
+        monitor.refresh()
+        #expect(!monitor.hasKey && monitor.error == nil)
+        #expect(monitor.replacementError == OpenAIAPIError.unauthorized.localizedDescription)
+        monitor.disconnect()
+        #expect(monitor.replacementError == nil)
+    }
+
+    /// Billing requests answer with a balance, all others with an empty model list.
+    private func makeMonitor(
+        load: @escaping () throws -> OpenAIAPICredential?, clock: @escaping () -> Date,
+        status: @escaping @Sendable (URLRequest) async throws -> Int = { _ in 200 }
+    ) -> OpenAIMonitorModel {
+        OpenAIMonitorModel(client: OpenAIAPIClient { request in
+            let body = request.url?.path == "/v1/models" ? #"{"data":[]}"# : #"{"total_available":2.37}"#
+            return (Data(body.utf8), HTTPURLResponse(url: request.url!, statusCode: try await status(request), httpVersion: nil, headerFields: nil)!)
+        }, load: load, persist: { _ in }, delete: {}, loadConsent: { true }, persistConsent: { _ in }, clock: clock)
+    }
+}
+
+/// Holds each wait of the cooldown notice until the test wakes it. A cancelled wait ends at once.
+@MainActor
+private final class NoticeSleeper {
+    private(set) var waits: [Duration] = []
+    private var held: [Int: CheckedContinuation<Void, Never>] = [:]
+    var pending: Int { held.count }
+
+    func sleep(_ duration: Duration) async throws {
+        let index = waits.count
+        waits.append(duration)
+        await withTaskCancellationHandler {
+            await withCheckedContinuation {
+                if Task.isCancelled { $0.resume() } else { held[index] = $0 }
+            }
+        } onCancel: {
+            Task { @MainActor in self.held.removeValue(forKey: index)?.resume() }
+        }
+        try Task.checkCancellation()
+    }
+    func wakeAll() {
+        let waiting = held.values
+        held = [:]
+        for continuation in waiting { continuation.resume() }
+    }
+}
+
+@MainActor
+struct OpenAIMonitorCooldownNoticeTests {
+    private let start = Date(timeIntervalSince1970: 1_800_000_000)
+    private var deadline: Date { start.addingTimeInterval(60) }
+
+    @Test func fivePressesShareOneTaskThatEndsTheNotice() async {
+        var now = start
+        let sleeper = NoticeSleeper()
+        let monitor = await makeCheckedMonitor(sleeper: sleeper) { now }
+        now.addTimeInterval(10)
+        for _ in 0..<5 { monitor.refresh() }
+        await settle()
+        #expect(sleeper.waits == [.seconds(50)] && sleeper.pending == 1)
+        #expect(monitor.nextCheckAt == deadline && monitor.refreshNotice != nil)
+        now = deadline
+        sleeper.wakeAll()
+        await settle()
+        #expect(monitor.nextCheckAt == nil && monitor.refreshNotice == nil)
+        #expect(sleeper.waits.count == 1)
+    }
+
+    @Test func replacementDisconnectPreviewAndAPermittedCheckEndTheTask() async {
+        let endings: [(OpenAIMonitorModel) -> Void] = [
+            { $0.saveKey("sk-test-replacement", kind: .regular) }, { $0.disconnect() }, { $0.setPreview(true) }
+        ]
+        for end in endings {
+            let sleeper = NoticeSleeper()
+            let monitor = await makeCheckedMonitor(sleeper: sleeper) { start }
+            monitor.refresh()
+            await settle()
+            #expect(sleeper.pending == 1)
+            end(monitor)
+            await settle()
+            #expect(sleeper.pending == 0 && monitor.nextCheckAt == nil && monitor.refreshNotice == nil)
+            await monitor.waitForPendingRequest()
+        }
+        var now = start
+        let sleeper = NoticeSleeper()
+        let monitor = await makeCheckedMonitor(sleeper: sleeper) { now }
+        monitor.refresh()
+        await settle()
+        now = deadline
+        monitor.refresh()
+        await monitor.waitForPendingRequest()
+        await settle()
+        #expect(sleeper.pending == 0 && monitor.refreshNotice == nil && monitor.validatedAt == deadline)
+        // The next cooldown has a task and a deadline of its own.
+        monitor.refresh()
+        await settle()
+        #expect(sleeper.pending == 1 && monitor.nextCheckAt == deadline.addingTimeInterval(60))
+    }
+
+    @Test func correctedClockMovesTheEndOfTheNotice() async {
+        var now = start.addingTimeInterval(10)
+        let sleeper = NoticeSleeper()
+        let monitor = await makeCheckedMonitor(sleeper: sleeper, checkedAt: start) { now }
+        monitor.refresh()
+        await settle()
+        // Set ahead inside the cooldown: a press replaces the task, because the old one would wake too late.
+        now = start.addingTimeInterval(40)
+        monitor.refresh()
+        await settle()
+        #expect(sleeper.waits == [.seconds(50), .seconds(20)] && sleeper.pending == 1)
+        // Set back without a press: the task wakes early and waits for the rest.
+        now = start.addingTimeInterval(30)
+        sleeper.wakeAll()
+        await settle()
+        #expect(sleeper.waits.last == .seconds(30) && sleeper.pending == 1 && monitor.nextCheckAt == deadline)
+        // Set back before the last check: a new check is allowed, so the notice has nothing left to say.
+        now = start.addingTimeInterval(-3_600)
+        sleeper.wakeAll()
+        await settle()
+        #expect(sleeper.pending == 0 && monitor.nextCheckAt == nil && monitor.refreshNotice == nil)
+    }
+
+    /// A monitor whose saved key was checked successfully at `start`.
+    private func makeCheckedMonitor(
+        sleeper: NoticeSleeper, checkedAt: Date? = nil, clock: @escaping () -> Date
+    ) async -> OpenAIMonitorModel {
+        var firstCheck = checkedAt
+        let monitor = OpenAIMonitorModel(client: OpenAIAPIClient { modelsResponse($0) },
+            load: { .init(key: "sk-test-fixture", kind: .regular) }, persist: { _ in }, delete: {},
+            loadConsent: { false }, persistConsent: { _ in }, clock: { firstCheck ?? clock() },
+            sleep: { try await sleeper.sleep($0) })
+        monitor.refresh()
+        await monitor.waitForPendingRequest()
+        firstCheck = nil
+        return monitor
+    }
+
+    /// Lets every task that is ready run, including the one that a cancellation starts.
+    private func settle() async {
+        for _ in 0..<50 { await Task.yield() }
+    }
+}
+
 final class RefreshFailFlag: @unchecked Sendable { nonisolated(unsafe) var value = false }
 
 /// The HTTP status the synthetic transport answers with; nil means the network is down.

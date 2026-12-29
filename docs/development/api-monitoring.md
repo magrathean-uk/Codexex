@@ -7,6 +7,8 @@ Both native apps offer subscription setup and API setup on first use. Codexex re
 - Standard keys are checked through each provider’s public Models API using GET. This verifies access to that endpoint, not prepaid balance or future inference availability.
 - An explicitly selected organization Admin key is required for organization usage/cost reports. Costs are reported spend, never remaining funds. No initial balance is invented.
 - Validated API credentials use separate Keychain items for each product. On iPhone and iPad an item is device-only. On the Mac it is in the login Keychain: it is not synchronised, but it can move to another Mac with Migration Assistant or a restored backup. Invalid checks do not persist a new key. Keys and provider response bodies are never displayed or logged. Preview, disconnect and cancelled setup invalidate pending results; a failed Keychain deletion stops monitoring and offers a retry.
+- When the Keychain confirms that the saved credential is gone, the connection, its balance and its report are cleared as after a disconnect, and later checks look for it again. A locked or failed read keeps the last reading.
+- A refused replacement stays reported until a new entry, a dismissal, a disconnect, a change of the balance option or Preview Mode. A check of the saved credential does not clear it, and Continue in Welcome stays unavailable until then.
 - Reporting requests are read-only, pinned to the intended provider, reject redirects and disable cookies. OpenAI setup rejects Anthropic-key syntax before any network request. No model generation or coding request is part of monitoring.
 
 ## Optional unofficial dollars remaining

@@ -319,6 +319,41 @@ import CodexMeterCore
         }
     }
 
+    @Test func balanceWidgetKeepsTheAmountOfALockedCredentialAndDropsThatOfAMissingOne() async {
+        var now = Date().addingTimeInterval(-600)
+        var saved: OpenAIAPICredential? = .init(key: "sess-test-widget-only", kind: .billingSession)
+        var isLocked = false
+        let widgets = WidgetRecorder(installed: true)
+        let model = makeBalanceModel(widgets: widgets, consent: true, load: {
+            if isLocked { throw OpenAIAPICredentialStore.CredentialError.locked }
+            return saved
+        }, clock: { now }) { request in
+            (Data(#"{"total_available":2.37,"total_granted":5}"#.utf8),
+             HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!)
+        }
+        let amount = Decimal(string: "2.37")
+        await model.refresh()
+        await model.apiMonitor.waitForPendingRequest()
+        await publishesAPIReading(widgets, amount: amount, stale: false)
+
+        isLocked = true
+        now.addTimeInterval(120)
+        await model.refresh()
+        #expect(model.apiMonitor.keyIsLocked && model.apiMonitor.balance?.remainingUSD == amount)
+        await publishesAPIReading(widgets, amount: amount, stale: false)
+
+        isLocked = false
+        saved = nil
+        await model.refresh()
+        #expect(!model.apiMonitor.hasKey && !model.apiMonitor.canContinue)
+        await publishesAPIReading(widgets, amount: nil, stale: false)
+
+        saved = .init(key: "sess-test-widget-restored", kind: .billingSession)
+        await model.refresh()
+        await model.apiMonitor.waitForPendingRequest()
+        await publishesAPIReading(widgets, amount: amount, stale: false)
+    }
+
     @Test func balanceIsRequestedInTheBackgroundOnlyForItsOwnWidget() async {
         let balanceWidget: Set<String> = [MonitoringWidgetStore.apiKind]
         let cases: [(kinds: Set<String>, consent: Bool, requests: Int)] = [
@@ -353,11 +388,12 @@ import CodexMeterCore
 
     private func makeBalanceModel(
         widgets: WidgetRecorder, consent: Bool, defaults: UserDefaults? = nil,
+        load: @escaping () throws -> OpenAIAPICredential? = { .init(key: "sess-test-widget-only", kind: .billingSession) },
+        clock: @escaping () -> Date = Date.init,
         transport: @escaping OpenAIAPIClient.Transport
     ) -> CodexiOSModel {
-        let api = OpenAIMonitorModel(client: OpenAIAPIClient(transport: transport),
-            load: { .init(key: "sess-test-widget-only", kind: .billingSession) },
-            persist: { _ in }, delete: {}, loadConsent: { consent }, persistConsent: { _ in })
+        let api = OpenAIMonitorModel(client: OpenAIAPIClient(transport: transport), load: load,
+            persist: { _ in }, delete: {}, loadConsent: { consent }, persistConsent: { _ in }, clock: clock)
         return CodexiOSModel.forTests(service: StubCodexiOSService(outcomeHandler: { .signedOut }),
             defaults: defaults ?? UserDefaults(suiteName: "BalanceWidget.\(UUID().uuidString)")!,
             historyStore: CodexUsageHistoryStore(fileURL: URL.temporaryDirectory.appendingPathComponent(UUID().uuidString).appendingPathComponent("history.json")),

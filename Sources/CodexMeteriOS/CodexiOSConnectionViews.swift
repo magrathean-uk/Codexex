@@ -142,7 +142,7 @@ struct CodexiOSAPIConnectionView: View {
                 NavigationLink("Usage and costs") { CodexiOSAPIReportView(monitor: monitor, preview: preview) }
                     .accessibilityIdentifier("ios.api.reports")
             } footer: { Text("API billing is separate from your ChatGPT subscription and its credits.\(onContinue == nil ? "" : " Continue stays unavailable until the latest check succeeds, so it never implies an unverified choice.")") }
-            if let error = monitor.replacementError ?? monitor.error { Section { Label(error, systemImage: "exclamationmark.circle").font(.callout).foregroundStyle(.primary).fixedSize(horizontal: false, vertical: true) } }
+            CodexiOSAPIErrorSections(monitor: monitor)
         }
         .navigationTitle("OpenAI API").navigationBarTitleDisplayMode(.inline)
         .tint(CodexiOSTheme.actionTint)
@@ -155,6 +155,36 @@ struct CodexiOSAPIConnectionView: View {
             }
         }
         .onAppear { if !preview { monitor.refresh(automatic: true) } }
+    }
+}
+
+/// A refused new key and a failed check of the saved one are separate facts, so neither hides the other.
+private struct CodexiOSAPIErrorSections: View {
+    let monitor: OpenAIMonitorModel
+    /// Shown only when nothing else failed.
+    var balanceError: String?
+    /// Replaces the longer text about an entry that is not a key.
+    var invalidKeyText: String?
+    var onDismiss: () -> Void = {}
+
+    var body: some View {
+        if let refused = monitor.replacementError {
+            Section {
+                label(refused)
+                Button("Dismiss") { monitor.dismissReplacementError(); onDismiss() }
+                    .accessibilityLabel("Dismiss the failed replacement")
+                    .accessibilityIdentifier("ios.api.dismissReplacement")
+            }
+            if let error = monitor.error { Section { label(error) } }
+        } else if let error = monitor.error ?? balanceError {
+            Section { label(error) }
+        }
+    }
+
+    private func label(_ error: String) -> some View {
+        let isInvalidKey = error == OpenAIAPIError.invalidKey.localizedDescription
+        return Label(isInvalidKey ? invalidKeyText ?? error : error, systemImage: "exclamationmark.circle")
+            .font(.callout).foregroundStyle(.primary).fixedSize(horizontal: false, vertical: true)
     }
 }
 
@@ -200,11 +230,7 @@ private struct CodexiOSAPIKeySetupView: View {
                 }
                 else if monitor.isValidated, monitor.error == nil { Label(monitor.connectionStatus.headline, systemImage: "checkmark.circle").foregroundStyle(.secondary) }
             } footer: { Text(kind == .admin ? "Use an Admin key for organization reports. It can manage the whole organization, so create a separate key that can only read usage and costs. Credentials stay in this device’s Keychain." : "Credentials stay in this device’s Keychain.") }
-            if let error = monitor.replacementError ?? monitor.error { Section {
-                Label(error == OpenAIAPIError.invalidKey.localizedDescription ? "Enter a valid OpenAI key." : error,
-                      systemImage: "exclamationmark.circle")
-                    .foregroundStyle(.primary).font(.callout).fixedSize(horizontal: false, vertical: true)
-            } }
+            CodexiOSAPIErrorSections(monitor: monitor, invalidKeyText: "Enter a valid OpenAI key.") { key = "" }
             if monitor.hasKey || monitor.deletionPending {
                 Section {
                     Button(monitor.deletionPending ? "Retry key removal" : "Disconnect monitoring", role: .destructive) { monitor.disconnectAndClearSignIn() }.disabled(preview)
@@ -277,7 +303,7 @@ private struct CodexiOSPrepaidBalanceView: View {
                 }
                 Button("Remove saved browser sign-in", role: .destructive) { Task { await OpenAIBillingWebsiteData.clear() } }.disabled(preview)
             }
-            if let error = monitor.replacementError ?? monitor.error ?? monitor.balanceError { Section { Label(error, systemImage: "exclamationmark.circle").font(.callout).foregroundStyle(.primary).fixedSize(horizontal: false, vertical: true) } }
+            CodexiOSAPIErrorSections(monitor: monitor, balanceError: monitor.balanceError)
             Section { Link("Open API billing", destination: URL(string: "https://platform.openai.com/settings/organization/billing/overview")!) }
         }
         .navigationTitle("Prepaid balance").navigationBarTitleDisplayMode(.inline)

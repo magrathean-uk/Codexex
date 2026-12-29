@@ -16,8 +16,15 @@ final class OpenAIMonitorModel {
     private(set) var balance: OpenAICreditBalance?
     private(set) var balanceError: String?
     private(set) var error: String?
-    /// Why the last entered key was refused while the saved connection stays in use.
-    private(set) var replacementError: String?
+    /// Kept until a new entry, a dismissal or a change of the connection. A check of the saved key says nothing about it.
+    private var replacementFailure: ReplacementFailure?
+    /// Why the last entered key was refused while a connection was saved.
+    var replacementError: String? {
+        guard let replacementFailure else { return nil }
+        // The saved connection may have failed or gone missing since, so it is called connected only while it works.
+        guard replacementFailure.wasChecked, hasKey, error == nil else { return replacementFailure.reason }
+        return replacementFailure.reason + " " + OpenAIReplacementImpact.retainedNotice(current: keyKind)
+    }
     private(set) var validatedAt: Date?
     /// When the saved connection was last tried, also when the check failed or could not send a request.
     /// A locked key or a cancelled check does not count, so the source stays due.
@@ -30,6 +37,7 @@ final class OpenAIMonitorModel {
     private(set) var refreshNotice: String?
     private(set) var billingSignIn: OpenAIBillingSignInOutcome = .idle
     private let clock: () -> Date
+    private let sleep: @Sendable (Duration) async throws -> Void
     private let client: OpenAIAPIClient
     private let loadCredential: () throws -> OpenAIAPICredential?
     private let persistCredential: (OpenAIAPICredential) throws -> Void
@@ -42,6 +50,19 @@ final class OpenAIMonitorModel {
     private var preview = false
     private var refreshTask: Task<Void, Never>?
     private var consentRevokedInSession = false
+    /// The text of the last failed read of the saved credential.
+    private var readFailure: String?
+    /// The saved credential was gone at the last read. It may come back, for example from a backup, so later checks look again.
+    private var credentialWentMissing = false
+    /// The one task that ends the notice, and when it wakes.
+    private var noticeTask: Task<Void, Never>?
+    private var noticeWake: ContinuousClock.Instant?
+
+    private struct ReplacementFailure {
+        let reason: String
+        /// False when the entry was refused before anything was sent.
+        let wasChecked: Bool
+    }
 
     init(client: OpenAIAPIClient = OpenAIAPIClient(), store: OpenAIAPICredentialStore = OpenAIAPICredentialStore(), preview: Bool = false,
          load: (() throws -> OpenAIAPICredential?)? = nil,
@@ -51,8 +72,10 @@ final class OpenAIMonitorModel {
          persistConsent: ((Bool) throws -> Void)? = nil,
          loadDeletionPending: (() -> Bool)? = nil,
          persistDeletionPending: ((Bool) -> Void)? = nil,
-         clock: @escaping () -> Date = Date.init) {
+         clock: @escaping () -> Date = Date.init,
+         sleep: @escaping @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) }) {
         self.clock = clock
+        self.sleep = sleep
         self.client = client
         self.loadCredential = load ?? { try store.load() }
         self.persistCredential = persist ?? { try store.save($0) }
@@ -74,7 +97,7 @@ final class OpenAIMonitorModel {
                 hasKey = true; keyKind = credential.kind; organizationID = credential.organizationID
                 if credential.kind == .billingSession && !unofficialBalanceEnabled { self.error = Self.balanceDisabledMessage }
             }
-        } catch { self.error = error.localizedDescription }
+        } catch { showReadFailure(error) }
     }
     var connectionStatus: OpenAIConnectionStatus {
         OpenAIConnectionStatus(.init(hasKey: hasKey, kind: keyKind, isValidated: isValidated, isRefreshing: isRefreshing,
@@ -96,7 +119,7 @@ final class OpenAIMonitorModel {
         keyKind == .billingSession ? "Disconnect removes only the copy that Codexex keeps. The session may stay valid until you log out of all sessions at OpenAI." : nil
     }
     /// Continue may only imply a verified choice when nothing is pending or failed.
-    var canContinue: Bool { isValidated && !isRefreshing && error == nil && replacementError == nil && pendingReplacementKind == nil }
+    var canContinue: Bool { hasKey && isValidated && !isRefreshing && error == nil && replacementError == nil && pendingReplacementKind == nil }
     /// Warning shown before saving a key of `kind` over the saved one.
     func replacementImpact(for kind: OpenAIAPIKeyKind) -> String? {
         OpenAIReplacementImpact.describe(current: hasKey ? keyKind : nil, new: kind)
@@ -110,6 +133,7 @@ final class OpenAIMonitorModel {
         guard enabled != preview else { return }
         preview = enabled
         cancelPendingRequest()
+        replacementFailure = nil
         lastAttempt = nil; lastTriedAt = nil
         isValidated = false
         wasRefused = false
@@ -120,14 +144,35 @@ final class OpenAIMonitorModel {
         if !enabled && !deletionPending {
             unofficialBalanceEnabled = !consentRevokedInSession && loadConsent()
             do {
-                let credential = try loadCredential()
-                hasKey = credential != nil; keyKind = credential?.kind ?? .regular; organizationID = credential?.organizationID
-                if credential?.kind == .billingSession && !unofficialBalanceEnabled { self.error = Self.balanceDisabledMessage }
+                if let credential = try loadCredential() {
+                    hasKey = true; keyKind = credential.kind; organizationID = credential.organizationID
+                    if credential.kind == .billingSession && !unofficialBalanceEnabled { self.error = Self.balanceDisabledMessage }
+                } else { adoptMissingCredential() }
             }
-            catch { self.error = error.localizedDescription }
+            catch { showReadFailure(error) }
         }
     }
-    /// Stops the running check and clears its progress, its notice and the last refused key.
+    /// Leaves nothing that a removed credential had shown.
+    private func clearConnection() {
+        hasKey = false; keyKind = .regular; organizationID = nil
+        isValidated = false; validatedAt = nil; wasRefused = false
+        report = nil; balance = nil; balanceError = nil; error = nil
+        lastAttempt = nil; lastTriedAt = nil
+        readFailure = nil; credentialWentMissing = false
+    }
+    /// The Keychain answered that there is no saved credential. A locked or failed read never comes here.
+    private func adoptMissingCredential() {
+        // Without a connection, any other text is about a first key that was refused, which this read does not settle.
+        let entryError = hasKey || error == readFailure ? nil : error
+        clearConnection()
+        error = entryError
+        credentialWentMissing = true
+    }
+    private func showReadFailure(_ failure: any Error) {
+        readFailure = failure.localizedDescription
+        error = readFailure
+    }
+    /// Stops the running check and clears its progress and its notice.
     private func cancelPendingRequest() {
         generation += 1
         refreshTask?.cancel()
@@ -135,21 +180,47 @@ final class OpenAIMonitorModel {
         // The stopped check can no longer report an outcome, so the sign-in sheet must not wait for one.
         if billingSignIn == .validating { billingSignIn = .cancelled }
         pendingReplacementKind = nil
-        replacementError = nil
+        clearNotice()
+    }
+    private func clearNotice() {
+        noticeTask?.cancel()
+        noticeTask = nil; noticeWake = nil
         refreshNotice = nil; nextCheckAt = nil
     }
+    private func showNotice(until next: Date, now: Date) {
+        let wait = next.timeIntervalSince(now)
+        let wake = ContinuousClock.now + .seconds(wait)
+        // Every press shares one task. Its wake is wrong only when the clock was changed since.
+        if nextCheckAt == next, let noticeWake, (noticeWake - .seconds(1)...noticeWake + .seconds(1)).contains(wake) { return }
+        nextCheckAt = next
+        refreshNotice = "The last check was moments ago. Next check available at \(next.formatted(date: .omitted, time: .standard))."
+        endNotice(after: wait)
+    }
+    private func endNotice(after wait: TimeInterval) {
+        noticeTask?.cancel()
+        noticeWake = ContinuousClock.now + .seconds(wait)
+        noticeTask = Task { [weak self, sleep] in
+            try? await sleep(.seconds(wait))
+            guard !Task.isCancelled, let self, let next = self.nextCheckAt else { return }
+            // Time is left when the clock was set back. More than the guard itself means that a check is allowed again.
+            let left = next.timeIntervalSince(self.clock())
+            if left > 0, left <= 60 { self.endNotice(after: left) } else { self.clearNotice() }
+        }
+    }
+    /// The person keeps the saved connection and gives up the refused key.
+    func dismissReplacementError() { replacementFailure = nil }
     private func setDeletionPending(_ pending: Bool) {
         deletionPending = pending
         persistDeletionPending(pending)
     }
     /// A refused new key says nothing about the saved connection, so it is not a failed check of it.
-    private func reportSaveFailure(_ message: String) {
-        if hasKey { replacementError = message } else { error = message }
+    private func reportSaveFailure(_ message: String, wasChecked: Bool = false) {
+        if hasKey { replacementFailure = .init(reason: message, wasChecked: wasChecked) } else { error = message }
     }
     /// `onSaved` runs only once the key has been verified and stored, so the caller can keep a refused key on screen.
     func saveKey(_ key: String, kind: OpenAIAPIKeyKind, organizationID: String? = nil, onSaved: @escaping @MainActor () -> Void = {}) {
         guard !preview else { return }
-        replacementError = nil
+        replacementFailure = nil
         guard kind != .billingSession || unofficialBalanceEnabled else { if kind == .billingSession { billingSignIn = .failed(Self.balanceDisabledMessage) }; reportSaveFailure(Self.balanceDisabledMessage); return }
         let credential = OpenAIAPICredential(key: key.trimmingCharacters(in: .whitespacesAndNewlines), kind: kind, organizationID: organizationID)
         do {
@@ -161,7 +232,7 @@ final class OpenAIMonitorModel {
         refreshTask?.cancel()
         isRefreshing = true
         if !hasKey { error = nil }
-        refreshNotice = nil; nextCheckAt = nil
+        clearNotice()
         pendingReplacementKind = hasKey ? kind : nil
         if kind == .billingSession { billingSignIn = .validating }
         let currentGeneration = generation
@@ -184,13 +255,12 @@ final class OpenAIMonitorModel {
                 onSaved()
             } catch {
                 guard let self, self.generation == currentGeneration, !self.preview, !Task.isCancelled else { return }
-                var message = (error as? OpenAIAPIError)?.localizedDescription
+                let message = (error as? OpenAIAPIError)?.localizedDescription
                     ?? (error as? OpenAIAPICredentialStore.CredentialError)?.localizedDescription
                     ?? "The read-only API check failed. Try again later."
-                if self.hasKey { message += " " + OpenAIReplacementImpact.retainedNotice(current: self.keyKind) }
-                self.reportSaveFailure(message)
+                self.reportSaveFailure(message, wasChecked: true)
                 self.pendingReplacementKind = nil
-                if kind == .billingSession { self.billingSignIn = .failed(message) }
+                if kind == .billingSession { self.billingSignIn = .failed(self.replacementError ?? message) }
                 self.isRefreshing = false
             }
         }
@@ -210,6 +280,7 @@ final class OpenAIMonitorModel {
         // Revocation takes effect in memory even if writing its preference fails.
         if !enabled { unofficialBalanceEnabled = false; consentRevokedInSession = true }
         cancelPendingRequest()
+        replacementFailure = nil
         balance = nil
         balanceError = enabled ? nil : Self.balanceDisabledMessage
         lastAttempt = nil; lastTriedAt = nil
@@ -228,7 +299,8 @@ final class OpenAIMonitorModel {
     func disconnect() {
         guard !preview else { return }
         cancelPendingRequest()
-        hasKey = false; isValidated = false; wasRefused = false; organizationID = nil; report = nil; balance = nil; balanceError = nil; error = nil; validatedAt = nil; lastAttempt = nil; lastTriedAt = nil
+        replacementFailure = nil
+        clearConnection()
         do { try deleteCredential(); setDeletionPending(false) }
         catch {
             setDeletionPending(true)
@@ -249,32 +321,28 @@ final class OpenAIMonitorModel {
     func refresh(automatic: Bool = false) {
         // A background launch can precede device unlock. Retry only the existing
         // saved credential; a pending disconnect must never resume access.
-        if !preview, !deletionPending, !hasKey, error != nil {
+        if !preview, !deletionPending, !hasKey, !isRefreshing, error != nil || credentialWentMissing {
             do {
                 if let credential = try loadCredential() {
                     hasKey = true; keyKind = credential.kind; organizationID = credential.organizationID
-                }
-            } catch { return }
+                } else { adoptMissingCredential() }
+            } catch {
+                if self.error == readFailure { showReadFailure(error) }
+                return
+            }
         }
         guard !preview, hasKey, !isRefreshing else { return }
         let now = clock()
         // A negative interval means that the clock was set back, which must not block checks.
         if let last = lastAttempt, (0..<60).contains(now.timeIntervalSince(last)) {
             guard !automatic else { return }
-            let next = last.addingTimeInterval(60)
-            nextCheckAt = next
-            refreshNotice = "The last check was moments ago. Next check available at \(next.formatted(date: .omitted, time: .standard))."
-            Task { [weak self] in
-                try? await Task.sleep(for: .seconds(next.timeIntervalSince(now)))
-                guard let self, self.nextCheckAt == next else { return }
-                self.nextCheckAt = nil; self.refreshNotice = nil
-            }
+            showNotice(until: last.addingTimeInterval(60), now: now)
             return
         }
-        nextCheckAt = nil; refreshNotice = nil
+        clearNotice()
         let credential: OpenAIAPICredential
         do {
-            guard let stored = try loadCredential() else { hasKey = false; return }
+            guard let stored = try loadCredential() else { adoptMissingCredential(); return }
             guard stored.kind != .billingSession || unofficialBalanceEnabled else {
                 self.error = Self.balanceDisabledMessage
                 self.isValidated = false
@@ -283,13 +351,13 @@ final class OpenAIMonitorModel {
             }
             credential = stored
         } catch {
-            self.error = error.localizedDescription
+            showReadFailure(error)
             if !keyIsLocked { lastTriedAt = now }
             return
         }
         lastAttempt = now; lastTriedAt = now
         isRefreshing = true
-        error = nil; replacementError = nil
+        error = nil
         let currentGeneration = generation
         let allowUnofficial = unofficialBalanceEnabled
         refreshTask = Task { [weak self, client] in
