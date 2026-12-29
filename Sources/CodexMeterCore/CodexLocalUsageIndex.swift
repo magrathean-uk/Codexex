@@ -1,7 +1,8 @@
 import Foundation
 
 public enum CodexLocalUsageIndex {
-    public static let currentVersion = 7
+    /// Version 7 and earlier stored a missing limit percentage as zero.
+    public static let currentVersion = 8
 
     public static func plan(
         previous: CodexLocalUsageFileState?,
