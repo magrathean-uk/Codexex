@@ -169,6 +169,10 @@ public enum MonitoringWidgetTimeline {
             let deadline = api.addingTimeInterval(value.effectiveAgeLimit)
             if deadline > now { dates.insert(deadline) }
         }
+        // A reading from slightly ahead of the clock is shown as old only until the clock has caught up.
+        for observedAt in [value.quotaUpdatedAt, value.apiUpdatedAt] {
+            if let date = CodexQuotaFreshness(observedAt: observedAt).becomesPlausible(after: now) { dates.insert(date) }
+        }
         for step in 1...rerenderCount { dates.insert(now.addingTimeInterval(rerenderStep * Double(step))) }
         return dates.sorted()
     }

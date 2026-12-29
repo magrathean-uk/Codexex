@@ -60,7 +60,6 @@ final class CodexiOSModel {
     private let backgroundRefreshStatus: @MainActor () -> UIBackgroundRefreshStatus
     private let now: @MainActor () -> Date
     private var installedWidgetKinds: Set<String> = []
-    private var hasInstalledWidgets: Bool { installedWidgetKinds.isEmpty == false }
 
     let apiMonitor: OpenAIMonitorModel
 
@@ -1270,7 +1269,7 @@ final class CodexiOSModel {
         await recoverLiveActivity()
         await synchronizeWidgetAvailability()
         guard Task.isCancelled == false else { return false }
-        guard (isLiveActivityRunning || hasInstalledWidgets || wantsNotificationRefresh), previewModeEnabled == false else {
+        guard needsBackgroundRefresh, previewModeEnabled == false else {
             backgroundRefreshScheduler.cancel()
             await removeEndedPushRegistration()
             return true
@@ -1420,16 +1419,14 @@ final class CodexiOSModel {
 
     private func scheduleBackgroundLiveActivityRefreshIfNeeded() {
         guard isHandlingBackgroundRefresh == false,
-              (isLiveActivityRunning || (hasInstalledWidgets && hasWidgetRefreshSource) || wantsNotificationRefresh),
-              !previewModeEnabled, !isResetting else { return }
+              needsBackgroundRefresh, !previewModeEnabled, !isResetting else { return }
         backgroundRefreshScheduler.schedule(cadence: liveActivityCadence)
     }
 
     private func synchronizeWidgetAvailability() async {
         installedWidgetKinds = await widgetPublisher.installedWidgetKinds()
         guard !Task.isCancelled else { return }
-        if previewModeEnabled
-            || (!isLiveActivityRunning && !wantsNotificationRefresh && (!hasInstalledWidgets || !hasWidgetRefreshSource)) {
+        if previewModeEnabled || !needsBackgroundRefresh {
             backgroundRefreshScheduler.cancel()
         }
         scheduleBackgroundLiveActivityRefreshIfNeeded()
@@ -1500,16 +1497,35 @@ final class CodexiOSModel {
         return .init(quota: quota, api: api, isPreview: false, ageLimit: ageLimit)
     }
 
+    private var needsBackgroundRefresh: Bool {
+        isLiveActivityRunning || wantsNotificationRefresh || hasWidgetRefreshSource
+    }
+
+    /// An installed widget counts only while a check can still bring a reading of the kind that it shows.
     private var hasWidgetRefreshSource: Bool {
-        snapshot != nil || apiMonitor.hasKey
-            || (apiMonitor.error != nil && widgetPublisher.currentSnapshot()?.apiRemainingUSD != nil)
-            || hasUnconfirmedWidgetQuota
+        (installedWidgetKinds.contains(MonitoringWidgetStore.quotaKind) && canRefreshQuotaWidget)
+            || (installedWidgetKinds.contains(MonitoringWidgetStore.apiKind) && canRefreshBalanceWidget)
+    }
+
+    private var canRefreshQuotaWidget: Bool {
+        switch liveAccountState {
+        // Until a check has ended, a saved sign-in may be there, and iOS may end the app before it does.
+        case .checking, .signedIn: true
+        // A failed check of a saved sign-in is tried again, also when no reading was ever loaded.
+        case .unavailable: retriesTransientAccountFailure || snapshot != nil || hasUnconfirmedWidgetQuota
+        case .signedOut, .authExpired, .pendingSignIn: false
+        }
+    }
+
+    private var canRefreshBalanceWidget: Bool {
+        // A key that could not be read is tried again while the widget still holds its balance.
+        apiMonitor.canCheckBalance || (!apiMonitor.hasKey && apiMonitor.error != nil
+            && widgetPublisher.currentSnapshot()?.apiRemainingUSD != nil)
     }
 
     /// The widget still shows the quota of an earlier run, and this run has not confirmed or removed it.
     private var hasUnconfirmedWidgetQuota: Bool {
-        guard liveAccountState == .checking || liveAccountState == .unavailable,
-              let published = widgetPublisher.currentSnapshot() else { return false }
+        guard let published = widgetPublisher.currentSnapshot() else { return false }
         return !published.isPreview && published.quotaUpdatedAt != nil
     }
 

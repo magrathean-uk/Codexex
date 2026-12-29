@@ -85,6 +85,13 @@ public struct CodexQuotaFreshness: Sendable, Equatable {
         }
         return candidates.min()
     }
+
+    /// When a reading from ahead of the clock comes within the tolerance, if that is still to come.
+    /// Kept apart from `nextDeadline`, whose callers treat each deadline as the end of a reading.
+    public func becomesPlausible(after now: Date) -> Date? {
+        guard let date = observedAt?.addingTimeInterval(-Self.futureTolerance), date > now else { return nil }
+        return date
+    }
 }
 
 /// Local day + clock + relative duration text. Every function takes the zone and calendar

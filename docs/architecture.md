@@ -33,10 +33,13 @@ A sign-in that OpenAI no longer accepts is removed from the iPhone or iPad; the 
 
 Home Screen widgets share only display values and observation timestamps through
 `group.com.magrathean.CodexexApp`; credentials remain in the app. They update after
-app refreshes and request background refresh when installed, independently of
-Live Activity. iOS controls when those background requests run. Timelines mark
+app refreshes. An installed widget requests background refresh, independently of
+Live Activity, while a check can still read what it shows: a saved sign-in for the quota
+widget, a billing sign-in with balance access for the balance widget. iOS controls when
+those background requests run. Timelines mark
 old observations stale after twice the refresh interval, at least 30 minutes, or after a
-quota reset, and never invent a new balance. Tap a widget to open the app and refresh. Enable the matching App Group
+quota reset, and never invent a new balance. A reading from more than a minute ahead of the
+device clock is stale until the clock catches up. Tap a widget to open the app and refresh. Enable the matching App Group
 for both app and extension when provisioning a signed device build.
 API keys and billing sessions can be read once the phone has been unlocked after
 a restart. Until then, widgets keep the last observed balance with its original

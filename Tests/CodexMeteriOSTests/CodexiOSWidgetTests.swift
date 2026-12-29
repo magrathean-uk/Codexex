@@ -91,6 +91,146 @@ import CodexMeterCore
         #expect(!scheduler.scheduledCadences.isEmpty)
     }
 
+    /// No reading, key, activity or reminder: only the saved sign-in makes another wake worthwhile.
+    @Test func failedFirstCheckKeepsTheWakeOfAQuotaWidget() async {
+        let failures: [@Sendable () async throws -> CodexiOSSnapshotOutcome] = [
+            { throw CodexiOSError.requestFailed(500) },
+            { .unavailable(message: "No quota data yet. Try again.", hasStoredCredentials: true, retry: .immediate) }
+        ]
+        for failure in failures {
+            let wakes = PendingWakeScheduler()
+            // The system asks for the next wake before the check, because it may end the app during it.
+            wakes.schedule(cadence: 300)
+            let model = makeWakeModel(kinds: [MonitoringWidgetStore.quotaKind], wakes: wakes,
+                service: StubCodexiOSService(outcomeHandler: {
+                    #expect(await wakes.isPending)
+                    return try await failure()
+                }))
+
+            #expect(await model.refreshLiveActivityInBackground() == false)
+            #expect(model.liveAccountState == .unavailable)
+            #expect(model.snapshot == nil)
+            #expect(wakes.isPending)
+        }
+    }
+
+    @Test(arguments: [CodexiOSSnapshotOutcome.signedOut, .authExpired("Sign in again."), .unavailable(
+        message: "Sign in again.", hasStoredCredentials: false, retry: .immediate)])
+    func checkWithoutASavedSignInEndsTheWakeOfAQuotaWidget(outcome: CodexiOSSnapshotOutcome) async {
+        let wakes = PendingWakeScheduler()
+        wakes.schedule(cadence: 300)
+        let model = makeWakeModel(kinds: [MonitoringWidgetStore.quotaKind], wakes: wakes,
+            service: StubCodexiOSService(outcomeHandler: { outcome }))
+
+        _ = await model.refreshLiveActivityInBackground()
+        await updateWakes(of: model)
+        #expect(!wakes.isPending)
+    }
+
+    @Test func wakesOfAQuotaWidgetFollowTheAccountAcrossASwitch() async {
+        let wakes = PendingWakeScheduler()
+        let widgets = WidgetRecorder(installed: true, kinds: [MonitoringWidgetStore.quotaKind])
+        let outcomes = WidgetOutcomeSequence([.loaded(CodexiOSPreviewData.snapshot()), .unavailable(
+            message: "No quota data yet. Try again.", hasStoredCredentials: true, retry: .immediate)])
+        let model = makeWakeModel(widgets: widgets, wakes: wakes, service: StubCodexiOSService(
+            outcomeHandler: { await outcomes.next() }, pollHandler: { _ in .signedIn }))
+        await model.refresh()
+        await updateWakes(of: model)
+        #expect(wakes.isPending)
+
+        await model.signOut()
+        await updateWakes(of: model)
+        #expect(!wakes.isPending)
+
+        await model.beginSignIn()
+        await updateWakes(of: model)
+        #expect(!wakes.isPending)
+
+        await model.checkSignIn()
+        await updateWakes(of: model)
+        #expect(model.liveAccountState == .unavailable)
+        #expect(wakes.isPending)
+        #expect(widgets.last?.weeklyPercentLeft == nil, "Nothing of the first account may return.")
+    }
+
+    /// One wake for each mix of installed widgets and sources: what it asks, and whether another one follows.
+    @Test func wakesFollowTheSourcesThatTheInstalledWidgetsShow() async {
+        let quota: Set<String> = [MonitoringWidgetStore.quotaKind], balance: Set<String> = [MonitoringWidgetStore.apiKind]
+        let regular = OpenAIAPICredential(key: "sk-test-widget-only", kind: .regular)
+        let billing = OpenAIAPICredential(key: "sess-test-widget-only", kind: .billingSession)
+        let loaded = CodexiOSSnapshotOutcome.loaded(CodexiOSPreviewData.snapshot())
+        struct Mix {
+            var kinds: Set<String>, outcome: CodexiOSSnapshotOutcome
+            var key: OpenAIAPICredential?, consent = false, activity: String?
+            var quotaChecks: Int, balanceChecks: Int, continues: Bool
+        }
+        let mixes: [Mix] = [
+            .init(kinds: quota, outcome: loaded, quotaChecks: 1, balanceChecks: 0, continues: true),
+            .init(kinds: quota, outcome: .signedOut, key: regular, quotaChecks: 1, balanceChecks: 0, continues: false),
+            .init(kinds: quota, outcome: .signedOut, key: billing, consent: true, quotaChecks: 1, balanceChecks: 0, continues: false),
+            .init(kinds: balance, outcome: loaded, quotaChecks: 0, balanceChecks: 0, continues: false),
+            .init(kinds: balance, outcome: loaded, key: regular, consent: true, quotaChecks: 0, balanceChecks: 0, continues: false),
+            .init(kinds: balance, outcome: loaded, key: billing, quotaChecks: 0, balanceChecks: 0, continues: false),
+            .init(kinds: balance, outcome: .signedOut, key: billing, consent: true, quotaChecks: 1, balanceChecks: 1, continues: true),
+            .init(kinds: quota.union(balance), outcome: .signedOut, key: billing, consent: true, quotaChecks: 1, balanceChecks: 1, continues: true),
+            // A running activity needs its wakes whatever the widgets show.
+            .init(kinds: balance, outcome: loaded, key: billing, activity: "running", quotaChecks: 1, balanceChecks: 0, continues: true)
+        ]
+        for (index, mix) in mixes.enumerated() {
+            let requests = LockedCounter()
+            let wakes = PendingWakeScheduler()
+            wakes.schedule(cadence: 300)
+            let service = StubCodexiOSService(outcomeHandler: { mix.outcome })
+            let model = makeWakeModel(kinds: mix.kinds, wakes: wakes, service: service, activityID: mix.activity,
+                api: OpenAIMonitorModel(client: OpenAIAPIClient(transport: { _ in
+                    requests.increment()
+                    throw OpenAIAPIError.unavailable
+                }), load: { mix.key }, persist: { _ in }, delete: {}, loadConsent: { mix.consent }, persistConsent: { _ in }))
+
+            _ = await model.refreshLiveActivityInBackground()
+            #expect(await service.fetchCallCount() == mix.quotaChecks, "Mix \(index)")
+            #expect(requests.value == mix.balanceChecks, "Mix \(index)")
+            await updateWakes(of: model)
+            #expect(wakes.isPending == mix.continues, "Mix \(index)")
+        }
+    }
+
+    /// Zero dollars are a reading, and a locked key can be read again once the phone is unlocked.
+    @Test func lockedKeyKeepsTheWakeOfABalanceWidgetThatCanUseIt() async {
+        for (held, consent, continues) in [(Decimal(0), false, true), (nil, true, true), (nil, false, false)] as [(Decimal?, Bool, Bool)] {
+            let wakes = PendingWakeScheduler()
+            wakes.schedule(cadence: 300)
+            let widgets = WidgetRecorder(installed: true, kinds: [MonitoringWidgetStore.apiKind])
+            widgets.last = held.map { .init(apiRemainingUSD: $0, apiUpdatedAt: Date().addingTimeInterval(-60)) }
+            let model = makeWakeModel(widgets: widgets, wakes: wakes, service: StubCodexiOSService(),
+                api: OpenAIMonitorModel(load: { throw OpenAIAPICredentialStore.CredentialError.locked },
+                    persist: { _ in }, delete: {}, loadConsent: { consent }, persistConsent: { _ in }))
+
+            _ = await model.refreshLiveActivityInBackground()
+            await updateWakes(of: model)
+            #expect(wakes.isPending == continues)
+            #expect(widgets.last?.apiRemainingUSD == held)
+        }
+    }
+
+    private func makeWakeModel(
+        kinds: Set<String> = [], widgets: WidgetRecorder? = nil, wakes: PendingWakeScheduler,
+        service: StubCodexiOSService, activityID: String? = nil, api: OpenAIMonitorModel? = nil
+    ) -> CodexiOSModel {
+        CodexiOSModel.forTests(service: service,
+            defaults: UserDefaults(suiteName: "WidgetWake.\(UUID().uuidString)")!,
+            liveActivityManager: StubCodexiOSLiveActivityManager(state: .init(isAvailable: true, activityID: activityID)),
+            backgroundRefreshScheduler: wakes, pushRegistrationManager: WidgetWakeRegistration(),
+            widgetPublisher: widgets ?? WidgetRecorder(installed: true, kinds: kinds),
+            apiMonitor: api ?? OpenAIMonitorModel(load: { nil }, persist: { _ in }, delete: {},
+                loadConsent: { false }, persistConsent: { _ in }))
+    }
+
+    /// The model also does this by itself, but in a later turn of the main actor.
+    private func updateWakes(of model: CodexiOSModel) async {
+        await model.handleSceneDidBecomeActive(autoCheckSignInOnReturn: false, refreshWhenActive: false)
+    }
+
     @Test func apiObservationWhileCheckingRetainsCachedQuota() async throws {
         let observedAt = Date(timeIntervalSince1970: 1_800_000_000)
         let cached = MonitoringWidgetSnapshot(snapshot: CodexiOSPreviewData.snapshot(now: observedAt))
@@ -402,6 +542,13 @@ private actor WidgetOutcomeSequence {
     func hasInstalledWidgets() async -> Bool { installed }
     func installedWidgetKinds() async -> Set<String> { installed ? kinds : [] }
     func currentSnapshot() -> MonitoringWidgetSnapshot? { last }
+}
+
+/// Holds at most one request, as the system does.
+@MainActor private final class PendingWakeScheduler: CodexiOSBackgroundRefreshScheduling {
+    private(set) var isPending = false
+    func schedule(cadence: TimeInterval) { isPending = true }
+    func cancel() { isPending = false }
 }
 
 @MainActor private final class WidgetWakeRegistration: CodexiOSPushRegistering {
