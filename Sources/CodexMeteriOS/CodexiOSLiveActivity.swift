@@ -34,6 +34,7 @@ protocol CodexiOSLiveActivityManaging: Sendable {
 /// ActivityKit operation is suspended.
 actor CodexiOSLiveActivitySerialManager: CodexiOSLiveActivityManaging {
     private let manager: any CodexiOSLiveActivityManaging
+    private let now: @Sendable () -> Date
     private var isLocked = false
     private var waiters: [CheckedContinuation<Void, Never>] = []
     private var newest: (date: Date, scope: CodexAccountScope?)?
@@ -42,8 +43,9 @@ actor CodexiOSLiveActivitySerialManager: CodexiOSLiveActivityManaging {
         activityID: nil
     )
 
-    init(manager: any CodexiOSLiveActivityManaging) {
+    init(manager: any CodexiOSLiveActivityManaging, now: @escaping @Sendable () -> Date = Date.init) {
         self.manager = manager
+        self.now = now
     }
 
     func recover() async -> CodexiOSLiveActivityRuntimeState {
@@ -157,13 +159,17 @@ actor CodexiOSLiveActivitySerialManager: CodexiOSLiveActivityManaging {
         waiters.count
     }
 
-    /// The newer reading wins only within one account. The first one of another account takes over, also when
-    /// the clock was set back meanwhile. Calls run in order and come from a sign-in that was just confirmed.
+    /// The newer reading wins within one account. A date that the clock has not reached was taken before the clock was set back, so it
+    /// blocks no reading of the corrected clock and, when it arrives late, replaces none.
     private func isCurrent(_ snapshot: CodexSnapshot) -> Bool {
         guard let newest, newest.scope == snapshot.accountScope else { return true }
+        let latestPlausible = now().addingTimeInterval(CodexQuotaFreshness.futureTolerance)
+        let newestIsPlausible = newest.date <= latestPlausible
+        guard newestIsPlausible == (snapshot.capturedAt <= latestPlausible) else { return newestIsPlausible == false }
         return snapshot.capturedAt >= newest.date
     }
 
+    /// Only a reading that passed `isCurrent` gets here, so it takes over, also from a date ahead of the clock.
     private func record(_ snapshot: CodexSnapshot) {
         newest = (snapshot.capturedAt, snapshot.accountScope)
     }

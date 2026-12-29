@@ -141,22 +141,23 @@ final class CodexiOSAppDelegate: NSObject, UIApplicationDelegate {
 }
 
 /// Limits APNs wake-triggered quota refreshes only. Foreground and user-initiated
-/// refreshes intentionally bypass this in-process guard.
+/// refreshes intentionally bypass this in-process guard. It counts elapsed time, so a change of the
+/// device's clock neither blocks wakes for longer nor lets them through sooner.
 @MainActor
 final class CodexiOSSilentPushWakeThrottle {
-    static let minimumInterval: TimeInterval = 60
+    static let minimumInterval: Duration = .seconds(60)
 
-    private let minimumInterval: TimeInterval
+    private let minimumInterval: Duration
     private var isRefreshing = false
-    private var lastStartedAt: Date?
+    private var lastStartedAt: ContinuousClock.Instant?
 
-    init(minimumInterval: TimeInterval = CodexiOSSilentPushWakeThrottle.minimumInterval) {
+    init(minimumInterval: Duration = CodexiOSSilentPushWakeThrottle.minimumInterval) {
         self.minimumInterval = minimumInterval
     }
 
-    func begin(now: Date = .now) -> Bool {
+    func begin(now: ContinuousClock.Instant = .now) -> Bool {
         guard isRefreshing == false else { return false }
-        if let lastStartedAt, now.timeIntervalSince(lastStartedAt) < minimumInterval {
+        if let lastStartedAt, lastStartedAt.duration(to: now) < minimumInterval {
             return false
         }
         isRefreshing = true

@@ -1460,6 +1460,56 @@ final class CodexiOSModelTests: XCTestCase {
         XCTAssertEqual(calls, [.update(showFiveHour: false), .stop, .start(showFiveHour: false)])
     }
 
+    func testLiveActivityFollowsTheClockAfterItIsSetBack() async {
+        let fixture = LiveActivityClockFixture()
+        let start = Date(timeIntervalSince1970: 1_800_000_000)
+        fixture.clock.set(start.addingTimeInterval(2 * 3600))
+        await fixture.update(at: start.addingTimeInterval(2 * 3600 - 60))
+        await fixture.update(at: start.addingTimeInterval(2 * 3600))
+
+        fixture.clock.set(start.addingTimeInterval(30))
+        // The reading on screen can still be marked as old, as after a failed check.
+        await fixture.markStale(at: start.addingTimeInterval(2 * 3600))
+        await fixture.update(at: start.addingTimeInterval(20))
+        // Checks that finish late: one from before the correction, one from after it.
+        await fixture.update(at: start.addingTimeInterval(2 * 3600 + 1))
+        await fixture.update(at: start.addingTimeInterval(10))
+        await fixture.update(at: start.addingTimeInterval(30))
+
+        await fixture.assertShown([2 * 3600 - 60, 2 * 3600, 2 * 3600, 20, 30], after: start)
+    }
+
+    func testLiveActivityKeepsTheOrderOfReadingsAfterTheClockIsSetForward() async {
+        let fixture = LiveActivityClockFixture()
+        let start = Date(timeIntervalSince1970: 1_800_000_000)
+        fixture.clock.set(start)
+        await fixture.update(at: start)
+        fixture.clock.set(start.addingTimeInterval(2 * 3600))
+        await fixture.update(at: start.addingTimeInterval(2 * 3600))
+        // Taken before the change, finished after it.
+        await fixture.update(at: start.addingTimeInterval(5))
+        // Within the tolerance a date slightly ahead of the clock is an ordinary reading.
+        await fixture.update(at: start.addingTimeInterval(2 * 3600 + CodexQuotaFreshness.futureTolerance))
+        await fixture.update(at: start.addingTimeInterval(2 * 3600 + 1))
+
+        await fixture.assertShown([0, 2 * 3600, 2 * 3600 + CodexQuotaFreshness.futureTolerance], after: start)
+    }
+
+    func testStoppedLiveActivityStartsAgainAfterTheClockIsSetBack() async throws {
+        let fixture = LiveActivityClockFixture()
+        let start = Date(timeIntervalSince1970: 1_800_000_000)
+        fixture.clock.set(start.addingTimeInterval(2 * 3600))
+        await fixture.update(at: start.addingTimeInterval(2 * 3600))
+        _ = await fixture.manager.stop()
+        fixture.clock.set(start)
+        _ = try await fixture.manager.start(
+            snapshot: CodexiOSPreviewData.snapshot(now: start), showFiveHour: false, showUsedQuota: false, cadence: 300)
+        await fixture.update(at: start.addingTimeInterval(-10))
+        await fixture.update(at: start.addingTimeInterval(10))
+
+        await fixture.assertShown([2 * 3600, 0, 10], after: start)
+    }
+
     func testCancelledQueuedLiveActivityUpdateDoesNotReachActivityKitManager() async {
         let recoverGate = LiveActivityCallGate()
         let underlying = StubCodexiOSLiveActivityManager(
@@ -1960,6 +2010,47 @@ final class StubBackgroundRefreshScheduler: CodexiOSBackgroundRefreshScheduling 
 
     func cancel() {
         cancelCount += 1
+    }
+}
+
+/// The serial manager over a stub, with a wall clock that a test sets.
+private struct LiveActivityClockFixture {
+    final class WallClock: @unchecked Sendable {
+        private let lock = NSLock()
+        private var date = Date.distantPast
+
+        func set(_ date: Date) { lock.withLock { self.date = date } }
+        func now() -> Date { lock.withLock { date } }
+    }
+
+    let clock: WallClock
+    let manager: CodexiOSLiveActivitySerialManager
+    private let underlying: StubCodexiOSLiveActivityManager
+
+    init() {
+        let clock = WallClock()
+        let underlying = StubCodexiOSLiveActivityManager(state: .init(isAvailable: true, activityID: "existing"))
+        self.clock = clock
+        self.underlying = underlying
+        manager = CodexiOSLiveActivitySerialManager(manager: underlying, now: { clock.now() })
+    }
+
+    func update(at date: Date) async {
+        _ = await manager.update(
+            snapshot: CodexiOSPreviewData.snapshot(now: date), showFiveHour: false, showUsedQuota: false, cadence: 300)
+    }
+
+    func markStale(at date: Date) async {
+        _ = await manager.markStale(
+            snapshot: CodexiOSPreviewData.snapshot(now: date), showFiveHour: false, showUsedQuota: false, cadence: 300)
+    }
+
+    /// The readings that reached the activity, by their own check times.
+    func assertShown(
+        _ offsets: [TimeInterval], after start: Date, file: StaticString = #filePath, line: UInt = #line
+    ) async {
+        let shown = await underlying.recordedReadings().map { $0.capturedAt.timeIntervalSince(start) }
+        XCTAssertEqual(shown, offsets, file: file, line: line)
     }
 }
 
