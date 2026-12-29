@@ -250,7 +250,10 @@ private actor ExitService: CodexServiceClient {
 
     func fetchSnapshotResponse() async throws -> CodexServiceSnapshotResponse {
         guard fails else {
-            return .init(authMode: .chatGPT, snapshot: SyntheticSnapshots.snapshot(), errorMessage: nil)
+            let sample = SyntheticSnapshots.snapshot()
+            let current = CodexSnapshot(
+                capturedAt: Date(), executablePath: sample.executablePath, account: sample.account, limits: sample.limits)
+            return .init(authMode: .chatGPT, snapshot: current, errorMessage: nil)
         }
         return .init(
             authMode: .chatGPT, snapshot: nil,

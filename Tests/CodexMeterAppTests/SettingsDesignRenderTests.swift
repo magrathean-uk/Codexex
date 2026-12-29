@@ -1,4 +1,5 @@
 import AppKit
+import os
 import SwiftUI
 import XCTest
 @testable import CodexMeterApp
@@ -37,8 +38,12 @@ final class SettingsDesignRenderTests: XCTestCase {
 
     /// Lays a step out as `OnboardingWindowController` does: at its size, below the bridged title bar.
     private func captureWelcome(_ step: OnboardingStep, model: CodexMenuBarModel, appearance: CodexAppearanceMode) throws {
+        let frames = OSAllocatedUnfairLock(initialState: [String: CGRect]())
         let hosting = NSHostingController(
             rootView: OnboardingRootView(model: model, onDismiss: {}, initialStep: step)
+                #if DEBUG
+                .onPreferenceChange(OnboardingActionFrames.self) { value in frames.withLock { $0 = value } }
+                #endif
                 .transaction { $0.disablesAnimations = true })
         hosting.sceneBridgingOptions = [.title, .toolbars]
         let size = OnboardingWindowController.contentSize
@@ -49,12 +54,12 @@ final class SettingsDesignRenderTests: XCTestCase {
         panel.setContentSize(size)
         let name = "codexex-onboarding-\(step)-\(appearance.rawValue)"
         try capture(hosting.view, in: panel, name: name, appearance: appearance, size: size) {
-            assertReachable(step, in: panel, name: name)
+            assertReachable(step, in: panel, frames: frames.withLock { $0 }, name: name)
         }
     }
 
     /// The form scrolls up and down but not sideways, so an action has to lie within the window's width.
-    private func assertReachable(_ step: OnboardingStep, in panel: NSPanel, name: String) {
+    private func assertReachable(_ step: OnboardingStep, in panel: NSPanel, frames: [String: CGRect], name: String) {
         let title: String
         let actions: [String]
         switch step {
@@ -68,19 +73,20 @@ final class SettingsDesignRenderTests: XCTestCase {
             let items = (panel.toolbar?.visibleItems ?? []).filter { ![.space, .flexibleSpace].contains($0.itemIdentifier) }
             XCTAssertFalse(items.isEmpty, "\(name) has no back button")
         }
-        let elements = accessibilityElements(in: panel)
+        #if DEBUG
+        // SwiftUI can expose no accessibility children in an inactive test window.
+        // Measure the actual links and buttons in the hosting view's coordinate space.
         for action in actions {
-            let matches = elements.filter { element in
-                [element.accessibilityLabel(), element.accessibilityTitle()].contains { $0?.hasPrefix(action) == true }
+            guard let frame = frames[action] else {
+                XCTFail("\(name) did not lay out “\(action)”.")
+                continue
             }
-            XCTAssertFalse(matches.isEmpty, "\(name) has no “\(action)” among \(elements.count) accessibility elements")
-            for match in matches {
-                let frame = match.accessibilityFrame()
-                XCTAssertGreaterThan(frame.width, 0, "\(name): “\(action)” has no size")
-                XCTAssertGreaterThanOrEqual(frame.minX, panel.frame.minX - 0.5, "\(name): “\(action)” starts outside the window")
-                XCTAssertLessThanOrEqual(frame.maxX, panel.frame.maxX + 0.5, "\(name): “\(action)” ends outside the window")
-            }
+            XCTAssertGreaterThan(frame.width, 0, name)
+            XCTAssertGreaterThan(frame.height, 0, name)
+            XCTAssertGreaterThanOrEqual(frame.minX, -0.5, name)
+            XCTAssertLessThanOrEqual(frame.maxX, OnboardingWindowController.contentSize.width + 0.5, name)
         }
+        #endif
     }
 
     private func capture(
@@ -137,26 +143,6 @@ private func hasContent(_ bitmap: NSBitmapImageRep) -> Bool {
         }
     }
     return false
-}
-
-@MainActor
-private func accessibilityElements(in root: any NSAccessibilityProtocol) -> [any NSAccessibilityProtocol] {
-    var visited = Set<ObjectIdentifier>()
-    var result: [any NSAccessibilityProtocol] = []
-    func visit(_ element: any NSAccessibilityProtocol) {
-        guard visited.insert(ObjectIdentifier(element as AnyObject)).inserted else { return }
-        result.append(element)
-        for child in element.accessibilityChildren() ?? [] {
-            if let child = child as? any NSAccessibilityProtocol { visit(child) }
-        }
-        // AppKit can omit the hosting wrapper from the accessibility tree.
-        if let window = element as? NSWindow, let content = window.contentView { visit(content) }
-        if let view = element as? NSView {
-            for subview in view.subviews { visit(subview) }
-        }
-    }
-    visit(root)
-    return result
 }
 
 private final class ActiveDesignRenderPanel: NSPanel {

@@ -235,7 +235,8 @@ final class CodexiOSModelRecoveryTests: XCTestCase {
     /// A wake may find the code, but only the open app asks whether it was approved.
     func testABackgroundWakeFindsTheCodeWithoutCheckingIt() async {
         let service = recoveryService(RecoveryReplies([.failure(unreadable), .success(waitingCode)]))
-        let model = makeModel(service, makeDefaults())
+        // A quota widget with a held reading still needs this wake while the sign-in is unreadable.
+        let model = makeModel(service, makeDefaults(), heldQuota: reading(used: 20))
         await model.start()
         _ = await model.refreshLiveActivityInBackground(refreshAPIWidgets: false)
         XCTAssertTrue(model.hasPendingSignIn)
@@ -421,12 +422,12 @@ final class CodexiOSModelRecoveryTests: XCTestCase {
     private func makeModel(
         _ service: any CodexiOSServiceProtocol, _ defaults: UserDefaults,
         center: any CodexiOSNotificationCenter = RecordingNotificationCenter(), history: CodexUsageHistoryStore? = nil,
-        api: OpenAIMonitorModel? = nil, clock: SteppedTestClock? = nil
+        api: OpenAIMonitorModel? = nil, clock: SteppedTestClock? = nil, heldQuota: CodexSnapshot? = nil
     ) -> CodexiOSModel {
         CodexiOSModel.forTests(
             service: service, defaults: defaults, historyStore: history ?? makeHistory(),
             liveActivityManager: IdleActivity(), backgroundRefreshScheduler: StubBackgroundRefreshScheduler(),
-            pushRegistrationManager: IdlePush(), widgetPublisher: IdleWidgets(), notificationCenter: center,
+            pushRegistrationManager: IdlePush(), widgetPublisher: IdleWidgets(heldQuota: heldQuota), notificationCenter: center,
             apiMonitor: api ?? OpenAIMonitorModel(
                 load: { nil }, persist: { _ in }, delete: {}, loadConsent: { false }, persistConsent: { _ in }),
             openURLAction: { _ in true }, copyTextAction: { _ in }, now: { clock?.date ?? Date() })
@@ -582,6 +583,11 @@ private struct IdleActivity: CodexiOSLiveActivityManaging {
     func stop() async -> CodexiOSLiveActivityRuntimeState { state }
 }
 @MainActor private final class IdleWidgets: CodexiOSWidgetPublishing {
+    private var held: MonitoringWidgetSnapshot?
+    init(heldQuota: CodexSnapshot? = nil) {
+        held = heldQuota.map { MonitoringWidgetSnapshot(snapshot: $0, quotaStale: true) }
+    }
+    func currentSnapshot() -> MonitoringWidgetSnapshot? { held }
     func publish(_ value: MonitoringWidgetSnapshot) {}
     func clear() {}
     func hasInstalledWidgets() async -> Bool { true }

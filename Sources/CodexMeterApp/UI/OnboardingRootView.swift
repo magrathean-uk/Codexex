@@ -6,6 +6,29 @@ import CodexMeterCore
 
 enum OnboardingStep: String, Hashable { case welcome, subscription, api, finished }
 
+#if DEBUG
+struct OnboardingActionFrames: PreferenceKey {
+    static let defaultValue: [String: CGRect] = [:]
+    static func reduce(value: inout [String: CGRect], nextValue: () -> [String: CGRect]) {
+        value.merge(nextValue(), uniquingKeysWith: { _, latest in latest })
+    }
+}
+#endif
+
+private extension View {
+    @ViewBuilder func onboardingAction(_ name: String) -> some View {
+        #if DEBUG
+        background {
+            GeometryReader { proxy in
+                Color.clear.preference(key: OnboardingActionFrames.self, value: [name: proxy.frame(in: .global)])
+            }
+        }
+        #else
+        self
+        #endif
+    }
+}
+
 /// First-launch setup on the system navigation stack: grouped forms, navigation links and the toolbar back button.
 struct OnboardingRootView: View {
     @Bindable var model: CodexMenuBarModel
@@ -66,11 +89,13 @@ struct OnboardingRootView: View {
                         "ChatGPT subscription", detail: "Limits and reset times",
                         icon: "gauge.with.dots.needle.bottom.50percent")
                 }
+                .onboardingAction("ChatGPT subscription")
                 NavigationLink(value: OnboardingStep.api) {
                     choiceLabel(
                         "API monitoring", detail: "Access, costs and credits",
                         icon: "chart.bar.xaxis")
                 }
+                .onboardingAction("API monitoring")
             } header: {
                 Text("Choose what you want to monitor.")
             }
@@ -80,6 +105,7 @@ struct OnboardingRootView: View {
                     path = [.finished]
                 }
                 .buttonStyle(.link)
+                .onboardingAction("Try with sample data")
             }
         }
     }
@@ -113,6 +139,7 @@ struct OnboardingRootView: View {
                         .tint(CodexTheme.prominentTint)
                         .keyboardShortcut(.defaultAction)
                         .disabled(!model.canStartChatGPTSignIn)
+                        .onboardingAction("Sign in with ChatGPT")
                     } label: {
                         Label {
                             Text("Sign in")
@@ -153,6 +180,7 @@ struct OnboardingRootView: View {
                     .tint(CodexTheme.prominentTint)
                     .keyboardShortcut(.defaultAction)
                     .disabled(!model.apiMonitor.canContinue)
+                    .onboardingAction("Continue")
                 }
             }
         }
@@ -190,6 +218,7 @@ struct OnboardingRootView: View {
                         .buttonStyle(.borderedProminent)
                         .tint(CodexTheme.prominentTint)
                         .keyboardShortcut(.defaultAction)
+                        .onboardingAction("Done")
                 }
             }
         }
