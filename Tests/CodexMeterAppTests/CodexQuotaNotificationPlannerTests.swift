@@ -192,13 +192,13 @@ final class CodexQuotaNotificationPlannerTests: XCTestCase {
     }
 
     func testANoticeIsPlannedAndHandedOverOnlyWhileItIsTrue() throws {
-        let snapshot = makeSnapshot(
-            fiveHourUsed: 92, fiveHourResetOffset: 2 * 60 * 60, weeklyUsed: 100, email: "a@example.invalid",
-            weeklyResetOffset: 2 * 60 * 60 + 60)
         func planned(_ secondsBeforeReset: TimeInterval) -> [CodexQuotaNotification] {
-            CodexQuotaNotificationPlanner.plan(
-                snapshot: snapshot, insights: nil, preferences: .enabled, receipts: .empty,
-                now: now.addingTimeInterval(2 * 60 * 60 - secondsBeforeReset)
+            let decision = now.addingTimeInterval(2 * 60 * 60 - secondsBeforeReset)
+            return CodexQuotaNotificationPlanner.plan(
+                snapshot: makeSnapshot(
+                    fiveHourUsed: 92, fiveHourResetOffset: 2 * 60 * 60, weeklyUsed: 100, email: "a@example.invalid",
+                    capturedAt: decision, weeklyResetOffset: 2 * 60 * 60 + 60),
+                insights: nil, preferences: .enabled, receipts: .empty, now: decision
             ).notifications
         }
         XCTAssertEqual(planned(30 * 60 + 1).map(\.kind), [.fiveHourPressure, .weeklyForecastRisk])

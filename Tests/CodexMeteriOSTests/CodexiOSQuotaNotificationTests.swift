@@ -607,12 +607,13 @@ final class CodexiOSQuotaNotificationTests: XCTestCase {
                     let wait = { clock.date = self.now.addingTimeInterval((16 - minutesLeft) * 60) }
                     if isPermissionCheck { center.onStatusCheck = wait } else { center.onAdd = wait }
                     let scheduler = makeScheduler(center: center, discreet: discreet)
-                    for _ in 0..<2 { await scheduler.update(snapshot: snapshot, insights: nil, now: clock.date) }
-
-                    let reminders = center.added.filter { $0.identifier == resetSoonID }
+                    await scheduler.update(snapshot: snapshot, insights: nil, now: clock.date)
                     XCTAssertEqual(center.pending[resetSoonID] != nil, isAhead)
                     XCTAssertEqual(center.delivered[resetSoonID] != nil, isAhead == false)
-                    // One that is ahead replaces itself at the next check; one that was shown is not repeated.
+
+                    // At the next check one that is ahead replaces itself, and one that was shown is not repeated.
+                    await scheduler.update(snapshot: snapshot, insights: nil, now: clock.date)
+                    let reminders = center.added.filter { $0.identifier == resetSoonID }
                     XCTAssertEqual(reminders.count, isAhead ? 2 : 1)
                     XCTAssertTrue(reminders.allSatisfy {
                         discreet ? $0.body.contains("%") == false
