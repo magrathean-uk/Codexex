@@ -44,8 +44,9 @@ final class CodexXPCClient: CodexServiceClient, @unchecked Sendable {
     typealias Connect = (_ onFailure: @escaping @Sendable () -> Void) -> any CodexXPCConnecting
 
     /// The service ends each of its requests within 30 seconds, and a check makes at most a few of them.
-    /// So nothing that still works takes this long.
+    /// So only a silent service, or a Keychain question that nobody answers during a sign-in, takes this long.
     static let answerLimit: TimeInterval = 120
+    static let silenceMessage = "The sign-in service did not answer. Try again."
 
     private let queue = DispatchQueue(label: "Codexex.xpc.client")
     private let connect: Connect
@@ -189,7 +190,7 @@ final class CodexXPCClient: CodexServiceClient, @unchecked Sendable {
             CodexLog.helper.error("xpc call ended without an answer")
             // Queue this first, so that a retry by the caller does not use the silent connection.
             self?.invalidateConnection(connectionID)
-            caller.resume(throwing: Self.helperError("The sign-in service did not answer. Try again."))
+            caller.resume(throwing: Self.helperError(Self.silenceMessage))
         }
     }
 

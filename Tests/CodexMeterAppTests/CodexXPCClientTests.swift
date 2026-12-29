@@ -84,7 +84,7 @@ final class CodexXPCClientTests: XCTestCase {
         model.cancelPendingChatGPTSignIn()
         try await waitUntil { model.isCancellingPendingSignIn == false }
         XCTAssertNotNil(model.authDeviceCode, "nobody confirmed the cancel")
-        XCTAssertTrue(model.authStatusMessage.contains("Could not cancel sign-in."), model.authStatusMessage)
+        XCTAssertEqual(model.lastError, "Could not cancel sign-in. The sign-in service did not answer. Try again.")
 
         // The late confirmation changes nothing, and the person can try again.
         await service.confirm()

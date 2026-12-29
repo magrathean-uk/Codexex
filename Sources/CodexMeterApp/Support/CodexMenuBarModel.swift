@@ -1340,7 +1340,9 @@ final class CodexMenuBarModel {
 }
 
 private struct PendingSignInStillWaiting: Error {}
-private struct HelperOperationTimedOut: Error {}
+private struct HelperOperationTimedOut: LocalizedError {
+    var errorDescription: String? { CodexXPCClient.silenceMessage }
+}
 
 struct CodexMenuBarClock: Sendable {
     let now: @Sendable () -> Date
