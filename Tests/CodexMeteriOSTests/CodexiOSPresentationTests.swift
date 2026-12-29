@@ -3,7 +3,7 @@ import CodexMeterCore
 @testable import Codexex
 
 final class CodexiOSPresentationTests: XCTestCase {
-    func testMissingWeeklyIsNotReplacedByFiveHour() {
+    @MainActor func testMissingWeeklyIsNotReplacedByFiveHour() {
         let limit = CodexLimit(
             id: "codex",
             rawLimitName: "Codex",
@@ -16,8 +16,21 @@ final class CodexiOSPresentationTests: XCTestCase {
             secondary: nil
         )
 
-        XCTAssertNil(CodexiOSQuotaPresentation.weeklyWindow(for: limit))
-        XCTAssertEqual(CodexiOSQuotaPresentation.fiveHourWindow(for: limit)?.usedPercent, 80)
+        let periods = CodexiOSResetDashboardView.periods(for: limit)
+        XCTAssertNil(periods.weekly)
+        XCTAssertEqual(periods.fiveHour?.usedPercent, 80)
+    }
+
+    @MainActor func testMissingLimitAndMonthlyOnlyReadingAreDistinct() {
+        XCTAssertTrue(CodexiOSResetDashboardView.periods(for: nil).isEmpty)
+        let reset = Date(timeIntervalSince1970: 1_800_000_000)
+        let month = CodexQuotaWindow(usedPercent: 0, windowDurationMinutes: 43_200, resetsAt: reset)
+        let limit = CodexLimit(id: "codex", rawLimitName: nil, bucket: .codex, primary: month, secondary: nil)
+        let periods = CodexiOSResetDashboardView.periods(for: limit)
+        XCTAssertFalse(periods.isEmpty)
+        XCTAssertNil(periods.fiveHour)
+        XCTAssertNil(periods.weekly)
+        XCTAssertEqual(periods.unknown, month)
     }
 
     @MainActor func testAllowanceSummaryKeepsPeriodAmountAndResetInOrder() {
@@ -37,8 +50,9 @@ final class CodexiOSPresentationTests: XCTestCase {
 
     @MainActor func testAllowancePercentageRespectsUsedPreferenceForEachWindow() throws {
         let limit = makeLimit(fiveHourUsed: 96, weeklyUsed: 28)
-        let fiveHour = try XCTUnwrap(CodexiOSQuotaPresentation.fiveHourWindow(for: limit))
-        let weekly = try XCTUnwrap(CodexiOSQuotaPresentation.weeklyWindow(for: limit))
+        let periods = CodexiOSResetDashboardView.periods(for: limit)
+        let fiveHour = try XCTUnwrap(periods.fiveHour)
+        let weekly = try XCTUnwrap(periods.weekly)
         XCTAssertEqual(CodexiOSResetDashboardView.percentageText(for: fiveHour, showUsed: false), "4% left")
         XCTAssertEqual(CodexiOSResetDashboardView.percentageText(for: weekly, showUsed: false), "72% left")
         XCTAssertEqual(CodexiOSResetDashboardView.percentageText(for: fiveHour, showUsed: true), "96% used")

@@ -464,16 +464,6 @@ enum CodexiOSQuotaDisplay {
     }
 }
 
-enum CodexiOSQuotaPresentation {
-    static func weeklyWindow(for limit: CodexLimit) -> CodexQuotaWindow? {
-        limit.weeklyWindow
-    }
-
-    static func fiveHourWindow(for limit: CodexLimit) -> CodexQuotaWindow? {
-        limit.fiveHourWindow
-    }
-}
-
 struct CodexiOSHistoryScreen: View {
     @AppStorage(CodexiOSSettingsKeys.defaultHistoryMode) private var mode = CodexiOSHistoryMode.dailyPeaks.rawValue
     @Bindable var model: CodexiOSModel
