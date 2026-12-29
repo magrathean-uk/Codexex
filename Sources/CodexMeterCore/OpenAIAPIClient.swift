@@ -185,8 +185,13 @@ public struct OpenAIAPIClient: Sendable {
         let response: HTTPURLResponse
         try Task.checkCancellation()
         do { (data, response) = try await transport(request) }
-        catch is CancellationError { throw CancellationError() }
-        catch { throw OpenAIAPIError.unavailable }
+        catch {
+            // URLSession reports a cancelled request as a URL error, which is not a connection problem.
+            if Task.isCancelled || error is CancellationError || (error as? URLError)?.code == .cancelled { throw CancellationError() }
+            throw OpenAIAPIError.unavailable
+        }
+        // A transport can still finish after the cancellation, and its answer must not become a result.
+        try Task.checkCancellation()
         guard response.url?.scheme == "https", response.url?.host == "api.openai.com", response.url?.port == nil else { throw OpenAIAPIError.unavailable }
         switch response.statusCode {
         case 200: guard data.count <= 8_388_608 else { throw OpenAIAPIError.malformedResponse }; return data
