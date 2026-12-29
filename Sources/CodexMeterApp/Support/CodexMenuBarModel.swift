@@ -1310,10 +1310,10 @@ final class CodexMenuBarModel {
             // Only the next reading names this account; what is shown or remembered can belong to another one.
             settingsStore.setLastAccountScope(nil)
             dashboard.clearSnapshot(keepHistory: false)
-            // A wait that OpenAI asked for concerned the previous account.
-            refreshBackoff = CodexRefreshBackoff()
             authSession.apply(.signedIn)
             completeOnboarding()
+            // A wait that OpenAI asked for concerned the previous account.
+            refreshBackoff = CodexRefreshBackoff()
             CodexLog.auth.log("sign-in complete; refreshing snapshot")
             await refreshNow(manual: true)
             return .signedIn
