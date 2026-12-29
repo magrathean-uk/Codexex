@@ -658,6 +658,20 @@ final class CodexUsageInsightsTests: XCTestCase {
         XCTAssertEqual(insights?.recentPeaks.message, "Building history")
     }
 
+    func testPreviewHistoryKeepsTheThirtyReferenceDaysInOrder() throws {
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        let samples = CodexPreviewData.history(now: now)
+        XCTAssertEqual(samples.count, 30)
+        for (index, sample) in samples.enumerated() {
+            let date = try XCTUnwrap(Calendar.current.date(byAdding: .day, value: index - 29, to: now))
+            XCTAssertEqual(sample.capturedAt, date)
+        }
+        XCTAssertEqual(samples.first?.weekly?.usedPercent, 56)
+        XCTAssertEqual(samples.first?.fiveHour?.usedPercent, 18)
+        XCTAssertEqual(samples.last?.weekly?.usedPercent, 5)
+        XCTAssertEqual(samples.last?.fiveHour?.usedPercent, 8)
+    }
+
     func testPreviewDataProducesInsights() {
         let now = Date(timeIntervalSince1970: 1_800_000_000)
         let insights = CodexUsageHistoryAnalytics.insights(
