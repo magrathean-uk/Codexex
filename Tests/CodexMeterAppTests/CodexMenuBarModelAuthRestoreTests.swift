@@ -668,6 +668,30 @@ final class CodexMenuBarModelAuthRestoreTests: XCTestCase {
         XCTAssertTrue(model.quotaNotificationStatusMessage?.contains("Blocked by macOS") == true)
     }
 
+    func testAWaitOfThePreviousAccountDoesNotHoldTheNextOneBack() async throws {
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        let service = AccountChangeDuringAWaitService(
+            retryAfter: now.addingTimeInterval(1_800), snapshot: makeRiskSnapshot())
+        let model = makeIsolatedModel(
+            service: service, provider: StaticLocalUsageProvider(summary: nil),
+            deviceAuthPollingConfiguration: CodexDeviceAuthPollingConfiguration(
+                intervalSeconds: 0.02, timeoutSeconds: 1, requestTimeoutSeconds: 0.5),
+            clock: CodexMenuBarClock(now: { now }, sleep: { _ in throw CancellationError() }))
+        await model.refreshNow()
+        await model.refreshNow()
+        let heldBack = await service.fetchCount
+        XCTAssertEqual(heldBack, 1)
+
+        model.startChatGPTSignIn()
+        // The first check of the new account has no connection.
+        try await waitUntil(timeout: 1) { await service.fetchCount == 2 && model.isRefreshing == false }
+        await model.refreshNow()
+
+        let checks = await service.fetchCount
+        XCTAssertEqual(checks, 3)
+        XCTAssertNotNil(model.snapshot)
+    }
+
     func testRepeatedSignInStartCreatesOnlyOneFlow() async throws {
         let service = DeviceAuthService(snapshot: makeRiskSnapshot(), pollResults: [.pending])
         let model = testModel(
@@ -1407,6 +1431,44 @@ private actor ResetSignOutService: CodexServiceClient {
             )
         }
     }
+}
+
+/// OpenAI asks the first account to wait. The second one is offline at first, and then gets a reading.
+private actor AccountChangeDuringAWaitService: CodexServiceClient {
+    private let retryAfter: Date
+    private let snapshot: CodexSnapshot
+    private(set) var fetchCount = 0
+
+    init(retryAfter: Date, snapshot: CodexSnapshot) {
+        self.retryAfter = retryAfter
+        self.snapshot = snapshot
+    }
+
+    func fetchSnapshotResponse() async throws -> CodexServiceSnapshotResponse {
+        fetchCount += 1
+        switch fetchCount {
+        case 1:
+            return CodexServiceSnapshotResponse(
+                authMode: .chatGPT, snapshot: nil, errorMessage: "Try again shortly.", errorCode: .rateLimited,
+                retryAfter: retryAfter)
+        case 2:
+            return CodexServiceSnapshotResponse(
+                authMode: .chatGPT, snapshot: nil, errorMessage: "No internet connection.", errorCode: .offline)
+        default:
+            return CodexServiceSnapshotResponse(authMode: .chatGPT, snapshot: snapshot, errorMessage: nil)
+        }
+    }
+
+    func beginChatGPTSignIn() async throws -> CodexDeviceAuthStart {
+        CodexDeviceAuthStart(
+            flowID: "flow-b", verificationURL: URL(string: "https://chatgpt.com/activate")!, userCode: "CODE-B")
+    }
+
+    func completeChatGPTSignIn(flowID: String) async throws -> CodexDeviceAuthPollResult {
+        CodexDeviceAuthPollResult(status: .signedIn)
+    }
+
+    func signOut() async throws {}
 }
 
 private actor DeviceAuthService: CodexServiceClient {

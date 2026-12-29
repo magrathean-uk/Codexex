@@ -95,6 +95,30 @@ final class CodexMacAccountSessionTests: XCTestCase {
         }
     }
 
+    func testTheWaitThatOpenAIAsksForReachesTheApp() async throws {
+        try harness.saveSignIn(.a)
+        let distant = Date(timeIntervalSince1970: 4_102_444_800)
+        for status in [429, 503] {
+            for (header, expected) in [
+                ("1800", Date().addingTimeInterval(1_800)),
+                ("Fri, 01 Jan 2100 00:00:00 GMT", distant),
+                ("Thu, 01 Jan 1970 00:00:00 GMT", Date(timeIntervalSince1970: 0)),
+                ("soon", nil),
+                (nil, nil),
+            ] as [(String?, Date?)] {
+                MacAccountURLProtocolStub.handler = { _ in
+                    .init(status: status, headers: header.map { ["Retry-After": $0] })
+                }
+                let response = try await harness.session().fetchSnapshot()
+                XCTAssertEqual(response.errorCode, status == 429 ? .rateLimited : .serverUnavailable)
+                XCTAssertEqual(response.retryAfter == nil, expected == nil, "\(status) \(header ?? "none")")
+                if let expected, let retryAfter = response.retryAfter {
+                    XCTAssertEqual(retryAfter.timeIntervalSince(expected), 0, accuracy: 30, "\(status) \(header ?? "none")")
+                }
+            }
+        }
+    }
+
     func testSignedOutAndDamagedSignInsHaveNoAuthMode() async throws {
         let signedOut = try await harness.session().fetchSnapshot()
         XCTAssertEqual(signedOut.errorCode, .signedOut)
@@ -704,6 +728,7 @@ final class MacAccountURLProtocolStub: URLProtocol, @unchecked Sendable {
     struct Reply: Sendable {
         var status: Int
         var body = ""
+        var headers: [String: String]?
     }
 
     /// Nil from the handler leaves the request without an answer.
@@ -717,7 +742,7 @@ final class MacAccountURLProtocolStub: URLProtocol, @unchecked Sendable {
             guard let handler = Self.handler else { throw URLError(.unsupportedURL) }
             guard let reply = try handler(request), let url = request.url,
                   let response = HTTPURLResponse(
-                    url: url, statusCode: reply.status, httpVersion: "HTTP/1.1", headerFields: [:]
+                    url: url, statusCode: reply.status, httpVersion: "HTTP/1.1", headerFields: reply.headers ?? [:]
                   ) else { return }
             client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
             client?.urlProtocol(self, didLoad: Data(reply.body.utf8))

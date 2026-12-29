@@ -49,6 +49,15 @@ final class CodexServiceContractsTests: XCTestCase {
         XCTAssertNil(try decodedReply(#"{"errorMessage":"No."}"#).errorCode)
     }
 
+    func testAReplyMayNameATimeForTheNextCheck() throws {
+        let sent = CodexServiceSnapshotResponse(
+            authMode: .chatGPT, snapshot: nil, errorMessage: "Try again shortly.", errorCode: .rateLimited,
+            retryAfter: Date(timeIntervalSince1970: 1_800_001_800))
+        XCTAssertEqual(try JSONDecoder().decode(CodexServiceSnapshotResponse.self, from: JSONEncoder().encode(sent)), sent)
+        // A reply of an earlier service has no such field.
+        XCTAssertNil(try decodedReply(#"{"authMode":"chatGPT","errorMessage":"Try again.","errorCode":"rateLimited"}"#).retryAfter)
+    }
+
     private func decodedReply(_ payload: String) throws -> CodexServiceSnapshotResponse {
         try JSONDecoder().decode(CodexServiceSnapshotResponse.self, from: Data(payload.utf8))
     }
