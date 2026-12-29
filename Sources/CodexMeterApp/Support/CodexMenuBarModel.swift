@@ -262,7 +262,7 @@ final class CodexMenuBarModel {
             authSession.apply(.previewEnabled)
             dashboard.applyPreview(now: Date())
         } else {
-            await loadHistoryOfLastAccount()
+            await loadHistoryOfLastAccount(generation: refreshCoordinator.token())
             await refreshNow(manual: true)
         }
 
@@ -270,8 +270,9 @@ final class CodexMenuBarModel {
     }
 
     /// The readings on this Mac can be shown before a check succeeds, such as after a launch without a connection.
-    private func loadHistoryOfLastAccount() async {
-        let generation = refreshCoordinator.token()
+    /// The caller takes `generation` before it queues this, so a queued load never belongs to a later state.
+    private func loadHistoryOfLastAccount(generation: Int) async {
+        guard refreshCoordinator.isCurrent(generation) else { return }
         let history = await historyRepository.load(scope: settingsStore.lastAccountScope)
         // Signed out or switched to sample data meanwhile.
         guard refreshCoordinator.isCurrent(generation) else { return }
@@ -749,7 +750,7 @@ final class CodexMenuBarModel {
         guard refreshAfterDisable else { return }
         let generation = refreshCoordinator.token()
         Task { @MainActor [weak self] in
-            await self?.loadHistoryOfLastAccount()
+            await self?.loadHistoryOfLastAccount(generation: generation)
             guard let self, self.refreshCoordinator.isCurrent(generation) else { return }
             await self.refreshNow(manual: true)
         }

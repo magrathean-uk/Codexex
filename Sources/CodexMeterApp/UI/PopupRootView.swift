@@ -59,8 +59,11 @@ struct PopupRootView: View {
     /// Height of everything that is not the scrolling body, so the scroll fallback is sized from
     /// the real available height instead of a fixed reserve.
     private var fixedChromeHeight: CGFloat {
-        let footer = footerHeight > 0 ? footerHeight : GlassTokens.popupFooterReservedHeight
-        return footer + bannerHeight
+        CodexPopoverSizing.fixedChromeHeight(
+            footerHeight: footerHeight,
+            bannerHeight: bannerHeight,
+            showsBanner: model.previewModeEnabled
+        )
     }
 
     private var contentHeight: CGFloat { mainContentHeight + fixedChromeHeight }

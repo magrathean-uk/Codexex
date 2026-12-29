@@ -1,4 +1,5 @@
 import AppKit
+import SwiftUI
 import XCTest
 @testable import CodexMeterApp
 @testable import CodexMeterCore
@@ -127,6 +128,23 @@ final class CodexPopoverSizingRulesTests: XCTestCase {
         XCTAssertEqual(CodexPopoverSizing.scrollBodyHeight(availableHeight: 50, fixedChromeHeight: 190), 50)
     }
 
+    func testBannerHeightCountsOnlyWhileTheBannerIsShown() {
+        func body(_ availableHeight: CGFloat, showsBanner: Bool) -> CGFloat {
+            CodexPopoverSizing.scrollBodyHeight(
+                availableHeight: availableHeight,
+                fixedChromeHeight: CodexPopoverSizing.fixedChromeHeight(
+                    footerHeight: 60, bannerHeight: 32, showsBanner: showsBanner))
+        }
+        XCTAssertEqual(body(528, showsBanner: true), 436)
+        XCTAssertEqual(body(528, showsBanner: false), 468)
+        // Near the minimum, the banner's old height would cost a usable strip.
+        XCTAssertEqual(body(190, showsBanner: true), GlassTokens.popupMinimumScrollHeight)
+        XCTAssertEqual(body(190, showsBanner: false), 130)
+        XCTAssertEqual(
+            CodexPopoverSizing.fixedChromeHeight(footerHeight: 0, bannerHeight: 0, showsBanner: false),
+            GlassTokens.popupFooterReservedHeight, "before the footer is measured")
+    }
+
     func testSecondaryDisplayKeepsTheEdgeInset() {
         // A display to the right of and above the primary one.
         let visible = CGRect(x: 1_440, y: 300, width: 1_920, height: 1_000)
@@ -139,6 +157,109 @@ final class CodexPopoverSizingRulesTests: XCTestCase {
         XCTAssertEqual(left.minX, visible.minX + GlassTokens.popupScreenEdgeInset)
         XCTAssertEqual(left.minY, visible.minY + GlassTokens.popupScreenEdgeInset)
     }
+}
+
+/// The popup view stays alive between openings, so it has to forget the banner by itself.
+@MainActor
+final class PopupSampleDataExitTests: XCTestCase {
+    func testPopupHasTheRoomOfAFreshOneAfterLeavingSampleData() async throws {
+        // Both heights are too small for the content, so it scrolls. The second is near the minimum.
+        for height: CGFloat in [300, 190] {
+            let service = ExitService()
+            let model = makeIsolatedModel(service: service, provider: QueuedLocalUsageProvider())
+            model.enablePreviewMode()
+            let used = PopupHost(model: model, height: height)
+            defer { used.close() }
+            let withBanner = try XCTUnwrap(used.scrollHeight(), "the sample content does not scroll")
+
+            model.disablePreviewMode()
+            try await waitUntil { model.snapshot != nil && model.isRefreshing == false }
+            let afterExit = try XCTUnwrap(used.scrollHeight(), "the live content does not scroll")
+            XCTAssertGreaterThan(afterExit, withBanner)
+            XCTAssertEqual(afterExit, try freshScrollHeight(model, height), accuracy: 0.5)
+
+            // A failed check adds a message that wraps.
+            await service.fail()
+            await model.refreshNow(manual: true)
+            XCTAssertNotNil(model.lastError)
+            XCTAssertEqual(
+                try XCTUnwrap(used.scrollHeight()), try freshScrollHeight(model, height), accuracy: 0.5)
+        }
+    }
+
+    private func freshScrollHeight(_ model: CodexMenuBarModel, _ height: CGFloat) throws -> CGFloat {
+        let fresh = PopupHost(model: model, height: height)
+        defer { fresh.close() }
+        return try XCTUnwrap(fresh.scrollHeight())
+    }
+
+    private func waitUntil(_ condition: @MainActor () -> Bool) async throws {
+        let end = Date().addingTimeInterval(2)
+        while Date() < end {
+            if condition() { return }
+            try await Task.sleep(for: .milliseconds(5))
+        }
+        XCTFail("Timed out")
+    }
+}
+
+@MainActor
+private final class PopupHost {
+    private let panel: NSPanel
+    private let view: NSHostingView<PopupRootView>
+
+    init(model: CodexMenuBarModel, height: CGFloat) {
+        view = NSHostingView(rootView: PopupRootView(model: model, availableHeight: height))
+        view.sizingOptions = []
+        let frame = NSRect(x: 0, y: 0, width: GlassTokens.popupWidth, height: height)
+        view.frame = frame
+        panel = NSPanel(contentRect: frame, styleMask: [.borderless], backing: .buffered, defer: false)
+        panel.isReleasedWhenClosed = false
+        panel.contentView = view
+        panel.orderFrontRegardless()
+    }
+
+    /// Height of the scrolling body once the view has settled; nil when everything fits.
+    func scrollHeight() -> CGFloat? {
+        // A measured height changes the layout once more, so one pass is not enough.
+        for _ in 0..<3 {
+            view.layoutSubtreeIfNeeded()
+            panel.displayIfNeeded()
+            RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+        }
+        return Self.scrollView(in: view)?.frame.height
+    }
+
+    func close() {
+        panel.orderOut(nil)
+        panel.contentView = nil
+    }
+
+    private static func scrollView(in view: NSView) -> NSScrollView? {
+        if let scroll = view as? NSScrollView { return scroll }
+        for subview in view.subviews {
+            if let scroll = scrollView(in: subview) { return scroll }
+        }
+        return nil
+    }
+}
+
+private actor ExitService: CodexServiceClient {
+    private var fails = false
+    func fail() { fails = true }
+
+    func fetchSnapshotResponse() async throws -> CodexServiceSnapshotResponse {
+        guard fails else {
+            return .init(authMode: .chatGPT, snapshot: SyntheticSnapshots.snapshot(), errorMessage: nil)
+        }
+        return .init(
+            authMode: .chatGPT, snapshot: nil,
+            errorMessage: "The synthetic service did not answer this check, so the reading above is the last one that arrived.")
+    }
+
+    func beginChatGPTSignIn() async throws -> CodexDeviceAuthStart { throw SyntheticFailure() }
+    func completeChatGPTSignIn(flowID: String) async throws -> CodexDeviceAuthPollResult { throw SyntheticFailure() }
+    func signOut() async throws {}
 }
 
 @MainActor

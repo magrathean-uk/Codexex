@@ -35,6 +35,38 @@ final class CodexMenuBarModelRecoveryTests: XCTestCase {
         XCTAssertTrue(third.usageHistory.isEmpty, "A's readings are shown at B's next offline launch")
     }
 
+    /// The task that leaving sample data queues has not run yet when the person goes back.
+    func testReturningToSampleDataAtOnceShowsNoSavedReadings() async throws {
+        let suite = UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: "ModelRecovery.\(suite)"))
+        defer { defaults.removePersistentDomain(forName: "ModelRecovery.\(suite)") }
+        let settings = CodexAppSettingsStore(defaults: defaults)
+        settings.setAutoRefreshEnabled(false)
+        let model = makeIsolatedModel(
+            service: RecoveryService([.reading("a@example.invalid", 40), .reading("b@example.invalid", 5), .offline]),
+            provider: QueuedLocalUsageProvider(), suite: suite, settingsStore: settings)
+        await model.start()
+        await model.refreshNow(manual: true)
+        XCTAssertEqual(model.usageHistory.map { $0.fiveHour?.usedPercent }, [5])
+
+        model.enablePreviewMode()
+        model.disablePreviewMode()
+        model.enablePreviewMode()
+        let sample = model.usageHistory
+        XCTAssertFalse(sample.isEmpty)
+        // Long enough for a wrong load to read the file and reach the display.
+        for _ in 0..<40 where model.usageHistory == sample {
+            try await Task.sleep(for: .milliseconds(5))
+        }
+        XCTAssertEqual(model.usageHistory, sample, "saved readings are shown as sample data")
+        XCTAssertTrue(model.previewModeEnabled)
+
+        // An ordinary exit shows the readings of the last account again, also without a connection.
+        model.disablePreviewMode()
+        try await waitUntil { model.lastError != nil && model.isRefreshing == false }
+        XCTAssertEqual(model.usageHistory.map { $0.fiveHour?.usedPercent }, [5])
+    }
+
     /// A check by hand that fails leaves the timer on the long interval.
     func testAnUnreachableServiceIsTriedAgainEarlyAfterACheckByHand() async throws {
         let clock = RecordingClock()
