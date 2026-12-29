@@ -152,7 +152,8 @@ actor CodexUsageHistoryStore {
     private let compactedBucketDuration: TimeInterval = 30 * 60
     private let duplicateSampleInterval: TimeInterval = 15 * 60
     private let hardSampleCap = 10_000
-    private let maximumHistoryFileBytes: UInt64 = 32 * 1_024 * 1_024
+    /// For reading and writing: a larger file would be set aside as damaged at the next start.
+    private let maximumHistoryFileBytes: UInt64
     private let unsavedSampleCap = 1_000
     private var persistenceFailureDescription: String?
     /// Set when a damaged file was replaced, and handed out once.
@@ -171,9 +172,11 @@ actor CodexUsageHistoryStore {
     init(
         fileManager: FileManager = .default,
         fileURL: URL? = nil,
-        secureParentDirectory: Bool? = nil
+        secureParentDirectory: Bool? = nil,
+        maximumFileBytes: UInt64 = 32 * 1_024 * 1_024
     ) {
         self.fileManager = fileManager
+        self.maximumHistoryFileBytes = maximumFileBytes
         self.secureParentDirectory = secureParentDirectory ?? (fileURL == nil)
         if let fileURL {
             self.fileURL = fileURL
@@ -480,12 +483,30 @@ actor CodexUsageHistoryStore {
     private func writeLocked(_ samples: [CodexUsageHistorySample]) throws {
         try? CodexSecureAtomicFile.removeUnfinishedWrites(to: fileURL)
         let data = try JSONEncoder.codexHistoryEncoder.encode(samples)
+        guard UInt64(data.count) <= maximumHistoryFileBytes else {
+            try writeWithoutWaitingLocked(samples)
+            throw NSError(
+                domain: "CodexUsageHistoryStore",
+                code: 2,
+                userInfo: [NSLocalizedDescriptionKey: "Usage history has reached its size limit."]
+            )
+        }
         try CodexSecureAtomicFile.write(
             data,
             to: fileURL,
             secureParentDirectory: secureParentDirectory
         )
         cached = (try? historyFileMark()).map { (mark: $0, samples: samples) }
+    }
+
+    /// The new readings wait for a save that fits. What was stored is saved without them, so that expired
+    /// readings leave the file and a workspace keeps the earlier readings that it took over.
+    private func writeWithoutWaitingLocked(_ samples: [CodexUsageHistorySample]) throws {
+        // A save can fail after it has replaced the file, so a waiting reading may be stored already.
+        let waiting = Set(unsavedSamples.map(\.id)).subtracting(cached?.samples.map(\.id) ?? [])
+        let stored = samples.filter { waiting.contains($0.id) == false }
+        guard stored.count < samples.count, stored != cached?.samples else { return }
+        try writeLocked(stored)
     }
 
     /// Nil when there is no file.
@@ -695,8 +716,10 @@ actor CodexUsageHistoryStore {
             bucket.removeAll(keepingCapacity: true)
         }
 
+        let waiting = Set(unsavedSamples.map(\.id))
         for sample in retained {
-            guard sample.capturedAt < fullResolutionCutoff else {
+            // A reading that no save has stored takes no other one's place yet.
+            guard sample.capturedAt < fullResolutionCutoff, waiting.contains(sample.id) == false else {
                 flushBucket()
                 bucketIndex = nil
                 compacted.append(sample)
