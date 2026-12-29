@@ -348,7 +348,7 @@ for entries in hooks.values():
     assert Path(shlex.split(command)[0]).is_file(), command
 PY
 
-for config in $'[features]\nother = true\n\n[mcp_servers.demo]\ncommand = "demo"' 'features.other = true'; do
+for config in $'[features]\nother = true\n\n[mcp_servers.demo]\ncommand = "demo"' 'features.other = true' $'[\'features\']\ncodex_hooks = true' "'features'.other = true"; do
   printf '%s\n' "$config" >"$codex_home/config.toml"
   install_companions >/dev/null
   diff <(printf '%s\n' "$config") "$codex_home/config.toml"
@@ -380,5 +380,159 @@ install_companions >/dev/null
 test -L "$codex_home/hooks.json"
 grep -qF "codexex-hook-event.sh" "$linked_hooks"
 test -n "$(find "$linked_hooks" -perm 640)"
+
+# An install that fails at any step leaves every file as it was, and a retry keeps the earlier backups.
+python3 - "$repo_root/Scripts" "$tmp_dir/recovery" <<'PY'
+import json
+import os
+import shutil
+import stat
+import subprocess
+import sys
+from pathlib import Path
+
+scripts, root = Path(sys.argv[1]), Path(sys.argv[2])
+feature = "\n[features]\ncodex_hooks = true\n"
+hooks_text = '{"hooks": {"Stop": [], "Other": [1]}, "mine": true}'
+config_text = 'model = "demo"\n\n[mcp_servers.demo]\ncommand = "demo"'
+
+# Stands in for python3. It lets the change of one active file fail, as on a disk with an error, or
+# plays a second install that creates each backup file a moment earlier.
+shim = root / "bin" / "python3"
+shim.parent.mkdir(parents=True)
+shim.write_text(f"""#!{sys.executable} -I
+import os, sys
+import pathlib  # Python 3.9 keeps its own reference to os.open, so load this before the change below.
+replace = os.replace
+def failing(source, target):
+    if os.path.basename(target) == os.environ["FAIL_AT"] and os.path.basename(source) == "new":
+        raise OSError("simulated failure")
+    replace(source, target)
+os.replace = failing
+create, taken = os.open, set()
+def rivalled(path, flags, *rest, **options):
+    name = os.path.basename(path).split("-backup-")
+    if "RIVAL" in os.environ and len(name) == 2 and name[0] not in taken:
+        taken.add(name[0])
+        with open(path, "x") as handle:
+            handle.write("rival")
+    return create(path, flags, *rest, **options)
+os.open = rivalled
+sys.argv = sys.argv[2:]
+exec(compile(sys.stdin.read(), "installer", "exec"))
+""")
+shim.chmod(0o755)
+
+
+def home(name, hooks=hooks_text, config=config_text):
+    """A home whose settings are links into another folder, with modes of their own."""
+    base = root / name
+    (base / "dotfiles").mkdir(parents=True)
+    (base / "home").mkdir()
+    shutil.copytree(scripts, base / "Scripts")
+    for file, content, mode in (("hooks.json", hooks, 0o640), ("config.toml", config, 0o604)):
+        if content is not None:
+            (base / "dotfiles" / file).write_text(content)
+            (base / "dotfiles" / file).chmod(mode)
+            (base / "home" / file).symlink_to(base / "dotfiles" / file)
+    return base
+
+
+def state(base):
+    found = {}
+    for path in sorted([*(base / "home").rglob("*"), *(base / "dotfiles").rglob("*")]):
+        content = os.readlink(path) if path.is_symlink() else path.is_file() and path.read_bytes()
+        found[str(path.relative_to(base))] = (content, stat.S_IMODE(path.lstat().st_mode))
+    return found
+
+
+def install(base, prefix="", **env):
+    command = f'{prefix}exec "$0"'
+    return subprocess.run(
+        ["bash", "-c", command, str(base / "Scripts" / "install-codexex-companions.sh")],
+        env={**os.environ, "CODEX_HOME": str(base / "home"), **env}, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+    )
+
+
+def refuses(base, *args, **env):
+    before = state(base)
+    result = install(base, *args, **env)
+    assert result.returncode != 0, (base.name, result)
+    assert state(base) == before, (base.name, result.stderr, sorted(state(base)))
+
+
+# The command is missing or cut off, in a fresh home and in one with settings.
+for name, settings in (("fresh", (None, None)), ("filled", (hooks_text, config_text))):
+    base = home(f"missing-{name}", *settings)
+    (base / "Scripts" / "codexex-hook-event.sh").unlink()
+    refuses(base)
+    for part in ("", "if true; then\n"):
+        (base / "Scripts" / "codexex-hook-event.sh").write_text(part)
+        refuses(base)
+
+# Every active file can be the one that fails, before and after an earlier install.
+for name in ("codexex-hook-event.sh", "hooks.json", "config.toml"):
+    failing = {"PATH": f"{shim.parent}{os.pathsep}{os.environ['PATH']}", "FAIL_AT": name}
+    base = home(f"switch-{name}")
+    refuses(base, **failing)
+    assert install(base).returncode == 0, name
+    (base / "home" / "config.toml").write_text(config_text)
+    (base / "Scripts" / "codexex-hook-event.sh").write_text("#!/usr/bin/env bash\ntrue\n")
+    refuses(base, **failing)
+# A hooks.json that the failed install created is gone again.
+refuses(home("switch-new", None), **failing)
+
+# The backup of this file fits below the size limit, and the file with the added setting does not.
+refuses(home("short-config", config="#" * (64 * 1024 - 10) + "\n"), "ulimit -f 64; ")
+
+for index, malformed in enumerate(("", "{", "[]", '{"hooks": []}', '{"hooks": null}')):
+    refuses(home(f"hooks-{index}", malformed))
+try:
+    import tomllib
+except ImportError:
+    print("Skipped the check of a malformed config.toml: this Python has no TOML reader", file=sys.stderr)
+else:
+    refuses(home("config", config="model = \n"))
+
+# Two attempts in the same second keep the original in a backup of its own.
+base = home("repeated")
+for _ in range(2):
+    result = install(base)
+    assert result.returncode == 0, result
+    (base / "home" / "config.toml").write_text(config_text)
+backups = {name: [path.read_text() for path in (base / "home").glob(f"{name}.codexex-backup-*")]
+           for name in ("hooks.json", "config.toml")}
+installed = (base / "home" / "hooks.json").read_text()
+assert sorted(backups["hooks.json"]) == sorted([hooks_text, installed]), backups
+assert backups["config.toml"] == [config_text] * 2, backups
+assert install(base).returncode == 0
+assert (base / "home" / "config.toml").read_text() == config_text + feature
+for name, mode in (("hooks.json", 0o640), ("config.toml", 0o604)):
+    assert (base / "home" / name).is_symlink(), name
+    assert stat.S_IMODE((base / "dotfiles" / name).stat().st_mode) == mode, name
+hooks = json.loads(installed)
+assert hooks["mine"] is True and hooks["hooks"]["Other"] == [1] and hooks["hooks"]["Stop"], hooks
+assert sorted(path.name for path in (base / "dotfiles").iterdir()) == ["config.toml", "hooks.json"]
+command = base / "home" / "codexex-hook-event.sh"
+assert command.read_bytes() == (scripts / "codexex-hook-event.sh").read_bytes()
+assert stat.S_IMODE(command.stat().st_mode) == 0o755
+
+# Another install can take the name of a backup just before this one does. It keeps that file.
+base = home("parallel")
+result = install(base, PATH=f"{shim.parent}{os.pathsep}{os.environ['PATH']}", FAIL_AT="", RIVAL="yes")
+assert result.returncode == 0, result
+for name, content in (("hooks.json", hooks_text), ("config.toml", config_text)):
+    kept = sorted(path.read_text() for path in (base / "home").glob(f"{name}.codexex-backup-*"))
+    assert kept == sorted([content, "rival"]), kept
+
+# A command that is a link is replaced itself, so the file it led to stays as it was.
+base = home("linked-command")
+elsewhere = base / "dotfiles" / "command.sh"
+elsewhere.write_text("mine")
+(base / "home" / "codexex-hook-event.sh").symlink_to(elsewhere)
+refuses(base, PATH=f"{shim.parent}{os.pathsep}{os.environ['PATH']}", FAIL_AT="config.toml")
+assert install(base).returncode == 0
+assert elsewhere.read_text() == "mine" and not (base / "home" / "codexex-hook-event.sh").is_symlink()
+PY
 
 echo "Codexex companion checks passed"
