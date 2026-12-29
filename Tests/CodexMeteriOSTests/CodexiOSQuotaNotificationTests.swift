@@ -837,6 +837,31 @@ final class CodexiOSQuotaNotificationTests: XCTestCase {
         }
     }
 
+    func testATakenBackReplacementDoesNotCountAsAnAnnouncedReset() async {
+        let center = RecordingNotificationCenter()
+        let clock = SteppedTestClock(now)
+        let suiteName = "CodexiOSQuotaNotificationTests.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suiteName)!
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        defaults.set(true, forKey: CodexiOSSettingsKeys.quotaNotificationsEnabled)
+        CodexDiscreetPreference.set(true, in: defaults)
+        let scheduler = CodexiOSQuotaNotificationScheduler(center: center, defaults: defaults)
+        let reading = makeSnapshot(fiveHourUsed: 80, resetOffset: 2 * 60 * 60, email: "person@example.invalid")
+        await scheduler.update(snapshot: reading, insights: nil, now: clock.date)
+        XCTAssertNotNil(center.pending[resetSoonID])
+
+        // The wording changes while the replacement is handed over, so it is taken back with the one it replaced.
+        clock.date = now.addingTimeInterval(60 * 60)
+        center.onAdd = { CodexDiscreetPreference.set(false, in: defaults) }
+        await scheduler.update(snapshot: reading, insights: nil, now: clock.date)
+        XCTAssertNil(center.pending[resetSoonID])
+
+        // The next check comes inside the lead time.
+        clock.date = now.addingTimeInterval(110 * 60)
+        await scheduler.update(snapshot: reading, insights: nil, now: clock.date)
+        XCTAssertEqual(center.delivered[resetSoonID]?.body.contains("80% used at last check"), true)
+    }
+
     // MARK: Helpers
 
     private func waitUntil(_ condition: @MainActor () -> Bool) async throws {

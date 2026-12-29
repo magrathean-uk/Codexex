@@ -227,7 +227,9 @@ final class CodexiOSQuotaNotificationScheduler {
         for notification in plan.notifications {
             guard isWanted() else { return }
             guard notification.isTimely(at: now()) else { continue }
-            if await submit(notification, fireDate: nil, discreet: planned.discreet, isWanted: isWanted) {
+            if await submit(
+                notification, fireDate: nil, discreet: planned.discreet, now: now(), isWanted: isWanted
+            ) {
                 // Saved at once, so that another account finds whose notice this is even if this update ends here.
                 receipts = currentReceipts().recording(notification)
             }
@@ -248,7 +250,8 @@ final class CodexiOSQuotaNotificationScheduler {
         var isScheduled = false
         if let scheduled, alreadyAnnounced == false {
             isScheduled = await submit(
-                scheduled.notification, fireDate: scheduled.fireDate, discreet: latest.discreet, isWanted: isWanted
+                scheduled.notification, fireDate: scheduled.fireDate, discreet: latest.discreet, now: now(),
+                isWanted: isWanted
             )
             guard isWanted() else { return }
             updated = currentReceipts()
@@ -273,7 +276,7 @@ final class CodexiOSQuotaNotificationScheduler {
                 snapshot: snapshot, insights: nil, preferences: latest, receipts: updated, now: scheduledAt
             ).notifications.first { $0.kind == .fiveHourResetSoon }
             if wasPlanned == false, let late, late.isTimely(at: now()),
-               await submit(late, fireDate: nil, discreet: latest.discreet, isWanted: isWanted) {
+               await submit(late, fireDate: nil, discreet: latest.discreet, now: now(), isWanted: isWanted) {
                 guard isWanted() else { return }
                 updated = currentReceipts()
                 updated = updated.recording(late)
@@ -284,9 +287,11 @@ final class CodexiOSQuotaNotificationScheduler {
 
     /// Hands one request over and takes it back when nobody wants it any more by the time the centre has it:
     /// after a sign-out, for another account, or when its switch or its wording has changed. No newer request of
-    /// the same kind can be removed with it, because the next update waits for this one.
+    /// the same kind can be removed with it, because the next update waits for this one. It had replaced any
+    /// pending one, so the receipt of a reminder that was not yet due goes too.
     private func submit(
-        _ notification: CodexQuotaNotification, fireDate: Date?, discreet: Bool, isWanted: () -> Bool
+        _ notification: CodexQuotaNotification, fireDate: Date?, discreet: Bool, now: @autoclosure () -> Date,
+        isWanted: () -> Bool
     ) async -> Bool {
         func isStillWanted() -> Bool {
             isWanted() && preferences.isOn(notification.kind) && preferences.discreet == discreet
@@ -297,6 +302,9 @@ final class CodexiOSQuotaNotificationScheduler {
         if isStillWanted() { return true }
         center.removePending(identifiers: [request.identifier])
         center.removeDelivered(identifiers: [request.identifier])
+        if notification.kind == .fiveHourResetSoon {
+            receipts = forgettingUndeliveredReminder(in: receipts, now: now())
+        }
         return false
     }
 
