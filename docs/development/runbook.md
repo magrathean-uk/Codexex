@@ -95,8 +95,8 @@ each supporting small and medium sizes; the subscription widget also supports
 the circular, rectangular and inline Lock Screen sizes. The phone publishes a
 display-only atomic App Group cache; the extension never reads credentials or
 calls a provider. Successful source refreshes reload the timelines, while future
-entries age the cached observation. Installed widgets also qualify for
-BGAppRefresh without an active Live Activity. Keep the app and widget extension
+entries age the cached observation. Installed widgets whose source can still be
+checked also qualify for BGAppRefresh without an active Live Activity. Keep the app and widget extension
 provisioned for `group.com.magrathean.CodexexApp`.
 
 WidgetKit timeline requests and BGAppRefresh grants are opportunistic, not a

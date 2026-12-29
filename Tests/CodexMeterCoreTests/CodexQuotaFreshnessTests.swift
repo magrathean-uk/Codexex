@@ -24,6 +24,16 @@ import Testing
         #expect(text.contains("later than this device's clock"))
     }
 
+    /// The Mac marks a reading as old at each `nextDeadline`, so the end of the tolerance must not be one.
+    @Test func endOfTheFutureToleranceIsNotADeadline() {
+        let ahead = CodexQuotaFreshness(observedAt: now.addingTimeInterval(61), ageLimit: 1_800)
+        #expect(ahead.becomesPlausible(after: now) == now.addingTimeInterval(1))
+        #expect(ahead.becomesPlausible(after: now.addingTimeInterval(1)) == nil)
+        #expect(ahead.nextDeadline(after: now) == now.addingTimeInterval(1_861))
+        #expect(CodexQuotaFreshness(observedAt: now.addingTimeInterval(60)).becomesPlausible(after: now) == nil)
+        #expect(CodexQuotaFreshness(observedAt: nil).becomesPlausible(after: now) == nil)
+    }
+
     @Test func resetBoundaryCrossedOfflineIsPerPeriodAndNeverARefill() {
         let fiveHourReset = now.addingTimeInterval(3_600)
         let weeklyReset = now.addingTimeInterval(3 * 86_400)

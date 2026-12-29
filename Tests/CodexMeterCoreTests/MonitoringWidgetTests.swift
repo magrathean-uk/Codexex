@@ -61,6 +61,43 @@ import Testing
         #expect(MonitoringWidgetTimeline.entryDates(for: .empty, now: now).last == reload)
     }
 
+    /// The device clock was a little behind when the reading was taken.
+    @Test func timelineShowsAReadingFromAheadOfTheClockAsSoonAsItBecomesPlausible() {
+        func quota(ahead: TimeInterval, failed: Bool = false, resetIn: TimeInterval = 86_400) -> MonitoringWidgetSnapshot {
+            .init(snapshot: CodexSnapshot(capturedAt: now.addingTimeInterval(ahead), executablePath: "Synthetic",
+                account: .init(authType: "chatGPT", email: nil, planType: "plus"),
+                limits: [.init(id: "codex", rawLimitName: nil, bucket: .codex, primary: nil,
+                              secondary: .init(usedPercent: 32, windowDurationMinutes: 10_080, resetsAt: now.addingTimeInterval(resetIn)), credits: nil)]),
+                quotaStale: failed)
+        }
+        func balance(ahead: TimeInterval, failed: Bool = false) -> MonitoringWidgetSnapshot {
+            .init(apiRemainingUSD: 0, apiUpdatedAt: now.addingTimeInterval(ahead), apiStale: failed)
+        }
+        func dates(_ value: MonitoringWidgetSnapshot) -> [Date] { MonitoringWidgetTimeline.entryDates(for: value, now: now) }
+        let oneSecond = now.addingTimeInterval(1)
+
+        // 60 seconds are within the tolerance, so nothing changes before the first regular entry.
+        #expect(!quota(ahead: 60).quotaIsStale(at: now) && !balance(ahead: 60).apiIsStale(at: now))
+        #expect(dates(quota(ahead: 60))[1] == now.addingTimeInterval(900))
+        #expect(dates(balance(ahead: 60))[1] == now.addingTimeInterval(900))
+
+        #expect(dates(quota(ahead: 61))[1] == oneSecond)
+        #expect(quota(ahead: 61).quotaIsStale(at: now) && !quota(ahead: 61).quotaIsStale(at: oneSecond))
+        #expect(dates(balance(ahead: 61))[1] == oneSecond)
+        #expect(balance(ahead: 61).apiIsStale(at: now) && !balance(ahead: 61).apiIsStale(at: oneSecond))
+
+        // The clock alone repairs neither a failed check nor a passed reset.
+        for value in [quota(ahead: 61, failed: true), quota(ahead: 61, resetIn: -10)] {
+            #expect(dates(value).allSatisfy { value.quotaIsStale(at: $0) })
+        }
+        let failedBalance = balance(ahead: 61, failed: true)
+        #expect(dates(failedBalance).allSatisfy { failedBalance.apiIsStale(at: $0) })
+
+        // The entry brings no new reading, so the check keeps its own time.
+        #expect(quota(ahead: 61).quotaPresentation(now: oneSecond).observedAt == now.addingTimeInterval(61))
+        #expect(balance(ahead: 61).apiPresentation(now: oneSecond).observedAt == now.addingTimeInterval(61))
+    }
+
     @Test func signOutClearsTheStoredQuotaWhileTheBalanceIsNegative() throws {
         let directory = URL.temporaryDirectory.appendingPathComponent("widget-test-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: directory) }
