@@ -213,6 +213,24 @@ final class CodexRateLimitPayloadMapperTests: XCTestCase {
         }
     }
 
+    func testAReplyWithoutAPlanNameKeepsTheSavedPlanAndIdentity() throws {
+        let saved = CodexAccount(authType: "chatGPT", email: "person@example.invalid", planType: "plus", workspaceHash: "abc")
+        for missing in ["null", #""""#, #"" \t\n ""#, #""___""#, #""-""#, #""unknown""#, #""Unknown""#, #""UNKNOWN""#,
+                        #"" unknown ""#, #""_unknown_""#] {
+            let snapshot = try mapped("{\"plan_type\":\(missing)}", account: saved)
+            XCTAssertEqual(snapshot.account, saved, missing)
+            XCTAssertEqual(snapshot.account.displayPlan, "Plus", missing)
+        }
+        for (named, plan) in [("pro", "PRO"), ("some_new_plan", "SOME_NEW_PLAN"), ("unknown_plan", "UNKNOWN_PLAN")] {
+            let snapshot = try mapped("{\"plan_type\":\"\(named)\"}", account: saved)
+            XCTAssertEqual(
+                snapshot.account,
+                CodexAccount(authType: "chatGPT", email: "person@example.invalid", planType: plan, workspaceHash: "abc"),
+                named
+            )
+        }
+    }
+
     func testPartOfAnUnexpectedTypeDoesNotDiscardTheWindows() throws {
         for part in [#""credits":[]"#, #""credits":"12.50""#, #""plan_type":7"#, #""spend_control":true"#,
                      #""rate_limit_reached_type":[]"#] {
