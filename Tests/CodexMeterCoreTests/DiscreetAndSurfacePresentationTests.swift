@@ -298,6 +298,28 @@ import Testing
         }
     }
 
+    @Test func oneAccountsStaleOrPassedReadingDoesNotCarryOverToTheOther() throws {
+        let first = snapshot(fiveHour: nil, weekly: 58, email: "first@example.com")
+        let second = snapshot(fiveHour: nil, weekly: 57, weeklyReset: 3600, email: "second@example.com")
+        #expect(first.account != second.account)
+        func glyph(_ reading: CodexSnapshot, used: Bool, stale: Bool = false, after: TimeInterval = 0) throws -> String {
+            let value = try #require(CodexLiveActivityPresentation.state(
+                snapshot: reading, showFiveHour: true, showUsedQuota: used, stale: stale
+            ))
+            return display(value, stale: value.isStale, at: now.addingTimeInterval(after)).glyphName
+        }
+        let refresh = "arrow.triangle.2.circlepath"
+        for used in [false, true] {
+            #expect(try glyph(first, used: used, stale: true) == refresh)
+            #expect(try glyph(second, used: used) == "gauge.with.dots.needle.50percent")
+            #expect(try glyph(first, used: used) == "gauge.with.dots.needle.67percent")
+            // Only the second account's weekly window resets after an hour.
+            #expect(try glyph(second, used: used, after: 3599) == "gauge.with.dots.needle.50percent")
+            #expect(try glyph(second, used: used, after: 3600) == refresh)
+            #expect(try glyph(first, used: used, after: 3600) == "gauge.with.dots.needle.67percent")
+        }
+    }
+
     @Test func discreetActivityCarriesNoFiguresInAnyPresentation() {
         for stale in [false, true] {
             let value = display(state(five: 100, weekly: 99, discreet: true), stale: stale)
