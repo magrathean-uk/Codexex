@@ -116,6 +116,19 @@ final class MacLifecycleAndSourceTests: XCTestCase {
         XCTAssertEqual(heldAtTheEnd, 0)
     }
 
+    /// Leaves a scan held. Teardown blocks run in reverse order, so this one looks after the provider's own.
+    func testTheEndOfATestReleasesTheScansItHolds() async throws {
+        let created = OSAllocatedUnfairLock<QueuedLocalUsageProvider?>(initialState: nil)
+        addTeardownBlock {
+            let held = await created.withLock { $0 }?.heldCount
+            XCTAssertEqual(held, 0)
+        }
+        let provider = makeQueuedProvider()
+        created.withLock { $0 = provider }
+        _ = Task { await provider.fetchLocalUsageSummary() }
+        try await waitUntil { await provider.heldCount == 1 }
+    }
+
     // MARK: menu bar state
 
     func testSampleDataIsNamedInTheTitleTooltipAndVoiceOverValue() {
