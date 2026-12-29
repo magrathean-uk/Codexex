@@ -248,10 +248,11 @@ public enum CodexLocalUsageDirectoryReader {
         coverage: CodexLocalUsageCoverage,
         summaryOfSameEntries: CodexLocalUsageSummary? = nil
     ) -> CodexLocalUsageSummary {
+        let newestRecent = capturedAt.addingTimeInterval(CodexLocalUsageAggregator.futureTolerance)
         let configReport = CodexLocalConfigDoctor.report(
             hasSessionData: index.entries.isEmpty == false,
             sessionsPath: rootURL.path,
-            latestSessionActivityAt: index.entries.lazy.map(\.timestamp).max(),
+            latestSessionActivityAt: index.entries.lazy.map(\.timestamp).filter { $0 <= newestRecent }.max(),
             now: capturedAt
         )
         return CodexLocalUsageAggregator.snapshot(

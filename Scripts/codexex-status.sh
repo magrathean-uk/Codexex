@@ -7,15 +7,19 @@ max_files="${CODEXEX_STATUS_MAX_FILES:-120}"
 python3 -I - "$sessions_dir" "$max_files" <<'PY'
 import json
 import os
+import re
 import sys
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 root = sys.argv[1]
 try:
     max_files = max(1, int(sys.argv[2]))
 except Exception:
     max_files = 120
-today = datetime.now().date()
+now = datetime.now(timezone.utc)
+today = now.astimezone().date()
+# A clock may run a little ahead. A row from further ahead has a wrong time and is not recent.
+newest_recent = now + timedelta(minutes=5)
 totals = {
     "entries": 0,
     "unreadableEntries": 0,
@@ -29,10 +33,13 @@ totals = {
     "models": {},
     "sessions": {},
 }
+undated = datetime.min.replace(tzinfo=timezone.utc)
 latest_rate_limits = None
 latest_rate_limits_at = None
+latest_rate_limits_moment = undated
 latest_context_window_percent = None
 latest_context_window_at = None
+latest_context_window_moment = undated
 
 def iso_from_epoch(value):
     try:
@@ -73,6 +80,15 @@ def window_summary(window):
         "windowMinutes": number(window.get("window_minutes")),
         "resetsAt": iso_from_epoch(window.get("resets_at")),
     }
+
+def moment_of(stamp):
+    # Python before 3.11 reads only three or six decimals, and no Z.
+    text = re.sub(r"[.,]([0-9]+)", lambda match: "." + match.group(1)[:6].ljust(6, "0"), stamp)
+    text = re.sub(r"[Zz]$", "+00:00", text)
+    try:
+        return datetime.fromisoformat(text).astimezone(timezone.utc)
+    except (ValueError, OverflowError, OSError):
+        return None
 
 paths = []
 for base, _, files in os.walk(root):
@@ -210,17 +226,22 @@ for row in rows:
     if parent != row["sessionID"] and row["counts"] in parent_rows.get(parent, ()):
         continue
     # A resumed session is the newest file while its readings are still old, so the time
-    # of the reading decides. Codex writes it in one form that sorts as text.
+    # of the reading decides. A row without a readable time counts only when no other row has one.
     stamp = row["stamp"]
-    if row["contextWindow"] and stamp >= (latest_context_window_at or ""):
+    moment = moment_of(stamp)
+    rank = moment or undated
+    is_ahead = rank > newest_recent
+    if row["contextWindow"] and not is_ahead and rank >= latest_context_window_moment:
         try:
             latest_context_window_percent = min(100, (row["contextTokens"] / float(row["contextWindow"])) * 100)
             latest_context_window_at = stamp
+            latest_context_window_moment = rank
         except Exception:
             pass
-    if isinstance(row["rateLimits"], dict) and stamp >= (latest_rate_limits_at or ""):
+    if isinstance(row["rateLimits"], dict) and not is_ahead and rank >= latest_rate_limits_moment:
         latest_rate_limits = row["rateLimits"]
         latest_rate_limits_at = stamp
+        latest_rate_limits_moment = rank
     if row["isRepeated"]:
         continue
     project = os.path.basename(row["cwd"]) if row["cwd"] else None
@@ -245,14 +266,13 @@ for row in rows:
         session[name] += row[name]
     session["project"] = project or session["project"]
     session["model"] = model or session["model"]
-    if stamp:
-        try:
-            day = datetime.fromisoformat(stamp.replace("Z", "+00:00")).astimezone().date()
-        except Exception:
-            day = None
+    # Only a recent moment is turned into a local day: the earliest dates have none in some zones.
+    if moment and not is_ahead and moment > now - timedelta(days=8):
+        # Just after midnight on a clock that runs ahead is still today.
+        day = min(moment, now).astimezone().date()
         if day == today:
             totals["todayTokens"] += total
-        if day and (today - day).days < 7:
+        if (today - day).days < 7:
             totals["weekTokens"] += total
     if project is not None:
         totals["projects"][project] = totals["projects"].get(project, 0) + total
