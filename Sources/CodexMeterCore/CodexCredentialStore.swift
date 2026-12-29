@@ -577,7 +577,7 @@ public final class CodexCredentialCoordinator: @unchecked Sendable {
         do {
             refreshedTokens = try await lease.task.value
         } catch {
-            lock.withLock { removeRefreshLease(refreshToken: refreshToken, id: lease.id) }
+            _ = lock.withLock { removeRefreshLease(refreshToken: refreshToken, id: lease.id) }
             throw error
         }
         // A Keychain failure leaves the lease in place, so the next check saves these tokens

@@ -273,7 +273,6 @@ assert {row["id"]: row["totalTokens"] for row in status["sessionAutopsies"]} == 
 assert status["resetWindows"]["primary"]["usedPercent"] == 8, status
 PY
 
-# A row with a malformed part is left out and counted, and the rows around it stay.
 # A total that Codex leaves out is the input and the output together, so the summary is the same with and without it.
 mkdir "$tmp_dir/derived-sessions"
 python3 - "$repo_root/Scripts/codexex-status.sh" "$tmp_dir/derived-sessions" <<'PY'
@@ -411,6 +410,7 @@ for limit, expected in [(1, 4), (2, 7), (3, 9), (4, 10)]:
     status = json.loads(subprocess.check_output([script], env=env))
     assert status["totalTokens"] == expected, status
 PY
+# A row with a malformed part is left out and counted, and the rows around it stay.
 python3 - "$repo_root/Scripts/codexex-status.sh" "$tmp_dir/malformed" <<'PY'
 import json
 import os
