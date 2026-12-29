@@ -457,29 +457,6 @@ private struct CodexTokenRefreshLease: Sendable {
     let task: Task<CodexSignInTokens, Error>
 }
 
-private actor CodexTokenRefreshSingleFlight {
-    // Keyed by the refresh token, which may be used only once, so a new epoch joins a running refresh.
-    private var leases: [String: CodexTokenRefreshLease] = [:]
-
-    func lease(
-        refreshToken: String,
-        operation: @escaping @Sendable () async throws -> CodexSignInTokens
-    ) -> CodexTokenRefreshLease {
-        if let existing = leases[refreshToken] { return existing }
-        let lease = CodexTokenRefreshLease(
-            id: UUID(),
-            task: Task { try await operation() }
-        )
-        leases[refreshToken] = lease
-        return lease
-    }
-
-    func remove(refreshToken: String, id: UUID) {
-        guard leases[refreshToken]?.id == id else { return }
-        leases[refreshToken] = nil
-    }
-}
-
 private struct CodexPendingAuthOperationKey: Hashable, Sendable {
     let generation: UInt64
     let flowID: String
@@ -517,12 +494,16 @@ private actor CodexPendingAuthSingleFlight {
 /// only commit when the epoch captured before the request is still current.
 public final class CodexCredentialCoordinator: @unchecked Sendable {
     private let lock = NSLock()
-    private let tokenRefreshSingleFlight = CodexTokenRefreshSingleFlight()
+    /// Keyed by the refresh token, which may be used only once, so a new epoch joins a running refresh.
+    /// Read and written only under `lock`.
+    private var refreshLeases: [String: CodexTokenRefreshLease] = [:]
     private let pendingAuthSingleFlight = CodexPendingAuthSingleFlight()
     private let beginActivity: CodexActivity
     private var generation: UInt64 = 0
     /// Changes only when the saved sign-in is replaced or removed, not when its tokens are renewed.
     private var signIn: UInt64 = 0
+    /// Changes when a sign-in is begun or cancelled, which supersedes the checks that are under way.
+    private var pendingFlowEpoch: UInt64 = 0
 
     public init(beginActivity: @escaping CodexActivity = codexNoActivity) {
         self.beginActivity = beginActivity
@@ -558,6 +539,7 @@ public final class CodexCredentialCoordinator: @unchecked Sendable {
     public func beginPendingFlow(pendingStore: CodexPendingAuthStore) throws -> UInt64 {
         try lock.withLock {
             generation &+= 1
+            pendingFlowEpoch &+= 1
             try pendingStore.clear()
             return generation
         }
@@ -574,46 +556,57 @@ public final class CodexCredentialCoordinator: @unchecked Sendable {
         let endActivity = await beginActivity("Token refresh")
         defer { Task { await endActivity() } }
 
-        let startedSignIn = try lock.withLock { () throws -> UInt64? in
+        let refreshToken = originalTokens.refreshToken
+        // The check and the lease share one critical section. Between two, a running renewal could finish and
+        // drop its lease, and this caller would send the used refresh token again.
+        let started = try lock.withLock {
+            () throws -> (signIn: UInt64, pendingFlowEpoch: UInt64, lease: CodexTokenRefreshLease)? in
             guard generation == expectedGeneration, try store.load() == originalTokens else { return nil }
             if checksStore { try store.save(originalTokens) }
-            return signIn
+            if let running = refreshLeases[refreshToken] { return (signIn, pendingFlowEpoch, running) }
+            let lease = CodexTokenRefreshLease(id: UUID(), task: Task { try await operation(originalTokens) })
+            refreshLeases[refreshToken] = lease
+            return (signIn, pendingFlowEpoch, lease)
         }
-        guard let startedSignIn else { return .superseded }
-
-        let refreshToken = originalTokens.refreshToken
-        let lease = await tokenRefreshSingleFlight.lease(refreshToken: refreshToken) {
-            try await operation(originalTokens)
-        }
+        guard let started else { return .superseded }
+        let lease = started.lease
 
         let refreshedTokens: CodexSignInTokens
         do {
             refreshedTokens = try await lease.task.value
         } catch {
-            await tokenRefreshSingleFlight.remove(refreshToken: refreshToken, id: lease.id)
+            lock.withLock { removeRefreshLease(refreshToken: refreshToken, id: lease.id) }
             throw error
         }
         // A Keychain failure leaves the lease in place, so the next check saves these tokens
         // instead of sending a refresh token that has already been used.
-        let result = try lock.withLock { () throws -> CodexCredentialRefreshResult in
+        return try lock.withLock { () throws -> CodexCredentialRefreshResult in
             let current = try store.load()
+            if current == originalTokens { try store.save(refreshedTokens) }
+            // Nothing below can fail.
+            removeRefreshLease(refreshToken: refreshToken, id: lease.id)
             if current == refreshedTokens {
+                // Another caller saved them. A check from before a new epoch stays superseded.
+                guard pendingFlowEpoch == started.pendingFlowEpoch else { return .superseded }
                 return .ready(generation: generation, tokens: refreshedTokens)
             }
             guard current == originalTokens else {
                 // Signed out meanwhile, which revoked the old token: nobody will use the new one.
                 // Within the same sign-in another caller has saved a newer one, so this one stays valid.
-                if signIn != startedSignIn { revoke(refreshedTokens) }
+                if signIn != started.signIn { revoke(refreshedTokens) }
                 return .superseded
             }
-            try store.save(refreshedTokens)
             // Sample data or a cancelled sign-in began a new epoch: keep the tokens, but not this check.
             guard generation == expectedGeneration else { return .superseded }
             generation &+= 1
             return .ready(generation: generation, tokens: refreshedTokens)
         }
-        await tokenRefreshSingleFlight.remove(refreshToken: refreshToken, id: lease.id)
-        return result
+    }
+
+    /// Call only under `lock`.
+    private func removeRefreshLease(refreshToken: String, id: UUID) {
+        guard refreshLeases[refreshToken]?.id == id else { return }
+        refreshLeases[refreshToken] = nil
     }
 
     public func savePending(
@@ -775,6 +768,7 @@ public final class CodexCredentialCoordinator: @unchecked Sendable {
     public func cancelSignIn(pendingStore: CodexPendingAuthStore) throws {
         try lock.withLock {
             generation &+= 1
+            pendingFlowEpoch &+= 1
             try pendingStore.clear()
         }
     }
@@ -784,6 +778,7 @@ public final class CodexCredentialCoordinator: @unchecked Sendable {
         try lock.withLock {
             guard try Self.pending(flowID: flowID, store: pendingStore) != nil else { return }
             generation &+= 1
+            pendingFlowEpoch &+= 1
             try pendingStore.clear()
         }
     }
