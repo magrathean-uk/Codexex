@@ -454,24 +454,28 @@ final class CodexiOSPushRegistrationManager: CodexiOSPushRegistering {
                 self.endRegistrationRetries()
             } catch {
                 guard self.desiredStateVersion == stateVersion,
-                      self.defaults.bool(forKey: Self.enabledKey),
-                      self.pendingDeviceToken == token else {
+                      self.defaults.bool(forKey: Self.enabledKey) else {
                     return
                 }
-                self.scheduleRegistrationRetry(after: error)
+                let refusal = error as? RegistrationRefusal
+                let isLatestToken = self.pendingDeviceToken == token
+                // The waiting time of the relay holds for every token, so one that replaced this one waits as well.
+                // Any other failure concerns only the replaced token, and the newer one goes out next.
+                guard isLatestToken || refusal?.retryAfter != nil else { return }
+                self.scheduleRegistrationRetry(after: refusal, isLatestToken: isLatestToken)
+                guard self.pendingDeviceToken != nil else { return }
                 self.setRegistrationState(.pending)
             }
         }
     }
 
     /// Waits twice as long after each failure, up to an hour, and at least as long as the relay asks.
-    /// After a permanent refusal only a foreground entry or a new device token tries again.
-    private func scheduleRegistrationRetry(after error: any Error) {
+    /// After a permanent refusal of the latest token only a foreground entry or a new device token tries again.
+    private func scheduleRegistrationRetry(after refusal: RegistrationRefusal?, isLatestToken: Bool) {
         retryTask?.cancel()
         retryTask = nil
-        let refusal = error as? RegistrationRefusal
         registrationRetryNotBefore = refusal?.retryAfter
-        guard refusal?.isPermanent != true else { return }
+        guard refusal?.isPermanent != true || isLatestToken == false else { return }
         let backoff = min(registrationRetryDelay * (1 << registrationFailureCount), Duration.seconds(3_600))
         registrationFailureCount = min(registrationFailureCount + 1, 7)
         let delay = max(backoff, Duration.seconds(refusal?.retryAfter?.timeIntervalSinceNow ?? 0))
