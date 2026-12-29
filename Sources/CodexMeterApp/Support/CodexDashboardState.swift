@@ -60,29 +60,21 @@ struct CodexDashboardState {
         self.snapshot = snapshot
         lastUpdatedAt = snapshot.capturedAt
         lastError = nil
-        usageHistory = historyState.samples
-        usageHistoryFailure = historyState.failure
-        unassignedHistoryCount = historyState.unassignedCount
-        usageInsights = historyState.insights
+        setHistory(historyState)
     }
 
-    mutating func clearSnapshot(
-        keepHistory: Bool = true,
-        keepLocalUsage: Bool = true,
-        now: Date = Date()
-    ) {
+    /// The displayed series belongs to the account being cleared. Stored readings stay on disk.
+    mutating func clearSnapshot(keepLocalUsage: Bool = true) {
         snapshot = nil
         lastUpdatedAt = nil
         lastError = nil
-        if keepHistory == false {
-            usageHistory = []
-            usageHistoryFailure = nil
-            unassignedHistoryCount = 0
-        }
+        usageHistory = []
+        usageHistoryFailure = nil
+        unassignedHistoryCount = 0
         if keepLocalUsage == false {
             clearLocalUsage()
         }
-        refreshInsights(now: now)
+        refreshInsights()
     }
 
     mutating func clearLocalUsage() {

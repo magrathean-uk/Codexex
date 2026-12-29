@@ -15,11 +15,6 @@ extension CodexLocalUsageProviding {
 enum CodexLocalUsageFetchResult: Sendable, Equatable {
     case available(CodexLocalUsageSummary)
     case unavailable(String)
-
-    var summary: CodexLocalUsageSummary? {
-        guard case .available(let summary) = self else { return nil }
-        return summary
-    }
 }
 
 struct CodexLocalUsageProvider: CodexLocalUsageProviding {
