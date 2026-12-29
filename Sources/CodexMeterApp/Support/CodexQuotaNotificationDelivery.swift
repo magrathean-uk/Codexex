@@ -30,6 +30,9 @@ extension CodexQuotaNotificationDelivering {
 }
 
 final class CodexUserNotificationDelivery: CodexQuotaNotificationDelivering, @unchecked Sendable {
+    /// Where a request carries its fingerprint, so the app can ask later which reset it is for.
+    static let fingerprintKey = "fingerprint"
+
     private let centerProvider: @Sendable () -> UNUserNotificationCenter
 
     init(centerProvider: @escaping @Sendable () -> UNUserNotificationCenter = { .current() }) {
@@ -100,6 +103,37 @@ final class CodexUserNotificationDelivery: CodexQuotaNotificationDelivering, @un
         let center = centerProvider()
         center.removeAllPendingNotificationRequests()
         center.removeAllDeliveredNotifications()
+    }
+
+    /// What macOS holds under one name, waiting or already shown. A request of an earlier version carries no
+    /// fingerprint and is left out.
+    func heldFingerprints(identifier: String) async -> [String] {
+        let center = centerProvider()
+        // The waiting ones first: a reminder that is shown between the two questions is then still found.
+        let pending = await pendingFingerprints(identifier: identifier, center: center)
+        return await pending + deliveredFingerprints(identifier: identifier, center: center)
+    }
+
+    private func pendingFingerprints(identifier: String, center: UNUserNotificationCenter) async -> [String] {
+        await withCheckedContinuation { continuation in
+            center.getPendingNotificationRequests { requests in
+                continuation.resume(returning: Self.fingerprints(in: requests, identifier: identifier))
+            }
+        }
+    }
+
+    private func deliveredFingerprints(identifier: String, center: UNUserNotificationCenter) async -> [String] {
+        await withCheckedContinuation { continuation in
+            center.getDeliveredNotifications { notifications in
+                continuation.resume(
+                    returning: Self.fingerprints(in: notifications.map(\.request), identifier: identifier))
+            }
+        }
+    }
+
+    private static func fingerprints(in requests: [UNNotificationRequest], identifier: String) -> [String] {
+        requests.filter { $0.identifier == identifier }
+            .compactMap { $0.content.userInfo[fingerprintKey] as? String }
     }
 
     /// Never asks: an unanswered prompt would hold the refresh that waits for this delivery.
