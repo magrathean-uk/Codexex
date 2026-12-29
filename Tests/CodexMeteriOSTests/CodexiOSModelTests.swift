@@ -1411,12 +1411,22 @@ final class CodexiOSModelTests: XCTestCase {
         let defaults = makeDefaults()
         defaults.set(true, forKey: CodexiOSSettingsKeys.hasCompletedOnboarding)
         let service = StubCodexiOSService()
-        let model = CodexiOSModel.forTests(service: service, defaults: defaults, historyStore: history)
+        var stateAtWebsiteCleanup: [(signOuts: Int, historyExists: Bool)] = []
+        let model = CodexiOSModel.forTests(
+            service: service, defaults: defaults, historyStore: history,
+            clearWebsiteData: {
+                stateAtWebsiteCleanup.append((
+                    await service.signOutCallCount(), fileManager.fileExists(atPath: fileURL.path)))
+            }
+        )
 
         await model.resetApp()
         let signOutCount = await service.signOutCallCount()
 
         XCTAssertEqual(signOutCount, 1)
+        XCTAssertEqual(stateAtWebsiteCleanup.count, 1)
+        XCTAssertEqual(stateAtWebsiteCleanup.first?.signOuts, 1, "the sign-in goes first")
+        XCTAssertEqual(stateAtWebsiteCleanup.first?.historyExists, true, "the history goes last")
         XCTAssertFalse(fileManager.fileExists(atPath: fileURL.path))
         XCTAssertNil(defaults.object(forKey: CodexiOSSettingsKeys.hasCompletedOnboarding))
         XCTAssertEqual(model.liveAccountState, .signedOut)
@@ -1433,16 +1443,19 @@ final class CodexiOSModelTests: XCTestCase {
         _ = await history.append(snapshot: CodexiOSPreviewData.snapshot(), now: Date())
         let defaults = makeDefaults()
         defaults.set(true, forKey: CodexiOSSettingsKeys.hasCompletedOnboarding)
+        var websiteCleanups = 0
         let model = CodexiOSModel.forTests(
             service: StubCodexiOSService(signOutHandler: {
                 throw CodexiOSError.secureStoreFailure("Keychain deletion failed.")
             }),
             defaults: defaults,
-            historyStore: history
+            historyStore: history,
+            clearWebsiteData: { websiteCleanups += 1 }
         )
 
         await model.resetApp()
 
+        XCTAssertEqual(websiteCleanups, 1)
         XCTAssertEqual(model.liveAccountState, .unavailable)
         XCTAssertEqual(model.errorMessage, "Some local data could not be deleted. Keychain deletion failed.")
         XCTAssertEqual(model.resetFailureMessage, model.errorMessage)
@@ -1472,17 +1485,20 @@ final class CodexiOSModelTests: XCTestCase {
             loadConsent: { false }, persistConsent: { _ in },
             loadDeletionPending: { false }, persistDeletionPending: { defaults.set($0, forKey: pendingKey) })
         let service = StubCodexiOSService()
+        var websiteCleanups = 0
         let model = CodexiOSModel.forTests(
             service: service,
             defaults: defaults,
             historyStore: history,
             apiMonitor: api,
-            openURLAction: { _ in false }
+            openURLAction: { _ in false },
+            clearWebsiteData: { websiteCleanups += 1 }
         )
         XCTAssertTrue(model.previewModeEnabled)
 
         await model.resetApp()
 
+        XCTAssertEqual(websiteCleanups, 1)
         XCTAssertEqual(deletionAttempts, 1, "Reset must attempt the injected API store even while Preview was active.")
         XCTAssertTrue(api.deletionPending)
         XCTAssertTrue(defaults.bool(forKey: pendingKey), "The next launch must finish the removal.")
@@ -1641,6 +1657,7 @@ extension CodexiOSModel {
         apiMonitor: OpenAIMonitorModel = makeIsolatedMonitor(),
         openURLAction: @escaping CodexiOSOpenURLAction = { _ in true },
         copyTextAction: @escaping CodexiOSCopyTextAction = { _ in },
+        clearWebsiteData: @escaping @MainActor () async -> Void = {},
         now: @escaping @MainActor () -> Date = { Date() }
     ) -> CodexiOSModel {
         CodexiOSModel(
@@ -1655,6 +1672,7 @@ extension CodexiOSModel {
             apiMonitor: apiMonitor,
             openURLAction: openURLAction,
             copyTextAction: copyTextAction,
+            clearWebsiteData: clearWebsiteData,
             now: now
         )
     }
