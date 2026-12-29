@@ -387,6 +387,45 @@ final class CodexLocalUsageCoreTests: XCTestCase {
         }
     }
 
+    func testInvalidDescriptiveFieldsDoNotHideTheUsageOfTheirRow() throws {
+        // A row with every field readable stands before the row with the invalid ones.
+        let good = usageRow(
+            second: 1,
+            tokens: 11,
+            info: #","model_context_window":100"#,
+            payload: #","turn_id":"turn-1","session_id":"session-1","cwd":"/Users/me/App","model":"model-1""#
+        )
+        for invalid in ["7", "true", "{}", "[]", #""wide""#, "1.5"] {
+            // A string is a valid name, and a whole number is a valid window.
+            let name = invalid.hasPrefix("\"") ? "7" : invalid
+            let window = invalid == "7" ? "false" : invalid
+            let rows = [
+                #"{"type":"session_meta","payload":{"id":\#(name),"forked_from_id":\#(name),"cwd":\#(name)}}"#,
+                #"{"type":"turn_context","payload":{"type":\#(name),"turn_id":\#(name),"cwd":\#(name),"model":\#(name)}}"#,
+                good,
+                usageRow(
+                    second: 2,
+                    tokens: 17,
+                    info: #","model_context_window":\#(window)"#,
+                    payload: #","turn_id":\#(name),"session_id":\#(name),"cwd":\#(name),"model":\#(name)"#
+                )
+            ]
+
+            let entries = try CodexLocalUsageTranscriptParser.entries(
+                from: Data(rows.joined(separator: "\n").utf8),
+                sourcePath: "/tmp/invalid.jsonl"
+            )
+
+            XCTAssertEqual(entries.map(\.tokens.totalTokens), [11, 17], invalid)
+            // An unreadable window leaves the context unavailable, not at zero.
+            XCTAssertEqual(entries.map { $0.rateLimits?.contextWindowPercent }, [11, nil], invalid)
+            XCTAssertEqual(entries.map(\.sessionID), ["session-1", "invalid"], invalid)
+            XCTAssertEqual(entries.map(\.projectPath), ["/Users/me/App", nil], invalid)
+            XCTAssertEqual(entries.map(\.model), ["model-1", "unknown"], invalid)
+            XCTAssertEqual(entries.map(\.turnID), ["turn-1", nil], invalid)
+        }
+    }
+
     func testReadablePartsOfALimitStayWhenAnotherPartIsUnreadable() throws {
         let limits = #"{"primary":{"used_percent":40,"window_minutes":"300","resets_at":[]},"secondary":{"used_percent":"7"},"plan_type":"pro"}"#
         // Limits that cannot be read at all in the payload do not hide those next to it.

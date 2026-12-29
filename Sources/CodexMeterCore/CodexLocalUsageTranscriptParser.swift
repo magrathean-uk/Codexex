@@ -51,25 +51,25 @@ private extension CodexLocalUsageParserState {
         if raw.type == "session_meta" {
             // A forked session starts with its own header; the history it copies repeats the parent's.
             guard sessionID == nil else { return nil }
-            sessionID = raw.payload.id?.boundedNonEmpty(maxCharacters: 512)
-            forkedFromID = raw.payload.forkedFromID?.boundedNonEmpty(maxCharacters: 512)
-            projectPath = raw.payload.cwd?.boundedNonEmpty(maxCharacters: 1_024) ?? projectPath
+            sessionID = raw.payload.id?.value?.boundedNonEmpty(maxCharacters: 512)
+            forkedFromID = raw.payload.forkedFromID?.value?.boundedNonEmpty(maxCharacters: 512)
+            projectPath = raw.payload.cwd?.value?.boundedNonEmpty(maxCharacters: 1_024) ?? projectPath
             return nil
         }
 
         if raw.type == "turn_context" {
-            let nextTurnID = raw.payload.turnID?.boundedNonEmpty(maxCharacters: 512) ?? turnID
+            let nextTurnID = raw.payload.turnID?.value?.boundedNonEmpty(maxCharacters: 512) ?? turnID
             if nextTurnID != turnID {
                 currentTurnCommandCount = 0
             }
             turnID = nextTurnID
-            projectPath = raw.payload.cwd?.boundedNonEmpty(maxCharacters: 1_024) ?? projectPath
-            model = raw.payload.model?.boundedNonEmpty(maxCharacters: 256) ?? model
+            projectPath = raw.payload.cwd?.value?.boundedNonEmpty(maxCharacters: 1_024) ?? projectPath
+            model = raw.payload.model?.value?.boundedNonEmpty(maxCharacters: 256) ?? model
             return nil
         }
 
-        if raw.payload.type == "exec_command_end",
-           let currentTurn = raw.payload.turnID?.boundedNonEmpty(maxCharacters: 512) ?? turnID {
+        if raw.payload.type?.value == "exec_command_end",
+           let currentTurn = raw.payload.turnID?.value?.boundedNonEmpty(maxCharacters: 512) ?? turnID {
             if currentTurn != turnID {
                 turnID = currentTurn
                 currentTurnCommandCount = 0
@@ -78,7 +78,7 @@ private extension CodexLocalUsageParserState {
             return nil
         }
 
-        guard raw.payload.type == "token_count",
+        guard raw.payload.type?.value == "token_count",
               let timestamp = parseDate(raw.timestamp),
               let usage = raw.payload.info?.lastTokenUsage,
               usage.hasAnyTokens else {
@@ -95,20 +95,20 @@ private extension CodexLocalUsageParserState {
             return nil
         }
 
-        let entryTurnID = raw.payload.turnID?.boundedNonEmpty(maxCharacters: 512) ?? turnID
-        let entrySessionID = raw.payload.sessionID?.boundedNonEmpty(maxCharacters: 512)
+        let entryTurnID = raw.payload.turnID?.value?.boundedNonEmpty(maxCharacters: 512) ?? turnID
+        let entrySessionID = raw.payload.sessionID?.value?.boundedNonEmpty(maxCharacters: 512)
             ?? sessionID
             ?? sessionIDFromSourcePath(sourcePath)
             ?? "\(sourcePath)#\(lineNumber)"
-        let entryProjectPath = raw.payload.cwd?.boundedNonEmpty(maxCharacters: 1_024) ?? projectPath
-        let entryModel = raw.payload.model?.boundedNonEmpty(maxCharacters: 256) ?? model ?? "unknown"
+        let entryProjectPath = raw.payload.cwd?.value?.boundedNonEmpty(maxCharacters: 1_024) ?? projectPath
+        let entryModel = raw.payload.model?.value?.boundedNonEmpty(maxCharacters: 256) ?? model ?? "unknown"
         var commandCount = 0
         if entryTurnID == turnID {
             // The summaries add up all rows, so a command belongs to one row only.
             commandCount = currentTurnCommandCount
             currentTurnCommandCount = 0
         }
-        let contextWindowPercent = raw.payload.info?.modelContextWindow.flatMap { window -> Double? in
+        let contextWindowPercent = raw.payload.info?.modelContextWindow?.value.flatMap { window -> Double? in
             guard window > 0 else { return nil }
             return min(100, (Double(usage.contextTokens) / Double(window)) * 100)
         }
@@ -151,7 +151,8 @@ private extension CodexLocalUsageParserState {
 
 }
 
-/// An optional value that must not make the whole line unreadable. Nil when it has another type.
+/// An optional value that must not make the whole line, and the usage on it, unreadable.
+/// Nil when it has another type.
 private struct Readable<Value: Decodable>: Decodable {
     let value: Value?
 
@@ -183,24 +184,24 @@ private struct RawLine: Decodable {
 }
 
 private struct RawPayload: Decodable {
-    let id: String?
-    let type: String?
-    let sessionID: String?
-    let forkedFromID: String?
-    let turnID: String?
-    let cwd: String?
-    let model: String?
+    let id: Readable<String>?
+    let type: Readable<String>?
+    let sessionID: Readable<String>?
+    let forkedFromID: Readable<String>?
+    let turnID: Readable<String>?
+    let cwd: Readable<String>?
+    let model: Readable<String>?
     let info: RawInfo?
     let rateLimits: Readable<RawRateLimits>?
 
     init(
-        id: String? = nil,
-        type: String? = nil,
-        sessionID: String? = nil,
-        forkedFromID: String? = nil,
-        turnID: String? = nil,
-        cwd: String? = nil,
-        model: String? = nil,
+        id: Readable<String>? = nil,
+        type: Readable<String>? = nil,
+        sessionID: Readable<String>? = nil,
+        forkedFromID: Readable<String>? = nil,
+        turnID: Readable<String>? = nil,
+        cwd: Readable<String>? = nil,
+        model: Readable<String>? = nil,
         info: RawInfo? = nil,
         rateLimits: Readable<RawRateLimits>? = nil
     ) {
@@ -231,7 +232,7 @@ private struct RawPayload: Decodable {
 private struct RawInfo: Decodable {
     let lastTokenUsage: RawTokenUsage?
     let totalTokenUsage: RawTokenUsage?
-    let modelContextWindow: Int?
+    let modelContextWindow: Readable<Int>?
 
     enum CodingKeys: String, CodingKey {
         case lastTokenUsage = "last_token_usage"
