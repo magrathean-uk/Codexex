@@ -440,14 +440,15 @@ final class MacLifecycleAndSourceTests: XCTestCase {
 
     /// A check still saves its reading while the person resets the app.
     func testAResetWaitsForAHistoryWriteAndNothingComesBackAfterIt() async throws {
-        for step in HeldFileManager.Step.allCases {
+        for step in HistoryWriteGate.Step.allCases {
             let (folder, files) = try makeHistoryFolder(holding: step)
+            defer { files.release() }
             defer { try? FileManager.default.removeItem(at: folder) }
             let suite = "MacResetTests.\(UUID().uuidString)"
             let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
             defer { defaults.removePersistentDomain(forName: suite) }
             let repository = CodexHistoryRepository(store: CodexUsageHistoryStore(
-                fileManager: files, fileURL: folder.appendingPathComponent("usage-history.json")))
+                fileManager: HeldFileManager(gate: files), fileURL: folder.appendingPathComponent("usage-history.json")))
             let provider = makeQueuedProvider()
             let snapshot = currentSnapshot()
             let model = makeIsolatedModel(
@@ -493,7 +494,7 @@ final class MacLifecycleAndSourceTests: XCTestCase {
         let (folder, files) = try makeHistoryFolder(holding: nil)
         defer { try? FileManager.default.removeItem(at: folder) }
         let repository = CodexHistoryRepository(store: CodexUsageHistoryStore(
-            fileManager: files, fileURL: folder.appendingPathComponent("usage-history.json")))
+            fileManager: HeldFileManager(gate: files), fileURL: folder.appendingPathComponent("usage-history.json")))
         let snapshot = currentSnapshot()
         let model = makeIsolatedModel(
             service: LockedSignOutService(snapshot: snapshot),
@@ -517,7 +518,7 @@ final class MacLifecycleAndSourceTests: XCTestCase {
         let (folder, files) = try makeHistoryFolder(holding: .folder)
         defer { try? FileManager.default.removeItem(at: folder) }
         let file = folder.appendingPathComponent("usage-history.json")
-        let repository = CodexHistoryRepository(store: CodexUsageHistoryStore(fileManager: files, fileURL: file))
+        let repository = CodexHistoryRepository(store: CodexUsageHistoryStore(fileManager: HeldFileManager(gate: files), fileURL: file))
         let snapshot = currentSnapshot()
         let service = SingleAnswerService(snapshot: snapshot)
         let model = makeIsolatedModel(
@@ -590,13 +591,13 @@ final class MacLifecycleAndSourceTests: XCTestCase {
             capturedAt: Date(), executablePath: base.executablePath, account: base.account, limits: base.limits)
     }
 
-    private func makeHistoryFolder(holding step: HeldFileManager.Step?) throws -> (URL, HeldFileManager) {
+    private func makeHistoryFolder(holding step: HistoryWriteGate.Step?) throws -> (URL, HistoryWriteGate) {
         let folder = FileManager.default.temporaryDirectory
             .appendingPathComponent("MacReset-\(UUID().uuidString)", isDirectory: true)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         // Replacing a damaged file is a write that passes through the file manager.
         if step == .write { try Data("damaged".utf8).write(to: folder.appendingPathComponent("usage-history.json")) }
-        return (folder, HeldFileManager(holding: step))
+        return (folder, HistoryWriteGate(holding: step))
     }
 
     func testFinishedResetClearsPresentationAndKeepsUpdatesStopped() async {
@@ -797,7 +798,7 @@ final class MacLifecycleAndSourceTests: XCTestCase {
 }
 
 /// Holds the thread that uses the history file until the test releases it.
-private final class HeldFileManager: FileManager, @unchecked Sendable {
+private final class HistoryWriteGate: Sendable {
     /// Before the folder is created, or in the middle of a write.
     enum Step: CaseIterable { case folder, write }
 
@@ -808,12 +809,11 @@ private final class HeldFileManager: FileManager, @unchecked Sendable {
     /// Holds the first call of this step. Nil holds nothing.
     init(holding step: Step?) {
         state = OSAllocatedUnfairLock(initialState: (step, false))
-        super.init()
     }
 
     func release() { gate.signal() }
 
-    private func hold(_ step: Step) {
+    func hold(_ step: Step) {
         let holds = state.withLock { state in
             guard state.step == step else { return false }
             state = (nil, true)
@@ -821,16 +821,25 @@ private final class HeldFileManager: FileManager, @unchecked Sendable {
         }
         if holds { gate.wait() }
     }
+}
+
+private final class HeldFileManager: FileManager, @unchecked Sendable {
+    private let gate: HistoryWriteGate
+
+    init(gate: HistoryWriteGate) {
+        self.gate = gate
+        super.init()
+    }
 
     override func createDirectory(
         at url: URL, withIntermediateDirectories createIntermediates: Bool, attributes: [FileAttributeKey: Any]? = nil
     ) throws {
-        hold(.folder)
+        gate.hold(.folder)
         try super.createDirectory(at: url, withIntermediateDirectories: createIntermediates, attributes: attributes)
     }
 
     override func linkItem(at srcURL: URL, to dstURL: URL) throws {
-        hold(.write)
+        gate.hold(.write)
         try super.linkItem(at: srcURL, to: dstURL)
     }
 }
