@@ -599,8 +599,12 @@ struct OpenAIMonitorSavedCredentialTests {
         monitor.refresh()
         #expect(!monitor.hasKey && !monitor.isValidated && !monitor.canContinue && !monitor.isRefreshing)
         #expect(monitor.balance == nil && monitor.balanceError == nil && monitor.report == nil && monitor.error == nil)
-        #expect(monitor.validatedAt == nil && monitor.lastTriedAt == nil && monitor.organizationID == nil)
+        #expect(monitor.validatedAt == nil && monitor.organizationID == nil)
         #expect(monitor.connectionStatus.phase == .notConnected)
+        // Later automatic checks look for it again, but not before the chosen interval.
+        #expect(monitor.credentialWentMissing && monitor.canCheckBalance && monitor.lastTriedAt == now)
+        monitor.disconnect()
+        #expect(!monitor.credentialWentMissing && !monitor.canCheckBalance)
     }
 
     @Test func lockedCredentialKeepsTheReadingAndARestoredOneIsCheckedAgain() async {
@@ -653,7 +657,11 @@ struct OpenAIMonitorSavedCredentialTests {
         await monitor.waitForPendingRequest()
         monitor.refresh(automatic: true)
         #expect(monitor.error == OpenAIAPIError.unauthorized.localizedDescription)
-        #expect(!monitor.canContinue && monitor.replacementError == nil)
+        #expect(!monitor.canContinue && monitor.replacementError == nil && !monitor.credentialWentMissing)
+        // Leaving sample data finds nothing either, and nothing was ever saved, so no later check has to look.
+        monitor.setPreview(true)
+        monitor.setPreview(false)
+        #expect(!monitor.credentialWentMissing)
     }
 
     @Test func explicitDisconnectNeverPicksACredentialUpAgain() async {

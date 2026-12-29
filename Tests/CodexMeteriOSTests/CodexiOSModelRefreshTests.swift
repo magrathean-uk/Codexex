@@ -185,6 +185,48 @@ final class CodexiOSModelRefreshTests: XCTestCase {
         }
     }
 
+    func testAutomaticChecksLookForAMissingCredentialAtTheChosenInterval() async {
+        let clock = SteppedTestClock(start)
+        let interval: TimeInterval = 3_600
+        let requests = LockedCounter()
+        var reads = 0
+        var saved: OpenAIAPICredential? = .init(key: "sk-test-saved", kind: .regular)
+        let api = OpenAIMonitorModel(client: OpenAIAPIClient(transport: { request in
+            requests.increment()
+            return (Data(#"{"data":[]}"#.utf8), HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!)
+        }), load: { reads += 1; return saved }, persist: { _ in }, delete: {},
+            loadConsent: { false }, persistConsent: { _ in }, clock: { MainActor.assumeIsolated { clock.date } })
+        let defaults = makeDefaults()
+        defaults.set(Int(interval), forKey: CodexiOSSettingsKeys.refreshIntervalSeconds)
+        // Signed out of ChatGPT, so only the API connection can make a check due.
+        let model = makeModel(service: StubCodexiOSService(outcomeHandler: { .signedOut }), defaults: defaults, api: api, clock: clock)
+        await model.refresh()
+        await api.waitForPendingRequest()
+        XCTAssertEqual(requests.value, 1)
+
+        saved = nil
+        clock.date += interval
+        await model.refreshDueSources()
+        XCTAssertFalse(api.hasKey)
+        XCTAssertTrue(model.canAutoRefresh)
+
+        // It comes back, but the Keychain is not read again before the interval has passed.
+        saved = .init(key: "sk-test-restored", kind: .regular)
+        let readsSoFar = reads
+        clock.date += interval - 1
+        await model.refreshDueSources()
+        XCTAssertEqual(reads, readsSoFar)
+        clock.date += 1
+        await model.refreshDueSources()
+        await api.waitForPendingRequest()
+        XCTAssertTrue(api.hasKey && api.isValidated)
+        XCTAssertEqual(requests.value, 2)
+
+        // A disconnect is final.
+        api.disconnect()
+        XCTAssertFalse(model.canAutoRefresh)
+    }
+
     func testLeavingSampleDataDuringACheckAsksAgainOnceThatCheckHasEnded() async throws {
         let gate = SnapshotFetchGate()
         let answer = reading(at: start, used: 20)

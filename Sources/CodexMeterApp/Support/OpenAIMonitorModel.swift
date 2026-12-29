@@ -29,6 +29,8 @@ final class OpenAIMonitorModel {
     /// When the saved connection was last tried, also when the check failed or could not send a request.
     /// A locked key or a cancelled check does not count, so the source stays due.
     private(set) var lastTriedAt: Date?
+    /// A credential that was saved is gone. It may come back, for example from a backup, so later checks look again.
+    private(set) var credentialWentMissing = false
     private(set) var unofficialBalanceEnabled = false
     /// The kind being verified while a replacement is pending; the saved connection is unchanged until it succeeds.
     private(set) var pendingReplacementKind: OpenAIAPIKeyKind?
@@ -52,8 +54,6 @@ final class OpenAIMonitorModel {
     private var consentRevokedInSession = false
     /// The text of the last failed read of the saved credential.
     private var readFailure: String?
-    /// The saved credential was gone at the last read. It may come back, for example from a backup, so later checks look again.
-    private var credentialWentMissing = false
     /// The one task that ends the notice, and when it wakes.
     private var noticeTask: Task<Void, Never>?
     private var noticeWake: ContinuousClock.Instant?
@@ -109,8 +109,8 @@ final class OpenAIMonitorModel {
     var needsReconnect: Bool { hasKey && keyKind == .billingSession && (wasRefused || !unofficialBalanceEnabled) }
     /// The key exists but could not be read while the device was locked, which says nothing about the last reading.
     var keyIsLocked: Bool { error == OpenAIAPICredentialStore.CredentialError.locked.localizedDescription }
-    /// Whether a check can return the dollars remaining. A locked key has an unknown kind, so it counts as one that can.
-    var canCheckBalance: Bool { unofficialBalanceEnabled && (keyIsLocked || (hasKey && keyKind == .billingSession)) }
+    /// Whether a check can return the dollars remaining. A locked or missing key has an unknown kind, so it counts as one that can.
+    var canCheckBalance: Bool { unofficialBalanceEnabled && (keyIsLocked || credentialWentMissing || (hasKey && keyKind == .billingSession)) }
     var organizationText: String { organizationID.map { "Organization: \($0)" } ?? "Default billing organization" }
     /// Shown before unofficial balance access is enabled.
     var unofficialBalanceWarning: String { Self.unofficialBalanceRisk + (billingSignInImpact.map { "\n\n" + $0 } ?? "") }
@@ -164,9 +164,12 @@ final class OpenAIMonitorModel {
     private func adoptMissingCredential() {
         // Without a connection, any other text is about a first key that was refused, which this read does not settle.
         let entryError = hasKey || error == readFailure ? nil : error
+        let wasSaved = hasKey || credentialWentMissing || readFailure != nil
         clearConnection()
         error = entryError
-        credentialWentMissing = true
+        credentialWentMissing = wasSaved
+        // Looking counts as a try, so the next look waits for the chosen interval.
+        lastTriedAt = clock()
     }
     private func showReadFailure(_ failure: any Error) {
         readFailure = failure.localizedDescription

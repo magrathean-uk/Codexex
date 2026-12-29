@@ -218,8 +218,8 @@ final class CodexiOSModel {
         return canCheckQuotaAutomatically || hasAPIKey
     }
 
-    /// A key that was locked when the app started is there, but was not read yet.
-    private var hasAPIKey: Bool { apiMonitor.hasKey || apiMonitor.keyIsLocked }
+    /// A key that was locked when the app started is there, but was not read yet. One that went missing may be back.
+    private var hasAPIKey: Bool { apiMonitor.hasKey || apiMonitor.keyIsLocked || apiMonitor.credentialWentMissing }
 
     private var canCheckQuotaAutomatically: Bool {
         isSignedIn || isAccountCheckMissing
@@ -1501,7 +1501,7 @@ final class CodexiOSModel {
     }
 
     private var hasWidgetRefreshSource: Bool {
-        snapshot != nil || apiMonitor.hasKey
+        snapshot != nil || apiMonitor.hasKey || apiMonitor.credentialWentMissing
             || (apiMonitor.error != nil && widgetPublisher.currentSnapshot()?.apiRemainingUSD != nil)
             || hasUnconfirmedWidgetQuota
     }
