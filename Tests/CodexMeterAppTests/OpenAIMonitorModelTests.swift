@@ -103,6 +103,7 @@ struct OpenAIMonitorLifecycleTests {
 
     @Test func standardKeyIsPersistedOnlyAfterSuccessfulReadOnlyValidation() async {
         let gate = OpenAIMonitorTestGate()
+        defer { await gate.close() }
         var saved: OpenAIAPICredential?
         let monitor = OpenAIMonitorModel(client: OpenAIAPIClient { request in
             #expect(request.url?.path == "/v1/models")
@@ -185,6 +186,7 @@ struct OpenAIMonitorLifecycleTests {
 
     @Test func enteringPreviewWhileValidationWaitsPreventsPersistence() async {
         let gate = OpenAIMonitorTestGate()
+        defer { await gate.close() }
         var saved: OpenAIAPICredential?
         let monitor = OpenAIMonitorModel(client: OpenAIAPIClient { request in
             let data = await gate.responseData()
@@ -202,6 +204,7 @@ struct OpenAIMonitorLifecycleTests {
 
     @Test func disconnectWhileValidationWaitsPreventsPersistence() async {
         let gate = OpenAIMonitorTestGate()
+        defer { await gate.close() }
         var saved: OpenAIAPICredential?
         let monitor = OpenAIMonitorModel(client: OpenAIAPIClient { request in
             let data = await gate.responseData()
@@ -281,6 +284,7 @@ struct OpenAIMonitorLifecycleTests {
 
     @Test func withdrawalWhileBalanceWaitsCannotPublishOrPersistItsResult() async {
         let gate = OpenAIMonitorTestGate()
+        defer { await gate.close() }
         var consent = false
         var saved: OpenAIAPICredential?
         let monitor = OpenAIMonitorModel(client: OpenAIAPIClient { request in
@@ -300,6 +304,7 @@ struct OpenAIMonitorLifecycleTests {
 
     @Test func withdrawalDuringPublicValidationPreventsLaterPrivateRequest() async {
         let gate = OpenAIMonitorTestGate()
+        defer { await gate.close() }
         var consent = false
         var saved: OpenAIAPICredential?
         let monitor = OpenAIMonitorModel(client: OpenAIAPIClient { request in
@@ -432,6 +437,7 @@ struct OpenAIMonitorLifecycleTests {
 
     @Test func disconnectDuringAReplacementEndsItsVerifyingState() async {
         let gate = OpenAIMonitorTestGate()
+        defer { await gate.close() }
         let monitor = OpenAIMonitorModel(client: OpenAIAPIClient { request in
             _ = await gate.responseData()
             return modelsResponse(request)
@@ -507,17 +513,102 @@ private actor OpenAIMonitorRequestCounter {
     func increment() { count += 1 }
 }
 
+/// Holds the one request of a test until the test answers it. A missing or second request is a failure of the test,
+/// never a hang: `waitForRequest()` gives up, and from then on every request is answered at once with nothing.
 private actor OpenAIMonitorTestGate {
-    private var continuation: CheckedContinuation<Data, Never>?
+    static let missing = "No request arrived in time."
+    static let duplicate = "A second request arrived."
+    private var held: CheckedContinuation<Data, Never>?
+    private var hasRequest = false
+    private var isClosed = false
+
+    /// A cancelled request stays held as well, because a real answer can still arrive after the cancel.
     func responseData() async -> Data {
-        await withCheckedContinuation { continuation = $0 }
+        guard isClosed == false else { return Data() }
+        guard hasRequest == false else {
+            Issue.record(Comment(rawValue: Self.duplicate))
+            return Data()
+        }
+        hasRequest = true
+        return await withCheckedContinuation { held = $0 }
     }
-    func waitForRequest() async {
-        while continuation == nil { await Task.yield() }
+
+    /// False when no request came before the timeout or before the caller was cancelled.
+    @discardableResult
+    func waitForRequest(timeout: Duration = .seconds(10)) async -> Bool {
+        let deadline = ContinuousClock.now + timeout
+        while hasRequest == false {
+            guard Task.isCancelled == false, ContinuousClock.now < deadline else {
+                close()
+                if Task.isCancelled == false { Issue.record(Comment(rawValue: Self.missing)) }
+                return false
+            }
+            try? await Task.sleep(for: .milliseconds(1))
+        }
+        return true
     }
+
     func complete(data: Data = Data(#"{"data":[]}"#.utf8)) {
-        continuation?.resume(returning: data)
-        continuation = nil
+        held?.resume(returning: data)
+        held = nil
+    }
+
+    /// Lets go of what is still held, so that nothing outlives the test.
+    func close() {
+        isClosed = true
+        complete(data: Data())
+    }
+}
+
+@Suite(.timeLimit(.minutes(1)))
+struct OpenAIMonitorTestGateTests {
+    private let gate = OpenAIMonitorTestGate()
+    private let answer = Data("answer".utf8)
+
+    @Test func aMissingRequestFailsTheTestAndALateOneIsNotHeld() async {
+        await withKnownIssue {
+            #expect(await gate.waitForRequest(timeout: .milliseconds(20)) == false)
+        } matching: { $0.comments.contains(Comment(rawValue: OpenAIMonitorTestGate.missing)) }
+        #expect(await gate.responseData().isEmpty)
+    }
+
+    @Test func oneRequestIsHeldUntilItsAnswer() async {
+        let request = Task { await gate.responseData() }
+        #expect(await gate.waitForRequest())
+        await gate.complete(data: answer)
+        #expect(await request.value == answer)
+    }
+
+    @Test func aSecondRequestFailsTheTestAndLeavesTheFirstOneHeld() async {
+        let first = Task { await gate.responseData() }
+        #expect(await gate.waitForRequest())
+        await withKnownIssue {
+            #expect(await gate.responseData().isEmpty)
+        } matching: { $0.comments.contains(Comment(rawValue: OpenAIMonitorTestGate.duplicate)) }
+        await gate.complete(data: answer)
+        #expect(await first.value == answer)
+    }
+
+    @Test func aCancelledWaitEndsWithoutARequest() async {
+        let wait = Task { await gate.waitForRequest(timeout: .seconds(3_600)) }
+        wait.cancel()
+        #expect(await wait.value == false)
+        #expect(await gate.responseData().isEmpty)
+    }
+
+    @Test func aRequestCancelledAfterItsArrivalStillGetsItsAnswer() async {
+        let request = Task { await gate.responseData() }
+        #expect(await gate.waitForRequest())
+        request.cancel()
+        await gate.complete(data: answer)
+        #expect(await request.value == answer)
+    }
+
+    @Test func closingTheGateEndsAHeldRequest() async {
+        let request = Task { await gate.responseData() }
+        #expect(await gate.waitForRequest())
+        await gate.close()
+        #expect(await request.value.isEmpty)
     }
 }
 
@@ -623,12 +714,37 @@ struct OpenAIMonitorBalanceRetentionTests {
     }
 }
 
-@MainActor
-struct ResetReminderSchedulingTests {
+/// The storage of the test that is running. Swift Testing has no teardown blocks, so the trait below removes it.
+private enum IsolatedStorageScope {
+    @TaskLocal static var current: OSAllocatedUnfairLock<[IsolatedModelStorage]>?
+}
+
+/// Removes what the models of each test stored, also when the test fails or throws.
+private struct RemovesIsolatedStorage: SuiteTrait, TestTrait, TestScoping {
+    let isRecursive = true
+
+    func provideScope(
+        for test: Test, testCase: Test.Case?, performing function: @Sendable () async throws -> Void
+    ) async throws {
+        let storages = OSAllocatedUnfairLock<[IsolatedModelStorage]>(initialState: [])
+        let result: Result<Void, any Error>
+        do {
+            try await IsolatedStorageScope.$current.withValue(storages) { try await function() }
+            result = .success(())
+        } catch {
+            result = .failure(error)
+        }
+        for storage in storages.withLock({ $0 }) { await storage.remove() }
+        try result.get()
+    }
+}
+
+@MainActor @Suite(RemovesIsolatedStorage())
+struct ResetReminderSchedulingTests: IsolatedStorageOwner {
     private let reset = SyntheticSnapshots.now.addingTimeInterval(3 * 3600)
 
     @Test func reminderIsScheduledAheadAndNotRepeatedInsideTheLastMinutes() async throws {
-        let (model, service, delivery, settings) = try makeModel()
+        let (model, service, delivery, settings) = makeModel()
         await model.refreshNow(manual: true)
 
         // A single check hours before the reset is enough.
@@ -646,7 +762,7 @@ struct ResetReminderSchedulingTests {
     }
 
     @Test func resetThatShiftsJustAfterTheReminderDoesNotSendItAgain() async throws {
-        let (model, service, delivery, _) = try makeModel()
+        let (model, service, delivery, _) = makeModel()
         await model.refreshNow(manual: true)
         #expect(delivery.pending != nil)
         delivery.deliverPending()
@@ -660,7 +776,7 @@ struct ResetReminderSchedulingTests {
     }
 
     @Test func signingOutRemovesThePendingReminder() async throws {
-        let (model, _, delivery, settings) = try makeModel()
+        let (model, _, delivery, settings) = makeModel()
         await model.refreshNow(manual: true)
         #expect(delivery.pending != nil)
 
@@ -671,7 +787,7 @@ struct ResetReminderSchedulingTests {
     }
 
     @Test func turningNotificationsOffRemovesTheReminderAndOnSchedulesItWithoutACheck() async throws {
-        let (model, _, delivery, _) = try makeModel()
+        let (model, _, delivery, _) = makeModel()
         await model.refreshNow(manual: true)
         model.setQuotaNotificationsEnabled(false)
         #expect(delivery.pending == nil)
@@ -682,7 +798,7 @@ struct ResetReminderSchedulingTests {
     }
 
     @Test func usageBelowTheThresholdRemovesAnObsoleteReminder() async throws {
-        let (model, service, delivery, _) = try makeModel()
+        let (model, service, delivery, _) = makeModel()
         await model.refreshNow(manual: true)
         #expect(delivery.pending != nil)
 
@@ -693,7 +809,7 @@ struct ResetReminderSchedulingTests {
     }
 
     @Test func anotherAccountTakesThePendingReminderAndItsReceiptAway() async throws {
-        let (model, service, delivery, settings) = try makeModel()
+        let (model, service, delivery, settings) = makeModel()
         await model.refreshNow(manual: true)
         #expect(delivery.pending != nil)
 
@@ -711,7 +827,7 @@ struct ResetReminderSchedulingTests {
     }
 
     @Test func rejectedReplacementRemovesOnlyAReminderForAMovedReset() async throws {
-        let (model, service, delivery, settings) = try makeModel()
+        let (model, service, delivery, settings) = makeModel()
         await model.refreshNow(manual: true)
         let first = try #require(delivery.pending)
 
@@ -734,24 +850,38 @@ struct ResetReminderSchedulingTests {
     }
 
     @Test func optingOutAfterAQuitDuringTheRequestRemovesTheReminder() async throws {
-        let (model, _, delivery, settings) = try makeModel()
+        let suite = UUID().uuidString
+        let (model, _, delivery, settings) = makeModel(suite: suite)
         delivery.holdsNextAnswer = true
         let interrupted = Task { await model.refreshNow(manual: true) }
+        defer { delivery.releaseHeldAnswer() }
         await waitUntil { delivery.isHoldingAnswer }
-        #expect(delivery.pending != nil)
+        try #require(delivery.isHoldingAnswer)
+        let pending = try #require(delivery.pending)
+        let fingerprint = pending.notification.fingerprint
+        #expect(settings.quotaNotificationReceipts.deliveredFingerprints[.fiveHourResetSoon] == fingerprint)
 
-        // The system has the request but the app never heard back; a relaunch has only the settings.
-        let (relaunched, _, _, _) = try makeModel(settings: settings, delivery: delivery)
+        // The system has the request but the app never heard back. A relaunch has what was saved until then and
+        // finds that request; the process that quit cannot reach either one any more.
+        let (relaunched, _, laterDelivery, laterSettings) = makeModel(
+            relaunchOf: suite, delivery: ReminderSchedulingDelivery(pending: pending))
+        try #require(
+            laterSettings.quotaNotificationReceipts.deliveredFingerprints[.fiveHourResetSoon] == fingerprint)
         relaunched.setQuotaNotificationsEnabled(false)
-        #expect(delivery.pending == nil)
-        #expect(settings.quotaNotificationReceipts.deliveredFingerprints[.fiveHourResetSoon] == nil)
+        #expect(laterDelivery.pending == nil)
+        #expect(laterSettings.quotaNotificationReceipts.deliveredFingerprints[.fiveHourResetSoon] == nil)
 
+        // The old model hears back after all, and records it in its own settings only.
         delivery.releaseHeldAnswer()
         await interrupted.value
+        #expect(settings.quotaNotificationReceipts.deliveredFingerprints[.fiveHourResetSoon] == fingerprint)
+        #expect(laterDelivery.pending == nil)
+        #expect(laterSettings.quotaNotificationReceipts.deliveredFingerprints[.fiveHourResetSoon] == nil)
+        #expect(laterSettings.snapshot().quotaNotificationsEnabled == false)
     }
 
     @Test func callLeftFromBeforeSignOutKeepsTheNewSessionsReminder() async throws {
-        let (model, service, delivery, settings) = try makeModel()
+        let (model, service, delivery, settings) = makeModel()
         await model.refreshNow(manual: true)
         delivery.holdsNextAnswer = true
         model.setQuotaNotificationsEnabled(true)
@@ -777,20 +907,29 @@ struct ResetReminderSchedulingTests {
         #expect(settings.quotaNotificationReceipts.deliveredFingerprints[.fiveHourResetSoon] == pending.notification.fingerprint)
     }
 
-    /// Passing the settings and delivery of an earlier model stands in for a relaunch.
+    func removeAfterTest(_ storage: IsolatedModelStorage) {
+        guard let storages = IsolatedStorageScope.current else {
+            Issue.record("Nothing removes what this model stores.")
+            return
+        }
+        storages.withLock { $0.append(storage) }
+    }
+
+    /// `relaunchOf` starts from a copy of the settings that the model of that suite has saved so far.
     private func makeModel(
-        settings existingSettings: CodexAppSettingsStore? = nil,
-        delivery existingDelivery: ReminderSchedulingDelivery? = nil
-    ) throws -> (CodexMenuBarModel, ReminderSnapshotService, ReminderSchedulingDelivery, CodexAppSettingsStore) {
-        let suite = "ResetReminderTests.\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suite))
-        let settings = existingSettings ?? CodexAppSettingsStore(defaults: defaults)
+        suite: String = UUID().uuidString,
+        relaunchOf earlierSuite: String? = nil,
+        delivery: ReminderSchedulingDelivery = ReminderSchedulingDelivery()
+    ) -> (CodexMenuBarModel, ReminderSnapshotService, ReminderSchedulingDelivery, CodexAppSettingsStore) {
+        let storage = IsolatedModelStorage(suite: suite)
+        removeAfterTest(storage)
+        let settings = storage.makeSettingsStore(copying: earlierSuite)
         settings.setQuotaNotificationsEnabled(true)
         let service = ReminderSnapshotService(snapshot: snapshot(at: SyntheticSnapshots.now))
-        let delivery = existingDelivery ?? ReminderSchedulingDelivery()
         let model = makeIsolatedModel(
             service: service,
             provider: ReminderLocalUsageProvider(),
+            suite: suite,
             settingsStore: settings,
             notificationDelivery: delivery,
             clock: CodexMenuBarClock(now: { SyntheticSnapshots.now }, sleep: { _ in try await Task.sleep(for: .seconds(3600)) }))
@@ -802,8 +941,9 @@ struct ResetReminderSchedulingTests {
         return CodexSnapshot(capturedAt: date, executablePath: base.executablePath, account: base.account, limits: base.limits)
     }
 
-    private func waitUntil(_ condition: () -> Bool) async {
+    private func waitUntil(sourceLocation: SourceLocation = #_sourceLocation, _ condition: () -> Bool) async {
         for _ in 0..<200 where !condition() { try? await Task.sleep(for: .milliseconds(10)) }
+        #expect(condition(), "Timed out.", sourceLocation: sourceLocation)
     }
 }
 
@@ -820,6 +960,9 @@ private final class ReminderSchedulingDelivery: CodexQuotaNotificationDelivering
     var removals: Int { removalCounter.withLock { $0 } }
     nonisolated func removeAllDelivered() { removalCounter.withLock { $0 += 1 } }
     var isHoldingAnswer: Bool { heldAnswer != nil }
+
+    /// `pending` is a request that the system took before this launch.
+    init(pending: CodexQuotaScheduledNotification? = nil) { self.pending = pending }
 
     func releaseHeldAnswer() {
         heldAnswer?.resume()

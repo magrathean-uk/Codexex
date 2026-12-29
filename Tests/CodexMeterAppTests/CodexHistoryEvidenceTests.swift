@@ -275,12 +275,10 @@ final class CodexHistoryEvidenceTests: XCTestCase {
     @MainActor
     func testDiagnosticsNamesTheHistoryFailureInsteadOfACount() async throws {
         let suite = "history-failure-\(UUID().uuidString)"
-        let url = FileManager.default.temporaryDirectory.appendingPathComponent("history-\(suite).json")
-        defer {
-            for suffix in ["", ".damaged"] {
-                try? FileManager.default.removeItem(atPath: url.path + suffix)
-            }
-        }
+        let url = IsolatedModelStorage.historyURL(suite: suite)
+        let folder = url.deletingLastPathComponent()
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
         try Data("not json".utf8).write(to: url)
         let model = makeIsolatedModel(
             service: ScriptedService(snapshot: SyntheticSnapshots.snapshot()),
