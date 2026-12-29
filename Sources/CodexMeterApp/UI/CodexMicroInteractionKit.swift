@@ -112,7 +112,8 @@ struct CodexDeviceCodeCallout: View {
                     .disabled(isCancelling)
                     .task(id: didCopy) {
                         guard didCopy != nil else { return }
-                        try? await Task.sleep(for: .seconds(2))
+                        // Another result cancels this wait and starts its own.
+                        guard (try? await Task.sleep(for: .seconds(2))) != nil else { return }
                         didCopy = nil
                     }
                 }

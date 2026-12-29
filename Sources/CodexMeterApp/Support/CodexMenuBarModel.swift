@@ -480,6 +480,8 @@ final class CodexMenuBarModel {
         let copied = write(code)
         // The button shows whether the code was copied; a running check keeps its state.
         guard isSigningIn == false else { return copied }
+        // An error of an earlier check would hide what to do now.
+        if copied == false { dashboard.setError(nil) }
         authSession.apply(.pollingPending(
             copied ? CodexSignInApprovalOutcome.codeCopied.message : CodexSignInApprovalOutcome.copyFailedMessage))
         return copied
