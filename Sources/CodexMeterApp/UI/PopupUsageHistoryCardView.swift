@@ -11,6 +11,8 @@ struct UsageHistoryCardView: View {
     /// The active account's current weekly reset, when the caller has it. Stored readings of a
     /// different (older) cycle never drive the pace line.
     let expectedResetAt: Date?
+    /// Whether a check supplied `expectedResetAt`. Nil then means that its reading names no reset.
+    let hasCurrentReading: Bool
     /// Stored readings that name no account; they are never part of `samples`.
     let unassignedCount: Int
     let onHistoryModeChange: (PopupHistoryMode) -> Void
@@ -23,7 +25,8 @@ struct UsageHistoryCardView: View {
         historyMode: PopupHistoryMode,
         showFiveHour: Bool,
         historyFailure: String? = nil,
-        expectedResetAt: Date? = nil,
+        expectedResetAt: Date?,
+        hasCurrentReading: Bool,
         unassignedCount: Int = 0,
         onHistoryModeChange: @escaping (PopupHistoryMode) -> Void
     ) {
@@ -32,6 +35,7 @@ struct UsageHistoryCardView: View {
         self.showFiveHour = PopupPresentation.visibleHistorySeries(showFiveHour: showFiveHour).contains(.fiveHour)
         self.historyFailure = historyFailure
         self.expectedResetAt = expectedResetAt
+        self.hasCurrentReading = hasCurrentReading
         self.unassignedCount = unassignedCount
         self.onHistoryModeChange = onHistoryModeChange
     }
@@ -45,6 +49,7 @@ struct UsageHistoryCardView: View {
                 mode: historyMode.analyticsMode,
                 showFiveHour: showFiveHour,
                 expectedResetAt: expectedResetAt,
+                hasCurrentReading: hasCurrentReading,
                 now: now
             )
         )
