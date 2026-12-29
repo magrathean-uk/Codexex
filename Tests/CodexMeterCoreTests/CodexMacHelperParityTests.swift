@@ -102,6 +102,53 @@ final class CodexMacHelperParityTests: XCTestCase {
         }
     }
 
+    /// OpenAI refuses the quota again after the renewal. The helper asked twice as well, and kept the sign-in.
+    func testAQuotaRefusedAgainAfterARenewalKeepsTheSignIn() async throws {
+        let withoutStatus = try entries("renewal").filter { $0["status"] == nil }
+        XCTAssertEqual(withoutStatus.map { $0["name"] as? String }, ["still 401"])
+        let refused = try XCTUnwrap(withoutStatus.first)
+        let renewed = try XCTUnwrap(entries("renewal").first { $0["name"] as? String == "ok" })
+        let session = try importedSession(try object(recording["auth_json"]))
+        let renewal = Self.reply(renewed)
+        let body = renewed["body"]
+        let tokens = try (body as? [String: Any])
+            ?? object(JSONSerialization.jsonObject(with: Data(XCTUnwrap(body as? String).utf8)))
+        let renewedToken = "Bearer \(try XCTUnwrap(tokens["access_token"] as? String))"
+        let paths = MacLockedValues<String>()
+        let quotaTokens = MacLockedValues<String>()
+        let isRefused = MacLockedValues<Bool>()
+        isRefused.append(true)
+        MacAccountURLProtocolStub.handler = { request in
+            let path = request.url?.path ?? ""
+            paths.append(path)
+            guard path == "/backend-api/wham/usage" else { return try renewal(request) }
+            quotaTokens.append(request.value(forHTTPHeaderField: "Authorization") ?? "")
+            return isRefused.values.last == true
+                ? .init(status: 401, body: "{}") : .init(status: 200, body: Self.usageWithoutPlan)
+        }
+
+        let new = try await session.fetchSnapshot()
+        let old = try old(refused)
+        XCTAssertEqual(paths.values, ["/backend-api/wham/usage", "/oauth/token", "/backend-api/wham/usage"])
+        XCTAssertNil(new.snapshot)
+        XCTAssertEqual(new.errorCode, old.errorCode)
+        XCTAssertEqual(new.errorMessage, old.errorMessage)
+        XCTAssertEqual(new.authMode, old.authMode)
+
+        // The next check uses the renewed sign-in of the same account and renews nothing.
+        isRefused.append(false)
+        let next = try await session.fetchSnapshot()
+        XCTAssertEqual(paths.values.count, 4)
+        XCTAssertEqual(paths.values.last, "/backend-api/wham/usage")
+        XCTAssertEqual(quotaTokens.values.count, 3)
+        XCTAssertNotEqual(quotaTokens.values.first, renewedToken)
+        XCTAssertEqual(Array(quotaTokens.values.dropFirst()), [renewedToken, renewedToken])
+        let snapshot = try XCTUnwrap(next.snapshot)
+        let recorded = try XCTUnwrap(self.old(renewed).snapshot)
+        XCTAssertEqual(snapshot.accountScope, recorded.accountScope)
+        XCTAssertEqual(snapshot.account.email, recorded.account.email)
+    }
+
     func testSignInStepsKeepTheSentencesAndTheFlowOfTheHelper() async throws {
         for entry in try entries("begin") {
             let session = newSession()
