@@ -798,6 +798,23 @@ struct ResetReminderSchedulingTests {
         #expect(delivery.delivered.allSatisfy { $0.body.contains("80% used at last check (\(checked))") })
     }
 
+    @Test(arguments: [(-1.0, false), (0, true), (1, true)])
+    func resetThatPassesWhileTheReadingIsSavedEndsTheInsightsAtOnce(secondsAfterReset: Double, isOver: Bool) async throws {
+        let clock = ReminderClock(reset.addingTimeInterval(-2))
+        let (model, service, _, _) = try makeModel(clock: clock, savingEndsAt: reset + secondsAfterReset)
+        let base = SyntheticSnapshots.snapshot(
+            fiveHourUsed: 80, fiveHourReset: reset, weeklyUsed: 100, weeklyReset: reset)
+        await service.set(CodexSnapshot(
+            capturedAt: clock.date, executablePath: base.executablePath, account: base.account, limits: base.limits))
+        await model.refreshNow(manual: true)
+
+        let insights = try #require(model.usageInsights)
+        #expect((insights.weeklyPace.message == "Reset passed · check again") == isOver)
+        #expect((insights.weeklyPace.evidence == .noCurrentCycle) == isOver)
+        #expect(model.isDataStale == isOver)
+        #expect(model.lastUpdatedAt == reset.addingTimeInterval(-2))
+    }
+
     @Test(arguments: [false, true])
     func leadTimeThatBeginsWhileTheReadingIsSavedAnnouncesTheResetAtOnce(discreet: Bool) async throws {
         for (minutesLeft, isAhead) in [(15.5, true), (15, false), (14, false)] {

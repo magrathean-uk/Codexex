@@ -317,6 +317,9 @@ final class CodexMenuBarModel {
                 authSession.apply(.signedIn)
                 completeOnboarding()
                 scheduleStaleDeadline()
+                // Saving can outlast a reset. No deadline is left for that one, so the insights are judged again here.
+                let shownAt = clock.now()
+                if quotaFreshness.anyResetPassed(quotaResetDates, at: shownAt) { dashboard.refreshInsights(now: shownAt) }
                 refreshBackoff.recordSuccess()
                 removeNoticesOfPreviousAccount(for: result)
                 await removeOutdatedNotices(for: result)
