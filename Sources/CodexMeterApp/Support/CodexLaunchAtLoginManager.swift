@@ -8,6 +8,12 @@ struct CodexLaunchAtLoginChangeResult {
     var requiresApproval = false
 }
 
+/// What macOS says about the login item.
+struct CodexLoginItemStatus: Equatable, Sendable {
+    let isEnabled: Bool
+    let requiresApproval: Bool
+}
+
 enum CodexLaunchAtLoginManager {
     @discardableResult
     static func setEnabled(_ enabled: Bool) -> CodexLaunchAtLoginChangeResult {
@@ -30,11 +36,9 @@ enum CodexLaunchAtLoginManager {
             requiresApproval: enabled && SMAppService.mainApp.status == .requiresApproval)
     }
 
-    @discardableResult
-    static func syncStoredState() -> Bool {
-        let actual = isEnabled
-        CodexAppSettingsStore().setLaunchAtLoginEnabled(actual)
-        return actual
+    static var status: CodexLoginItemStatus {
+        let status = SMAppService.mainApp.status
+        return CodexLoginItemStatus(isEnabled: status == .enabled, requiresApproval: status == .requiresApproval)
     }
 
     static func openLoginItemsSettings() {

@@ -130,6 +130,9 @@ func makeIsolatedModel(
     deviceAuthPollingConfiguration: CodexDeviceAuthPollingConfiguration = .production,
     clock: CodexMenuBarClock = .live,
     apiMonitor: OpenAIMonitorModel? = nil,
+    loginItemStatus: @escaping @MainActor () -> CodexLoginItemStatus = {
+        CodexLoginItemStatus(isEnabled: false, requiresApproval: false)
+    },
     openURL: @escaping @MainActor (URL) -> Bool = { _ in true }
 ) -> CodexMenuBarModel {
     let defaults = UserDefaults(suiteName: "MacSourceTests.\(suite)")!
@@ -144,5 +147,6 @@ func makeIsolatedModel(
         deviceAuthPollingConfiguration: deviceAuthPollingConfiguration,
         clock: clock,
         apiMonitor: apiMonitor ?? makeIsolatedAPIMonitor(),
+        loginItemStatus: loginItemStatus,
         openURL: openURL)
 }
