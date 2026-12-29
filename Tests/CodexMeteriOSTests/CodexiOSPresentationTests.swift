@@ -196,21 +196,6 @@ final class CodexiOSPresentationTests: XCTestCase {
         }
     }
 
-    func testHistoryEmptyStateMatchesVisibleSeriesAndMonthWindow() {
-        let now = Date()
-        let fiveHourOnly = CodexUsageHistorySample(
-            capturedAt: now, fiveHour: .init(usedPercent: 15, windowDurationMinutes: 300, resetsAt: nil), weekly: nil
-        )
-        XCTAssertNil(emptyMessage(samples: [fiveHourOnly], mode: .dailyPeaks, showFiveHour: true, now: now))
-        XCTAssertEqual(
-            emptyMessage(samples: [fiveHourOnly], mode: .dailyPeaks, showFiveHour: false, now: now),
-            "No weekly observations in the last 30 days. History builds as quota is checked. Return to quota and tap Refresh to check now."
-        )
-        XCTAssertNotNil(emptyMessage(samples: [fiveHourOnly], mode: .monthly, showFiveHour: true, now: now))
-        let old = historySample(at: now.addingTimeInterval(-31 * 86_400), used: 30)
-        XCTAssertNotNil(emptyMessage(samples: [old], mode: .monthly, showFiveHour: false, now: now))
-    }
-
     func testHistoryFailureExplainsAnEmptySelectionThatStillHoldsOtherReadings() {
         let now = Date()
         let fiveHourOnly = CodexUsageHistorySample(
@@ -282,6 +267,21 @@ final class CodexiOSPresentationTests: XCTestCase {
         try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: folder.path)
         let afterSave = await check(minute: 60)
         XCTAssertEqual(namesFailure(afterSave), [false, false])
+    }
+
+    func testHistoryEmptyStateMatchesVisibleSeriesAndMonthWindow() {
+        let now = Date()
+        let fiveHourOnly = CodexUsageHistorySample(
+            capturedAt: now, fiveHour: .init(usedPercent: 15, windowDurationMinutes: 300, resetsAt: nil), weekly: nil
+        )
+        XCTAssertNil(emptyMessage(samples: [fiveHourOnly], mode: .dailyPeaks, showFiveHour: true, now: now))
+        XCTAssertEqual(
+            emptyMessage(samples: [fiveHourOnly], mode: .dailyPeaks, showFiveHour: false, now: now),
+            "No weekly observations in the last 30 days. History builds as quota is checked. Return to quota and tap Refresh to check now."
+        )
+        XCTAssertNotNil(emptyMessage(samples: [fiveHourOnly], mode: .monthly, showFiveHour: true, now: now))
+        let old = historySample(at: now.addingTimeInterval(-31 * 86_400), used: 30)
+        XCTAssertNotNil(emptyMessage(samples: [old], mode: .monthly, showFiveHour: false, now: now))
     }
 
     private func emptyMessage(
