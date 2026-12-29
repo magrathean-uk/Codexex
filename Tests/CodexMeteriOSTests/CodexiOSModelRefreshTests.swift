@@ -350,6 +350,114 @@ final class CodexiOSModelRefreshTests: XCTestCase {
         }
     }
 
+    func testOnlyAPIChecksThatRanMakeTheNextOneWaitLonger() async throws {
+        let clock = SteppedTestClock(start)
+        let requests = LockedCounter()
+        let answer = APIAnswer()
+        let api = OpenAIMonitorModel(client: OpenAIAPIClient(transport: { request in
+            requests.increment()
+            guard let status = await answer.next() else { throw URLError(.notConnectedToInternet) }
+            return (Data(#"{"data":[]}"#.utf8), HTTPURLResponse(url: request.url!, statusCode: status, httpVersion: nil, headerFields: nil)!)
+        }), load: { .init(key: "sk-test-unreachable", kind: .regular) }, persist: { _ in }, delete: {},
+            loadConsent: { false }, persistConsent: { _ in }, clock: { MainActor.assumeIsolated { clock.date } })
+        // The subscription check is told to wait for a day, so its own schedule stays out of the way.
+        let service = ScriptedService([.unavailable(
+            message: "Wait.", hasStoredCredentials: true,
+            retry: .init(retryAfter: start.addingTimeInterval(86_400), isTransient: true)
+        )])
+        let model = makeModel(service: service, api: api, clock: clock)
+        /// The seconds after the last try at which the API is asked again by itself.
+        func wait(upTo limit: TimeInterval = 300) -> TimeInterval? {
+            let last = api.lastTriedAt ?? start
+            return stride(from: 0, through: limit, by: 1).first {
+                model.isRefreshDue(interval: 300, now: last.addingTimeInterval($0))
+            }
+        }
+
+        await model.refresh()
+        await api.waitForPendingRequest()
+        XCTAssertEqual(requests.value, 1)
+        XCTAssertEqual(wait(), 60)
+
+        // Taps inside the 60-second guard send nothing, so they change nothing.
+        for _ in 0..<3 {
+            clock.date += 10
+            await model.refresh()
+        }
+        XCTAssertEqual(requests.value, 1)
+        XCTAssertNotNil(api.refreshNotice)
+        XCTAssertEqual(wait(), 60)
+
+        // Neither does a tap while a check runs. Its own failure counts once.
+        clock.date = start.addingTimeInterval(60)
+        await answer.hold()
+        await model.refreshDueSources()
+        try await waitUntil { requests.value == 2 }
+        await model.refresh()
+        await answer.release()
+        await api.waitForPendingRequest()
+        XCTAssertEqual(requests.value, 2)
+        XCTAssertEqual(wait(), 120)
+
+        // A check from the connection view counts like any other.
+        clock.date += 120
+        api.refresh(automatic: true)
+        await api.waitForPendingRequest()
+        XCTAssertEqual(wait(), 240)
+
+        // A cancelled check has no result: the source is due at once, and the row stays as long as it was.
+        clock.date += 240
+        await answer.hold()
+        let wake = Task {
+            api.refresh(automatic: true)
+            await api.waitForPendingRequest()
+        }
+        try await waitUntil { requests.value == 4 }
+        wake.cancel()
+        await answer.release()
+        await wake.value
+        XCTAssertNil(api.lastTriedAt)
+        XCTAssertTrue(model.isRefreshDue(interval: 300, now: clock.date))
+        clock.date += 60
+        await model.refreshDueSources()
+        await api.waitForPendingRequest()
+        XCTAssertEqual(wait(), 300)
+
+        // A refusal keeps the chosen interval, and an answer starts a new row.
+        for (status, expected) in [(429, 300.0), (nil, 60), (200, 300), (503, 60)] as [(Int?, TimeInterval)] {
+            await answer.set(status)
+            clock.date += 300
+            await model.refreshDueSources()
+            await api.waitForPendingRequest()
+            XCTAssertEqual(wait(), expected, "status \(status ?? 0)")
+        }
+        let checks = await service.checks
+        XCTAssertEqual(checks, 1, "The subscription keeps its own waiting time.")
+    }
+
+    func testAKeyThatCannotBeReadKeepsTheChosenIntervalAfterAnUnreachableCheck() async {
+        let clock = SteppedTestClock(start)
+        let keychain = KeyRead()
+        let api = OpenAIMonitorModel(client: OpenAIAPIClient(transport: { _ in throw URLError(.notConnectedToInternet) }),
+            load: { try keychain.read() }, persist: { _ in }, delete: {},
+            loadConsent: { false }, persistConsent: { _ in }, clock: { MainActor.assumeIsolated { clock.date } })
+        let service = ScriptedService([.unavailable(
+            message: "Wait.", hasStoredCredentials: true,
+            retry: .init(retryAfter: start.addingTimeInterval(86_400), isTransient: true)
+        )])
+        let model = makeModel(service: service, api: api, clock: clock)
+        await model.refresh()
+        await api.waitForPendingRequest()
+        XCTAssertEqual(api.unreachableChecks, 1)
+
+        clock.date += 60
+        keychain.fails = true
+        await model.refreshDueSources()
+        XCTAssertEqual(api.lastTriedAt, clock.date)
+        XCTAssertFalse(model.isRefreshDue(interval: 300, now: clock.date.addingTimeInterval(299)))
+        XCTAssertTrue(model.isRefreshDue(interval: 300, now: clock.date.addingTimeInterval(300)))
+    }
+
     func testLeavingSampleDataDuringACheckAsksAgainOnceThatCheckHasEnded() async throws {
         let gate = SnapshotFetchGate()
         let answer = reading(at: start, used: 20)
@@ -771,4 +879,32 @@ private actor RecordingLiveActivity: CodexiOSLiveActivityManaging {
     func disable() async {}
     func didRegister(deviceToken: Data) async {}
     func clearLocalRecords() { clearCount += 1 }
+}
+
+/// A saved key whose read fails when a test asks for it.
+private final class KeyRead: @unchecked Sendable {
+    var fails = false
+    func read() throws -> OpenAIAPICredential? {
+        if fails { throw CocoaError(.fileReadUnknown) }
+        return .init(key: "sk-test-unreadable", kind: .regular)
+    }
+}
+
+/// The status that the API answers with, or nil without a connection. While held, a request waits.
+private actor APIAnswer {
+    private var status: Int?
+    private var isHeld = false
+    private var waiters: [CheckedContinuation<Void, Never>] = []
+
+    func set(_ status: Int?) { self.status = status }
+    func hold() { isHeld = true }
+    func release() {
+        isHeld = false
+        waiters.forEach { $0.resume() }
+        waiters = []
+    }
+    func next() async -> Int? {
+        if isHeld { await withCheckedContinuation { waiters.append($0) } }
+        return status
+    }
 }

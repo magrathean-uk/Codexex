@@ -138,8 +138,6 @@ final class CodexiOSModel {
     private var quotaTriedAt: Date?
     /// Temporary failures in a row. A refusal does not count, because an early repeat would not help.
     private var failedQuotaChecks = 0
-    /// API checks that had failed in a row before the latest one started.
-    private var earlierFailedAPIChecks = 0
     /// The waiting time that OpenAI asked for, so that a background wake and the open app both keep to it.
     nonisolated static let retryDeadlineKey = "ios.quotaRetryNotBefore"
     private static let longestRetryWait: TimeInterval = 24 * 60 * 60
@@ -271,9 +269,12 @@ final class CodexiOSModel {
     private func isAPICheckDue(interval: TimeInterval, now: Date) -> Bool {
         guard hasAPIKey else { return false }
         // A rate limit names no waiting time here, so it keeps the chosen interval.
+        // The monitor counts, because the connection view also starts checks and some calls start none.
+        // After a try that sent nothing, such as a key that could not be read, the chosen interval applies.
         let canPass = apiMonitor.error == OpenAIAPIError.unavailable.localizedDescription
+        let failures = canPass ? apiMonitor.unreachableChecks : 0
         return Self.isDue(
-            after: canPass ? min(interval, Self.retryDelay(failures: earlierFailedAPIChecks + 1)) : interval,
+            after: failures == 0 ? interval : min(interval, Self.retryDelay(failures: failures)),
             lastTry: apiMonitor.lastTriedAt, now: now
         )
     }
@@ -307,7 +308,6 @@ final class CodexiOSModel {
     /// Returns whether this call started a request, and not one that was running already.
     @discardableResult
     private func checkAPI(automatic: Bool) -> Bool {
-        earlierFailedAPIChecks = apiMonitor.error == nil ? 0 : earlierFailedAPIChecks + 1
         return apiMonitor.refresh(automatic: automatic)
     }
 
