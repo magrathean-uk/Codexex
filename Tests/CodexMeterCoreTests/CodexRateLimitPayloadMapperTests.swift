@@ -299,6 +299,23 @@ final class CodexRateLimitPayloadMapperTests: XCTestCase {
         }
     }
 
+    func testARejectedOrUnreadableWindowIsRecordedWithoutPlacingItsPartner() throws {
+        for partner in [#"{}"#, #"{"used_percent":null}"#, #"{"reset_at":1800345600}"#, "[]", #""soon""#] {
+            for (length, isTagged) in [(#","limit_window_seconds":604800"#, true), ("", false)] {
+                // Two readable windows without a length are placed by position; see the test above.
+                if isTagged == false, partner.hasPrefix("{") { continue }
+                let limit = try XCTUnwrap(CodexRateLimitPayloadMapper.snapshot(
+                    from: Data("{\"rate_limit\":{\"primary_window\":{\"used_percent\":37\(length)},\"secondary_window\":\(partner)}}".utf8),
+                    account: CodexAccount(authType: "chatgpt", email: nil, planType: "PLUS")
+                ).codexLimit)
+                XCTAssertEqual(limit.untaggedWindowFallback, .disabled, partner)
+                XCTAssertNil(limit.fiveHourWindow, partner)
+                XCTAssertEqual(limit.weeklyWindow?.usedPercent, isTagged ? 37 : nil, partner)
+                XCTAssertEqual(limit.unknownPeriodWindow?.usedPercent, isTagged ? nil : 37, partner)
+            }
+        }
+    }
+
     func testValidUntaggedWindowsResolveOncePositionalOnlyWhenPaired() throws {
         // Intentional change from the old legacy fallback: a lone untagged reading is no longer
         // both five-hour and weekly; it resolves once with its period unknown.

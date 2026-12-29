@@ -592,6 +592,11 @@ final class CodexQuotaNotificationPlannerTests: XCTestCase {
             #"{"primary_window":\#(fiveHours),"secondary_window":{"limit_window_seconds":604800}}"#,
             #"{"primary_window":[],"secondary_window":\#(week)}"#,
             #"{"primary_window":null,"secondary_window":\#(week)}"#,
+            // Rejected windows that state no length, one of them with the reset of the weekly notice.
+            #"{"primary_window":\#(week),"secondary_window":{}}"#,
+            #"{"primary_window":\#(week),"secondary_window":{"used_percent":null}}"#,
+            #"{"primary_window":\#(fiveHours),"secondary_window":{"reset_at":1800345600}}"#,
+            #"{"primary_window":\#(fiveHours),"secondary_window":[]}"#,
             // A window of unknown length can be the missing period.
             #"{"primary_window":{"used_percent":95}}"#,
             #"{"primary_window":{"used_percent":95},"secondary_window":\#(week)}"#
