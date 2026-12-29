@@ -862,6 +862,28 @@ final class CodexiOSQuotaNotificationTests: XCTestCase {
         XCTAssertEqual(center.delivered[resetSoonID]?.body.contains("80% used at last check"), true)
     }
 
+    func testRemovedNoticesOfAnotherAccountLeaveNoReceipt() async {
+        let center = RecordingNotificationCenter()
+        let scheduler = makeScheduler(center: center)
+        let first = makeSnapshot(fiveHourUsed: 80, resetOffset: 2 * 60 * 60, email: "first@example.com")
+        let second = makeSnapshot(fiveHourUsed: 92, resetOffset: 2 * 60 * 60, email: "second@example.com")
+        await scheduler.update(snapshot: first, insights: nil, now: now)
+        XCTAssertNotNil(center.pending[resetSoonID])
+
+        // The second reading stops being current while its first notice is handed over.
+        var isCurrent = true
+        center.onAdd = { isCurrent = false }
+        await scheduler.update(
+            snapshot: second, insights: nil, now: now.addingTimeInterval(60), isCurrent: { isCurrent })
+        XCTAssertNil(center.pending[resetSoonID])
+        XCTAssertNil(center.delivered[pressureID])
+
+        // The first account returns inside the lead time.
+        center.onAdd = {}
+        await scheduler.update(snapshot: first, insights: nil, now: now.addingTimeInterval(110 * 60))
+        XCTAssertNotNil(center.delivered[resetSoonID])
+    }
+
     // MARK: Helpers
 
     private func waitUntil(_ condition: @MainActor () -> Bool) async throws {

@@ -200,13 +200,15 @@ final class CodexiOSQuotaNotificationScheduler {
         }
 
         let stored = receipts
+        // Receipts from another account (or from before scoping) never suppress this account's reminders.
+        let scopedReceipts = stored.scoped(to: snapshot.accountScope)
         if stored.belongsToOtherAccount(than: snapshot.accountScope) {
             // Notices announced for another account must neither fire nor linger.
             center.removePending(identifiers: CodexiOSQuotaNotificationIdentifier.all)
             center.removeDelivered(identifiers: CodexiOSQuotaNotificationIdentifier.all)
+            // Their receipts go with them, before anything can end this update.
+            receipts = scopedReceipts
         }
-        // Receipts from another account (or from before scoping) never suppress this account's reminders.
-        let scopedReceipts = stored.scoped(to: snapshot.accountScope)
         let plannedAt = now()
         let outdated = scopedReceipts.deliveredFingerprints.filter {
             CodexQuotaNotificationPlanner.isOutdated(fingerprint: $0.value, snapshot: snapshot, now: plannedAt)
