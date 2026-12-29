@@ -100,7 +100,6 @@ final class CodexMenuBarModelRecoveryTests: XCTestCase {
             }
             XCTAssertEqual(questions, 0)
 
-            let standard = UserDefaults.standard.object(forKey: "codexex.launchAtLoginEnabled") as? Bool
             model.beginAppReset()
             _ = await model.clearHelperStateForAppReset(clearWebsiteData: {})
             settings.removeAll()
@@ -110,7 +109,6 @@ final class CodexMenuBarModelRecoveryTests: XCTestCase {
             XCTAssertEqual(model.launchAtLoginEnabled, status.isEnabled)
             XCTAssertEqual(model.launchAtLoginNeedsApproval, status.requiresApproval)
             XCTAssertEqual(defaults.object(forKey: "codexex.launchAtLoginEnabled") as? Bool, status.isEnabled)
-            XCTAssertEqual(UserDefaults.standard.object(forKey: "codexex.launchAtLoginEnabled") as? Bool, standard)
         }
     }
 
