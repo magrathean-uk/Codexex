@@ -682,6 +682,56 @@ final class CodexiOSServiceTests: XCTestCase {
         XCTAssertEqual(try tokenStore.load()?.refreshToken, "new-refresh")
     }
 
+    func testRenewedTokensFollowTheirSignIn() async throws {
+        let cases: [(replaces: Bool, renewed: String, revoked: [String])] = [
+            (false, "new-refresh", ["refresh-token", "new-refresh"]),
+            (false, "refresh-token", ["refresh-token"]),
+            (true, "new-refresh", ["new-refresh"])
+        ]
+        for (replaces, renewedToken, expected) in cases {
+            let backend = InMemorySecureDataStore()
+            let tokenStore = CodexiOSTokenStore(backend: backend)
+            let pendingStore = CodexiOSPendingAuthStore(backend: backend)
+            let original = makeTokens()
+            let renewed = makeTokens(refreshToken: renewedToken)
+            try tokenStore.save(original)
+            let coordinator = CodexiOSCredentialCoordinator()
+            let generation = try coordinator.loadTokens(from: tokenStore).generation
+            let revoked = LockedRecorder<String>()
+            backend.failNextSaveAccount = "chatgpt-tokens"
+            do {
+                _ = try await coordinator.refreshTokens(
+                    original,
+                    expectedGeneration: generation,
+                    store: tokenStore,
+                    operation: { _ in renewed },
+                    revoke: { revoked.append($0.refreshToken) }
+                )
+                XCTFail("Expected the save to fail")
+            } catch {}
+            XCTAssertEqual(revoked.values, [])
+
+            if replaces {
+                XCTAssertTrue(try coordinator.finishSignIn(
+                    tokens: makeTokens(refreshToken: "selected-refresh"),
+                    expectedGeneration: generation,
+                    tokenStore: tokenStore,
+                    pendingStore: pendingStore
+                ))
+                XCTAssertEqual(revoked.values, expected)
+                XCTAssertEqual(try tokenStore.load()?.refreshToken, "selected-refresh")
+            }
+            try coordinator.signOut(
+                tokenStore: tokenStore,
+                pendingStore: pendingStore,
+                revoke: { revoked.append($0.refreshToken) }
+            )
+
+            XCTAssertEqual(revoked.values, replaces ? expected + ["selected-refresh"] : expected)
+            XCTAssertNil(try tokenStore.load())
+        }
+    }
+
     func testConcurrentServiceInstancesSingleFlightRotatingTokenRefresh() async throws {
         let backend = InMemorySecureDataStore()
         let tokenStore = CodexiOSTokenStore(backend: backend)

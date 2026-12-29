@@ -263,7 +263,7 @@ public actor CodexSignInService {
                     operation: { [self] tokens in
                         try await refresh(tokens: tokens)
                     },
-                    revoke: { [self] in _ = revokeRefreshToken(of: $0) }
+                    revoke: renewalRevocation
                 )
                 switch refreshResult {
                 case .ready(let refreshedGeneration, let refreshedTokens):
@@ -386,7 +386,7 @@ public actor CodexSignInService {
                 operation: { [self] tokens in
                     try await refresh(tokens: tokens)
                 },
-                revoke: { [self] in _ = revokeRefreshToken(of: $0) }
+                revoke: renewalRevocation
             )
             switch refreshResult {
             case .ready(let refreshedGeneration, let refreshedTokens):
@@ -627,8 +627,26 @@ public actor CodexSignInService {
         _ = waiter
     }
 
+    /// A pending save may outlive this service. Keep only what the request needs.
+    private nonisolated var renewalRevocation: @Sendable (CodexSignInTokens) -> Void {
+        { [session, beginActivity, issuer, clientID] tokens in
+            _ = Self.revokeRefreshToken(
+                of: tokens, session: session, beginActivity: beginActivity, issuer: issuer, clientID: clientID
+            )
+        }
+    }
+
     /// Sends the revocation of the Codex client. A sign-out does not depend on its result.
     private nonisolated func revokeRefreshToken(of tokens: CodexSignInTokens) -> Task<Void, Never>? {
+        Self.revokeRefreshToken(
+            of: tokens, session: session, beginActivity: beginActivity, issuer: issuer, clientID: clientID
+        )
+    }
+
+    private nonisolated static func revokeRefreshToken(
+        of tokens: CodexSignInTokens, session: URLSession, beginActivity: @escaping CodexActivity,
+        issuer: URL, clientID: String
+    ) -> Task<Void, Never>? {
         guard tokens.hasUsableRefreshToken,
               let payload = try? JSONEncoder().encode(
                 RevokeTokenRequest(token: tokens.refreshToken, clientID: clientID)

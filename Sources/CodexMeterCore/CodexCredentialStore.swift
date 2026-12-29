@@ -455,6 +455,8 @@ public enum CodexPendingAuthResumeAction: Sendable, Equatable {
 private struct CodexTokenRefreshLease: Sendable {
     let id: UUID
     let task: Task<CodexSignInTokens, Error>
+    /// Renewed tokens that still have to be saved, with the way to revoke them.
+    var unsaved: (tokens: CodexSignInTokens, revoke: @Sendable (CodexSignInTokens) -> Void)?
 }
 
 private struct CodexPendingAuthOperationKey: Hashable, Sendable {
@@ -551,7 +553,7 @@ public final class CodexCredentialCoordinator: @unchecked Sendable {
         store: CodexTokenStore,
         checksStore: Bool = false,
         operation: @escaping @Sendable (CodexSignInTokens) async throws -> CodexSignInTokens,
-        revoke: @Sendable (CodexSignInTokens) -> Void = { _ in }
+        revoke: @escaping @Sendable (CodexSignInTokens) -> Void = { _ in }
     ) async throws -> CodexCredentialRefreshResult {
         let endActivity = await beginActivity("Token refresh")
         defer { Task { await endActivity() } }
@@ -581,10 +583,22 @@ public final class CodexCredentialCoordinator: @unchecked Sendable {
         // A Keychain failure leaves the lease in place, so the next check saves these tokens
         // instead of sending a refresh token that has already been used.
         return try lock.withLock { () throws -> CodexCredentialRefreshResult in
-            let current = try store.load()
-            if current == originalTokens { try store.save(refreshedTokens) }
-            // Nothing below can fail.
-            removeRefreshLease(refreshToken: refreshToken, id: lease.id)
+            let current: CodexSignInTokens?
+            do {
+                current = try store.load()
+                if current == originalTokens { try store.save(refreshedTokens) }
+            } catch {
+                if signIn == started.signIn {
+                    if refreshLeases[refreshToken]?.id == lease.id {
+                        refreshLeases[refreshToken]?.unsaved = (refreshedTokens, revoke)
+                    }
+                } else if removeRefreshLease(refreshToken: refreshToken, id: lease.id) {
+                    revoke(refreshedTokens)
+                }
+                throw error
+            }
+            // Nothing below can fail. Only the caller that removes the lease may revoke its tokens.
+            let ownsLease = removeRefreshLease(refreshToken: refreshToken, id: lease.id)
             if current == refreshedTokens {
                 // Another caller saved them. A check from before a new epoch stays superseded.
                 guard pendingFlowEpoch == started.pendingFlowEpoch else { return .superseded }
@@ -593,7 +607,7 @@ public final class CodexCredentialCoordinator: @unchecked Sendable {
             guard current == originalTokens else {
                 // Signed out meanwhile, which revoked the old token: nobody will use the new one.
                 // Within the same sign-in another caller has saved a newer one, so this one stays valid.
-                if signIn != started.signIn { revoke(refreshedTokens) }
+                if signIn != started.signIn, ownsLease { revoke(refreshedTokens) }
                 return .superseded
             }
             // Sample data or a cancelled sign-in began a new epoch: keep the tokens, but not this check.
@@ -604,9 +618,20 @@ public final class CodexCredentialCoordinator: @unchecked Sendable {
     }
 
     /// Call only under `lock`.
-    private func removeRefreshLease(refreshToken: String, id: UUID) {
-        guard refreshLeases[refreshToken]?.id == id else { return }
+    @discardableResult
+    private func removeRefreshLease(refreshToken: String, id: UUID) -> Bool {
+        guard refreshLeases[refreshToken]?.id == id else { return false }
         refreshLeases[refreshToken] = nil
+        return true
+    }
+
+    /// Call only under `lock`, once the sign-in has ended. `handled` is revoked or in use already.
+    private func discardUnsavedRenewals(except handled: String?) {
+        for (refreshToken, lease) in refreshLeases {
+            guard let unsaved = lease.unsaved else { continue }
+            refreshLeases[refreshToken] = nil
+            if unsaved.tokens.refreshToken != handled { unsaved.revoke(unsaved.tokens) }
+        }
     }
 
     public func savePending(
@@ -749,6 +774,7 @@ public final class CodexCredentialCoordinator: @unchecked Sendable {
             didSave()
             generation &+= 1
             signIn &+= 1
+            discardUnsavedRenewals(except: tokens.refreshToken)
             try pendingStore.clear()
             return true
         }
@@ -797,6 +823,7 @@ public final class CodexCredentialCoordinator: @unchecked Sendable {
             do { try tokenStore.clear() } catch { firstError = error }
             do { try pendingStore.clear() } catch { if firstError == nil { firstError = error } }
             if let savedTokens { revoke(savedTokens) }
+            discardUnsavedRenewals(except: savedTokens?.refreshToken)
             if let firstError { throw firstError }
         }
     }
