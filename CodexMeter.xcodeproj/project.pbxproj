@@ -62,6 +62,7 @@
 		32B46407E8879120A0236062 /* CodexiOSBackgroundRefreshTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9EA9608437403B5F6BEC1FC2 /* CodexiOSBackgroundRefreshTests.swift */; };
 		3345862044A399E80C2EAFC9 /* CodexMenuBarModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = CBB02F9086358A6968D76E1F /* CodexMenuBarModel.swift */; };
 		33841CD2E70AFE0A22CB83AA /* CodexXPCRequestGuards.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0F4A03C91A093F6B25E2FE65 /* CodexXPCRequestGuards.swift */; };
+		33D001C916A7747E198AB715 /* CodexPopupEventMonitor.swift in Sources */ = {isa = PBXBuildFile; fileRef = 34C7590DF1E796DF10C231D7 /* CodexPopupEventMonitor.swift */; };
 		3485B4D8947D184E1E4785A1 /* CodexQuotaSnapshotBuilder.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2763F8999C44DE7A51CB688F /* CodexQuotaSnapshotBuilder.swift */; };
 		35310313F67F5608790A8E2C /* CodexLegacySignInFile.swift in Sources */ = {isa = PBXBuildFile; fileRef = ECA684339800576E48BB2FC2 /* CodexLegacySignInFile.swift */; };
 		36D12549C8CAB472B2F8813D /* CodexiOSService.swift in Sources */ = {isa = PBXBuildFile; fileRef = 410E8DD13157EB9F9DA4D77D /* CodexiOSService.swift */; };
@@ -137,6 +138,7 @@
 		8402ACA7B5FD9E63B3747C88 /* CodexXPCService.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2FFF781EDCCE50F5B04750C6 /* CodexXPCService.swift */; };
 		85A399D0C72AD6691C4B641C /* CodexiOSUsageHistoryStoreTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = B7DB82C15DD7819ADDD370A7 /* CodexiOSUsageHistoryStoreTests.swift */; };
 		875A325686BE95A156EB10F3 /* CodexMeterDesignRoles.swift in Sources */ = {isa = PBXBuildFile; fileRef = 69DEFA23841A017085FCD211 /* CodexMeterDesignRoles.swift */; };
+		87FEEBE1B251EF814569085D /* CodexPopupEventMonitorTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 20281B1EB2376561FCA75FB5 /* CodexPopupEventMonitorTests.swift */; };
 		892EBCE2ACE00498D5827E62 /* main.swift in Sources */ = {isa = PBXBuildFile; fileRef = C15019DEB1216ABB27FF4B76 /* main.swift */; };
 		8976709F722C2FFBE69B83B7 /* CodexQuotaPercentFormatter.swift in Sources */ = {isa = PBXBuildFile; fileRef = F72FEC69EB00972385B12651 /* CodexQuotaPercentFormatter.swift */; };
 		89ABD5A94EB7CFFB4412DE3A /* CodexStatusItemViewState.swift in Sources */ = {isa = PBXBuildFile; fileRef = E86356A4FC7DC392E8F11C5C /* CodexStatusItemViewState.swift */; };
@@ -469,6 +471,7 @@
 		1B806B47FE9B5856A94BE6B4 /* SettingsDesignRenderTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsDesignRenderTests.swift; sourceTree = "<group>"; };
 		1C1A89CCFBDE0DDF2167A4FC /* CodexiOSPushRegistrationTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CodexiOSPushRegistrationTests.swift; sourceTree = "<group>"; };
 		1F0566B943C7FDCBA7986A35 /* CodexAccountScopedHistoryTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CodexAccountScopedHistoryTests.swift; sourceTree = "<group>"; };
+		20281B1EB2376561FCA75FB5 /* CodexPopupEventMonitorTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CodexPopupEventMonitorTests.swift; sourceTree = "<group>"; };
 		230CB8BDD8B7DDAD3A57C299 /* MonitoringWidgetPresentation.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MonitoringWidgetPresentation.swift; sourceTree = "<group>"; };
 		231B176B0CB7C478BD570492 /* CodexLocalUsageCoreTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CodexLocalUsageCoreTests.swift; sourceTree = "<group>"; };
 		2763F8999C44DE7A51CB688F /* CodexQuotaSnapshotBuilder.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CodexQuotaSnapshotBuilder.swift; sourceTree = "<group>"; };
@@ -492,6 +495,7 @@
 		334E5CD75441C619A50A3875 /* CodexMeterDesignRolesTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CodexMeterDesignRolesTests.swift; sourceTree = "<group>"; };
 		33DB43B2CFC76618984DEC66 /* CodexMeterAppTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = CodexMeterAppTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		3400431BE84492918EA5F777 /* MacLifecycleAndSourceTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MacLifecycleAndSourceTests.swift; sourceTree = "<group>"; };
+		34C7590DF1E796DF10C231D7 /* CodexPopupEventMonitor.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CodexPopupEventMonitor.swift; sourceTree = "<group>"; };
 		34DC6953FD3D0C03A7CE70C3 /* OpenAIMonitorModelTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OpenAIMonitorModelTests.swift; sourceTree = "<group>"; };
 		35CBA154C102DFED745F319D /* CodexAuthSessionTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CodexAuthSessionTests.swift; sourceTree = "<group>"; };
 		389B376246C204429BD98AFE /* CodexexTelemetry.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CodexexTelemetry.swift; sourceTree = "<group>"; };
@@ -814,6 +818,7 @@
 				5995BBB6A6A916972A573E87 /* CodexMenuBarModelAuthRestoreTests.swift */,
 				E67EA2139C1901F2CF419047 /* CodexMenuBarModelRecoveryTests.swift */,
 				AE5366DEE91A1A176EEB2337 /* CodexPopoverSizingTests.swift */,
+				20281B1EB2376561FCA75FB5 /* CodexPopupEventMonitorTests.swift */,
 				68141175DF080F1F7BF92C37 /* CodexQuotaNotificationPlannerTests.swift */,
 				A4722D98A17612B568ACEA0E /* CodexRefreshBackoffTests.swift */,
 				EF2448A9CDCA1876C462E525 /* CodexRefreshCoordinatorTests.swift */,
@@ -992,6 +997,7 @@
 				4D187F6ECC6612A4EF701460 /* CodexLocalUsageProvider.swift */,
 				1B61AAE1DA3B39D0AD2CB203 /* CodexLog.swift */,
 				CBB02F9086358A6968D76E1F /* CodexMenuBarModel.swift */,
+				34C7590DF1E796DF10C231D7 /* CodexPopupEventMonitor.swift */,
 				90A1F822A9AC0E9423EE8E47 /* CodexPopupFitCoordinator.swift */,
 				A0F373CE46619902781235BE /* CodexPreviewData.swift */,
 				46D91116301D87ADF3460676 /* CodexQuotaNotificationDelivery.swift */,
@@ -1424,6 +1430,7 @@
 				7CD6D1020EA328DC2FB91341 /* CodexMenuBarModel+UI.swift in Sources */,
 				3345862044A399E80C2EAFC9 /* CodexMenuBarModel.swift in Sources */,
 				241BC89FCE157A7AE0BE1231 /* CodexMicroInteractionKit.swift in Sources */,
+				33D001C916A7747E198AB715 /* CodexPopupEventMonitor.swift in Sources */,
 				45E2DAD34CD16FA689475857 /* CodexPopupFitCoordinator.swift in Sources */,
 				71B3E39977240A141201FC7A /* CodexPreviewData.swift in Sources */,
 				ABA5D1F2ECA002ACB86E8589 /* CodexQuotaNotificationDelivery.swift in Sources */,
@@ -1477,6 +1484,7 @@
 				B197AD5E0AF396598F59B2AC /* CodexMenuBarModelAuthRestoreTests.swift in Sources */,
 				0D553BECCF90405D6B2F9F1E /* CodexMenuBarModelRecoveryTests.swift in Sources */,
 				60BAB253D539CB5D5B3EAC1F /* CodexPopoverSizingTests.swift in Sources */,
+				87FEEBE1B251EF814569085D /* CodexPopupEventMonitorTests.swift in Sources */,
 				A9636E332CD0846B2CCDBC69 /* CodexQuotaNotificationPlannerTests.swift in Sources */,
 				C242F26BBDF0AA76CF026103 /* CodexRefreshBackoffTests.swift in Sources */,
 				6681CD2BF38A4A5A14EF3ADD /* CodexRefreshCoordinatorTests.swift in Sources */,

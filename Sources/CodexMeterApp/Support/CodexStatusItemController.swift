@@ -14,8 +14,6 @@ final class CodexStatusItemController: NSObject {
     private let refreshMenuItem = NSMenuItem(title: "Refresh now", action: #selector(refreshNow), keyEquivalent: "")
     private let leavePreviewMenuItem = NSMenuItem(title: CodexStatusItemController.leaveSampleDataTitle, action: #selector(leavePreviewFromMenu), keyEquivalent: "")
     private var hostingController: NSHostingController<PopupRootView>?
-    private var globalEventMonitor: Any?
-    private var localEventMonitor: Any?
     private var resignActiveObserver: NSObjectProtocol?
     private var lastStatusState: CodexStatusItemViewState?
     private var lastChromeAppearance: CodexAppearanceMode?
@@ -23,6 +21,11 @@ final class CodexStatusItemController: NSObject {
     private var popupUpdateScheduled = false
     private var timedStatusUpdate: Task<Void, Never>?
     private var maxHeightForFit = GlassTokens.popupMaxHeight
+    private lazy var eventMonitor = CodexPopupEventMonitor(
+        popover: popover,
+        source: .system,
+        isOutsidePopup: { [weak self] in self?.isOutsidePopup($0) ?? false }
+    )
     private lazy var fitCoordinator = CodexPopupFitCoordinator<CodexPopupSizingState>(
         isShown: { [weak self] in self?.popover.isShown ?? false },
         currentState: { [weak self] in
@@ -138,7 +141,7 @@ final class CodexStatusItemController: NSObject {
     /// Closes the transient popup. Settings has its own window and never keeps the popup open.
     func closePopup() {
         guard popover.isShown else { return }
-        closePopoverFromMonitor()
+        popover.performClose(nil)
     }
 
     @objc private func quitApp() {
@@ -148,10 +151,9 @@ final class CodexStatusItemController: NSObject {
     private func togglePopover(_ button: NSStatusBarButton) {
         if popover.isShown {
             popover.performClose(button)
-            stopEventMonitor()
         } else {
             presentPopover(from: button)
-            startEventMonitor()
+            eventMonitor.start()
         }
     }
 
@@ -197,37 +199,6 @@ final class CodexStatusItemController: NSObject {
         }
     }
 
-
-    private func startEventMonitor() {
-        stopEventMonitor()
-        globalEventMonitor = NSEvent.addGlobalMonitorForEvents(
-            matching: [.leftMouseDown, .rightMouseDown, .otherMouseDown]
-        ) { [weak self] _ in
-            Task { @MainActor in
-                self?.closePopoverFromMonitor()
-            }
-        }
-        localEventMonitor = NSEvent.addLocalMonitorForEvents(
-            matching: [.leftMouseDown, .rightMouseDown, .otherMouseDown]
-        ) { [weak self] event in
-            guard let self else { return event }
-            guard self.shouldClosePopover(for: event) else { return event }
-            self.closePopoverFromMonitor()
-            return event
-        }
-    }
-
-    private func stopEventMonitor() {
-        if let globalEventMonitor {
-            NSEvent.removeMonitor(globalEventMonitor)
-            self.globalEventMonitor = nil
-        }
-        if let localEventMonitor {
-            NSEvent.removeMonitor(localEventMonitor)
-            self.localEventMonitor = nil
-        }
-    }
-
     private func observeAppActivation() {
         resignActiveObserver = NotificationCenter.default.addObserver(
             forName: NSApplication.didResignActiveNotification,
@@ -235,14 +206,12 @@ final class CodexStatusItemController: NSObject {
             queue: .main
         ) { [weak self] _ in
             Task { @MainActor in
-                self?.closePopoverFromMonitor()
+                self?.popover.performClose(nil)
             }
         }
     }
 
-    private func shouldClosePopover(for event: NSEvent) -> Bool {
-        guard popover.isShown else { return false }
-
+    private func isOutsidePopup(_ event: NSEvent) -> Bool {
         if event.window == statusItem.button?.window {
             return false
         }
@@ -252,11 +221,6 @@ final class CodexStatusItemController: NSObject {
         }
 
         return true
-    }
-
-    private func closePopoverFromMonitor() {
-        popover.performClose(nil)
-        stopEventMonitor()
     }
 
     /// Menu item inputs only. A history append or an indexing step never reaches the popup from here.
