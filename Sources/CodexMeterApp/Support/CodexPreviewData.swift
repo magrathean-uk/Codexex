@@ -51,6 +51,8 @@ enum CodexPreviewData {
             ]
             let weekly = weeklyReference[day]
             let fiveHour = fiveHourReference[day]
+            // The newest sample is the reading on the dashboard.
+            if day == 29 { return newestSample(now: now) }
 
             return CodexUsageHistorySample(
                 capturedAt: date,
@@ -62,14 +64,21 @@ enum CodexPreviewData {
                 weekly: CodexUsageHistoryWindow(
                     usedPercent: weekly,
                     windowDurationMinutes: 10_080,
-                    // The newest sample belongs to the snapshot's own weekly cycle.
-                    resetsAt: day == 29
-                        ? Calendar.current.date(byAdding: .minute, value: 9_480, to: date)
-                        : Calendar.current.date(byAdding: .day, value: 5, to: date)
+                    resetsAt: Calendar.current.date(byAdding: .day, value: 5, to: date)
                 ),
                 codexCreditsBalance: String(format: "%.2f", max(0, 24.0 - (Double(day) * 0.35)))
             )
         }
+    }
+
+    private static func newestSample(now: Date) -> CodexUsageHistorySample {
+        let limit = snapshot(now: now).codexLimit
+        return CodexUsageHistorySample(
+            capturedAt: now,
+            fiveHour: limit?.fiveHourWindow.map(CodexUsageHistoryWindow.init(from:)),
+            weekly: limit?.weeklyWindow.map(CodexUsageHistoryWindow.init(from:)),
+            codexCreditsBalance: limit?.credits?.balance
+        )
     }
 
     static func localUsageSummary(now: Date = Date()) -> CodexLocalUsageSummary {
