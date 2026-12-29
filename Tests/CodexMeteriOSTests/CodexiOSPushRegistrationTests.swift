@@ -5,6 +5,9 @@ import CodexMeterCore
 
 @MainActor
 final class CodexiOSPushRegistrationTests: XCTestCase {
+    /// Counts the callbacks of `handOver` that have started.
+    private var handedOver = 0
+
     override func tearDown() {
         CodexiOSPushURLProtocolStub.reset()
         super.tearDown()
@@ -718,9 +721,18 @@ final class CodexiOSPushRegistrationTests: XCTestCase {
         _ tokens: [[UInt8]], to manager: CodexiOSPushRegistrationManager
     ) async throws -> [Task<Void, Never>] {
         var callbacks: [Task<Void, Never>] = []
+        let deadline = Date().addingTimeInterval(3)
         for token in tokens {
-            callbacks.append(Task { await manager.didRegister(deviceToken: Data(token)) })
-            try await Task.sleep(for: .milliseconds(20))
+            let earlier = handedOver
+            callbacks.append(Task {
+                handedOver += 1
+                await manager.didRegister(deviceToken: Data(token))
+            })
+            // Both sides stay on the main actor, so a counted callback has also recorded its token.
+            while handedOver == earlier {
+                guard Date() < deadline else { throw URLError(.timedOut) }
+                try await Task.sleep(for: .milliseconds(1))
+            }
         }
         return callbacks
     }
