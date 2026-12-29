@@ -8,12 +8,15 @@ final class CodexLegacySignInFileTests: XCTestCase {
     private var root = URL.temporaryDirectory
     private var folder = URL.temporaryDirectory
     private var keychain = MacMemoryKeychain()
+    /// In whole seconds, as a token holds them.
+    private var testStart = Date()
 
     private let lastRefresh = "2026-12-26T19:08:00.123456789Z"
     private let lastRefreshDate = Date(timeIntervalSince1970: 1_798_312_080.123456789)
 
     override func setUpWithError() throws {
         try super.setUpWithError()
+        testStart = Date(timeIntervalSince1970: Date().timeIntervalSince1970.rounded(.down))
         root = URL.temporaryDirectory.appending(path: "legacy-\(UUID().uuidString)", directoryHint: .isDirectory)
         folder = root.appending(path: "Helper", directoryHint: .isDirectory)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
@@ -32,7 +35,7 @@ final class CodexLegacySignInFileTests: XCTestCase {
     }
 
     func testAReadableFileMovesIntoAnEmptyKeychainAndLeavesNothingBehind() throws {
-        try writeSignIn()
+        try writeSignIn(accessToken: accessToken(expiresAt: Date(timeIntervalSince1970: 1_900_000_000)))
         for name in [
             "pending-device-auth.json", ".pending-device-auth.lock",
             "auth.json.lock", "auth.lock",
@@ -196,15 +199,21 @@ final class CodexLegacySignInFileTests: XCTestCase {
     }
 
     func testARefusedSaveUsesTheFileUntilItNeedsARenewal() throws {
-        try writeSignIn()
         keychain.failsSave = true
-        XCTAssertEqual(try store().load()?.refreshToken, "file-refresh")
-        XCTAssertTrue(exists(signInFile))
-        XCTAssertNil(try plainStore.load())
+        // A renewal is due two minutes before the expiry. The first case leaves a minute for a slow run.
+        for secondsLeft in [180, 3_600] as [TimeInterval] {
+            try writeSignIn(accessToken: accessToken(expiresAt: testStart.addingTimeInterval(secondsLeft)))
+            XCTAssertEqual(try store().load()?.refreshToken, "file-refresh", "\(secondsLeft) s left")
+            XCTAssertTrue(exists(signInFile))
+            XCTAssertNil(try plainStore.load())
+        }
 
-        try writeSignIn(accessToken: MacSignInHarness.jwt(["exp": 1_000]))
-        XCTAssertThrowsError(try store().load())
-        XCTAssertTrue(exists(signInFile))
+        let longExpired = Date(timeIntervalSince1970: 1_000)
+        for expiry in [testStart.addingTimeInterval(120), testStart.addingTimeInterval(60), longExpired] {
+            try writeSignIn(accessToken: accessToken(expiresAt: expiry))
+            XCTAssertThrowsError(try store().load(), "expires at \(expiry)")
+            XCTAssertTrue(exists(signInFile))
+        }
     }
 
     func testAKeychainDateLaterThanNowIsNotNewer() throws {
@@ -294,6 +303,10 @@ final class CodexLegacySignInFileTests: XCTestCase {
         )
     }
 
+    private func accessToken(expiresAt: Date) -> String {
+        MacSignInHarness.jwt(["exp": expiresAt.timeIntervalSince1970])
+    }
+
     private func signInData(
         lastRefresh: String? = "2026-12-26T19:08:00.123456789Z",
         refreshToken: String = "file-refresh",
@@ -305,7 +318,7 @@ final class CodexLegacySignInFileTests: XCTestCase {
             "something_new": true,
             "tokens": [
                 "id_token": MacSignInHarness.idToken(.a),
-                "access_token": accessToken ?? MacSignInHarness.jwt(["exp": 1_900_000_000]),
+                "access_token": accessToken ?? self.accessToken(expiresAt: testStart.addingTimeInterval(3_600)),
                 "refresh_token": refreshToken,
                 "account_id": "workspace-from-tokens"
             ]

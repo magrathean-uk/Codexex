@@ -212,17 +212,8 @@ final class CodexRefreshCoordinatorTests: XCTestCase {
         let settings = CodexAppSettingsStore(defaults: defaults)
         settings.setAutoRefreshEnabled(autoRefreshEnabled)
         settings.setRefreshIntervalSeconds(interval)
-        let historyURL = FileManager.default.temporaryDirectory
-            .appending(path: "codex-refresh-history-\(UUID().uuidString).json")
-        let model = CodexMenuBarModel(
-            service: service,
-            localUsageProvider: SchedulerLocalUsageProvider(),
-            settingsStore: settings,
-            historyRepository: CodexHistoryRepository(store: CodexUsageHistoryStore(fileURL: historyURL)),
-            notificationDelivery: AcceptingNotificationDelivery(),
-            clock: driver.clock,
-            apiMonitor: makeIsolatedAPIMonitor()
-        )
+        let model = makeIsolatedModel(
+            service: service, provider: SchedulerLocalUsageProvider(), settingsStore: settings, clock: driver.clock)
         return (model, defaults)
     }
 
@@ -251,6 +242,85 @@ final class CodexRefreshCoordinatorTests: XCTestCase {
             try await Task.sleep(for: .milliseconds(5))
         }
         XCTFail("Timed out waiting for scheduler state")
+    }
+}
+
+/// The clock of the tests above: it may only wake what a real clock would wake.
+final class TestMenuBarClockDriverTests: XCTestCase {
+    private let driver = TestMenuBarClockDriver(now: Date(timeIntervalSince1970: 1_900_000_000))
+
+    func testAnAdvanceWakesOnlyTheWaitsThatAreDue() async throws {
+        let short = sleeper(300)
+        let long = sleeper(900)
+        try await waitForWaiters([300, 900])
+
+        driver.advance(by: 299)
+        XCTAssertEqual(driver.activeWaiterDurations.sorted(), [300, 900])
+        driver.advance(by: 1)
+        XCTAssertEqual(driver.activeWaiterDurations, [900])
+        try await short.value
+
+        // A wait counts from its own start, not from that of the clock.
+        let later = sleeper(300)
+        try await waitForWaiters([300, 900])
+        driver.advance(by: 299)
+        XCTAssertEqual(driver.activeWaiterDurations.sorted(), [300, 900])
+        driver.advance(by: 301)
+        XCTAssertEqual(driver.activeWaiterDurations, [])
+        try await later.value
+        try await long.value
+    }
+
+    func testACancelledWaitEndsAloneAndIsNotWokenAgain() async throws {
+        let cancelled = sleeper(300)
+        let kept = sleeper(900)
+        try await waitForWaiters([300, 900])
+
+        cancelled.cancel()
+        await assertCancelled(cancelled)
+        XCTAssertEqual(driver.activeWaiterDurations, [900])
+
+        driver.advance(by: 900)
+        XCTAssertEqual(driver.activeWaiterDurations, [])
+        try await kept.value
+    }
+
+    func testAWaitWithoutLengthEndsAtOnceUnlessItIsCancelled() async throws {
+        let clock = driver.clock
+        try await clock.sleep(0)
+        try await clock.sleep(-1)
+        XCTAssertEqual(driver.recordedDurations, [0, -1])
+        XCTAssertEqual(driver.activeWaiterDurations, [])
+
+        for seconds in [0, 300] as [TimeInterval] {
+            await assertCancelled(Task {
+                withUnsafeCurrentTask { $0?.cancel() }
+                try await clock.sleep(seconds)
+            })
+        }
+        XCTAssertEqual(driver.activeWaiterDurations, [])
+    }
+
+    private func sleeper(_ seconds: TimeInterval) -> Task<Void, Error> {
+        let clock = driver.clock
+        return Task { try await clock.sleep(seconds) }
+    }
+
+    private func waitForWaiters(_ durations: [TimeInterval]) async throws {
+        let deadline = Date().addingTimeInterval(5)
+        while driver.activeWaiterDurations.sorted() != durations {
+            guard Date() < deadline else { return XCTFail("Waiting: \(driver.activeWaiterDurations)") }
+            try await Task.sleep(for: .milliseconds(2))
+        }
+    }
+
+    private func assertCancelled(_ task: Task<Void, Error>) async {
+        do {
+            try await task.value
+            XCTFail("The wait ended as if its time had come.")
+        } catch {
+            XCTAssertTrue(error is CancellationError, "\(error)")
+        }
     }
 }
 
@@ -302,10 +372,12 @@ private actor CountingSnapshotService: CodexServiceClient {
 
 private struct SchedulerUnusedError: Error {}
 
+/// A clock that moves only by `advance(by:)`, which wakes the waits that are due then and no others.
 private final class TestMenuBarClockDriver: @unchecked Sendable {
     private struct Waiter {
         let id: UUID
         let seconds: TimeInterval
+        let dueAt: Date
         let continuation: CheckedContinuation<Void, Error>
     }
 
@@ -343,9 +415,9 @@ private final class TestMenuBarClockDriver: @unchecked Sendable {
     func advance(by seconds: TimeInterval) {
         let continuations: [CheckedContinuation<Void, Error>] = lock.withLock {
             date = date.addingTimeInterval(seconds)
-            let continuations = waiters.map(\.continuation)
-            waiters.removeAll()
-            return continuations
+            let due = waiters.filter { $0.dueAt <= date }.sorted { $0.dueAt < $1.dueAt }
+            waiters.removeAll { $0.dueAt <= date }
+            return due.map(\.continuation)
         }
         continuations.forEach { $0.resume(returning: ()) }
     }
@@ -354,14 +426,16 @@ private final class TestMenuBarClockDriver: @unchecked Sendable {
         let id = UUID()
         try await withTaskCancellationHandler {
             try await withCheckedThrowingContinuation { continuation in
-                let shouldCancel = lock.withLock { () -> Bool in
+                let ended = lock.withLock { () -> Result<Void, Error>? in
                     durations.append(seconds)
-                    guard Task.isCancelled == false else { return true }
-                    waiters.append(Waiter(id: id, seconds: seconds, continuation: continuation))
-                    return false
+                    guard Task.isCancelled == false else { return .failure(CancellationError()) }
+                    guard seconds > 0 else { return .success(()) }
+                    waiters.append(Waiter(
+                        id: id, seconds: seconds, dueAt: date.addingTimeInterval(seconds), continuation: continuation))
+                    return nil
                 }
-                if shouldCancel {
-                    continuation.resume(throwing: CancellationError())
+                if let ended {
+                    continuation.resume(with: ended)
                 }
             }
         } onCancel: {

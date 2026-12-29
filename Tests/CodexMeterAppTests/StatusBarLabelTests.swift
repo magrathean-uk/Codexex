@@ -144,12 +144,12 @@ final class StatusBarLabelTests: XCTestCase {
         for (hoursLater, isStale) in [(0.0, false), (4.0, true)] {
             let now = SyntheticSnapshots.now.addingTimeInterval(hoursLater * 3600)
             let probe = CheckProbe()
-            let model = makeIsolatedModel(
-                service: ProbedCheckService(probe: probe), provider: IdleLocalUsageProvider(),
-                clock: CodexMenuBarClock(now: { now }, sleep: { _ in throw CancellationError() }))
-            probe.model = model
-            await model.refreshNow(manual: true)
-            await model.refreshNow(manual: true)
+            try await checkTwice(at: now, probe: probe)
+            XCTAssertEqual(probe.states.count, 2)
+            // The work that a check starts can hold the model a little longer than the check itself.
+            let deadline = Date().addingTimeInterval(2)
+            while probe.model != nil, Date() < deadline { try await Task.sleep(for: .milliseconds(5)) }
+            XCTAssertNil(probe.model, "stale \(isStale): the model outlives its checks")
 
             let state = try XCTUnwrap(probe.states.last)
             XCTAssertTrue(state.isRefreshing)
@@ -159,6 +159,17 @@ final class StatusBarLabelTests: XCTestCase {
                 hasError: state.hasError, isStale: state.isStale, severity: state.severity)
             XCTAssertEqual(image.isTemplate, isStale, "only an old reading loses its dot")
         }
+    }
+
+    /// The model lives only as long as this call and the work that it starts.
+    private func checkTwice(at now: Date, probe: CheckProbe) async throws {
+        let model = makeIsolatedModel(
+            service: ProbedCheckService(probe: probe), provider: ImmediateLocalUsageProvider(),
+            clock: CodexMenuBarClock(now: { now }, sleep: { _ in throw CancellationError() }))
+        probe.model = model
+        await model.refreshNow(manual: true)
+        await model.refreshNow(manual: true)
+        XCTAssertNotNil(probe.model)
     }
 
     func testUsedUpAllowanceShowsTheTimeUntilItsReset() {
@@ -482,10 +493,14 @@ final class StatusBarLabelTests: XCTestCase {
     }
 }
 
-/// Records the menu bar state while a check waits for its answer.
+private struct ImmediateLocalUsageProvider: CodexLocalUsageProviding {
+    func fetchLocalUsageSummary() async -> CodexLocalUsageFetchResult { .unavailable("Synthetic.") }
+}
+
+/// Records the menu bar state while a check waits for its answer. The model owns the probe through its service.
 @MainActor
 private final class CheckProbe {
-    var model: CodexMenuBarModel?
+    weak var model: CodexMenuBarModel?
     private(set) var states: [CodexStatusItemViewState] = []
 
     func record() {

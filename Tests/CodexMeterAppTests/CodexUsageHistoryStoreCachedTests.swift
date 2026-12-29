@@ -4,7 +4,8 @@ import CodexMeterCore
 
 final class CodexUsageHistoryStorePersistenceTests: XCTestCase {
     func testAppendSkipsDuplicateWithoutGrowingHistory() async throws {
-        let fileURL = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".json")
+        let fileURL = try makeHistoryFolder()
+        defer { try? FileManager.default.removeItem(at: fileURL.deletingLastPathComponent()) }
         let store = CodexUsageHistoryStore(fileURL: fileURL)
         let now = Date(timeIntervalSince1970: 1_000_000)
         let snapshot = makeSnapshot(now: now, used: 10)
