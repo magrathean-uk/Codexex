@@ -55,7 +55,8 @@ for base, _, files in os.walk(root):
             continue
         path = os.path.join(base, name)
         try:
-            paths.append((os.path.getmtime(path), os.path.getsize(path), path))
+            metadata = os.stat(path)
+            paths.append((metadata.st_mtime, metadata.st_size, path))
         except OSError:
             continue
 
@@ -67,7 +68,7 @@ rows = []
 parent_of = {}
 rows_by_session = {}
 
-paths.sort(key=lambda item: (item[0], item[1], item[2]), reverse=True)
+paths.sort(reverse=True)
 
 for _, _, path in paths[:max_files]:
     has_session_header = False
