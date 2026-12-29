@@ -67,7 +67,7 @@ final class CodexHistoryEvidenceTests: XCTestCase {
         let reading = snapshot(weeklyUsed: 42, weeklyReset: now.addingTimeInterval(3600))
         let rows = [sample(daysAgo: 0, weekly: 42, scope: reading.accountScope?.rawValue)]
         let history = CodexHistoryRepositoryState(
-            samples: rows, forecastSamples: rows,
+            samples: rows,
             insights: CodexUsageHistoryAnalytics.insights(snapshot: reading, samples: rows, now: now),
             failure: "Incomplete", unassignedCount: 3
         )
@@ -694,7 +694,7 @@ final class CodexHistoryEvidenceTests: XCTestCase {
                     let reading = snapshot(weeklyUsed: 0, weeklyReset: reset, email: email, checkedAt: checkedAt)
                     state.applySnapshot(
                         reading,
-                        historyState: CodexHistoryRepositoryState(samples: samples, forecastSamples: samples, insights: nil)
+                        historyState: CodexHistoryRepositoryState(samples: samples, insights: nil)
                     )
                     state.refreshInsights(now: checkedAt)
                     let insights = try XCTUnwrap(state.usageInsights)

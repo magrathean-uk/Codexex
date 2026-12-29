@@ -335,7 +335,7 @@ final class CodexAccountScopedHistoryTests: XCTestCase {
                 let used = [states.first, states.second, states.retried].map { $0.samples.map { $0.weekly?.usedPercent } }
                 XCTAssertEqual(used, [appending ? [50] : [], [40, 5], [50]], "appending \(appending), same store \(sameStore)")
                 XCTAssertNotNil(states.first.failure)
-                XCTAssertEqual(states.first.forecastSamples, states.first.samples)
+                XCTAssertTrue(states.first.samples.allSatisfy { $0.accountScope == states.retried.samples.first?.accountScope })
                 XCTAssertNil(states.retried.failure)
             }
         }

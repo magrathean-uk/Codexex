@@ -44,7 +44,7 @@ final class CodexMenuBarModelRecoveryTests: XCTestCase {
         settings.setAutoRefreshEnabled(false)
         let model = makeIsolatedModel(
             service: RecoveryService([.reading("a@example.invalid", 40), .reading("b@example.invalid", 5), .offline]),
-            provider: QueuedLocalUsageProvider(), suite: suite, settingsStore: settings)
+            provider: makeQueuedProvider(), suite: suite, settingsStore: settings)
         await model.start()
         await model.refreshNow(manual: true)
         XCTAssertEqual(model.usageHistory.map { $0.fiveHour?.usedPercent }, [5])
@@ -114,7 +114,7 @@ final class CodexMenuBarModelRecoveryTests: XCTestCase {
     /// The sign-in forms show an error before the message, so an old one would hide what to do.
     func testAFailedCopyReplacesTheErrorOfAnEarlierCheck() async throws {
         let model = makeIsolatedModel(
-            service: RecoveryService([.noHelper]), provider: QueuedLocalUsageProvider(),
+            service: RecoveryService([.noHelper]), provider: makeQueuedProvider(),
             deviceAuthPollingConfiguration: .init(intervalSeconds: 60, timeoutSeconds: 120, requestTimeoutSeconds: 1))
         model.startChatGPTSignIn()
         try await waitUntil { model.authDeviceCode != nil && model.isSigningIn == false }
@@ -139,7 +139,7 @@ final class CodexMenuBarModelRecoveryTests: XCTestCase {
             let settings = CodexAppSettingsStore(defaults: defaults)
             var questions = 0
             let model = makeIsolatedModel(
-                service: RecoveryService([.offline]), provider: QueuedLocalUsageProvider(), suite: suite,
+                service: RecoveryService([.offline]), provider: makeQueuedProvider(), suite: suite,
                 settingsStore: settings, loginItemStatus: { questions += 1; return status })
             // The switch was on and still waited for approval when the reset began.
             model.setLaunchAtLoginEnabled(true) { _ in
@@ -263,7 +263,7 @@ final class CodexMenuBarModelRecoveryTests: XCTestCase {
         let settings = CodexAppSettingsStore(defaults: defaults)
         settings.setQuotaNotificationsEnabled(true)
         let model = makeIsolatedModel(
-            service: ReadingsInOrder(readings), provider: QueuedLocalUsageProvider(), settingsStore: settings,
+            service: ReadingsInOrder(readings), provider: makeQueuedProvider(), settingsStore: settings,
             notificationDelivery: delivery)
         return (model, settings, defaults, delivery)
     }

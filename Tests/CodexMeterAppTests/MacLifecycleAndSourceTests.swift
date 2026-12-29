@@ -330,7 +330,7 @@ final class MacLifecycleAndSourceTests: XCTestCase {
         let service = ScriptedService(snapshot: SyntheticSnapshots.snapshot())
         let cleanStop = "Not reading. Choose a folder to start again."
 
-        let provider = UndeletableIndexProvider(failures: 2)
+        let provider = UndeletableIndexProvider(failures: 3)
         let model = makeIsolatedModel(service: service, provider: provider, suite: suite, settingsStore: settings)
         model.stopReadingLocalSessions()
         XCTAssertEqual(model.localUsageSettingsDetail, cleanStop)
@@ -357,7 +357,7 @@ final class MacLifecycleAndSourceTests: XCTestCase {
         for expectsFailure in [true, false] {
             let relaunched = makeIsolatedModel(service: service, provider: provider, suite: suite, settingsStore: settings)
             await relaunched.start()
-            let attempts = expectsFailure ? 2 : 3
+            let attempts = expectsFailure ? 3 : 4
             try await waitUntil { await provider.deletions == attempts }
             try await waitUntil { (relaunched.localUsageSettingsDetail != cleanStop) == expectsFailure }
             XCTAssertTrue(relaunched.isLocalUsageStopped)
@@ -448,7 +448,7 @@ final class MacLifecycleAndSourceTests: XCTestCase {
             defer { defaults.removePersistentDomain(forName: suite) }
             let repository = CodexHistoryRepository(store: CodexUsageHistoryStore(
                 fileManager: files, fileURL: folder.appendingPathComponent("usage-history.json")))
-            let provider = QueuedLocalUsageProvider()
+            let provider = makeQueuedProvider()
             let snapshot = currentSnapshot()
             let model = makeIsolatedModel(
                 service: ScriptedService(snapshot: snapshot), provider: provider,
@@ -497,7 +497,7 @@ final class MacLifecycleAndSourceTests: XCTestCase {
         let snapshot = currentSnapshot()
         let model = makeIsolatedModel(
             service: LockedSignOutService(snapshot: snapshot),
-            provider: QueuedLocalUsageProvider(), historyRepository: repository)
+            provider: makeQueuedProvider(), historyRepository: repository)
         await model.refreshNow(manual: true)
         XCTAssertEqual(model.usageHistory.count, 1)
 
@@ -652,7 +652,7 @@ final class MacLifecycleAndSourceTests: XCTestCase {
             capturedAt: Date(), executablePath: synthetic.executablePath,
             account: synthetic.account, limits: synthetic.limits)
         let model = makeIsolatedModel(
-            service: ScriptedService(snapshot: snapshot), provider: QueuedLocalUsageProvider(), suite: suite)
+            service: ScriptedService(snapshot: snapshot), provider: makeQueuedProvider(), suite: suite)
         XCTAssertFalse(CodexPopupSizingState(model: model, maxHeight: 600).hasUnassignedHistory)
 
         await model.refreshNow(manual: true)

@@ -166,7 +166,7 @@ final class PopupSampleDataExitTests: XCTestCase {
         // Both heights are too small for the content, so it scrolls. The second is near the minimum.
         for height: CGFloat in [300, 190] {
             let service = ExitService()
-            let model = makeIsolatedModel(service: service, provider: QueuedLocalUsageProvider())
+            let model = makeIsolatedModel(service: service, provider: makeQueuedProvider())
             model.enablePreviewMode()
             let used = PopupHost(model: model, height: height)
             defer { used.close() }

@@ -196,7 +196,7 @@ final class CodexMenuBarModelAuthRestoreTests: XCTestCase {
     }
 
     func testDiagnosticsReportIncludesAllSessionLocalUsage() async throws {
-        let provider = QueuedLocalUsageProvider()
+        let provider = makeQueuedProvider()
         let model = makeIsolatedModel(
             service: SnapshotService(snapshot: makeRiskSnapshot()),
             provider: provider
@@ -339,7 +339,7 @@ final class CodexMenuBarModelAuthRestoreTests: XCTestCase {
         XCTAssertFalse(model.isSignedIn)
     }
 
-    func testSignedOutQuotaRefreshDoesNotDiscardActiveDeviceCode() async throws {
+    func testAutomaticAndManualChecksSkipQuotaDuringActiveDeviceApproval() async throws {
         let service = PendingAuthSignedOutSnapshotService()
         let model = testModel(
             service: service,
@@ -357,7 +357,7 @@ final class CodexMenuBarModelAuthRestoreTests: XCTestCase {
         let automaticFetches = await service.fetchCount
         XCTAssertEqual(automaticFetches, 0, "A usable code stops the automatic check.")
 
-        // The person asked for this one. It runs, and leaves the code alone.
+        // A manual check keeps the same approval pending.
         await model.refreshNow(manual: true)
         let manualFetches = await service.fetchCount
         XCTAssertEqual(manualFetches, 0)
