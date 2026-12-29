@@ -191,7 +191,7 @@ final class CodexQuotaNotificationPlannerTests: XCTestCase {
         XCTAssertNil(CodexQuotaNotificationPlanner.scheduledResetSoon(snapshot: snapshot, preferences: .enabled, now: later))
     }
 
-    func testANoticeIsOutdatedOnceItsWindowIsOverOrNoLongerReported() {
+    func testANoticeIsOutdatedOnceItsWindowIsOverOrHasMoved() {
         let snapshot = makeSnapshot(fiveHourUsed: 5, fiveHourResetOffset: 5 * 60 * 60)
         func isOutdated(_ fingerprint: String) -> Bool {
             CodexQuotaNotificationPlanner.isOutdated(fingerprint: fingerprint, snapshot: snapshot, now: now)
@@ -540,6 +540,86 @@ final class CodexQuotaNotificationPlannerTests: XCTestCase {
             snapshot: snapshot, insights: nil, preferences: .enabled, receipts: .empty, now: now
         ).notifications.map(\.kind), [.weeklyForecastRisk])
         XCTAssertNil(CodexQuotaNotificationPlanner.scheduledResetSoon(snapshot: snapshot, preferences: .enabled, now: now))
+    }
+
+    /// Includes one of an earlier version, with the percentage, and one without a reset time.
+    private let fiveHourNotices = [
+        "fiveHourPressure|1800007200", "fiveHourPressure|1800007200|92", "fiveHourPressure|unknown",
+        "fiveHourResetSoon|1800007200"
+    ]
+
+    private func outdated(_ fingerprints: [String], after rateLimit: String, plan: String = "plus") throws -> [String] {
+        let snapshot = try CodexRateLimitPayloadMapper.snapshot(
+            from: Data("{\"plan_type\":\"\(plan)\",\"credits\":{\"has_credits\":true},\"rate_limit\":\(rateLimit)}".utf8),
+            capturedAt: now,
+            account: CodexAccount(authType: "chatGPT", email: "a@example.invalid", planType: "PLUS"))
+        return fingerprints.filter {
+            CodexQuotaNotificationPlanner.isOutdated(fingerprint: $0, snapshot: snapshot, now: now)
+        }
+    }
+
+    private let fiveHours = #"{"used_percent":95,"limit_window_seconds":18000,"reset_at":1800007200}"#
+    private let week = #"{"used_percent":40,"limit_window_seconds":604800,"reset_at":1800345600}"#
+
+    func testANoticeIsOutdatedOnceACompleteReadingNoLongerHasItsPeriod() throws {
+        let weekNotice = "weeklyForecastRisk|1800345600"
+        for reply in [#"{"primary_window":\#(week)}"#, #"{"primary_window":\#(week),"secondary_window":null}"#] {
+            // With the plan unchanged and with an explicit change of plan.
+            for plan in ["plus", "pro"] {
+                XCTAssertEqual(try outdated(fiveHourNotices + [weekNotice], after: reply, plan: plan), fiveHourNotices)
+            }
+        }
+        XCTAssertEqual(
+            try outdated(fiveHourNotices + [weekNotice], after: #"{"primary_window":\#(fiveHours)}"#), [weekNotice])
+        // The Go plan has a month alone.
+        XCTAssertEqual(
+            try outdated(fiveHourNotices + [weekNotice], after: #"{"primary_window":{"used_percent":3,"limit_window_seconds":2592000}}"#),
+            fiveHourNotices + [weekNotice])
+        XCTAssertEqual(
+            try outdated(["another-notice", "another-notice|1800007200", ""], after: #"{"primary_window":\#(week)}"#), [])
+    }
+
+    func testANoticeStaysWhileItsPeriodIsReportedOrTheReadingIsIncomplete() throws {
+        let notices = fiveHourNotices + ["weeklyForecastRisk|1800345600", "weeklyForecastRisk|unknown"]
+        let replies = [
+            // Both periods, also after a change of plan, and both without a reset time.
+            #"{"primary_window":\#(fiveHours),"secondary_window":\#(week)}"#,
+            #"{"primary_window":{"used_percent":95,"limit_window_seconds":18000},"secondary_window":{"used_percent":40,"limit_window_seconds":604800}}"#,
+            // Credits alone.
+            "null", "{}",
+            // A window without a percentage, one that cannot be read, and an empty first place.
+            #"{"primary_window":{"limit_window_seconds":18000},"secondary_window":\#(week)}"#,
+            #"{"primary_window":\#(fiveHours),"secondary_window":{"limit_window_seconds":604800}}"#,
+            #"{"primary_window":[],"secondary_window":\#(week)}"#,
+            #"{"primary_window":null,"secondary_window":\#(week)}"#,
+            // A window of unknown length can be the missing period.
+            #"{"primary_window":{"used_percent":95}}"#,
+            #"{"primary_window":{"used_percent":95},"secondary_window":\#(week)}"#
+        ]
+        for reply in replies {
+            for plan in ["plus", "pro"] {
+                XCTAssertEqual(try outdated(notices, after: reply, plan: plan), [], reply)
+            }
+        }
+        // Whatever the reading lacks, a reset that has passed ends its notice.
+        XCTAssertEqual(try outdated(["fiveHourPressure|1800000000"], after: "null"), ["fiveHourPressure|1800000000"])
+    }
+
+    func testAPeriodThatReturnsWithTheSameResetIsNotAnnouncedAgain() {
+        let receipts = CodexQuotaNotificationReceipts(deliveredFingerprints: [
+            .fiveHourPressure: "fiveHourPressure|1800007200", .fiveHourResetSoon: "fiveHourResetSoon|1800007200"
+        ])
+        let weeklyOnly = makeSnapshot(fiveHourUsed: 95, fiveHourResetOffset: 2 * 60 * 60, includeFiveHour: false)
+        XCTAssertFalse(CodexQuotaNotificationPlanner.pendingResetReminderIsCurrent(
+            snapshot: weeklyOnly, preferences: .enabled, receipts: receipts, now: now))
+        func kinds(resetOffset: TimeInterval) -> [CodexQuotaNotificationKind] {
+            CodexQuotaNotificationPlanner.plan(
+                snapshot: makeSnapshot(fiveHourUsed: 95, fiveHourResetOffset: resetOffset),
+                insights: nil, preferences: .enabled, receipts: receipts, now: now
+            ).notifications.map(\.kind)
+        }
+        XCTAssertEqual(kinds(resetOffset: 2 * 60 * 60), [])
+        XCTAssertEqual(kinds(resetOffset: 4 * 60 * 60), [.fiveHourPressure])
     }
 
     func testABankedResetRetiresTheNoticesOfTheMovedWindows() throws {

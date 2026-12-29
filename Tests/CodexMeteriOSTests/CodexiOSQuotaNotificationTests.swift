@@ -235,6 +235,36 @@ final class CodexiOSQuotaNotificationTests: XCTestCase {
         XCTAssertNil(center.delivered[pressureID])
     }
 
+    func testDeliveredNoticeLeavesWithItsPeriodAndIsNotRepeatedInTheSameCycle() async {
+        let center = RecordingNotificationCenter()
+        let scheduler = makeScheduler(center: center)
+        let both = makeSnapshot(fiveHourUsed: 92, resetOffset: 2 * 60 * 60)
+        func reading(primary: CodexQuotaWindow?) -> CodexSnapshot {
+            CodexSnapshot(
+                capturedAt: now, executablePath: both.executablePath, account: both.account,
+                limits: [CodexLimit(
+                    id: "codex", rawLimitName: "Codex", bucket: .codex, primary: primary, secondary: nil,
+                    credits: CodexCredits(hasCredits: true, unlimited: false, balance: nil))])
+        }
+        await scheduler.update(snapshot: both, insights: nil, now: now)
+        XCTAssertNotNil(center.delivered[pressureID])
+        XCTAssertNotNil(center.pending[resetSoonID])
+
+        // Credits alone do not say that the period is gone.
+        await scheduler.update(snapshot: reading(primary: nil), insights: nil, now: now.addingTimeInterval(60))
+        XCTAssertNotNil(center.delivered[pressureID])
+
+        await scheduler.update(
+            snapshot: reading(primary: both.codexLimit?.weeklyWindow), insights: nil, now: now.addingTimeInterval(120))
+        XCTAssertNil(center.delivered[pressureID])
+        XCTAssertNil(center.pending[resetSoonID])
+
+        // The period returns with the same reset: the warning was given, and the reminder was not due yet.
+        await scheduler.update(snapshot: both, insights: nil, now: now.addingTimeInterval(180))
+        XCTAssertNil(center.delivered[pressureID])
+        XCTAssertNotNil(center.pending[resetSoonID])
+    }
+
     func testWindowInsideLeadTimeNotifiesOnceWithoutBackgroundSchedule() async {
         let center = RecordingNotificationCenter()
         let (model, _) = makeModel(
