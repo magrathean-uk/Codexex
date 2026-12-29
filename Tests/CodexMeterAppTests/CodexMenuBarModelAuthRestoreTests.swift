@@ -779,6 +779,38 @@ final class CodexMenuBarModelAuthRestoreTests: XCTestCase {
         XCTAssertTrue(model.canCheckPendingChatGPTSignIn)
     }
 
+    func testOnlyASuccessfulCopySaysThatTheCodeWasCopied() async throws {
+        let service = SuspendedApprovalService(snapshot: makeRiskSnapshot())
+        let model = testModel(
+            service: service,
+            deviceAuthPollingConfiguration: CodexDeviceAuthPollingConfiguration(
+                intervalSeconds: 10, timeoutSeconds: 20, requestTimeoutSeconds: 5))
+        XCTAssertFalse(model.copyAuthCode(write: { _ in true }), "There is no code yet")
+
+        model.startChatGPTSignIn()
+        try await waitUntil(timeout: 1) { model.authDeviceCode != nil && model.isSigningIn == false }
+        let code = model.authDeviceCode
+        XCTAssertTrue(model.copyAuthCode(write: { $0 == code }))
+        XCTAssertEqual(model.authStatusMessage, "Code copied.")
+        XCTAssertFalse(model.copyAuthCode(write: { _ in false }))
+        XCTAssertEqual(model.authStatusMessage, CodexSignInApprovalOutcome.copyFailedMessage)
+        XCTAssertEqual(model.authDeviceCode, code)
+        XCTAssertTrue(model.copyAuthCode(write: { _ in true }), "The person can try again")
+        XCTAssertEqual(model.authStatusMessage, "Code copied.")
+
+        // While a check runs, only the result tells the button what happened.
+        model.checkPendingChatGPTSignIn()
+        try await waitUntil(timeout: 1) { await service.pollCount == 1 }
+        let messageOfTheCheck = model.authStatusMessage
+        for copied in [false, true] {
+            XCTAssertEqual(model.copyAuthCode(write: { _ in copied }), copied)
+            XCTAssertEqual(model.authStatusMessage, messageOfTheCheck)
+            XCTAssertTrue(model.isSigningIn)
+        }
+        await service.approve()
+        try await waitUntil(timeout: 1) { model.isSignedIn }
+    }
+
     func testRunningApprovalCheckKeepsItsResult() async throws {
         let service = SuspendedApprovalService(snapshot: makeRiskSnapshot())
         let model = testModel(

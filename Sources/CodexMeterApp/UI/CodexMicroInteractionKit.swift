@@ -68,10 +68,12 @@ struct CodexDeviceCodeCallout: View {
     var canOpenBrowser = true
     var canCheck = true
     let openBrowser: () -> Void
-    let copyCode: () -> Void
+    /// Returns whether the code was copied.
+    let copyCode: () -> Bool
     let checkStatus: () -> Void
     let cancel: () -> Void
-    @State private var didCopy = false
+    /// The result of the last attempt, for the two seconds in which the button shows it.
+    @State private var didCopy: Bool?
 
     var body: some View {
         GroupBox {
@@ -98,19 +100,20 @@ struct CodexDeviceCodeCallout: View {
                         .keyboardShortcut(.defaultAction)
                         .disabled(isCancelling || canOpenBrowser == false)
                     Button {
-                        copyCode()
-                        didCopy = true
+                        didCopy = copyCode()
                     } label: {
-                        Label(
-                            didCopy ? "Copied" : CodexSignInApprovalOutcome.copyTitle,
-                            systemImage: didCopy ? "checkmark" : "doc.on.doc")
+                        switch didCopy {
+                        case true?: Label("Copied", systemImage: "checkmark")
+                        case false?: Label("Not copied", systemImage: "exclamationmark.triangle")
+                        case nil: Label(CodexSignInApprovalOutcome.copyTitle, systemImage: "doc.on.doc")
+                        }
                     }
                     .buttonStyle(.bordered)
                     .disabled(isCancelling)
                     .task(id: didCopy) {
-                        guard didCopy else { return }
+                        guard didCopy != nil else { return }
                         try? await Task.sleep(for: .seconds(2))
-                        didCopy = false
+                        didCopy = nil
                     }
                 }
 
