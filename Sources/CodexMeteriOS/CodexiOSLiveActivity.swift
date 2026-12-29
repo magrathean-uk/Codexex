@@ -36,7 +36,7 @@ actor CodexiOSLiveActivitySerialManager: CodexiOSLiveActivityManaging {
     private let manager: any CodexiOSLiveActivityManaging
     private var isLocked = false
     private var waiters: [CheckedContinuation<Void, Never>] = []
-    private var newestSnapshotDate: Date?
+    private var newest: (date: Date, scope: CodexAccountScope?)?
     private var latestRuntimeState = CodexiOSLiveActivityRuntimeState(
         isAvailable: false,
         activityID: nil
@@ -130,7 +130,7 @@ actor CodexiOSLiveActivitySerialManager: CodexiOSLiveActivityManaging {
         defer { release() }
         guard Task.isCancelled == false else { return latestRuntimeState }
         let state = await manager.stop()
-        newestSnapshotDate = nil
+        newest = nil
         latestRuntimeState = state
         return state
     }
@@ -157,12 +157,15 @@ actor CodexiOSLiveActivitySerialManager: CodexiOSLiveActivityManaging {
         waiters.count
     }
 
+    /// The newer reading wins only within one account. The first one of another account takes over, also when
+    /// the clock was set back meanwhile. Calls run in order and come from a sign-in that was just confirmed.
     private func isCurrent(_ snapshot: CodexSnapshot) -> Bool {
-        newestSnapshotDate.map { snapshot.capturedAt >= $0 } ?? true
+        guard let newest, newest.scope == snapshot.accountScope else { return true }
+        return snapshot.capturedAt >= newest.date
     }
 
     private func record(_ snapshot: CodexSnapshot) {
-        newestSnapshotDate = max(newestSnapshotDate ?? snapshot.capturedAt, snapshot.capturedAt)
+        newest = (snapshot.capturedAt, snapshot.accountScope)
     }
 
     private func recoverCurrentState() async -> CodexiOSLiveActivityRuntimeState {

@@ -75,6 +75,145 @@ final class CodexiOSModelRefreshTests: XCTestCase {
         XCTAssertTrue(center.pending.isEmpty)
     }
 
+    func testAnotherAccountNeverKeepsTheAllowanceOfThePreviousOne() async {
+        // Without a weekly period there is nothing for the activity to show, and without any period nothing for the widget.
+        let cases: [(Periods, widget: [Int?], activityStays: Bool)] = [
+            (.both, [80, 80], true), (.monthly, [nil, nil], false), (.fiveHour, [nil, 80], false), (.creditsOnly, [nil, nil], false)
+        ]
+        for (periods, widget, activityStays) in cases {
+            let defaults = makeDefaults()
+            let widgets = WidgetStoreStandIn()
+            let activity = RecordingLiveActivity()
+            let first = reading(email: "first@example.invalid", at: start, used: 92)
+            // The clock was set back between the two, so the first reading looks like the newer one.
+            let second = reading(email: "second@example.invalid", at: start.addingTimeInterval(-60), used: 20, periods: periods)
+            let api = MonitoringWidgetAPIReading(remainingUSD: 12.5, observedAt: start)
+            // While the key is locked, the model leaves the API reading to the widget.
+            func makeLockedMonitor() -> OpenAIMonitorModel {
+                OpenAIMonitorModel(
+                    load: { throw OpenAIAPICredentialStore.CredentialError.locked }, persist: { _ in }, delete: {},
+                    loadConsent: { false }, persistConsent: { _ in }
+                )
+            }
+            let model = makeModel(
+                service: ScriptedService([.loaded(first), .loaded(second)]), defaults: defaults, widgets: widgets,
+                activity: activity, api: makeLockedMonitor()
+            )
+            await model.refresh()
+            widgets.publish(MonitoringWidgetUpdate(api: .updated(api)))
+            XCTAssertEqual(widgets.last?.weeklyPercentLeft, 8)
+
+            await model.refresh()
+
+            XCTAssertEqual([widgets.last?.weeklyPercentLeft, widgets.last?.fiveHourPercentLeft], widget, "\(periods)")
+            XCTAssertEqual(widgets.last?.quotaUpdatedAt, widget == [nil, nil] ? nil : second.capturedAt, "\(periods)")
+            XCTAssertEqual(model.isLiveActivityRunning, activityStays, "\(periods)")
+            let shown = await activity.shown
+            XCTAssertEqual(shown.last?.accountScope, activityStays ? second.accountScope : first.accountScope, "\(periods)")
+
+            // A failed check, and then a new launch, still know whose reading is held.
+            await model.refresh()
+            let relaunched = makeModel(
+                service: ScriptedService([], savedAccount: second.account), defaults: defaults, widgets: widgets,
+                activity: activity, api: makeLockedMonitor()
+            )
+            await relaunched.start()
+            XCTAssertEqual([widgets.last?.weeklyPercentLeft, widgets.last?.fiveHourPercentLeft], widget, "\(periods)")
+            XCTAssertEqual(relaunched.isLiveActivityRunning, activityStays, "\(periods)")
+            XCTAssertEqual(widgets.last?.apiRemainingUSD, 12.5, "The API source has its own reading.")
+        }
+    }
+
+    func testTheSameAccountKeepsItsAllowanceWithoutANewOne() async {
+        for periods in [Periods.monthly, .creditsOnly] {
+            let defaults = makeDefaults()
+            let widgets = WidgetStoreStandIn()
+            let activity = RecordingLiveActivity()
+            let first = reading(at: start.addingTimeInterval(-60), used: 92)
+            await makeModel(service: ScriptedService([.loaded(first)]), defaults: defaults, widgets: widgets, activity: activity).refresh()
+
+            let relaunched = makeModel(
+                service: ScriptedService([.loaded(reading(at: start, used: 20, periods: periods))], savedAccount: first.account),
+                defaults: defaults, widgets: widgets, activity: activity
+            )
+            await relaunched.start()
+            XCTAssertEqual(widgets.last?.weeklyPercentLeft, 8, "\(periods)")
+            XCTAssertTrue(relaunched.isLiveActivityRunning)
+            XCTAssertTrue(relaunched.isLiveActivityStale)
+
+            await relaunched.refresh()
+            XCTAssertEqual(widgets.last?.quotaUpdatedAt, first.capturedAt, "Offline, the reading keeps its own time.")
+            XCTAssertEqual(widgets.last?.quotaStale, true)
+            XCTAssertTrue(relaunched.isLiveActivityRunning)
+        }
+    }
+
+    func testALaunchForAnotherSavedAccountRemovesTheHeldAllowanceBeforeAnyAnswer() async {
+        for inBackground in [false, true] {
+            let defaults = makeDefaults()
+            let widgets = WidgetStoreStandIn()
+            let activity = RecordingLiveActivity()
+            let first = reading(email: "first@example.invalid", at: start, used: 92)
+            await makeModel(service: ScriptedService([.loaded(first)]), defaults: defaults, widgets: widgets, activity: activity).refresh()
+
+            let second = reading(email: "second@example.invalid", at: start, used: 20)
+            let model = makeModel(
+                service: ScriptedService([], savedAccount: second.account), defaults: defaults, widgets: widgets, activity: activity
+            )
+            if inBackground {
+                _ = await model.refreshLiveActivityInBackground()
+            } else {
+                await model.start()
+                XCTAssertNil(widgets.last?.weeklyPercentLeft)
+            }
+            XCTAssertFalse(model.isLiveActivityRunning, "in background: \(inBackground)")
+        }
+    }
+
+    func testALateAnswerForThePreviousAccountChangesNothing() async {
+        let signIn = SignInFlag()
+        let defaults = makeDefaults()
+        let widgets = WidgetStoreStandIn()
+        let activity = RecordingLiveActivity()
+        let late = makeModel(
+            service: ScriptedService([.loaded(reading(email: "first@example.invalid", at: start, used: 92))], signIn: signIn),
+            defaults: defaults, widgets: widgets, activity: activity
+        )
+        await late.refresh()
+        let second = reading(email: "second@example.invalid", at: start, used: 20)
+        await makeModel(service: ScriptedService([.loaded(second)]), defaults: defaults, widgets: widgets, activity: activity).refresh()
+
+        signIn.isCurrent = false
+        late.refreshIntervalDidChange()
+        // This check fails, and the sign-in that it was for is gone.
+        await late.refresh()
+        await late.updateLiveActivityPresentation(showFiveHour: true, showUsedQuota: true)
+
+        XCTAssertTrue(late.isLiveActivityRunning, "It belongs to the second account.")
+        XCTAssertEqual(defaults.string(forKey: CodexiOSModel.liveActivityOwnerKey), second.accountScope?.rawValue)
+        XCTAssertEqual(widgets.last?.weeklyPercentLeft, 80)
+        let shown = await activity.shown
+        XCTAssertEqual(shown.last?.accountScope, second.accountScope)
+    }
+
+    func testTheOwnerOfTheAllowanceStaysOutOfTheAppGroup() async throws {
+        let defaults = makeDefaults()
+        let widgets = WidgetStoreStandIn()
+        let first = reading(at: start, used: 92)
+        let model = makeModel(service: ScriptedService([.loaded(first)]), defaults: defaults, widgets: widgets)
+        await model.refresh()
+
+        let mark = try XCTUnwrap(first.accountScope).rawValue
+        XCTAssertEqual(defaults.string(forKey: CodexiOSModel.widgetQuotaOwnerKey), mark)
+        let shared = String(decoding: try JSONEncoder().encode(XCTUnwrap(widgets.last)), as: UTF8.self)
+        XCTAssertFalse(shared.contains(mark))
+        XCTAssertFalse(shared.contains("person"))
+
+        await model.signOut()
+        XCTAssertNil(defaults.string(forKey: CodexiOSModel.widgetQuotaOwnerKey))
+        XCTAssertNil(defaults.string(forKey: CodexiOSModel.liveActivityOwnerKey))
+    }
+
     // MARK: Stored readings
 
     func testLeavingSampleDataOfflineShowsTheStoredReadingsOfTheSavedAccount() async throws {
@@ -320,21 +459,27 @@ final class CodexiOSModelRefreshTests: XCTestCase {
         UserDefaults(suiteName: "CodexiOSModelRefreshTests.\(UUID().uuidString)")!
     }
 
+    private enum Periods { case both, monthly, fiveHour, creditsOnly }
+
     private func reading(
-        email: String = "person@example.invalid", at capturedAt: Date, used: Double
+        email: String = "person@example.invalid", at capturedAt: Date, used: Double, periods: Periods = .both
     ) -> CodexSnapshot {
-        CodexSnapshot(
+        let fiveHour = CodexQuotaWindow(
+            usedPercent: used, windowDurationMinutes: 300, resetsAt: start.addingTimeInterval(2 * 3_600)
+        )
+        let longer = CodexQuotaWindow(
+            usedPercent: used, windowDurationMinutes: periods == .monthly ? 43_200 : 10_080,
+            resetsAt: start.addingTimeInterval(4 * 86_400)
+        )
+        return CodexSnapshot(
             capturedAt: capturedAt,
             executablePath: "Codexex iOS Tests",
             account: CodexAccount(authType: "chatGPT", email: email, planType: "plus"),
             limits: [CodexLimit(
                 id: "codex", rawLimitName: "Codex", bucket: .codex,
-                primary: CodexQuotaWindow(
-                    usedPercent: used, windowDurationMinutes: 300, resetsAt: start.addingTimeInterval(2 * 3_600)
-                ),
-                secondary: CodexQuotaWindow(
-                    usedPercent: used, windowDurationMinutes: 10_080, resetsAt: start.addingTimeInterval(4 * 86_400)
-                )
+                primary: periods == .both || periods == .fiveHour ? fiveHour : nil,
+                secondary: periods == .both || periods == .monthly ? longer : nil,
+                credits: periods == .creditsOnly ? CodexCredits(hasCredits: true, unlimited: false, balance: "8.40") : nil
             )]
         )
     }
