@@ -683,8 +683,9 @@ final class MacLifecycleAndSourceTests: XCTestCase {
 
     func testUnassignedReadingsChangeThePopupHeightButNotInSampleData() async throws {
         let suite = UUID().uuidString
-        let history = FileManager.default.temporaryDirectory.appendingPathComponent("history-\(suite).json")
-        defer { try? FileManager.default.removeItem(at: history) }
+        let history = IsolatedModelStorage.historyURL(suite: suite)
+        try FileManager.default.createDirectory(at: history.deletingLastPathComponent(), withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: history.deletingLastPathComponent()) }
         let encoder = JSONEncoder()
         encoder.dateEncodingStrategy = .iso8601
         let unassigned = CodexUsageHistorySample(

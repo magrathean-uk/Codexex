@@ -282,7 +282,7 @@ actor CodexUsageHistoryStore {
                 if kept != stored {
                     // Without a save the file still offers the earlier readings to every workspace, so none gets them.
                     // A save that does not fit still stores the new marks, which the cache then holds.
-                    guard saveLocked(kept) else { return trim(addingUnsaved(to: cached?.samples ?? stored), now: now) }
+                    guard saveLocked(kept, assigned: assigned, now: now) else { return trim(addingUnsaved(to: cached?.samples ?? stored), now: now, includeSavedLatest: true) }
                 } else {
                     unsavedSamples.removeAll()
                     persistenceFailureDescription = nil
@@ -337,7 +337,7 @@ actor CodexUsageHistoryStore {
                 let hasExpiredReadings = clockIsBehind == false && samples != stored
                 if takesOverReadings || unsavedSamples.isEmpty == false || hasExpiredReadings {
                     let kept = samples + readingsAheadOfClock(in: assigned, now: now)
-                    guard saveLocked(kept) else {
+                    guard saveLocked(kept, assigned: assigned, now: now) else {
                         return appendWithoutSaving(newSample, to: cached?.samples ?? stored, now: now)
                     }
                 } else {
@@ -363,7 +363,7 @@ actor CodexUsageHistoryStore {
             keepUntilSaved(newSample)
             samples.append(newSample)
         }
-        return trim(samples, now: now)
+        return trim(samples, now: now, includeSavedLatest: true)
     }
 
     func persistenceFailure() -> String? {
@@ -511,9 +511,11 @@ actor CodexUsageHistoryStore {
     }
 
     /// False when the samples may not have been stored.
-    private func saveLocked(_ samples: [CodexUsageHistorySample]) -> Bool {
+    private func saveLocked(
+        _ samples: [CodexUsageHistorySample], assigned: [CodexUsageHistorySample], now: Date
+    ) -> Bool {
         do {
-            try writeLocked(samples)
+            try writeLocked(samples, fallback: (assigned, now))
             unsavedSamples.removeAll()
             persistenceFailureDescription = nil
             return true
@@ -523,11 +525,14 @@ actor CodexUsageHistoryStore {
         }
     }
 
-    private func writeLocked(_ samples: [CodexUsageHistorySample]) throws {
+    private func writeLocked(
+        _ samples: [CodexUsageHistorySample],
+        fallback: (assigned: [CodexUsageHistorySample], now: Date)? = nil
+    ) throws {
         try? CodexSecureAtomicFile.removeUnfinishedWrites(to: fileURL)
         let data = try JSONEncoder.codexHistoryEncoder.encode(samples)
         guard UInt64(data.count) <= maximumHistoryFileBytes else {
-            try writeWithoutWaitingLocked(samples)
+            if let fallback { try writeWithoutWaitingLocked(fallback.assigned, now: fallback.now) }
             throw NSError(
                 domain: "CodexUsageHistoryStore",
                 code: 2,
@@ -544,11 +549,14 @@ actor CodexUsageHistoryStore {
 
     /// The new readings wait for a save that fits. What was stored is saved without them, so that expired
     /// readings leave the file and a workspace keeps the earlier readings that it took over.
-    private func writeWithoutWaitingLocked(_ samples: [CodexUsageHistorySample]) throws {
+    private func writeWithoutWaitingLocked(_ samples: [CodexUsageHistorySample], now: Date) throws {
         // A save can fail after it has replaced the file, so a waiting reading may be stored already.
         let waiting = Set(unsavedSamples.map(\.id)).subtracting(cached?.samples.map(\.id) ?? [])
-        let stored = samples.filter { waiting.contains($0.id) == false }
-        guard stored.count < samples.count, stored != cached?.samples else { return }
+        // Compact again without the rejected readings so they cannot displace a saved window.
+        let durable = samples.filter { waiting.contains($0.id) == false }
+        guard durable.count < samples.count else { return }
+        let stored = trim(durable, now: now) + readingsAheadOfClock(in: durable, now: now)
+        guard stored != cached?.samples else { return }
         try writeLocked(stored)
     }
 
@@ -698,10 +706,10 @@ actor CodexUsageHistoryStore {
     }
 
     /// Retention and compaction run per owner so one account's peaks never absorb another's.
-    private func trim(_ samples: [CodexUsageHistorySample], now: Date) -> [CodexUsageHistorySample] {
+    private func trim(_ samples: [CodexUsageHistorySample], now: Date, includeSavedLatest: Bool = false) -> [CodexUsageHistorySample] {
         // The usual history has one owner and needs no groups.
         guard let first = samples.first, samples.contains(where: { $0.accountScope != first.accountScope }) else {
-            return trimSingleOwner(samples, now: now)
+            return trimSingleOwner(samples, now: now, includeSavedLatest: includeSavedLatest)
         }
         var order: [String?] = []
         var groups: [String?: [CodexUsageHistorySample]] = [:]
@@ -709,11 +717,11 @@ actor CodexUsageHistoryStore {
             if groups[sample.accountScope] == nil { order.append(sample.accountScope) }
             groups[sample.accountScope, default: []].append(sample)
         }
-        let merged = order.flatMap { trimSingleOwner(groups[$0] ?? [], now: now) }
+        let merged = order.flatMap { trimSingleOwner(groups[$0] ?? [], now: now, includeSavedLatest: includeSavedLatest) }
         return merged.sorted { $0.capturedAt < $1.capturedAt }
     }
 
-    private func trimSingleOwner(_ samples: [CodexUsageHistorySample], now: Date) -> [CodexUsageHistorySample] {
+    private func trimSingleOwner(_ samples: [CodexUsageHistorySample], now: Date, includeSavedLatest: Bool) -> [CodexUsageHistorySample] {
         let cutoff = now.addingTimeInterval(-self.retention)
         let futureCutoff = now.addingTimeInterval(self.futureTolerance)
         var retained = samples.filter { $0.capturedAt >= cutoff && $0.capturedAt <= futureCutoff }
@@ -727,7 +735,8 @@ actor CodexUsageHistoryStore {
         // peaks, because a reset can leave it lower than an earlier reading of the same half hour. The newest
         // saved one is kept as well: a waiting reading may never be saved.
         let waiting = Set(unsavedSamples.map(\.id))
-        let newest = [retained, retained.filter { waiting.contains($0.id) == false }].flatMap { series in
+        let seriesToKeep = includeSavedLatest ? [retained, retained.filter { !waiting.contains($0.id) }] : [retained]
+        let newest = seriesToKeep.flatMap { series in
             [series.last { $0.fiveHour != nil }, series.last { $0.weekly != nil }].compactMap { $0 }
         }
 

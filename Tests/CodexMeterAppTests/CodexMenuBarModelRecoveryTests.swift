@@ -115,10 +115,10 @@ final class CodexMenuBarModelRecoveryTests: XCTestCase {
     func testAFailedCopyReplacesTheErrorOfAnEarlierCheck() async throws {
         let model = makeIsolatedModel(
             service: RecoveryService([.noHelper]), provider: makeQueuedProvider(),
-            deviceAuthPollingConfiguration: .init(intervalSeconds: 60, timeoutSeconds: 120, requestTimeoutSeconds: 1))
+            deviceAuthPollingConfiguration: .init(intervalSeconds: 60, timeoutSeconds: 120, requestTimeoutSeconds: 1),
+            openURL: { _ in false })
         model.startChatGPTSignIn()
         try await waitUntil { model.authDeviceCode != nil && model.isSigningIn == false }
-        await model.refreshNow(manual: true)
         XCTAssertNotNil(model.lastError)
 
         XCTAssertFalse(model.copyAuthCode(write: { _ in false }))

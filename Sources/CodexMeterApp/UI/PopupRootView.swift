@@ -30,8 +30,10 @@ struct PopupRootView: View {
         onOpenSettings: @escaping () -> Void = {},
         previewReferenceDate: Date = Date(),
         availableHeight: CGFloat = GlassTokens.popupMaxHeight,
+        initiallyShowsHistory: Bool = false,
         onContentSizeChange: @escaping () -> Void = {}
     ) {
+        _showsHistoryDetails = State(initialValue: initiallyShowsHistory)
         self.availableHeight = availableHeight
         self.onContentSizeChange = onContentSizeChange
         self.model = model

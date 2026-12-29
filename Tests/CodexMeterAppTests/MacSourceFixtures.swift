@@ -1,5 +1,4 @@
 import Foundation
-import os
 import XCTest
 import CodexMeterCore
 @testable import CodexMeterApp
@@ -291,7 +290,8 @@ final class IsolatedModelStorageTests: XCTestCase {
 
         await storage.remove()
         let late = await storage.historyRepository.append(snapshot: currentReading())
-        XCTAssertNotNil(late.failure)
+        XCTAssertTrue(late.samples.isEmpty)
+        XCTAssertNil(late.failure)
         XCTAssertFalse(isStored(suite))
         XCTAssertFalse(hasSavedSettings(suite))
     }

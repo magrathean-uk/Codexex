@@ -87,10 +87,10 @@ final class CodexAccountScopedHistoryTests: XCTestCase {
             let withWindow = item.samples.filter { $0.accountScope == a && $0.weekly != nil }
             XCTAssertEqual(
                 state.insights,
-                CodexUsageHistoryAnalytics.insights(snapshot: current, samples: withWindow, now: now),
+                CodexUsageHistoryAnalytics.insights(snapshot: current, samples: withWindow, historyFailure: state.failure, now: now),
                 item.name
             )
-            XCTAssertEqual(state.insights?.weeklyPace.sampleCount, withWindow.count, item.name)
+            XCTAssertEqual(state.insights?.weeklyPace.sampleCount, item.damaged ? 0 : withWindow.count, item.name)
             XCTAssertEqual(
                 state.insights?.recentPeaks.message,
                 withWindow.isEmpty ? "Building history" : "5H 30% · W 30%",

@@ -68,7 +68,7 @@ final class SettingsDesignRenderTests: XCTestCase {
             let items = (panel.toolbar?.visibleItems ?? []).filter { ![.space, .flexibleSpace].contains($0.itemIdentifier) }
             XCTAssertFalse(items.isEmpty, "\(name) has no back button")
         }
-        let elements = panel.contentView.map { accessibilityElements(in: $0) } ?? []
+        let elements = accessibilityElements(in: panel)
         for action in actions {
             let matches = elements.filter { element in
                 [element.accessibilityLabel(), element.accessibilityTitle()].contains { $0?.hasPrefix(action) == true }
@@ -141,8 +141,22 @@ private func hasContent(_ bitmap: NSBitmapImageRep) -> Bool {
 
 @MainActor
 private func accessibilityElements(in root: any NSAccessibilityProtocol) -> [any NSAccessibilityProtocol] {
-    let children = (root.accessibilityChildren() ?? []).compactMap { $0 as? any NSAccessibilityProtocol }
-    return [root] + children.flatMap(accessibilityElements(in:))
+    var visited = Set<ObjectIdentifier>()
+    var result: [any NSAccessibilityProtocol] = []
+    func visit(_ element: any NSAccessibilityProtocol) {
+        guard visited.insert(ObjectIdentifier(element as AnyObject)).inserted else { return }
+        result.append(element)
+        for child in element.accessibilityChildren() ?? [] {
+            if let child = child as? any NSAccessibilityProtocol { visit(child) }
+        }
+        // AppKit can omit the hosting wrapper from the accessibility tree.
+        if let window = element as? NSWindow, let content = window.contentView { visit(content) }
+        if let view = element as? NSView {
+            for subview in view.subviews { visit(subview) }
+        }
+    }
+    visit(root)
+    return result
 }
 
 private final class ActiveDesignRenderPanel: NSPanel {

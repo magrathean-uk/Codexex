@@ -209,7 +209,7 @@ private final class PopupHost {
     private let view: NSHostingView<PopupRootView>
 
     init(model: CodexMenuBarModel, height: CGFloat) {
-        view = NSHostingView(rootView: PopupRootView(model: model, availableHeight: height))
+        view = NSHostingView(rootView: PopupRootView(model: model, availableHeight: height, initiallyShowsHistory: true))
         view.sizingOptions = []
         let frame = NSRect(x: 0, y: 0, width: GlassTokens.popupWidth, height: height)
         view.frame = frame
