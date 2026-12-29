@@ -38,6 +38,17 @@ final class CodexLocalUsagePresentationTests: XCTestCase {
         XCTAssertFalse(presentation.showsSummary)
     }
 
+    func testAFolderThatCouldNotBeListedIsNotShownAsAllSessions() {
+        let partial = CodexLocalUsageCoverage(
+            indexedFileCount: 1, selectedFileCount: 1, discoveredFileCount: 1, bytesRead: 1, hasUnlistedFolder: true
+        )
+        let presentation = resolve(summary(sessions: 1, coverage: partial), .available)
+
+        XCTAssertEqual(presentation.state, .recent)
+        XCTAssertEqual(presentation.scopeText, "Recent sessions")
+        XCTAssertTrue(presentation.showsSummary)
+    }
+
     func testUnavailableWithoutSummaryShowsNoCoverage() {
         let presentation = resolve(nil, .unavailable("Folder is unavailable."))
         XCTAssertFalse(presentation.showsSummary)
