@@ -693,6 +693,14 @@ final class CodexAccountScopedHistoryTests: XCTestCase {
         let restored = CodexQuotaNotificationReceipts(rawFingerprints: receiptsA.rawFingerprints)
         XCTAssertTrue(restored.scoped(to: a).hasDelivered(reminder))
         XCTAssertFalse(restored.scoped(to: b).hasDelivered(reminder), "Identical reset times must not suppress another account's reminder")
+        // A reminder that the system never confirmed stays so after a relaunch, but not for another account.
+        let unconfirmed = receiptsA.markingResetReminder(unconfirmed: true)
+        let relaunched = CodexQuotaNotificationReceipts(rawFingerprints: unconfirmed.rawFingerprints)
+        XCTAssertEqual(relaunched, unconfirmed)
+        XCTAssertTrue(relaunched.scoped(to: a).isResetReminderUnconfirmed)
+        XCTAssertFalse(relaunched.scoped(to: b).isResetReminderUnconfirmed)
+        XCTAssertFalse(relaunched.removing(.fiveHourResetSoon).isResetReminderUnconfirmed)
+        XCTAssertFalse(relaunched.recording(reminder).isResetReminderUnconfirmed)
         // Receipts written before scoping do not suppress a scoped account either.
         let legacy = CodexQuotaNotificationReceipts(rawFingerprints: ["fiveHourResetSoon": "same-reset-instant"])
         XCTAssertFalse(legacy.scoped(to: a).hasDelivered(reminder))

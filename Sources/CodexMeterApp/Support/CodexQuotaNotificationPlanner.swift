@@ -81,14 +81,23 @@ struct CodexQuotaNotificationPreferences: Sendable, Equatable {
 struct CodexQuotaNotificationReceipts: Sendable, Equatable {
     static let empty = CodexQuotaNotificationReceipts(deliveredFingerprints: [:])
     private static let accountKey = "account"
+    private static let unconfirmedResetReminderKey = "unconfirmedResetReminder"
 
     let deliveredFingerprints: [CodexQuotaNotificationKind: String]
     /// Opaque account scope the fingerprints belong to; nil for receipts written before scoping.
     let accountScope: String?
+    /// The reset reminder was written down before the system answered. If the app quits in between, only the
+    /// system knows whether it has the reminder.
+    let isResetReminderUnconfirmed: Bool
 
-    init(deliveredFingerprints: [CodexQuotaNotificationKind: String], accountScope: String? = nil) {
+    init(
+        deliveredFingerprints: [CodexQuotaNotificationKind: String],
+        accountScope: String? = nil,
+        isResetReminderUnconfirmed: Bool = false
+    ) {
         self.deliveredFingerprints = deliveredFingerprints
         self.accountScope = accountScope
+        self.isResetReminderUnconfirmed = isResetReminderUnconfirmed && deliveredFingerprints[.fiveHourResetSoon] != nil
     }
 
     init(rawFingerprints: [String: String]) {
@@ -97,8 +106,11 @@ struct CodexQuotaNotificationReceipts: Sendable, Equatable {
             guard let kind = CodexQuotaNotificationKind(rawValue: rawKind) else { continue }
             resolved[kind] = fingerprint
         }
-        deliveredFingerprints = resolved
-        accountScope = rawFingerprints[Self.accountKey]
+        self.init(
+            deliveredFingerprints: resolved,
+            accountScope: rawFingerprints[Self.accountKey],
+            isResetReminderUnconfirmed: rawFingerprints[Self.unconfirmedResetReminderKey] != nil
+        )
     }
 
     var rawFingerprints: [String: String] {
@@ -107,6 +119,7 @@ struct CodexQuotaNotificationReceipts: Sendable, Equatable {
         })
         // Kept without fingerprints too: a later reading without a scope still belongs to this account.
         if let accountScope { raw[Self.accountKey] = accountScope }
+        if isResetReminderUnconfirmed { raw[Self.unconfirmedResetReminderKey] = "true" }
         return raw
     }
 
@@ -116,7 +129,8 @@ struct CodexQuotaNotificationReceipts: Sendable, Equatable {
         guard let scope else { return accountScope == nil ? self : .empty }
         return CodexQuotaNotificationReceipts(
             deliveredFingerprints: belongsToOtherAccount(than: scope) || accountScope == nil ? [:] : deliveredFingerprints,
-            accountScope: scope.rawValue
+            accountScope: scope.rawValue,
+            isResetReminderUnconfirmed: isResetReminderUnconfirmed
         )
     }
 
@@ -129,7 +143,11 @@ struct CodexQuotaNotificationReceipts: Sendable, Equatable {
     func removing(_ kind: CodexQuotaNotificationKind) -> CodexQuotaNotificationReceipts {
         var updated = deliveredFingerprints
         updated[kind] = nil
-        return CodexQuotaNotificationReceipts(deliveredFingerprints: updated, accountScope: accountScope)
+        return CodexQuotaNotificationReceipts(
+            deliveredFingerprints: updated,
+            accountScope: accountScope,
+            isResetReminderUnconfirmed: isResetReminderUnconfirmed
+        )
     }
 
     func hasDelivered(_ notification: CodexQuotaNotification) -> Bool {
@@ -140,7 +158,19 @@ struct CodexQuotaNotificationReceipts: Sendable, Equatable {
     func recording(_ notification: CodexQuotaNotification) -> CodexQuotaNotificationReceipts {
         var updated = deliveredFingerprints
         updated[notification.kind] = notification.fingerprint
-        return CodexQuotaNotificationReceipts(deliveredFingerprints: updated, accountScope: accountScope)
+        return CodexQuotaNotificationReceipts(
+            deliveredFingerprints: updated,
+            accountScope: accountScope,
+            isResetReminderUnconfirmed: notification.kind == .fiveHourResetSoon ? false : isResetReminderUnconfirmed
+        )
+    }
+
+    func markingResetReminder(unconfirmed: Bool) -> CodexQuotaNotificationReceipts {
+        CodexQuotaNotificationReceipts(
+            deliveredFingerprints: deliveredFingerprints,
+            accountScope: accountScope,
+            isResetReminderUnconfirmed: unconfirmed
+        )
     }
 }
 

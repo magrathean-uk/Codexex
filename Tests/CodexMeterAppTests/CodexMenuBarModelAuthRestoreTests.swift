@@ -629,12 +629,10 @@ final class CodexMenuBarModelAuthRestoreTests: XCTestCase {
         let settingsStore = CodexAppSettingsStore(defaults: defaults)
         settingsStore.setQuotaNotificationsEnabled(true)
         let delivery = RemindingNotificationDelivery()
+        let snapshots = [3, 8].map { makeCurrentSnapshot(email: "a@example.invalid", used: 80, resetHours: $0) }
         let model = makeIsolatedModel(
-            service: SequenceSnapshotService(responses: [3, 8].map {
-                CodexServiceSnapshotResponse(
-                    authMode: .chatGPT,
-                    snapshot: makeCurrentSnapshot(email: "a@example.invalid", used: 80, resetHours: $0),
-                    errorMessage: nil)
+            service: SequenceSnapshotService(responses: snapshots.map {
+                CodexServiceSnapshotResponse(authMode: .chatGPT, snapshot: $0, errorMessage: nil)
             }),
             provider: StaticLocalUsageProvider(summary: nil),
             settingsStore: settingsStore,
@@ -645,7 +643,17 @@ final class CodexMenuBarModelAuthRestoreTests: XCTestCase {
         let earlier = try XCTUnwrap(delivery.pending?.notification.fingerprint)
         await model.refreshNow(manual: true)
 
-        XCTAssertNotEqual(delivery.pending?.notification.fingerprint, earlier)
+        let nextReset = try XCTUnwrap(snapshots[1].codexLimit?.fiveHourWindow?.resetsAt)
+        let replacement = try XCTUnwrap(delivery.pending)
+        XCTAssertEqual(replacement.fireDate, nextReset.addingTimeInterval(-15 * 60))
+        XCTAssertEqual(
+            replacement.notification.fingerprint,
+            "fiveHourResetSoon|\(Int(nextReset.timeIntervalSince1970.rounded()))")
+        XCTAssertNotEqual(replacement.notification.fingerprint, earlier)
+        XCTAssertEqual(
+            settingsStore.quotaNotificationReceipts.deliveredFingerprints[.fiveHourResetSoon],
+            replacement.notification.fingerprint)
+        XCTAssertFalse(settingsStore.quotaNotificationReceipts.isResetReminderUnconfirmed)
         XCTAssertEqual(delivery.checkedReceipts.last?.deliveredFingerprints[.fiveHourResetSoon], earlier)
     }
 
@@ -1295,6 +1303,258 @@ private final class RemindingNotificationDelivery: CodexQuotaNotificationDeliver
     }
 
     func cancelResetReminder() { pending = nil }
+    func heldResetReminderFingerprints() async -> [String] { pending.map { [$0.notification.fingerprint] } ?? [] }
+}
+
+/// The app quits while macOS handles the request for the reset reminder.
+@MainActor
+final class CodexInterruptedResetReminderTests: XCTestCase {
+    private let reset = Date(timeIntervalSince1970: 1_800_000_000)
+    /// Seconds before the reset at which the relaunched app gets its first reading; the reminder is due at 900.
+    private let outside: [TimeInterval] = [3600, 901]
+    private let inside: [TimeInterval] = [900, 600]
+    private var suites: [String] = []
+
+    override func tearDown() async throws {
+        for suite in suites { UserDefaults(suiteName: suite)?.removePersistentDomain(forName: suite) }
+    }
+
+    func testRelaunchBeforeTheReminderIsDueSchedulesItOnce() async throws {
+        for stage in ReminderStage.allCases {
+            for seconds in outside {
+                let run = try await relaunch(after: stage, secondsBeforeReset: seconds)
+                await run.model.refreshNow(manual: true)
+
+                XCTAssertEqual(run.system.pending?.fireDate, reset.addingTimeInterval(-900), "\(stage) \(seconds)")
+                XCTAssertTrue(run.system.announced.isEmpty, "\(stage) \(seconds)")
+                XCTAssertTrue(run.settings.quotaNotificationReceipts.isResetReminderConfirmed, "\(stage) \(seconds)")
+            }
+        }
+    }
+
+    func testRelaunchInsideTheLastMinutesAnnouncesOnlyAReminderThatWasNeverSet() async throws {
+        for stage in ReminderStage.allCases {
+            for seconds in inside {
+                let run = try await relaunch(after: stage, secondsBeforeReset: seconds)
+                for _ in 0..<2 { await run.model.refreshNow(manual: true) }
+
+                XCTAssertEqual(
+                    run.system.announced.map(\.kind), stage == .afterInsertion ? [] : [.fiveHourResetSoon],
+                    "\(stage) \(seconds)")
+                XCTAssertEqual(run.system.shown != nil, stage == .afterInsertion, "\(stage) \(seconds)")
+                XCTAssertNil(run.system.pending, "\(stage) \(seconds)")
+                XCTAssertTrue(run.settings.quotaNotificationReceipts.isResetReminderConfirmed, "\(stage) \(seconds)")
+            }
+        }
+    }
+
+    func testRelaunchTakesAwayTheReminderOfAMovedReset() async throws {
+        // The system still holds the reminder of the earlier reset time; the one for the new time never arrived.
+        let earlier = CodexQuotaScheduledNotification(
+            notification: CodexQuotaNotification(
+                id: "earlier", kind: .fiveHourResetSoon, title: "t", body: "b",
+                fingerprint: "fiveHourResetSoon|\(Int(reset.timeIntervalSince1970) + 3600)"),
+            fireDate: reset.addingTimeInterval(3600 - 900))
+        let run = try await relaunch(after: .beforeInsertion, secondsBeforeReset: 600, alreadyPending: earlier)
+        await run.model.refreshNow(manual: true)
+
+        XCTAssertNil(run.system.pending)
+        XCTAssertEqual(run.system.announced.map(\.kind), [.fiveHourResetSoon])
+    }
+
+    func testTurningTheReminderOffAfterTheRelaunchRemovesIt() async throws {
+        for stage in ReminderStage.allCases {
+            for seconds in outside + inside {
+                let run = try await relaunch(after: stage, secondsBeforeReset: seconds)
+                run.model.setQuotaNotification(.fiveHourResetSoon, enabled: false)
+                XCTAssertNil(run.system.pending, "\(stage) \(seconds)")
+                await run.model.refreshNow(manual: true)
+
+                XCTAssertNil(run.system.pending, "\(stage) \(seconds)")
+                XCTAssertTrue(run.system.announced.isEmpty, "\(stage) \(seconds)")
+                XCTAssertNil(run.settings.quotaNotificationReceipts.deliveredFingerprints[.fiveHourResetSoon])
+            }
+        }
+    }
+
+    func testAnotherAccountAfterTheRelaunchGetsOnlyItsOwnReminder() async throws {
+        for stage in ReminderStage.allCases {
+            for seconds in outside + inside {
+                let isOutside = seconds > 900
+                let busy = try await relaunch(after: stage, secondsBeforeReset: seconds, email: "b@example.invalid")
+                await busy.model.refreshNow(manual: true)
+                XCTAssertEqual(busy.system.pending != nil, isOutside, "\(stage) \(seconds)")
+                XCTAssertEqual(busy.system.announced.count, isOutside ? 0 : 1, "\(stage) \(seconds)")
+                XCTAssertEqual(
+                    busy.settings.quotaNotificationReceipts.accountScope, busy.snapshot.accountScope?.rawValue)
+                XCTAssertTrue(busy.settings.quotaNotificationReceipts.isResetReminderConfirmed)
+
+                let quiet = try await relaunch(
+                    after: stage, secondsBeforeReset: seconds, email: "b@example.invalid", used: 5)
+                await quiet.model.refreshNow(manual: true)
+                XCTAssertNil(quiet.system.pending, "\(stage) \(seconds)")
+                XCTAssertTrue(quiet.system.announced.isEmpty, "\(stage) \(seconds)")
+                XCTAssertTrue(quiet.settings.quotaNotificationReceipts.deliveredFingerprints.isEmpty)
+            }
+        }
+    }
+
+    /// The choice, or the other account, is already saved when the app quits, and macOS takes the request after that.
+    func testLaunchRemovesAReminderThatArrivedAfterItWasForgotten() async throws {
+        for isOptOut in [true, false] {
+            let run = try await relaunch(
+                after: .afterInsertion, secondsBeforeReset: 3600, email: isOptOut ? "a@example.invalid" : "b@example.invalid",
+                used: isOptOut ? 80 : 5
+            ) { settings in
+                if isOptOut { settings.setQuotaNotification(.fiveHourResetSoon, enabled: false) }
+                settings.setQuotaNotificationReceipts(
+                    settings.quotaNotificationReceipts.removing(.fiveHourResetSoon))
+            }
+            XCTAssertNotNil(run.system.pending)
+            await run.model.start()
+            XCTAssertNil(run.system.pending, "opt-out: \(isOptOut)")
+            XCTAssertTrue(run.system.announced.isEmpty)
+        }
+    }
+
+    private struct Relaunch {
+        let model: CodexMenuBarModel
+        let system: InterruptedReminderSystem
+        let settings: CodexAppSettingsStore
+        let snapshot: CodexSnapshot
+    }
+
+    /// Runs one model until its request stops at `stage`, then starts another one with copies of what the
+    /// settings and macOS held at that moment. The first model cannot change either of them any more.
+    private func relaunch(
+        after stage: ReminderStage,
+        secondsBeforeReset: TimeInterval,
+        email: String = "a@example.invalid",
+        used: Double = 80,
+        alreadyPending: CodexQuotaScheduledNotification? = nil,
+        beforeQuitting change: (CodexAppSettingsStore) -> Void = { _ in }
+    ) async throws -> Relaunch {
+        let settings = try makeSettings()
+        let system = InterruptedReminderSystem(pending: alreadyPending, stopsAt: stage)
+        let first = makeModel(
+            snapshot: snapshot(at: reset.addingTimeInterval(-2 * 3600)), settings: settings, system: system)
+        let interrupted = Task { await first.refreshNow(manual: true) }
+        for _ in 0..<500 where system.isStopped == false { try await Task.sleep(for: .milliseconds(10)) }
+        XCTAssertTrue(system.isStopped)
+        XCTAssertTrue(settings.quotaNotificationReceipts.isResetReminderUnconfirmed)
+
+        change(settings)
+        let copiedSettings = try makeSettings()
+        copiedSettings.setQuotaNotificationReceipts(settings.quotaNotificationReceipts)
+        for kind in CodexQuotaNotificationKind.allCases {
+            copiedSettings.setQuotaNotification(kind, enabled: settings.isQuotaNotificationEnabled(kind))
+        }
+        let now = reset.addingTimeInterval(-secondsBeforeReset)
+        let copiedSystem = InterruptedReminderSystem(pending: system.pending)
+        copiedSystem.advance(to: now)
+        system.resume()
+        await interrupted.value
+
+        let next = snapshot(at: now, email: email, used: used)
+        return Relaunch(
+            model: makeModel(snapshot: next, settings: copiedSettings, system: copiedSystem),
+            system: copiedSystem, settings: copiedSettings, snapshot: next)
+    }
+
+    private func makeSettings() throws -> CodexAppSettingsStore {
+        let suite = "InterruptedResetReminder.\(UUID().uuidString)"
+        suites.append(suite)
+        let settings = CodexAppSettingsStore(defaults: try XCTUnwrap(UserDefaults(suiteName: suite)))
+        settings.setQuotaNotificationsEnabled(true)
+        return settings
+    }
+
+    private func makeModel(
+        snapshot: CodexSnapshot, settings: CodexAppSettingsStore, system: InterruptedReminderSystem
+    ) -> CodexMenuBarModel {
+        makeIsolatedModel(
+            service: SnapshotService(snapshot: snapshot),
+            provider: StaticLocalUsageProvider(summary: nil),
+            settingsStore: settings,
+            notificationDelivery: system,
+            clock: CodexMenuBarClock(
+                now: { snapshot.capturedAt }, sleep: { _ in try await Task.sleep(for: .seconds(3600)) }))
+    }
+
+    private func snapshot(at date: Date, email: String = "a@example.invalid", used: Double = 80) -> CodexSnapshot {
+        CodexSnapshot(
+            capturedAt: date, executablePath: "/synthetic/codex",
+            account: CodexAccount(authType: "chatGPT", email: email, planType: "PLUS"),
+            limits: [
+                CodexLimit(
+                    id: "codex", rawLimitName: "Codex", bucket: .codex,
+                    primary: CodexQuotaWindow(usedPercent: used, windowDurationMinutes: 300, resetsAt: reset),
+                    secondary: CodexQuotaWindow(
+                        usedPercent: 20, windowDurationMinutes: 10_080, resetsAt: reset.addingTimeInterval(2 * 86_400)))
+            ])
+    }
+}
+
+private extension CodexQuotaNotificationReceipts {
+    var isResetReminderConfirmed: Bool {
+        deliveredFingerprints[.fiveHourResetSoon] != nil && isResetReminderUnconfirmed == false
+    }
+}
+
+private enum ReminderStage: CaseIterable {
+    case beforeAuthorisation, beforeInsertion, afterInsertion
+}
+
+/// Holds one reminder as macOS does, and can stop inside a request.
+@MainActor
+private final class InterruptedReminderSystem: CodexQuotaNotificationDelivering, CodexQuotaResetReminderScheduling {
+    private(set) var announced: [CodexQuotaNotification] = []
+    private(set) var pending: CodexQuotaScheduledNotification?
+    private(set) var shown: CodexQuotaScheduledNotification?
+    private var stopsAt: ReminderStage?
+    private var stopped: CheckedContinuation<Void, Never>?
+    var isStopped: Bool { stopped != nil }
+
+    init(pending: CodexQuotaScheduledNotification?, stopsAt: ReminderStage? = nil) {
+        self.pending = pending
+        self.stopsAt = stopsAt
+    }
+
+    func resume() {
+        stopped?.resume()
+        stopped = nil
+    }
+
+    func advance(to now: Date) {
+        guard let due = pending, due.fireDate <= now else { return }
+        shown = due
+        pending = nil
+    }
+
+    func deliver(_ notifications: [CodexQuotaNotification]) async -> [CodexQuotaNotificationDeliveryResult] {
+        announced += notifications
+        return notifications.map { CodexQuotaNotificationDeliveryResult(notification: $0, delivered: true) }
+    }
+
+    func scheduleResetReminder(_ reminder: CodexQuotaScheduledNotification) async -> Bool {
+        await stop(at: .beforeAuthorisation)
+        await stop(at: .beforeInsertion)
+        pending = reminder
+        await stop(at: .afterInsertion)
+        return true
+    }
+
+    func cancelResetReminder() { pending = nil }
+
+    func heldResetReminderFingerprints() async -> [String] {
+        [pending, shown].compactMap { $0?.notification.fingerprint }
+    }
+
+    private func stop(at stage: ReminderStage) async {
+        guard stopsAt == stage else { return }
+        stopsAt = nil
+        await withCheckedContinuation { stopped = $0 }
+    }
 }
 
 private struct PermissionNotificationDelivery: CodexQuotaNotificationDelivering {

@@ -1287,6 +1287,7 @@ private final class ReminderSchedulingDelivery: CodexQuotaNotificationDelivering
         return true
     }
     func cancelResetReminder() { pending = nil }
+    func heldResetReminderFingerprints() async -> [String] { pending.map { [$0.notification.fingerprint] } ?? [] }
     /// The system shows the pending reminder; nothing is left to cancel.
     func deliverPending() { pending = nil }
 }
