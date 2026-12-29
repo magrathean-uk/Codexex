@@ -69,6 +69,9 @@ public enum CodexRateLimitPayloadMapper {
                   (primaryPayload.limitWindowSeconds ?? 0) <= 0,
                   (secondaryPayload.limitWindowSeconds ?? 0) <= 0 {
             fallback = .positional
+        } else if !rejectedWindows.isEmpty || details?.hasUnreadableWindow == true {
+            // Places nothing differently, but records that the reading lacks a window that the reply had.
+            fallback = .disabled
         } else {
             fallback = nil
         }
@@ -168,6 +171,8 @@ private struct SpendControlPayload: Decodable {
 private struct RateLimitDetails: Decodable {
     let primaryWindow: WindowPayload?
     let secondaryWindow: WindowPayload?
+    /// The reply had a window here, but not in a form that can be read. One that is null or absent does not count.
+    let hasUnreadableWindow: Bool
 
     enum CodingKeys: String, CodingKey {
         case primaryWindow = "primary_window"
@@ -178,6 +183,10 @@ private struct RateLimitDetails: Decodable {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         primaryWindow = container.decodeIfReadable(WindowPayload.self, forKey: .primaryWindow)
         secondaryWindow = container.decodeIfReadable(WindowPayload.self, forKey: .secondaryWindow)
+        func isUnreadable(_ window: WindowPayload?, _ key: CodingKeys) -> Bool {
+            window == nil && container.contains(key) && (try? container.decodeNil(forKey: key)) != true
+        }
+        hasUnreadableWindow = isUnreadable(primaryWindow, .primaryWindow) || isUnreadable(secondaryWindow, .secondaryWindow)
     }
 }
 

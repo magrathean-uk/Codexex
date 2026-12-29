@@ -409,17 +409,30 @@ enum CodexQuotaNotificationPlanner {
         return resetsAt.addingTimeInterval(-resetSoonSeconds) <= now
     }
 
-    /// Whether a delivered notice describes a window that is over or that the latest reading no longer reports.
+    /// Whether a delivered notice describes a window that is over, has moved, or belongs to a period that the
+    /// account no longer has. A window without a reset time says nothing about the notice, which then stays.
     static func isOutdated(fingerprint: String, snapshot: CodexSnapshot, now: Date) -> Bool {
-        guard let kind = fingerprint.split(separator: "|").first.flatMap({ CodexQuotaNotificationKind(rawValue: String($0)) }),
-              let noticeReset = resetDate(in: fingerprint) else { return false }
-        if noticeReset <= now { return true }
+        guard let kind = fingerprint.split(separator: "|").first.flatMap({ CodexQuotaNotificationKind(rawValue: String($0)) })
+        else { return false }
+        let noticeReset = resetDate(in: fingerprint)
+        if let noticeReset, noticeReset <= now { return true }
+        guard let limit = snapshot.codexLimit else { return false }
         let window = switch kind {
-        case .fiveHourPressure, .fiveHourResetSoon: snapshot.codexLimit?.fiveHourWindow
-        case .weeklyForecastRisk: snapshot.codexLimit?.weeklyWindow
+        case .fiveHourPressure, .fiveHourResetSoon: limit.fiveHourWindow
+        case .weeklyForecastRisk: limit.weeklyWindow
         }
-        guard let currentReset = window?.resetsAt else { return false }
+        guard let window else { return showsEveryPeriod(limit) }
+        guard let noticeReset, let currentReset = window.resetsAt else { return false }
         return abs(currentReset.timeIntervalSince(noticeReset)) > resetSkewTolerance
+    }
+
+    /// Whether a period that is missing from this reading is gone, rather than left out of an incomplete reply.
+    /// A complete reply fills the first place, also for a weekly-only account, has no rejected window, and gives
+    /// the length of any window that is neither five hours nor a week. A reply with credits alone shows no period.
+    private static func showsEveryPeriod(_ limit: CodexLimit) -> Bool {
+        guard limit.primary != nil, limit.untaggedWindowFallback == nil else { return false }
+        guard let other = limit.unknownPeriodWindow else { return true }
+        return other.otherPeriodName != nil
     }
 
     private static func resetSoonNotification(
