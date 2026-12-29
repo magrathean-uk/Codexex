@@ -42,22 +42,16 @@ final class CodexSummarySnoozeTests: XCTestCase {
         let now = Date(timeIntervalSince1970: 1_700_000_000)
         let fiveHourReset = now.addingTimeInterval(90 * 60)
         let weeklyReset = now.addingTimeInterval(3 * 24 * 60 * 60)
-        let snapshot = CodexSnapshot(
-            capturedAt: now,
-            executablePath: "/Applications/Codexex.app",
-            account: CodexAccount(authType: "chatGPT", email: "user@example.com", planType: "PRO"),
-            limits: [
-                CodexLimit(
-                    id: "codex",
-                    rawLimitName: "Codex",
-                    bucket: .codex,
-                    primary: CodexQuotaWindow(usedPercent: 48, windowDurationMinutes: 300, resetsAt: fiveHourReset),
-                    secondary: CodexQuotaWindow(usedPercent: 91, windowDurationMinutes: 10_080, resetsAt: weeklyReset)
-                )
-            ]
-        )
+        let expiry = CodexSummarySnooze.expiryDate(now: now)
+        XCTAssertEqual(expiry, now.addingTimeInterval(24 * 60 * 60))
 
-        XCTAssertEqual(CodexSummarySnooze.expiryDate(snapshot: snapshot, now: now), now.addingTimeInterval(24 * 60 * 60))
+        let summary = makeSummary(projected: "91% by reset")
+        let fingerprint = CodexSummarySnooze.fingerprint(for: summary)
+        for date in [fiveHourReset, expiry.addingTimeInterval(-1), expiry, weeklyReset] {
+            XCTAssertEqual(CodexSummarySnooze.isSnoozed(
+                summary: summary, storedFingerprint: fingerprint, expiresAt: expiry, now: date
+            ), date < expiry)
+        }
     }
 
     private func makeSummary(projected: String) -> PopupSummaryPresentation {

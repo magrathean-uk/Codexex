@@ -698,7 +698,7 @@ final class CodexMenuBarModel {
     }
 
     func snoozeSummary(_ summary: PopupSummaryPresentation) {
-        let expiry = CodexSummarySnooze.expiryDate(snapshot: snapshot) ?? Date().addingTimeInterval(60 * 60)
+        let expiry = CodexSummarySnooze.expiryDate()
         let fingerprint = CodexSummarySnooze.fingerprint(for: summary)
         summarySnoozeFingerprint = fingerprint
         summarySnoozeExpiresAt = expiry

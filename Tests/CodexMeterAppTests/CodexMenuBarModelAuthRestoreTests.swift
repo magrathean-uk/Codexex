@@ -126,7 +126,15 @@ final class CodexMenuBarModelAuthRestoreTests: XCTestCase {
     }
 
     func testSnoozeSummaryNotifiesObservers() async throws {
-        let model = testModel(service: SnapshotService(snapshot: makeRiskSnapshot()))
+        let suite = "Snooze.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let store = CodexAppSettingsStore(defaults: defaults)
+        let model = makeIsolatedModel(
+            service: SnapshotService(snapshot: makeRiskSnapshot()),
+            provider: StaticLocalUsageProvider(summary: nil),
+            settingsStore: store
+        )
         await model.refreshNow()
         XCTAssertFalse(model.isCurrentSummarySnoozed)
 
@@ -137,7 +145,12 @@ final class CodexMenuBarModelAuthRestoreTests: XCTestCase {
             changed.fulfill()
         }
 
+        let before = Date()
         model.snoozeSummary(try XCTUnwrap(model.popupSummary))
+        let after = Date()
+        let saved = try XCTUnwrap(store.summarySnoozeExpiresAt)
+        XCTAssertGreaterThanOrEqual(saved, before.addingTimeInterval(86_400 - 0.001))
+        XCTAssertLessThanOrEqual(saved, after.addingTimeInterval(86_400 + 0.001))
 
         await fulfillment(of: [changed], timeout: 1)
         XCTAssertTrue(model.isCurrentSummarySnoozed)
