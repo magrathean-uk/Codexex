@@ -192,7 +192,7 @@ struct PopupRootView: View {
                 showFiveHour: showsFiveHourHistory,
                 historyFailure: model.usageHistoryFailure,
                 expectedResetAt: presentedSnapshot?.codexLimit?.resolvedPeriods.weekly?.resetsAt,
-                unassignedCount: model.previewModeEnabled ? 0 : model.unassignedHistoryCount,
+                unassignedCount: presentedUnassignedCount,
                 onHistoryModeChange: { model.setDefaultHistoryMode($0) }
             )
         }
@@ -327,7 +327,11 @@ struct PopupRootView: View {
     }
 
     private var showHistorySection: Bool {
-        presentedHistory.isEmpty == false || model.usageHistoryFailure != nil
+        PopupPresentation.showsHistorySection(
+            readingCount: presentedHistory.count,
+            hasFailure: model.usageHistoryFailure != nil,
+            unassignedCount: presentedUnassignedCount
+        )
     }
 
     private var presentedSnapshot: CodexSnapshot? {
@@ -348,6 +352,10 @@ struct PopupRootView: View {
         // Without such a reading the same array goes on, so the view cache sees at once that nothing changed.
         let history = model.usageHistory
         return history.contains { $0.accountScope == nil } ? history.filter { $0.accountScope != nil } : history
+    }
+
+    private var presentedUnassignedCount: Int {
+        model.previewModeEnabled ? 0 : model.unassignedHistoryCount
     }
 
     private var presentedLocalUsageSummary: CodexLocalUsageSummary? {

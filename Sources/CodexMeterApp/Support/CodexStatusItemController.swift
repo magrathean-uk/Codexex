@@ -350,6 +350,7 @@ final class CodexStatusItemController: NSObject {
         _ = model.appearanceMode
         _ = model.usageHistory
         _ = model.usageHistoryFailure
+        _ = model.unassignedHistoryCount
         _ = model.diagnosticsStatusMessage
     }
 

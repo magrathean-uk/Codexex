@@ -503,21 +503,25 @@ enum CodexiOSHistoryPresentation {
     static func emptyMessage(
         view: CodexHistoryViewModel, mode: CodexiOSHistoryMode, showFiveHour: Bool, failure: String? = nil
     ) -> String? {
+        let isEmpty = switch mode {
+        case .dailyPeaks: view.chart.isEmpty
+        case .monthly: view.monthly == nil
+        }
+        guard isEmpty else { return nil }
+        // Readings can remain that this selection does not show, so a failure is named whatever their number.
         switch view.availability(failure: failure) {
         case .firstUse:
             return "No observations yet. History builds each time quota is checked. Return to quota and tap Refresh to check now."
-        case .unavailable where view.sampleCount == 0:
+        case .unavailable:
             return "Usage history could not be read or saved, so no observations are shown. Your current quota is unaffected. Tap Refresh to try again."
         default:
             break
         }
         switch mode {
         case .dailyPeaks:
-            guard view.chart.isEmpty else { return nil }
             let series = showFiveHour ? "weekly or 5-hour" : "weekly"
             return "No \(series) observations in the last 30 days. History builds as quota is checked. Return to quota and tap Refresh to check now."
         case .monthly:
-            guard view.monthly == nil else { return nil }
             return "No weekly observations in the last 30 days. History builds as quota is checked. Return to quota and tap Refresh to check now."
         }
     }

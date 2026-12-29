@@ -73,6 +73,7 @@ struct UsageHistoryCardView: View {
         let presentation = PopupPresentation.historyForecast(
             forecast,
             availability: availability,
+            hasUnassignedReadings: unassignedCount > 0,
             now: now
         )
         return VStack(alignment: .leading, spacing: 4) {
@@ -375,9 +376,7 @@ enum PopupUsageHistoryAccessibility {
         calendar: Calendar,
         locale: Locale = .autoupdatingCurrent
     ) -> String {
-        // The drawn axis leaves out days to save room, so the spoken period reads the full list.
-        let days = chart.domain.ticks(maxCount: .max, calendar: calendar, locale: locale)
-        let range = "\(days.first?.label ?? "Start") to \(days.last?.label ?? "Today")"
+        let range = spokenRange(of: chart.domain, calendar: calendar, locale: locale)
         let summaries = [
             seriesSummary(name: "5-hour", latest: chart.latestFiveHour, peak: chart.fiveHourPeak),
             seriesSummary(name: "Weekly", latest: chart.latestWeekly, peak: chart.weeklyPeak)
@@ -388,6 +387,19 @@ enum PopupUsageHistoryAccessibility {
         }
 
         return ([range] + summaries).joined(separator: ". ") + "."
+    }
+
+    /// The first and last day of the chart, whatever the drawn axis has room for.
+    private static func spokenRange(of domain: CodexHistoryDateDomain, calendar: Calendar, locale: Locale) -> String {
+        // A day domain ends at the midnight after its last day. A cycle ends on the day it resets.
+        let lastDay = domain.bucket == .day ? domain.end.addingTimeInterval(-1) : domain.end
+        let formatter = DateFormatter()
+        formatter.locale = locale
+        formatter.calendar = calendar
+        formatter.timeZone = calendar.timeZone
+        // A weekly cycle starts and ends on the same weekday, so the range names dates.
+        formatter.setLocalizedDateFormatFromTemplate("d MMM")
+        return "\(formatter.string(from: domain.start)) to \(formatter.string(from: lastDay))"
     }
 
     private static func seriesSummary(name: String, latest: CodexUsageHistoryPoint?, peak: Double?) -> String? {
