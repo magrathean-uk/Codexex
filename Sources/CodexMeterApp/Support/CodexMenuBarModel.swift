@@ -281,9 +281,10 @@ final class CodexMenuBarModel {
     func refreshNow(manual: Bool = false) async {
         guard isResetInProgress == false else { return }
         guard isSigningOut == false, isCancellingPendingSignIn == false else { return }
+        // A reading of the account that is still saved would end the sign-in that has just started.
+        let isAwaitingApproval = hasUsableDeviceCode || isSigningIn
         if manual == false {
-            // A reading of the account that is still saved would end the sign-in that has just started.
-            guard hasUsableDeviceCode == false, isSigningIn == false,
+            guard isAwaitingApproval == false,
                   refreshBackoff.allowsAutomaticRefresh(now: clock.now()) else { return }
         }
         guard dashboard.isRefreshing == false else { return }
@@ -295,13 +296,15 @@ final class CodexMenuBarModel {
         }
 
         refreshAPIConnection(manual: manual)
+        startLocalUsageRefresh()
+        // The API connection and local activity do not depend on the ChatGPT account.
+        guard isAwaitingApproval == false else { return }
+
         let generation = refreshCoordinator.token()
         CodexLog.refresh.log("refresh start generation=\(generation, privacy: .public)")
         dashboard.isRefreshing = true
         // An invalidated check has given up this mark, and a newer check may hold it.
         defer { if refreshCoordinator.isCurrent(generation) { dashboard.isRefreshing = false } }
-
-        startLocalUsageRefresh()
 
         do {
             let response = try await service.fetchSnapshotResponse()

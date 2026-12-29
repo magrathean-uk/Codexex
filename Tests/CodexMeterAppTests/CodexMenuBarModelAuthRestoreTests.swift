@@ -849,6 +849,81 @@ final class CodexMenuBarModelAuthRestoreTests: XCTestCase {
         XCTAssertEqual(model.authDeviceCode, "CODE-123")
     }
 
+    /// Account A is saved while the person signs in as B. A check by hand must leave that sign-in alone.
+    func testManualRefreshLeavesAPendingReplacementSignInAlone() async throws {
+        let current = makeCurrentSnapshot(email: "a@example.invalid", used: 40, resetHours: 3)
+        let replacement = makeCurrentSnapshot(email: "b@example.invalid", used: 10, resetHours: 4)
+        let answersForA = [
+            "success": CodexServiceSnapshotResponse(authMode: .chatGPT, snapshot: current, errorMessage: nil),
+            "offline": CodexServiceSnapshotResponse(
+                authMode: .chatGPT, snapshot: nil, errorMessage: "No internet connection.", errorCode: .offline),
+            "signed out": CodexServiceSnapshotResponse(authMode: nil, snapshot: nil, errorMessage: "Not signed in.")
+        ]
+        for (name, answer) in answersForA {
+            let time = OSAllocatedUnfairLock(initialState: Date())
+            let apiRequests = OSAllocatedUnfairLock(initialState: 0)
+            let monitor = OpenAIMonitorModel(
+                client: OpenAIAPIClient { _ in
+                    apiRequests.withLock { $0 += 1 }
+                    throw OpenAIAPIError.unavailable
+                },
+                load: { OpenAIAPICredential(key: "sk-test-fixture", kind: .regular) },
+                persist: { _ in }, delete: {}, loadConsent: { false }, persistConsent: { _ in },
+                clock: { time.withLock { $0 } })
+            let service = ReplacementSignInService(current: current, replacement: replacement)
+            let model = makeIsolatedModel(
+                service: service,
+                provider: StaticLocalUsageProvider(summary: nil),
+                deviceAuthPollingConfiguration: CodexDeviceAuthPollingConfiguration(
+                    intervalSeconds: 10, timeoutSeconds: 20, requestTimeoutSeconds: 10),
+                apiMonitor: monitor)
+
+            /// The connection to the API is read again no sooner than a minute later.
+            func refreshByHand() async -> Int {
+                time.withLock { $0 += 61 }
+                let before = apiRequests.withLock { $0 }
+                await model.refreshNow(manual: true)
+                await monitor.waitForPendingRequest()
+                return apiRequests.withLock { $0 } - before
+            }
+
+            _ = await refreshByHand()
+            XCTAssertEqual(model.snapshot?.account.email, "a@example.invalid", name)
+            await service.setAnswer(answer)
+            model.startChatGPTSignIn()
+            try await waitUntil(timeout: 1) { model.authDeviceCode != nil }
+
+            // The code is shown, and no check for the approval runs yet.
+            let requestsWithACode = await refreshByHand()
+            XCTAssertGreaterThan(requestsWithACode, 0, name)
+            XCTAssertEqual(model.authFlowID, "flow-b", name)
+            XCTAssertEqual(model.authDeviceCode, "CODE-B", name)
+            XCTAssertFalse(model.isSignedIn, name)
+
+            // The check for the approval is held.
+            model.checkPendingChatGPTSignIn()
+            try await waitUntil(timeout: 1) { await service.polledFlowIDs.count == 1 }
+            let requestsDuringTheCheck = await refreshByHand()
+            XCTAssertGreaterThan(requestsDuringTheCheck, 0, name)
+            XCTAssertEqual(model.authFlowID, "flow-b", name)
+            XCTAssertTrue(model.isSigningIn, name)
+            XCTAssertFalse(model.isRefreshing, name)
+            XCTAssertNil(model.lastError, name)
+            let fetchesBeforeApproval = await service.fetchCount
+            XCTAssertEqual(fetchesBeforeApproval, 1, name)
+
+            await service.approve()
+            try await waitUntil(timeout: 1) { model.isSignedIn && model.isRefreshing == false }
+            XCTAssertEqual(model.snapshot?.account.email, "b@example.invalid", name)
+            XCTAssertEqual(model.usageHistory.map(\.accountScope), [replacement.accountScope?.rawValue], name)
+            XCTAssertNil(model.authDeviceCode, name)
+            let polledFlowIDs = await service.polledFlowIDs
+            XCTAssertEqual(polledFlowIDs, ["flow-b"], name)
+            let fetches = await service.fetchCount
+            XCTAssertEqual(fetches, 2, name)
+        }
+    }
+
     func testCodeThatRanOutBringsBackTheSignInButton() async throws {
         let model = testModel(
             service: DeviceAuthService(snapshot: makeRiskSnapshot(), pollResults: []),
@@ -1339,6 +1414,50 @@ private actor SuspendedApprovalService: CodexServiceClient {
     }
 
     func approve() {
+        approval?.resume(returning: CodexDeviceAuthPollResult(status: .signedIn))
+        approval = nil
+    }
+
+    func signOut() async throws {}
+}
+
+/// One account is saved. The approval of another one waits until the test gives it, and its reading follows.
+private actor ReplacementSignInService: CodexServiceClient {
+    private var answer: CodexServiceSnapshotResponse
+    private let replacement: CodexSnapshot
+    private var approval: CheckedContinuation<CodexDeviceAuthPollResult, Never>?
+    private(set) var fetchCount = 0
+    private(set) var polledFlowIDs: [String] = []
+
+    init(current: CodexSnapshot, replacement: CodexSnapshot) {
+        answer = CodexServiceSnapshotResponse(authMode: .chatGPT, snapshot: current, errorMessage: nil)
+        self.replacement = replacement
+    }
+
+    func setAnswer(_ answer: CodexServiceSnapshotResponse) {
+        self.answer = answer
+    }
+
+    func fetchSnapshotResponse() async throws -> CodexServiceSnapshotResponse {
+        fetchCount += 1
+        return answer
+    }
+
+    func beginChatGPTSignIn() async throws -> CodexDeviceAuthStart {
+        CodexDeviceAuthStart(
+            flowID: "flow-b",
+            verificationURL: URL(string: "https://chatgpt.com/activate")!,
+            userCode: "CODE-B"
+        )
+    }
+
+    func completeChatGPTSignIn(flowID: String) async throws -> CodexDeviceAuthPollResult {
+        polledFlowIDs.append(flowID)
+        return await withCheckedContinuation { approval = $0 }
+    }
+
+    func approve() {
+        answer = CodexServiceSnapshotResponse(authMode: .chatGPT, snapshot: replacement, errorMessage: nil)
         approval?.resume(returning: CodexDeviceAuthPollResult(status: .signedIn))
         approval = nil
     }
