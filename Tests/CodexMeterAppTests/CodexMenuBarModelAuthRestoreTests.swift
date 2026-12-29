@@ -85,6 +85,21 @@ final class CodexMenuBarModelAuthRestoreTests: XCTestCase {
         XCTAssertNil(model.launchAtLoginStatusMessage)
     }
 
+    /// The app may start while macOS still waits for approval; no registration in this run has said so.
+    func testAFreshModelShowsTheApprovalThatIsStillPending() {
+        for (isEnabled, requiresApproval) in [(true, false), (false, false), (false, true)] {
+            let model = testModel(service: FailingService())
+
+            model.refreshLaunchAtLoginStatus(isEnabled: isEnabled, requiresApproval: requiresApproval)
+
+            XCTAssertEqual(model.launchAtLoginEnabled, isEnabled)
+            XCTAssertEqual(model.launchAtLoginNeedsApproval, requiresApproval)
+            XCTAssertEqual(
+                model.launchAtLoginStatusMessage,
+                requiresApproval ? "Allow Codexex under Login Items in System Settings." : nil)
+        }
+    }
+
     func testActivationKeepsALaunchAtLoginFailure() {
         let model = testModel(service: FailingService())
         model.setLaunchAtLoginEnabled(true, change: { _ in

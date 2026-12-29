@@ -234,9 +234,6 @@ struct SettingsRootView: View {
                                 .accessibilityLabel("Signing out")
                         } else if model.isSignedIn, model.previewModeEnabled == false {
                             Button("Sign Out", role: .destructive) { model.signOut() }
-                        } else {
-                            Text(model.previewModeEnabled ? "Sample data active" : "Not signed in")
-                                .foregroundStyle(.secondary)
                         }
                     } label: {
                         SettingsRowLabel("Sign out", systemImage: "rectangle.portrait.and.arrow.right")
