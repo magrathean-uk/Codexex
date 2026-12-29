@@ -187,15 +187,86 @@ final class StatusBarLabelTests: XCTestCase {
         let now = SyntheticSnapshots.now
         func change(used: Double, reset: TimeInterval) -> TimeInterval? {
             StatusBarLabel.nextTitleChange(
-                snapshot: SyntheticSnapshots.snapshot(
-                    fiveHourUsed: used, fiveHourReset: now.addingTimeInterval(reset), weeklyUsed: nil),
-                showFiveHour: true, showWeekly: true, now: now
+                awaited: StatusBarLabel.awaitedResets(
+                    snapshot: SyntheticSnapshots.snapshot(
+                        fiveHourUsed: used, fiveHourReset: now.addingTimeInterval(reset), weeklyUsed: nil),
+                    showFiveHour: true, showWeekly: true, now: now),
+                now: now
             )?.timeIntervalSince(now)
         }
         XCTAssertEqual(change(used: 100, reset: 42 * 60 + 10), 11)
         XCTAssertEqual(change(used: 100, reset: 30), 31)
         XCTAssertNil(change(used: 100, reset: -1))
         XCTAssertNil(change(used: 95, reset: 42 * 60))
+    }
+
+    func testOnlyAShownPeriodCountsDownAlsoWhenItsLengthIsUnknown() {
+        let now = SyntheticSnapshots.now
+        let bothUsedUp = SyntheticSnapshots.snapshot(
+            fiveHourUsed: 100, fiveHourReset: now.addingTimeInterval(42 * 60 + 10),
+            weeklyUsed: 100, weeklyReset: now.addingTimeInterval(3 * 86_400 + 5))
+        let unknown = CodexSnapshot(
+            capturedAt: now, executablePath: "/synthetic/codex", account: bothUsedUp.account,
+            limits: [CodexLimit(
+                id: "codex", rawLimitName: "Codex", bucket: .codex,
+                primary: CodexQuotaWindow(
+                    usedPercent: 100, windowDurationMinutes: nil, resetsAt: now.addingTimeInterval(42 * 60 + 10)),
+                secondary: nil)])
+        for (snapshot, showFiveHour, showWeekly, title, wait) in [
+            (unknown, true, true, "Quota resets 42m", 11),
+            (bothUsedUp, true, false, "5H resets 42m", 11),
+            (bothUsedUp, false, true, "W resets 3d", 6),
+            (bothUsedUp, false, false, "Codexex", nil),
+        ] as [(CodexSnapshot, Bool, Bool, String, TimeInterval?)] {
+            let awaited = StatusBarLabel.awaitedResets(
+                snapshot: snapshot, showFiveHour: showFiveHour, showWeekly: showWeekly, now: now)
+            XCTAssertEqual(
+                StatusBarLabel.makeTitle(
+                    snapshot: snapshot, isRefreshing: false, hasError: false, displayMode: .used,
+                    showFiveHour: showFiveHour, showWeekly: showWeekly, insights: nil, awaited: awaited, now: now),
+                title)
+            XCTAssertEqual(
+                StatusBarLabel.nextTitleChange(awaited: awaited, now: now)?.timeIntervalSince(now), wait, title)
+        }
+    }
+
+    /// Follows the timer from a used-up week to its reset. The title must be right at each second, although it is
+    /// built only when the timer fires.
+    func testTheTimerMissesNoChangeOfTheCountdownAndSleepsWhileItShowsDays() {
+        let start = SyntheticSnapshots.now
+        let snapshot = SyntheticSnapshots.snapshot(
+            fiveHourUsed: 100, fiveHourReset: start.addingTimeInterval(47 * 60),
+            weeklyUsed: 100, weeklyReset: start.addingTimeInterval(4 * 86_400 + 7_500))
+        func awaited(_ now: Date) -> [StatusBarLabel.AwaitedReset] {
+            StatusBarLabel.awaitedResets(snapshot: snapshot, showFiveHour: true, showWeekly: true, now: now)
+        }
+        func title(_ now: Date) -> String {
+            StatusBarLabel.makeTitle(
+                snapshot: snapshot, isRefreshing: false, hasError: false, displayMode: .used,
+                showFiveHour: true, showWeekly: true, insights: nil, awaited: awaited(now), now: now)
+        }
+
+        var now = start
+        var wakesWhileDaysAreShown = 0
+        var titles: [String] = []
+        while let next = StatusBarLabel.nextTitleChange(awaited: awaited(now), now: now) {
+            let shown = title(now)
+            titles.append(shown)
+            if shown.hasSuffix("d") { wakesWhileDaysAreShown += 1 }
+            XCTAssertGreaterThan(next, now)
+            // The timer fires up to a second after the change, and the text stays right until then.
+            let wait = next.timeIntervalSince(now)
+            for part in [0.25, 0.5, 0.75] { XCTAssertEqual(title(now.addingTimeInterval(wait * part)), shown) }
+            XCTAssertEqual(title(next.addingTimeInterval(-1.5)), shown)
+            now = next
+        }
+        XCTAssertEqual(Array(titles.prefix(5)), [
+            "W resets 4d", "5H 100% W resets 4d", "5H 100% W resets 3d", "5H 100% W resets 2d", "5H 100% W resets 47h",
+        ])
+        XCTAssertEqual(wakesWhileDaysAreShown, 4, "one for each change, not one for each hour")
+        XCTAssertEqual(titles.last, "5H 100% W resets <1m")
+        XCTAssertEqual(Set(titles).count, titles.count, "no wake leaves the title as it was")
+        XCTAssertEqual(title(now), "5H 100% W 100%")
     }
 
     func testOldAPIBalanceIsDimmedByTheQuotaAgeLimit() async {
