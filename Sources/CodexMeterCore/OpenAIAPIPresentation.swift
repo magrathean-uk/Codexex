@@ -63,8 +63,11 @@ public struct OpenAIReportIntervals: Equatable, Sendable {
             // Always include the time: two windows can share dates and differ only in hours.
             date.formatted(Date.FormatStyle(date: .abbreviated, time: .shortened, locale: locale, calendar: Calendar(identifier: .gregorian), timeZone: zone, capitalizationContext: .standalone))
         }
-        let local = Self.zoneLabel(timeZone, at: report.end)
-        usage = "\(stamp(report.usageStart, timeZone)) – \(stamp(report.end, timeZone)) (\(local)), rolling 24 hours"
+        let startZone = Self.zoneLabel(timeZone, at: report.usageStart)
+        let endZone = Self.zoneLabel(timeZone, at: report.end)
+        // Across a clock change one offset would place the start an hour off.
+        let start = stamp(report.usageStart, timeZone) + (startZone == endZone ? "" : " (\(startZone))")
+        usage = "\(start) – \(stamp(report.end, timeZone)) (\(endZone)), rolling 24 hours"
         costs = "\(stamp(report.costStart, utc)) – \(stamp(report.end, utc)) (UTC), whole UTC days from the first day touched by the usage window"
         windowsDiffer = report.usageStart != report.costStart
     }
