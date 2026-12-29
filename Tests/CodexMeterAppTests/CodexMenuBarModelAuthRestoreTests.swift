@@ -361,9 +361,21 @@ final class CodexMenuBarModelAuthRestoreTests: XCTestCase {
     }
 
     func testSignOutBusyStateBlocksRefreshAndDuplicateSignOut() async throws {
-        let service = SuspendedSignOutService(snapshot: makeRiskSnapshot())
-        let model = testModel(service: service)
+        let suite = UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: "CodexSignOutHistory.\(suite)"))
+        defer { defaults.removePersistentDomain(forName: "CodexSignOutHistory.\(suite)") }
+        let settingsStore = CodexAppSettingsStore(defaults: defaults)
+        settingsStore.setAutoRefreshEnabled(false)
+        let snapshot = makeCurrentSnapshot(email: "a@example.invalid", used: 64, resetHours: 3)
+        let scope = try XCTUnwrap(snapshot.accountScope)
+        let service = SuspendedSignOutService(snapshot: snapshot)
+        let model = makeIsolatedModel(
+            service: service, provider: StaticLocalUsageProvider(summary: nil),
+            suite: suite, settingsStore: settingsStore)
         await model.refreshNow()
+        let stored = model.usageHistory
+        XCTAssertEqual(stored.map(\.accountScope), [scope.rawValue], "There is a series to take away.")
+        XCTAssertEqual(stored.map { $0.fiveHour?.usedPercent }, [64])
         let fetchCountBeforeSignOut = await service.fetchCount
 
         model.signOut()
@@ -381,6 +393,15 @@ final class CodexMenuBarModelAuthRestoreTests: XCTestCase {
         XCTAssertNil(model.snapshot)
         XCTAssertTrue(model.usageHistory.isEmpty, "Signing out removes the active subscription series from display.")
         XCTAssertNil(model.usageInsights)
+
+        // Only the display is cleared. A launch that knows the account finds its reading again.
+        settingsStore.setLastAccountScope(scope)
+        let relaunched = makeIsolatedModel(
+            service: FailingService(), provider: StaticLocalUsageProvider(summary: nil),
+            suite: suite, settingsStore: settingsStore)
+        await relaunched.start()
+        XCTAssertEqual(relaunched.usageHistory.map(\.id), stored.map(\.id))
+        XCTAssertEqual(relaunched.usageHistory.map(\.accountScope), [scope.rawValue])
     }
 
     func testAppResetClearsHelperAuthenticationBeforeLocalReset() async {

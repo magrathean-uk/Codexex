@@ -255,7 +255,7 @@ actor CodexUsageHistoryStore {
         guard enter() else { return [] }
         do {
             return try withExclusiveFileLock {
-                removeExpiredDamagedCopyLocked()
+                removeExpiredDamagedCopyLocked(now: now)
                 let stored = try readSamplesLocked()
                 let known = addingUnsaved(to: stored)
                 let assigned = assigningEarlierReadings(in: known, to: scope)
@@ -281,8 +281,9 @@ actor CodexUsageHistoryStore {
         let weekly = snapshot.codexLimit?.weeklyWindow.map(CodexUsageHistoryWindow.init(from:))
         let codexCreditsBalance = snapshot.codexLimit?.credits?.balance
         let scope = snapshot.accountScope
-        // A reading without an account identity cannot be attributed, so it is not recorded.
-        guard let scope else { return [] }
+        // A reading without an account identity cannot be attributed, so it is not recorded. What has expired
+        // still leaves the file.
+        guard let scope else { return await load(now: now, scope: nil) }
         guard fiveHour != nil || weekly != nil else { return await load(now: now, scope: scope) }
         guard enter() else { return [] }
 
@@ -297,6 +298,7 @@ actor CodexUsageHistoryStore {
 
         do {
             return try withExclusiveFileLock {
+                removeExpiredDamagedCopyLocked(now: now)
                 let stored = try readSamplesLocked()
                 let known = addingUnsaved(to: stored)
                 let takesOverReadings = holdsEarlierReadings(known, of: scope)
@@ -308,8 +310,13 @@ actor CodexUsageHistoryStore {
                     assigned.append(newSample)
                     samples = trim(assigned, now: now)
                 }
-                if takesOverReadings || unsavedSamples.isEmpty == false {
-                    guard saveLocked(samples + readingsAheadOfClock(in: assigned, now: now)) else { return appendWithoutSaving(newSample, to: stored, now: now) }
+                // A repeated reading adds nothing, but what has expired still has to leave the file. While the
+                // clock is behind, a repeated reading deletes nothing.
+                let clockIsBehind = stored.contains { $0.capturedAt > now.addingTimeInterval(futureTolerance) }
+                let hasExpiredReadings = clockIsBehind == false && samples != stored
+                if takesOverReadings || unsavedSamples.isEmpty == false || hasExpiredReadings {
+                    let kept = samples + readingsAheadOfClock(in: assigned, now: now)
+                    guard saveLocked(kept) else { return appendWithoutSaving(newSample, to: stored, now: now) }
                 } else {
                     persistenceFailureDescription = nil
                 }
@@ -471,10 +478,10 @@ actor CodexUsageHistoryStore {
     }
 
     /// Every reading in the copy is older than its last change, so the copy expires with that date.
-    private func removeExpiredDamagedCopyLocked() {
+    private func removeExpiredDamagedCopyLocked(now: Date) {
         guard let attributes = try? fileManager.attributesOfItem(atPath: damagedFileURL.path),
               let changedAt = attributes[.modificationDate] as? Date,
-              changedAt < Date().addingTimeInterval(-retention) else { return }
+              changedAt < now.addingTimeInterval(-retention) else { return }
         try? fileManager.removeItem(at: damagedFileURL)
     }
 

@@ -2,6 +2,11 @@ import XCTest
 import CodexMeterCore
 @testable import CodexMeterApp
 
+private struct FileMark: Equatable {
+    let inode: UInt64
+    let changedAt: Date
+}
+
 final class CodexUsageHistoryStorePersistenceTests: XCTestCase {
     func testAppendSkipsDuplicateWithoutGrowingHistory() async throws {
         let fileURL = try makeHistoryFolder()
@@ -141,6 +146,113 @@ final class CodexUsageHistoryStorePersistenceTests: XCTestCase {
         )
         _ = await store.loadAll()
         XCTAssertFalse(FileManager.default.fileExists(atPath: copy.path))
+    }
+
+    func testARepeatedReadingRemovesWhatHasExpiredAndOtherwiseWritesNothing() async throws {
+        let fileURL = try makeHistoryFolder()
+        let folder = fileURL.deletingLastPathComponent()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        let unassigned = makeSample(at: now.addingTimeInterval(-90 * 86_400), scope: nil)
+        let otherAccount = makeSample(at: now.addingTimeInterval(-86_400), scope: "synthetic-other-account")
+        try write([unassigned, otherAccount], to: fileURL)
+        let copy = damagedCopy(of: fileURL)
+        try Data("damaged".utf8).write(to: copy)
+        try FileManager.default.setAttributes([.modificationDate: unassigned.capturedAt], ofItemAtPath: copy.path)
+        let store = CodexUsageHistoryStore(fileURL: fileURL)
+        let snapshot = makeSnapshot(now: now, used: 10)
+        let current = await store.append(snapshot: snapshot, now: now)
+        let firstSave = try fileMark(of: fileURL)
+
+        let atNinetyDays = await store.appendResult(snapshot: snapshot, now: now)
+        XCTAssertEqual(atNinetyDays.unassignedCount, 1)
+        XCTAssertEqual(try fileMark(of: fileURL), firstSave, "nothing expired, so nothing is written")
+        XCTAssertTrue(FileManager.default.fileExists(atPath: copy.path))
+
+        let oneSecondOver = await store.appendResult(snapshot: snapshot, now: now.addingTimeInterval(1))
+        XCTAssertEqual(oneSecondOver.samples, current)
+        XCTAssertEqual(oneSecondOver.unassignedCount, 0)
+        XCTAssertNil(oneSecondOver.failure)
+        XCTAssertEqual(try storedSamples(in: fileURL), [otherAccount] + current)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: copy.path))
+
+        let secondSave = try fileMark(of: fileURL)
+        XCTAssertNotEqual(secondSave, firstSave)
+        _ = await store.append(snapshot: snapshot, now: now.addingTimeInterval(2))
+        XCTAssertEqual(try fileMark(of: fileURL), secondSave)
+    }
+
+    func testACheckWithoutAnAccountIdentityRemovesWhatHasExpired() async throws {
+        let fileURL = try makeHistoryFolder()
+        defer { try? FileManager.default.removeItem(at: fileURL.deletingLastPathComponent()) }
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        let unassigned = makeSample(at: now.addingTimeInterval(-90 * 86_400), scope: nil)
+        let account = makeSample(at: now.addingTimeInterval(-86_400), scope: "synthetic-account")
+        try write([unassigned, account], to: fileURL)
+        let copy = damagedCopy(of: fileURL)
+        try Data("damaged".utf8).write(to: copy)
+        try FileManager.default.setAttributes([.modificationDate: unassigned.capturedAt], ofItemAtPath: copy.path)
+        let store = CodexUsageHistoryStore(fileURL: fileURL)
+        let snapshot = CodexSnapshot(
+            capturedAt: now,
+            executablePath: "test",
+            account: CodexAccount(authType: "chatGPT", email: nil, planType: nil),
+            limits: makeSnapshot(now: now, used: 10).limits)
+        XCTAssertNil(snapshot.accountScope)
+
+        let atNinetyDays = await store.appendResult(snapshot: snapshot, now: now)
+        XCTAssertEqual(atNinetyDays.unassignedCount, 1)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: copy.path))
+
+        let oneSecondOver = await store.appendResult(snapshot: snapshot, now: now.addingTimeInterval(1))
+        XCTAssertTrue(oneSecondOver.samples.isEmpty, "the reading belongs to nobody, so it is not recorded or shown")
+        XCTAssertNil(oneSecondOver.failure)
+        XCTAssertEqual(oneSecondOver.unassignedCount, 0)
+        XCTAssertEqual(try storedSamples(in: fileURL), [account])
+        XCTAssertFalse(FileManager.default.fileExists(atPath: copy.path))
+    }
+
+    func testARepeatedReadingWithAClockThatIsBehindKeepsTheLaterReadings() async throws {
+        let fileURL = try makeHistoryFolder()
+        defer { try? FileManager.default.removeItem(at: fileURL.deletingLastPathComponent()) }
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        let snapshot = makeSnapshot(now: now, used: 10)
+        _ = await CodexUsageHistoryStore(fileURL: fileURL).append(snapshot: snapshot, now: now)
+        let later = makeSample(at: now.addingTimeInterval(3_600), scope: "synthetic-other-account")
+        let stored = try storedSamples(in: fileURL) + [later]
+        try write(stored, to: fileURL)
+
+        let repeated = await CodexUsageHistoryStore(fileURL: fileURL).append(snapshot: snapshot, now: now)
+
+        XCTAssertEqual(repeated.count, 1)
+        XCTAssertEqual(try storedSamples(in: fileURL), stored)
+    }
+
+    func testExpiredReadingsLeaveWithTheNextRepeatAfterAFailedSave() async throws {
+        let fileURL = try makeHistoryFolder()
+        let folder = fileURL.deletingLastPathComponent()
+        defer {
+            try? setPermissions(0o700, of: folder)
+            try? FileManager.default.removeItem(at: folder)
+        }
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        try write([makeSample(at: now.addingTimeInterval(-90 * 86_400), scope: nil)], to: fileURL)
+        let store = CodexUsageHistoryStore(fileURL: fileURL)
+        let snapshot = makeSnapshot(now: now, used: 10)
+        let current = await store.append(snapshot: snapshot, now: now)
+
+        try setPermissions(0o500, of: folder)
+        let failed = await store.appendResult(snapshot: snapshot, now: now.addingTimeInterval(1))
+        XCTAssertNotNil(failed.failure)
+        XCTAssertEqual(failed.samples, current)
+        XCTAssertEqual(failed.unassignedCount, 1, "the reading is still stored")
+        XCTAssertEqual(try storedSamples(in: fileURL).count, 2)
+
+        try setPermissions(0o700, of: folder)
+        let repeated = await store.appendResult(snapshot: snapshot, now: now.addingTimeInterval(2))
+        XCTAssertNil(repeated.failure)
+        XCTAssertEqual(repeated.unassignedCount, 0)
+        XCTAssertEqual(try storedSamples(in: fileURL), current)
     }
 
     func testReadingsTakenWhileTheFileCannotBeWrittenAreSavedLater() async throws {
@@ -332,15 +444,30 @@ final class CodexUsageHistoryStorePersistenceTests: XCTestCase {
         defer { try? FileManager.default.removeItem(at: folder) }
         let now = Date(timeIntervalSince1970: 1_800_000_000)
         let snapshot = makeSnapshot(now: now, used: 10)
-        _ = await CodexUsageHistoryStore(fileURL: fileURL).append(snapshot: snapshot, now: now)
+        let original = await CodexUsageHistoryStore(fileURL: fileURL).append(snapshot: snapshot, now: now)
+        XCTAssertEqual(original.count, 1)
         let damaged = try String(contentsOf: fileURL, encoding: .utf8).dropLast() + #",{"broken":1}]"#
         // The state after the copy was made and before the new file replaced the damaged one.
         try Data(damaged.utf8).write(to: fileURL)
+        // Its age is judged by `now`, not by the clock of the computer that runs the test.
+        try FileManager.default.setAttributes([.modificationDate: now], ofItemAtPath: fileURL.path)
         try FileManager.default.linkItem(at: fileURL, to: damagedCopy(of: fileURL))
 
-        let rescued = await CodexUsageHistoryStore(fileURL: fileURL).load(now: now, scope: snapshot.accountScope)
+        let rescued = await CodexUsageHistoryStore(fileURL: fileURL)
+            .loadResult(now: now, scope: snapshot.accountScope)
 
-        XCTAssertEqual(rescued.count, 1)
+        XCTAssertEqual(rescued.samples, original)
+        XCTAssertNotNil(rescued.failure)
+        XCTAssertEqual(try storedSamples(in: fileURL), original, "the active file no longer holds the broken entry")
+        XCTAssertNotEqual(
+            try fileMark(of: fileURL).inode, try fileMark(of: damagedCopy(of: fileURL)).inode,
+            "a later change to the history does not reach the copy")
+        XCTAssertEqual(try Data(contentsOf: damagedCopy(of: fileURL)), Data(damaged.utf8))
+
+        let nextLaunch = await CodexUsageHistoryStore(fileURL: fileURL)
+            .loadResult(now: now, scope: snapshot.accountScope)
+        XCTAssertEqual(nextLaunch.samples, original)
+        XCTAssertNil(nextLaunch.failure, "the damage is reported once")
         XCTAssertEqual(try Data(contentsOf: damagedCopy(of: fileURL)), Data(damaged.utf8))
     }
 
@@ -359,6 +486,34 @@ final class CodexUsageHistoryStorePersistenceTests: XCTestCase {
 
     private func damagedCopy(of fileURL: URL) -> URL {
         fileURL.deletingLastPathComponent().appendingPathComponent("usage-history.json.damaged")
+    }
+
+    /// A save replaces the file, so this changes with every write.
+    private func fileMark(of url: URL) throws -> FileMark {
+        let attributes = try FileManager.default.attributesOfItem(atPath: url.path)
+        return FileMark(
+            inode: try XCTUnwrap(attributes[.systemFileNumber] as? NSNumber).uint64Value,
+            changedAt: try XCTUnwrap(attributes[.modificationDate] as? Date))
+    }
+
+    private func storedSamples(in fileURL: URL) throws -> [CodexUsageHistorySample] {
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .iso8601
+        return try decoder.decode([CodexUsageHistorySample].self, from: Data(contentsOf: fileURL))
+    }
+
+    private func write(_ samples: [CodexUsageHistorySample], to fileURL: URL) throws {
+        let encoder = JSONEncoder()
+        encoder.dateEncodingStrategy = .iso8601
+        try encoder.encode(samples).write(to: fileURL, options: .atomic)
+    }
+
+    private func makeSample(at date: Date, scope: String?) -> CodexUsageHistorySample {
+        CodexUsageHistorySample(
+            capturedAt: date,
+            fiveHour: CodexUsageHistoryWindow(usedPercent: 70, windowDurationMinutes: 300, resetsAt: nil),
+            weekly: nil,
+            accountScope: scope)
     }
 
     private func setPermissions(_ permissions: Int, of url: URL) throws {

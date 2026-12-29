@@ -204,7 +204,7 @@ import CodexMeterCore
             widgets.last = held.map { .init(apiRemainingUSD: $0, apiUpdatedAt: Date().addingTimeInterval(-60)) }
             let model = makeWakeModel(widgets: widgets, wakes: wakes, service: StubCodexiOSService(),
                 api: OpenAIMonitorModel(load: { throw OpenAIAPICredentialStore.CredentialError.locked },
-                    persist: persist, delete: {}, loadConsent: { consent }, persistConsent: { _ in }))
+                    persist: { _ in }, delete: {}, loadConsent: { consent }, persistConsent: { _ in }))
 
             _ = await model.refreshLiveActivityInBackground()
             await updateWakes(of: model)
