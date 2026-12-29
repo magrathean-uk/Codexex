@@ -407,6 +407,29 @@ final class CodexHistoryEvidenceTests: XCTestCase {
         XCTAssertGreaterThan(geometry.barRect(usedPercent: 0.4, date: view.chart.fiveHourPoints[0].date).height, 0)
     }
 
+    func testRecentPeaksIncludeEachBoundaryAndKeepZeroSeparateFromMissing() {
+        let reading = snapshot(weeklyUsed: 0, weeklyReset: now.addingTimeInterval(3_600))
+        let samples = [
+            sample(daysAgo: 8, weekly: 100),
+            sample(daysAgo: 7, weekly: 72),
+            sample(daysAgo: 2, weekly: nil, fiveHour: 99),
+            sample(daysAgo: 1, weekly: nil, fiveHour: 0)
+        ]
+        let insights = CodexUsageHistoryAnalytics.insights(snapshot: reading, samples: samples, now: now)
+        XCTAssertEqual(insights?.recentPeaks.message, "5H 0% · W 72%")
+        let later = CodexUsageHistoryAnalytics.insights(
+            snapshot: reading, samples: samples, now: now.addingTimeInterval(1)
+        )
+        XCTAssertEqual(later?.recentPeaks.message, "Building history")
+
+        let chart = CodexHistoryViewCache().view(.init(
+            samples: [sample(daysAgo: 0, weekly: 0)], mode: .dailyPeaks,
+            showFiveHour: true, now: now, calendar: calendar
+        )).chart
+        XCTAssertEqual(chart.weeklyPeak, 0)
+        XCTAssertNil(chart.fiveHourPeak)
+    }
+
     func testMonthlyStatisticsAndPlottedPointsShareOneInterval() {
         let samples = [
             sample(daysAgo: 31, weekly: 99),
