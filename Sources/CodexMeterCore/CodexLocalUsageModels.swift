@@ -131,6 +131,25 @@ public struct CodexLocalUsageEntry: Codable, Sendable, Equatable, Identifiable {
     }
 }
 
+/// The place of a row in the order in which rows are kept: by time, then by ID for rows of one moment.
+public struct CodexLocalUsageRowPosition: Codable, Sendable, Equatable, Comparable {
+    public let timestamp: Date
+    public let id: String
+
+    public init(timestamp: Date, id: String) {
+        self.timestamp = timestamp
+        self.id = id
+    }
+
+    init(_ entry: CodexLocalUsageEntry) {
+        self.init(timestamp: entry.timestamp, id: entry.id)
+    }
+
+    public static func < (lhs: Self, rhs: Self) -> Bool {
+        lhs.timestamp != rhs.timestamp ? lhs.timestamp < rhs.timestamp : lhs.id < rhs.id
+    }
+}
+
 public struct CodexLocalUsagePeriodSummary: Codable, Sendable, Equatable {
     public let entryCount: Int
     public let totalTokens: Int

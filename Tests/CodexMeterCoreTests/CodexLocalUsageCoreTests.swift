@@ -257,6 +257,154 @@ final class CodexLocalUsageCoreTests: XCTestCase {
         XCTAssertEqual(entries[2].rateLimits?.contextWindowPercent, 25)
     }
 
+    func testOnlyARealRunningTotalMarksARowAsRepeated() throws {
+        // The JSON of `total_token_usage` in both rows, nil when absent, and whether the second is a repeat.
+        let cases: [(first: String?, second: String?, isRepeated: Bool)] = [
+            (nil, nil, false),
+            ("null", "null", false),
+            ("{}", "{}", false),
+            (#"{"input_tokens":11}"#, #"{"input_tokens":11}"#, false),
+            (#"{"cached_input_tokens":5}"#, #"{"cached_input_tokens":5}"#, false),
+            (#"{"total_tokens":0}"#, #"{"total_tokens":0}"#, false),
+            (#"{"total_tokens":28}"#, #"{"total_tokens":11}"#, false),
+            (#"{"total_tokens":28}"#, "{}", false),
+            ("{}", #"{"total_tokens":28}"#, false),
+            (#"{"total_tokens":28}"#, #"{"total_tokens":28}"#, true),
+            (#"{"input_tokens":20,"output_tokens":8}"#, #"{"total_tokens":28}"#, true)
+        ]
+        let root = try makeTemporaryDirectory(prefix: "CodexLocalUsageTotals")
+        defer { try? FileManager.default.removeItem(at: root) }
+        for (index, testCase) in cases.enumerated() {
+            let rows = [(11, testCase.first), (17, testCase.second)].enumerated().map { second, row in
+                usageRow(second: second, tokens: row.0, info: row.1.map { #","total_token_usage":\#($0)"# } ?? "")
+            }
+            let expected = testCase.isRepeated ? 11 : 28
+            let message = "\(testCase)"
+            let entries = try CodexLocalUsageTranscriptParser.entries(
+                from: Data(rows.joined(separator: "\n").utf8),
+                sourcePath: "/tmp/totals.jsonl"
+            )
+            XCTAssertEqual(entries.map(\.tokens.totalTokens).reduce(0, +), expected, message)
+
+            // The same rows, with the parser state saved and loaded between them.
+            let folder = root.appending(path: "\(index)", directoryHint: .isDirectory)
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            let file = folder.appending(path: "session.jsonl")
+            try Data((rows[0] + "\n").utf8).write(to: file)
+            let first = try CodexLocalUsageDirectoryReader.incrementalSummary(in: folder, previous: nil)
+            try append(rows[1] + "\n", to: file)
+            let second = try CodexLocalUsageDirectoryReader.incrementalSummary(
+                in: folder,
+                previous: relaunched(first.index)
+            )
+            XCTAssertEqual(second.summary.total.totalTokens, expected, message)
+        }
+    }
+
+    func testIndexWithInventedZeroTotalsIsBuiltAgain() async throws {
+        let root = try makeTemporaryDirectory(prefix: "CodexLocalUsageInventedZero")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let sessions = root.appending(path: "Sessions", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: sessions, withIntermediateDirectories: true)
+        let rows = [11, 17].map { usageRow(second: $0, tokens: $0, info: #","total_token_usage":{}"#) + "\n" }
+        try Data(rows.joined().utf8).write(to: sessions.appending(path: "session.jsonl"))
+        let current = try CodexLocalUsageDirectoryReader.incrementalSummary(in: sessions, previous: nil).index
+        // Version 7 took the second row for a repeat of the first one, and saved a total of zero.
+        let version7 = CodexLocalUsageIndexSnapshot(
+            version: 7,
+            capturedAt: current.capturedAt,
+            rootPath: sessions.path,
+            files: current.files,
+            parserStates: current.parserStates.mapValues {
+                var state = $0
+                state.cumulativeTotalTokens = 0
+                return state
+            },
+            entries: Array(current.entries.prefix(1))
+        )
+        let indexURL = root.appending(path: "index.json")
+        try await CodexLocalUsageIndexStore(fileURL: indexURL).save(version7)
+
+        let summary = try await CodexLocalUsageIndexStore(fileURL: indexURL).summary(in: sessions)
+
+        XCTAssertEqual(summary.total.totalTokens, 28)
+    }
+
+    func testUnreadableLimitsDoNotHideTheUsageOfTheirRow() throws {
+        let good = #"{"primary":{"used_percent":40,"window_minutes":300,"resets_at":1778079600},"plan_type":"pro"}"#
+        // Each of them stands in the payload and next to it.
+        let unreadable = [
+            #"{"primary":{"used_percent":"40","window_minutes":300}}"#,
+            #"{"primary":{"used_percent":{}},"secondary":[],"plan_type":7}"#,
+            #"{"primary":"full"}"#,
+            #""none""#,
+            "[1]",
+            "7"
+        ]
+        for limits in unreadable {
+            for isInPayload in [true, false] {
+                func row(_ second: Int, _ tokens: Int, _ limits: String) -> String {
+                    usageRow(
+                        second: second,
+                        tokens: tokens,
+                        info: #","model_context_window":100"#,
+                        payload: isInPayload ? #","rate_limits":\#(limits)"# : "",
+                        line: isInPayload ? "" : #","rate_limits":\#(limits)"#
+                    )
+                }
+                let root = try makeTemporaryDirectory(prefix: "CodexLocalUsageLimits")
+                defer { try? FileManager.default.removeItem(at: root) }
+                let file = root.appending(path: "session.jsonl")
+                try Data([
+                    #"{"type":"session_meta","payload":{"id":"session-1","cwd":"/Users/me/App"},"rate_limits":\#(limits)}"#,
+                    #"{"type":"turn_context","payload":{"turn_id":"turn-1","model":"model-1","rate_limits":\#(limits)}}"#,
+                    row(1, 11, good),
+                    #"{"type":"event_msg","payload":{"type":"exec_command_end","turn_id":"turn-1"},"rate_limits":\#(limits)}"#,
+                    row(2, 17, limits)
+                ].map { $0 + "\n" }.joined().utf8).write(to: file)
+                let first = try CodexLocalUsageDirectoryReader.incrementalSummary(in: root, previous: nil)
+                try append(row(3, 23, good) + "\n", to: file)
+                let result = try CodexLocalUsageDirectoryReader.incrementalSummary(
+                    in: root,
+                    previous: relaunched(first.index)
+                )
+
+                let message = "\(limits), in the payload: \(isInPayload)"
+                let entries = result.index.entries
+                XCTAssertEqual(result.summary.total.totalTokens, 51, message)
+                XCTAssertEqual(entries.map(\.tokens.totalTokens), [11, 17, 23], message)
+                XCTAssertEqual(entries.map(\.commandCount), [0, 1, 0], message)
+                XCTAssertEqual(entries.map { $0.rateLimits?.contextWindowPercent }, [11, 17, 23], message)
+                XCTAssertEqual(Set(entries.map(\.sessionID)), ["session-1"], message)
+                XCTAssertEqual(Set(entries.map(\.projectPath)), ["/Users/me/App"], message)
+                XCTAssertEqual(Set(entries.map(\.model)), ["model-1"], message)
+                // An unreadable limit is unavailable, which is not the same as nothing used.
+                XCTAssertEqual(entries.map { $0.rateLimits?.primary?.usedPercent }, [40, nil, 40], message)
+                XCTAssertNil(entries[1].rateLimits?.primary, message)
+                XCTAssertNil(entries[1].rateLimits?.secondary, message)
+                XCTAssertNil(entries[1].rateLimits?.planType, message)
+            }
+        }
+    }
+
+    func testReadablePartsOfALimitStayWhenAnotherPartIsUnreadable() throws {
+        let limits = #"{"primary":{"used_percent":40,"window_minutes":"300","resets_at":[]},"secondary":{"used_percent":"7"},"plan_type":"pro"}"#
+        // Limits that cannot be read at all in the payload do not hide those next to it.
+        let row = usageRow(
+            second: 1,
+            tokens: 11,
+            payload: #","rate_limits":"none""#,
+            line: #","rate_limits":\#(limits)"#
+        )
+        let entries = try CodexLocalUsageTranscriptParser.entries(from: Data(row.utf8), sourcePath: "/tmp/parts.jsonl")
+
+        XCTAssertEqual(entries.first?.rateLimits, CodexLocalRateLimits(
+            primary: CodexLocalRateLimitWindow(usedPercent: 40, windowMinutes: nil, resetsAt: nil),
+            secondary: nil,
+            planType: "pro"
+        ))
+    }
+
     func testRowsThatAForkCopiesFromItsParentCountOnce() throws {
         let root = try makeTemporaryDirectory(prefix: "CodexLocalUsageFork")
         defer { try? FileManager.default.removeItem(at: root) }
@@ -279,6 +427,30 @@ final class CodexLocalUsageCoreTests: XCTestCase {
         let forkOnly = try CodexLocalUsageDirectoryReader.incrementalSummary(in: root, previous: both.index)
         XCTAssertEqual(forkOnly.summary.total.totalTokens, 180)
         XCTAssertEqual(forkOnly.summary.sessions.map(\.id), ["fork"])
+    }
+
+    func testCopiedRowsWithoutARunningTotalCountOnceAndLaterRequestsStay() throws {
+        for total in ["", #","total_token_usage":{}"#, #","total_token_usage":{"total_tokens":0}"#] {
+            let root = try makeTemporaryDirectory(prefix: "CodexLocalUsageForkTotals")
+            defer { try? FileManager.default.removeItem(at: root) }
+            func rows(_ values: [(second: Int, tokens: Int)]) -> [String] {
+                values.map { usageRow(second: $0.second, tokens: $0.tokens, info: total) }
+            }
+            let parentHeader = #"{"type":"session_meta","payload":{"id":"parent"}}"#
+            let forkHeader = #"{"type":"session_meta","payload":{"id":"fork","forked_from_id":"parent"}}"#
+            // The parent goes on with 30 after the fork.
+            try Data(([parentHeader] + rows([(1, 11), (2, 17), (9, 30)])).joined(separator: "\n").utf8)
+                .write(to: root.appending(path: "parent.jsonl"))
+            // The fork copies 11 and 17. Its own requests are 17, 5 and 30.
+            try Data(([forkHeader, parentHeader] + rows([(3, 11), (3, 17), (4, 17), (5, 5), (6, 30)]))
+                .joined(separator: "\n").utf8)
+                .write(to: root.appending(path: "fork.jsonl"))
+
+            let summary = try CodexLocalUsageDirectoryReader.incrementalSummary(in: root, previous: nil).summary
+
+            let tokens = Dictionary(uniqueKeysWithValues: summary.sessions.map { ($0.id, $0.tokens.totalTokens) })
+            XCTAssertEqual(tokens, ["parent": 58, "fork": 52], total)
+        }
     }
 
     func testAggregatorBuildsProjectsModelsAndWasteSignals() throws {
@@ -971,6 +1143,270 @@ final class CodexLocalUsageCoreTests: XCTestCase {
         )
         XCTAssertEqual(replaced.summary.total.totalTokens, 9)
         XCTAssertEqual(replaced.summary.coverage.omittedEntryCount, 0)
+    }
+
+    func testUnchangedUnfinishedLastLineIsNotReadAgain() throws {
+        let root = try makeTemporaryDirectory(prefix: "CodexLocalUsageUnfinished")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let file = root.appending(path: "session.jsonl")
+        let start = usageRow(second: 1, tokens: 11) + "\n"
+        let unfinished = String(
+            usageRow(second: 2, tokens: 17, info: #","model_context_window":100"#).dropLast(3)
+        )
+        func setDate(_ seconds: Double) throws {
+            try FileManager.default.setAttributes(
+                [.modificationDate: Date(timeIntervalSince1970: seconds)],
+                ofItemAtPath: file.path
+            )
+        }
+        func scan(
+            after previous: CodexLocalUsageDirectoryReader.IncrementalResult?,
+            maximumBytes: UInt64 = .max
+        ) throws -> CodexLocalUsageDirectoryReader.IncrementalResult {
+            try CodexLocalUsageDirectoryReader.incrementalSummary(
+                in: root,
+                previous: previous.map { try relaunched($0.index) },
+                maximumBytes: maximumBytes
+            )
+        }
+        try Data((start + unfinished).utf8).write(to: file)
+        try setDate(1_000)
+
+        // A read that stopped at its budget goes on, also from the middle of the last line.
+        let cut = try scan(after: nil, maximumBytes: UInt64(start.utf8.count + 5))
+        XCTAssertFalse(cut.summary.coverage.isSelectedSetIndexed)
+        let first = try scan(after: cut)
+        XCTAssertEqual(first.summary.coverage.bytesRead, UInt64(unfinished.utf8.count - 5))
+        XCTAssertEqual(first.summary.total.totalTokens, 11)
+        XCTAssertTrue(first.summary.coverage.isComplete)
+
+        // Nothing can be opened, so an unchanged file must be known without a look into it.
+        try setPermissions(0o000, at: file)
+        let unchanged = try scan(after: first)
+        let unchangedWithSummary = try CodexLocalUsageDirectoryReader.incrementalSummary(
+            in: root,
+            previous: first.index,
+            previousSummary: first.summary
+        )
+        try setPermissions(0o600, at: file)
+        for result in [unchanged, unchangedWithSummary] {
+            XCTAssertEqual(result.summary.coverage.bytesRead, 0)
+            XCTAssertEqual(result.summary.total.totalTokens, 11)
+            XCTAssertTrue(result.summary.coverage.isComplete)
+        }
+
+        // The line is completed.
+        try append("}}}\n", to: file)
+        try setDate(2_000)
+        let completed = try scan(after: unchanged)
+        XCTAssertEqual(completed.summary.total.totalTokens, 28)
+
+        // The unfinished line is replaced by a complete one of the same length.
+        try overwrite(file, with: start + unfinished)
+        try setDate(3_000)
+        let again = try scan(after: nil)
+        let short = usageRow(second: 2, tokens: 5)
+        let replacement = short + String(repeating: " ", count: unfinished.utf8.count - short.utf8.count - 1) + "\n"
+        XCTAssertEqual(replacement.utf8.count, unfinished.utf8.count)
+        try overwrite(file, with: start + replacement)
+        try setDate(4_000)
+        let replaced = try scan(after: again)
+        XCTAssertEqual(replaced.summary.total.totalTokens, 16)
+
+        // The file is cut off inside the unfinished line, at its start, and before it.
+        for (length, expected) in [(start.utf8.count + 4, 11), (start.utf8.count, 11), (4, 0)] {
+            try overwrite(file, with: String((start + unfinished).prefix(length)))
+            try setDate(5_000 + Double(length))
+            let truncated = try scan(after: again)
+            XCTAssertEqual(truncated.summary.total.totalTokens, expected, "\(length)")
+            XCTAssertEqual(try scan(after: truncated).summary.coverage.bytesRead, 0, "\(length)")
+        }
+    }
+
+    func testOmittedRowsComeBackWhenNewerFilesAreDeleted() async throws {
+        let root = try makeTemporaryDirectory(prefix: "CodexLocalUsageRecovery")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let sessions = root.appending(path: "Sessions", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: sessions, withIntermediateDirectories: true)
+        let older = sessions.appending(path: "older.jsonl")
+        let newer = sessions.appending(path: "newer.jsonl")
+        try Data((1...4).map { usageRow(second: $0, tokens: $0) + "\n" }.joined().utf8).write(to: older)
+        try Data((11...13).map { usageRow(second: $0, tokens: $0) + "\n" }.joined().utf8).write(to: newer)
+        let indexURL = root.appending(path: "index.json")
+        let running = CodexLocalUsageIndexStore(fileURL: indexURL)
+        let full = try await running.summary(in: sessions, maximumRetainedEntries: 3)
+        XCTAssertEqual(full.total.totalTokens, 36)
+        XCTAssertEqual(full.coverage.omittedEntryCount, 4)
+        let relaunched = CodexLocalUsageIndexStore(fileURL: indexURL)
+
+        try FileManager.default.removeItem(at: newer)
+        for store in [running, relaunched] {
+            let recovered = try await store.summary(in: sessions, maximumRetainedEntries: 3)
+            XCTAssertEqual(recovered.total.totalTokens, 9)
+            XCTAssertEqual(recovered.coverage.omittedEntryCount, 1)
+            XCTAssertEqual(recovered.coverage.label, "Latest 3 rows · 1 file")
+
+            // The row that is still left out is older than all others, so nothing is read for it.
+            let unchanged = try await store.summary(in: sessions, maximumRetainedEntries: 3)
+            XCTAssertEqual(unchanged.total.totalTokens, 9)
+            XCTAssertEqual(unchanged.coverage.bytesRead, 0)
+        }
+    }
+
+    func testRecoveryWithAShortBudgetKeepsKnownRowsAndShowsPartialCoverage() throws {
+        let root = try makeTemporaryDirectory(prefix: "CodexLocalUsageRecoveryBudget")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let newer = root.appending(path: "newer.jsonl")
+        let rows = (1...6).map { usageRow(second: $0, tokens: $0) + "\n" }
+        let budget = UInt64(rows[0].utf8.count * 2)
+        let older = root.appending(path: "older.jsonl")
+        try Data(rows.joined().utf8).write(to: older)
+        try Data((11...12).map { usageRow(second: $0, tokens: $0) + "\n" }.joined().utf8).write(to: newer)
+        func scan(
+            _ previous: CodexLocalUsageIndexSnapshot?,
+            maximumBytes: UInt64
+        ) throws -> CodexLocalUsageDirectoryReader.IncrementalResult {
+            try CodexLocalUsageDirectoryReader.incrementalSummary(
+                in: root,
+                previous: previous.map(relaunched),
+                maximumBytes: maximumBytes,
+                maximumRetainedEntries: 4
+            )
+        }
+        let full = try scan(nil, maximumBytes: .max)
+        XCTAssertEqual(full.index.entries.map(\.tokens.totalTokens), [5, 6, 11, 12])
+        try FileManager.default.removeItem(at: newer)
+
+        // The file is longer than the budget of one scan. The rows that are known stay all the time.
+        let first = try scan(full.index, maximumBytes: budget)
+        XCTAssertEqual(first.index.entries.map(\.tokens.totalTokens), [1, 2, 5, 6])
+        XCTAssertEqual(first.summary.coverage.bytesRead, budget)
+        XCTAssertEqual(first.summary.coverage.label, "Indexing 0 of latest 1 file")
+        let second = try scan(first.index, maximumBytes: budget)
+        XCTAssertEqual(second.index.entries.map(\.tokens.totalTokens), [3, 4, 5, 6])
+        XCTAssertFalse(second.summary.coverage.isSelectedSetIndexed)
+        let third = try scan(second.index, maximumBytes: budget)
+        XCTAssertEqual(third.index.entries.map(\.tokens.totalTokens), [3, 4, 5, 6])
+        XCTAssertEqual(third.summary.coverage.label, "Latest 4 rows · 1 file")
+        XCTAssertEqual(third.summary.coverage.omittedEntryCount, 2)
+        XCTAssertEqual(try scan(third.index, maximumBytes: budget).summary.coverage.bytesRead, 0)
+
+        // The part that was not read again yet is rewritten with fewer lines.
+        try overwrite(older, with: rows[0] + rows[1] + usageRow(second: 9, tokens: 9) + "\n")
+        let rewritten = try scan(first.index, maximumBytes: .max)
+        XCTAssertEqual(rewritten.index.entries.map(\.tokens.totalTokens), [1, 2, 9])
+        XCTAssertTrue(rewritten.summary.coverage.isComplete)
+    }
+
+    func testKnownRowsStayWhenOmittedRowsCannotBeRead() throws {
+        let root = try makeTemporaryDirectory(prefix: "CodexLocalUsageRecoveryFailure")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let older = root.appending(path: "older.jsonl")
+        let newer = root.appending(path: "newer.jsonl")
+        try Data((1...3).map { usageRow(second: $0, tokens: $0) + "\n" }.joined().utf8).write(to: older)
+        try Data((usageRow(second: 11, tokens: 11) + "\n").utf8).write(to: newer)
+        let full = try CodexLocalUsageDirectoryReader.incrementalSummary(
+            in: root,
+            previous: nil,
+            maximumRetainedEntries: 2
+        )
+        XCTAssertEqual(full.summary.total.totalTokens, 14)
+
+        try FileManager.default.removeItem(at: newer)
+        try setPermissions(0o000, at: older)
+        let failed = try CodexLocalUsageDirectoryReader.incrementalSummary(
+            in: root,
+            previous: full.index,
+            maximumRetainedEntries: 2
+        )
+        XCTAssertEqual(failed.summary.total.totalTokens, 3)
+        XCTAssertFalse(failed.summary.coverage.isSelectedSetIndexed)
+
+        try setPermissions(0o600, at: older)
+        let recovered = try CodexLocalUsageDirectoryReader.incrementalSummary(
+            in: root,
+            previous: failed.index,
+            previousSummary: failed.summary,
+            maximumRetainedEntries: 2
+        )
+        XCTAssertEqual(recovered.summary.total.totalTokens, 5)
+        XCTAssertTrue(recovered.summary.coverage.isSelectedSetIndexed)
+    }
+
+    /// Changes a folder at random and compares scans that go on from an index with one that starts new.
+    func testIncrementalAndRelaunchedScansAgreeWithACleanScan() throws {
+        for seed in 1...15 {
+            let root = try makeTemporaryDirectory(prefix: "CodexLocalUsageAgreement")
+            defer { try? FileManager.default.removeItem(at: root) }
+            var random = UInt64(seed)
+            func next(_ bound: Int) -> Int {
+                random = random &* 6_364_136_223_846_793_005 &+ 1_442_695_040_888_963_407
+                return Int((random >> 33) % UInt64(bound))
+            }
+            func newRows() -> String {
+                // Few moments for many rows, so that rows of several files share one.
+                (0..<(1 + next(6))).map { _ in usageRow(second: next(12), tokens: 1 + next(900)) + "\n" }.joined()
+            }
+            func scan(
+                _ previous: CodexLocalUsageDirectoryReader.IncrementalResult?,
+                index: CodexLocalUsageIndexSnapshot?,
+                maximumBytes: UInt64
+            ) throws -> CodexLocalUsageDirectoryReader.IncrementalResult {
+                try CodexLocalUsageDirectoryReader.incrementalSummary(
+                    in: root,
+                    previous: index,
+                    previousSummary: previous?.summary,
+                    maximumFiles: 4,
+                    maximumBytes: maximumBytes,
+                    maximumRetainedEntries: 7
+                )
+            }
+            var running: CodexLocalUsageDirectoryReader.IncrementalResult?
+            var saved: CodexLocalUsageIndexSnapshot?
+            for step in 1...25 {
+                let file = root.appending(path: "session-\(next(6)).jsonl")
+                switch next(4) {
+                case 0:
+                    try? FileManager.default.removeItem(at: file)
+                case 1:
+                    try Data(newRows().utf8).write(to: file, options: .atomic)
+                default:
+                    if FileManager.default.fileExists(atPath: file.path) == false { try Data().write(to: file) }
+                    try append(newRows(), to: file)
+                }
+                if FileManager.default.fileExists(atPath: file.path) {
+                    try FileManager.default.setAttributes(
+                        [.modificationDate: Date(timeIntervalSince1970: Double(step))],
+                        ofItemAtPath: file.path
+                    )
+                }
+                // Some changes arrive while an earlier scan has not finished yet.
+                let mayStopEarly = next(3) == 0
+                let budget = UInt64(100 + next(900))
+                for _ in 0..<(mayStopEarly ? 1 : 200) {
+                    let result = try scan(running, index: running?.index, maximumBytes: budget)
+                    XCTAssertLessThanOrEqual(result.summary.coverage.bytesRead, budget)
+                    running = result
+                    let relaunchedResult = try scan(nil, index: saved.map(relaunched), maximumBytes: budget)
+                    saved = relaunchedResult.index
+                    if result.summary.coverage.isSelectedSetIndexed,
+                       relaunchedResult.summary.coverage.isSelectedSetIndexed { break }
+                }
+                guard mayStopEarly == false else { continue }
+
+                let clean = try scan(nil, index: nil, maximumBytes: .max)
+                for index in [running?.index, saved] {
+                    XCTAssertEqual(index?.entries, clean.index.entries, "seed \(seed), step \(step)")
+                    XCTAssertEqual(
+                        index?.omittedEntryCountsByFile,
+                        clean.index.omittedEntryCountsByFile,
+                        "seed \(seed), step \(step)"
+                    )
+                }
+                XCTAssertEqual(running?.summary.total, clean.summary.total)
+                XCTAssertEqual(try scan(running, index: running?.index, maximumBytes: budget).summary.coverage.bytesRead, 0)
+            }
+        }
     }
 
     func testPartialLineIndexSerializationNeverContainsRawTranscriptText() throws {
@@ -1760,6 +2196,41 @@ final class CodexLocalUsageCoreTests: XCTestCase {
 
     private func tokenRow(last: Int, cumulative: Int) -> String {
         #"{"timestamp":"2026-05-06T09:01:10.000Z","type":"event_msg","payload":{"type":"token_count","info":{"last_token_usage":{"input_tokens":\#(last),"cached_input_tokens":0,"output_tokens":0,"total_tokens":\#(last)},"total_token_usage":{"total_tokens":\#(cumulative)}}}}"#
+    }
+
+    private func usageRow(
+        second: Int,
+        tokens: Int,
+        info: String = "",
+        payload: String = "",
+        line: String = ""
+    ) -> String {
+        let time = second < 10 ? "0\(second)" : "\(second)"
+        return #"{"timestamp":"2026-05-06T09:01:\#(time).123Z","type":"event_msg","payload":{"type":"token_count"\#(payload),"info":{"last_token_usage":{"total_tokens":\#(tokens)}\#(info)}}\#(line)}"#
+    }
+
+    /// The index as the next launch finds it.
+    private func relaunched(_ index: CodexLocalUsageIndexSnapshot) throws -> CodexLocalUsageIndexSnapshot {
+        let encoder = JSONEncoder()
+        encoder.dateEncodingStrategy = .secondsSince1970
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .secondsSince1970
+        return try decoder.decode(CodexLocalUsageIndexSnapshot.self, from: encoder.encode(index))
+    }
+
+    private func append(_ text: String, to file: URL) throws {
+        let handle = try FileHandle(forWritingTo: file)
+        defer { try? handle.close() }
+        try handle.seekToEnd()
+        try handle.write(contentsOf: Data(text.utf8))
+    }
+
+    /// Replaces the content and keeps the file itself, so its inode stays the same.
+    private func overwrite(_ file: URL, with text: String) throws {
+        let handle = try FileHandle(forWritingTo: file)
+        defer { try? handle.close() }
+        try handle.truncate(atOffset: 0)
+        try handle.write(contentsOf: Data(text.utf8))
     }
 
     private func makePayload(session: String, total: Int) -> Data {
