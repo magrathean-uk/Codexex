@@ -318,32 +318,29 @@ enum CodexUsageHistoryAnalytics {
         }
     }
 
-    /// Counts of the expensive steps, for tests. Read deltas, never absolute values.
+    /// Count of insight evaluations, for tests. Read deltas, never absolute values.
     final class Diagnostics: @unchecked Sendable {
         private let lock = NSLock()
-        private var preparations = 0
         private var insightEvaluations = 0
 
-        var preparationCount: Int { lock.lock(); defer { lock.unlock() }; return preparations }
         var insightEvaluationCount: Int { lock.lock(); defer { lock.unlock() }; return insightEvaluations }
-        func recordPreparation() { lock.lock(); preparations += 1; lock.unlock() }
         func recordInsightEvaluation() { lock.lock(); insightEvaluations += 1; lock.unlock() }
     }
 
     static let diagnostics = Diagnostics()
 
     static func prepare(samples: [CodexUsageHistorySample]) -> PreparedHistory {
-        diagnostics.recordPreparation()
         var fiveHour: [Observation] = []
         var weekly: [Observation] = []
-        for sample in samples {
+        for sample in samples where sample.fiveHour != nil || sample.weekly != nil {
+            let planType = CodexPlanMark.normalized(sample.planType)
             if let window = sample.fiveHour {
                 fiveHour.append(Observation(
                     date: sample.capturedAt,
                     usedPercent: window.usedPercent,
                     resetsAt: window.resetsAt,
                     windowDurationMinutes: window.windowDurationMinutes,
-                    planType: CodexPlanMark.normalized(sample.planType)
+                    planType: planType
                 ))
             }
             if let window = sample.weekly {
@@ -352,7 +349,7 @@ enum CodexUsageHistoryAnalytics {
                     usedPercent: window.usedPercent,
                     resetsAt: window.resetsAt,
                     windowDurationMinutes: window.windowDurationMinutes,
-                    planType: CodexPlanMark.normalized(sample.planType)
+                    planType: planType
                 ))
             }
         }
@@ -640,7 +637,7 @@ enum CodexUsageHistoryAnalytics {
                 )
             }
         }
-        guard let latest = observations.last else {
+        guard let latest = observations.last, let resetAt = latest.resetsAt else {
             return CodexUsageForecast(
                 message: "Need reset data",
                 tone: .caution,
@@ -649,21 +646,6 @@ enum CodexUsageHistoryAnalytics {
                 projectedPercentAtReset: nil,
                 paceVariancePercent: nil,
                 sampleCount: 0,
-                resetAt: nil,
-                detail: nil,
-                modelReadiness: modelReadiness
-            )
-        }
-
-        guard let resetAt = latest.resetsAt else {
-            return CodexUsageForecast(
-                message: "Need reset data",
-                tone: .caution,
-                confidence: .tooEarly,
-                currentPercent: latest.usedPercent,
-                projectedPercentAtReset: nil,
-                paceVariancePercent: nil,
-                sampleCount: observations.count,
                 resetAt: nil,
                 detail: nil,
                 modelReadiness: modelReadiness
@@ -1010,7 +992,7 @@ enum CodexUsageHistoryAnalytics {
     }
 
     static func currentCycleObservations(from observations: [Observation]) -> [Observation] {
-        guard let latestReset = observations.compactMap(\.resetsAt).last else {
+        guard let latestReset = observations.last(where: { $0.resetsAt != nil })?.resetsAt else {
             return []
         }
         return observations.filter { resetTimesMatch($0.resetsAt, latestReset) }
