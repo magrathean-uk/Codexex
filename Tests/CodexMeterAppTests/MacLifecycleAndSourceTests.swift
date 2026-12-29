@@ -420,6 +420,32 @@ final class MacLifecycleAndSourceTests: XCTestCase {
         XCTAssertFalse(model.connectedPlanText.contains("synthetic.invalid"))
     }
 
+    func testUnassignedReadingsChangeThePopupHeightButNotInSampleData() async throws {
+        let suite = UUID().uuidString
+        let history = FileManager.default.temporaryDirectory.appendingPathComponent("history-\(suite).json")
+        defer { try? FileManager.default.removeItem(at: history) }
+        let encoder = JSONEncoder()
+        encoder.dateEncodingStrategy = .iso8601
+        let unassigned = CodexUsageHistorySample(
+            capturedAt: Date().addingTimeInterval(-86_400), fiveHour: nil,
+            weekly: .init(usedPercent: 88, windowDurationMinutes: 10_080, resetsAt: nil))
+        try encoder.encode([unassigned]).write(to: history)
+        let synthetic = SyntheticSnapshots.snapshot()
+        let snapshot = CodexSnapshot(
+            capturedAt: Date(), executablePath: synthetic.executablePath,
+            account: synthetic.account, limits: synthetic.limits)
+        let model = makeIsolatedModel(
+            service: ScriptedService(snapshot: snapshot), provider: QueuedLocalUsageProvider(), suite: suite)
+        XCTAssertFalse(CodexPopupSizingState(model: model, maxHeight: 600).hasUnassignedHistory)
+
+        await model.refreshNow(manual: true)
+        XCTAssertEqual(model.usageHistory.map { $0.weekly?.usedPercent }, [40])
+        XCTAssertTrue(CodexPopupSizingState(model: model, maxHeight: 600).hasUnassignedHistory)
+
+        model.enablePreviewMode()
+        XCTAssertFalse(CodexPopupSizingState(model: model, maxHeight: 600).hasUnassignedHistory)
+    }
+
     // MARK: #39 diagnostics
 
     func testDiagnosticsNamesUsedAndLeftUnknownResetAndMeasuredZero() async {

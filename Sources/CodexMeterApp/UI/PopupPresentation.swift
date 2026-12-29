@@ -73,6 +73,12 @@ enum PopupPresentation {
         return "\(latestText) · daily peak \(CodexQuotaPercentFormatter.text(usedPercent: peak, direction: .used))"
     }
 
+    /// Whether the popup has anything to say about history. Readings that name no account are never
+    /// shown, but the section stays so that it can explain why they are missing.
+    static func showsHistorySection(readingCount: Int, hasFailure: Bool, unassignedCount: Int) -> Bool {
+        readingCount > 0 || hasFailure || unassignedCount > 0
+    }
+
     /// Copy for the history header: a short headline, then one detail line that sits apart from
     /// the mode selector.
     static func historyForecast(

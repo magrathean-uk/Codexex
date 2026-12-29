@@ -133,6 +133,7 @@ struct CodexPopupSizingState: Equatable {
     let isAPIOnly: Bool
     let hasError: Bool
     let hasHistoryFailure: Bool
+    let hasUnassignedHistory: Bool
     let appearance: CodexAppearanceMode
     /// The room on the screen that holds the menu bar item, which differs between displays.
     let maxHeight: CGFloat
@@ -151,6 +152,7 @@ struct CodexPopupSizingState: Equatable {
         isAPIOnly = false
         hasError = false
         hasHistoryFailure = false
+        hasUnassignedHistory = false
         appearance = .system
         maxHeight = 0
     }
@@ -168,6 +170,7 @@ struct CodexPopupSizingState: Equatable {
         hasVisibleSummary = model.popupSummary != nil && model.isCurrentSummarySnoozed == false
         hasError = model.lastError != nil || model.apiMonitor.error != nil
         hasHistoryFailure = model.usageHistoryFailure != nil
+        hasUnassignedHistory = !model.previewModeEnabled && model.unassignedHistoryCount > 0
         appearance = model.appearanceMode
     }
 }

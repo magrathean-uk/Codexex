@@ -236,6 +236,48 @@ final class CodexAccountScopedHistoryTests: XCTestCase {
         XCTAssertEqual(state.unassignedCount, 1, "The person can be told that a stored reading is not shown")
     }
 
+    func testUnassignedReadingsKeepTheHistorySectionWithoutBeingShown() async throws {
+        let url = fileURL()
+        defer { try? FileManager.default.removeItem(at: url.deletingLastPathComponent()) }
+        func showsSection(_ state: CodexHistoryRepositoryState) -> Bool {
+            PopupPresentation.showsHistorySection(
+                readingCount: state.samples.count,
+                hasFailure: state.failure != nil,
+                unassignedCount: state.unassignedCount
+            )
+        }
+        let a = snapshot(email: "a@example.test", at: now, used: 12)
+        let b = snapshot(email: "b@example.test", at: now.addingTimeInterval(60), used: 5)
+
+        let empty = await CodexHistoryRepository(store: CodexUsageHistoryStore(fileURL: url)).load(scope: a.accountScope, now: now)
+        XCTAssertFalse(showsSection(empty), "An empty store has nothing to explain")
+
+        try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        let legacyJSON = """
+        [{"id":"\(UUID().uuidString)","capturedAt":"2027-01-15T07:00:00Z",
+          "fiveHour":{"usedPercent":88,"windowDurationMinutes":300}}]
+        """
+        try Data(legacyJSON.utf8).write(to: url)
+        let repository = CodexHistoryRepository(store: CodexUsageHistoryStore(fileURL: url))
+
+        let none = await repository.load(scope: a.accountScope, now: now)
+        XCTAssertTrue(none.samples.isEmpty)
+        XCTAssertNil(none.failure)
+        XCTAssertTrue(showsSection(none))
+
+        let one = await repository.append(snapshot: a, now: now)
+        XCTAssertEqual(one.samples.map { $0.fiveHour?.usedPercent }, [12])
+        XCTAssertTrue(showsSection(one))
+
+        let other = await repository.append(snapshot: b, now: b.capturedAt)
+        XCTAssertEqual(other.samples.map { $0.fiveHour?.usedPercent }, [5])
+        XCTAssertEqual(other.unassignedCount, 1)
+
+        // Everything expires after 90 days, and the explanation goes with it.
+        let expired = await repository.load(scope: a.accountScope, now: now.addingTimeInterval(91 * 86_400))
+        XCTAssertFalse(showsSection(expired))
+    }
+
     func testStoredSamplesCarryOnlyAnOpaqueIdentity() async throws {
         let url = fileURL()
         defer { try? FileManager.default.removeItem(at: url.deletingLastPathComponent()) }

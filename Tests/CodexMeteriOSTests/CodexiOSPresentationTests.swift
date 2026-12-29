@@ -211,8 +211,82 @@ final class CodexiOSPresentationTests: XCTestCase {
         XCTAssertNotNil(emptyMessage(samples: [old], mode: .monthly, showFiveHour: false, now: now))
     }
 
+    func testHistoryFailureExplainsAnEmptySelectionThatStillHoldsOtherReadings() {
+        let now = Date()
+        let fiveHourOnly = CodexUsageHistorySample(
+            capturedAt: now, fiveHour: .init(usedPercent: 15, windowDurationMinutes: 300, resetsAt: nil), weekly: nil
+        )
+        let old = historySample(at: now.addingTimeInterval(-31 * 86_400), used: 30)
+        for mode in CodexiOSHistoryMode.allCases {
+            for samples in [[], [fiveHourOnly], [old]] {
+                let failed = emptyMessage(samples: samples, mode: mode, showFiveHour: false, now: now, failure: "disk")
+                XCTAssertTrue(failed?.contains("could not be read or saved") == true, "\(mode), \(samples.count)")
+
+                let recovered = emptyMessage(samples: samples, mode: mode, showFiveHour: false, now: now)
+                XCTAssertNotNil(recovered)
+                XCTAssertFalse(recovered?.contains("could not be read or saved") == true, "\(mode), \(samples.count)")
+            }
+            // A measured zero is a reading, so its chart stays.
+            let zero = historySample(at: now, used: 0)
+            XCTAssertNil(emptyMessage(samples: [zero], mode: mode, showFiveHour: false, now: now, failure: "disk"))
+        }
+        XCTAssertNil(emptyMessage(samples: [fiveHourOnly], mode: .dailyPeaks, showFiveHour: true, now: now, failure: "disk"))
+    }
+
+    func testHistoryNamesARealFailedReadAndSaveUntilTheyWorkAgain() async throws {
+        let folder = FileManager.default.temporaryDirectory
+            .appendingPathComponent("history-message-\(UUID().uuidString)", isDirectory: true)
+        let file = folder.appendingPathComponent("usage-history.json")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer {
+            try? FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: folder.path)
+            try? FileManager.default.removeItem(at: folder)
+        }
+        try Data("not json".utf8).write(to: file)
+        let store = CodexUsageHistoryStore(fileURL: file)
+        let start = Date()
+        func check(minute: Double, email: String = "a@example.test") async -> [String?] {
+            let now = start.addingTimeInterval(minute * 60)
+            let snapshot = CodexSnapshot(
+                capturedAt: now, executablePath: "test",
+                account: CodexAccount(authType: "chatgpt", email: email, planType: "PRO"),
+                limits: [
+                    CodexLimit(
+                        id: "codex", rawLimitName: nil, bucket: .codex,
+                        primary: CodexQuotaWindow(usedPercent: 15, windowDurationMinutes: 300, resetsAt: nil),
+                        secondary: nil
+                    )
+                ]
+            )
+            let result = await store.appendResult(snapshot: snapshot, now: now)
+            XCTAssertFalse(result.samples.isEmpty)
+            return CodexiOSHistoryMode.allCases.map {
+                emptyMessage(samples: result.samples, mode: $0, showFiveHour: false, now: now, failure: result.failure)
+            }
+        }
+        func namesFailure(_ messages: [String?]) -> [Bool] {
+            messages.map { $0?.contains("could not be read or saved") == true }
+        }
+
+        let failedRead = await check(minute: 0)
+        XCTAssertEqual(namesFailure(failedRead), [true, true])
+        let afterRead = await check(minute: 20)
+        XCTAssertEqual(namesFailure(afterRead), [false, false])
+
+        try FileManager.default.setAttributes([.posixPermissions: 0o500], ofItemAtPath: folder.path)
+        let failedSave = await check(minute: 40)
+        XCTAssertEqual(namesFailure(failedSave), [true, true])
+        let otherAccount = await check(minute: 41, email: "b@example.test")
+        XCTAssertEqual(namesFailure(otherAccount), [true, true])
+
+        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: folder.path)
+        let afterSave = await check(minute: 60)
+        XCTAssertEqual(namesFailure(afterSave), [false, false])
+    }
+
     private func emptyMessage(
-        samples: [CodexUsageHistorySample], mode: CodexiOSHistoryMode, showFiveHour: Bool, now: Date = Date()
+        samples: [CodexUsageHistorySample], mode: CodexiOSHistoryMode, showFiveHour: Bool, now: Date = Date(),
+        failure: String? = nil
     ) -> String? {
         let view = CodexHistoryViewCache().view(
             CodexHistoryViewCache.Inputs(
@@ -222,7 +296,7 @@ final class CodexiOSPresentationTests: XCTestCase {
                 now: now
             )
         )
-        return CodexiOSHistoryPresentation.emptyMessage(view: view, mode: mode, showFiveHour: showFiveHour)
+        return CodexiOSHistoryPresentation.emptyMessage(view: view, mode: mode, showFiveHour: showFiveHour, failure: failure)
     }
 
     private func historySample(at date: Date, used: Double) -> CodexUsageHistorySample {

@@ -189,6 +189,87 @@ final class PopupPresentationTests: XCTestCase {
         )
     }
 
+    func testSpokenCycleRangeStartsOnTheDayTheCycleStarts() throws {
+        // Name, zone, reset, first reading of the cycle, spoken range.
+        let cases: [(String, String, String, String, String)] = [
+            ("midday", "UTC", "2027-01-18T12:00:00Z", "2027-01-11T15:00:00Z", "11 Jan to 18 Jan"),
+            ("midnight", "UTC", "2027-01-18T00:00:00Z", "2027-01-11T00:00:00Z", "11 Jan to 18 Jan"),
+            // Seven days of 24 hours: the cycle starts an hour earlier or later on the clock.
+            ("spring", "Europe/London", "2027-03-30T23:00:00Z", "2027-03-23T23:30:00Z", "23 Mar to 31 Mar"),
+            ("autumn", "Europe/London", "2027-11-02T00:00:00Z", "2027-10-26T09:00:00Z", "26 Oct to 2 Nov")
+        ]
+        for (name, zone, reset, first, range) in cases {
+            let resetAt = try XCTUnwrap(ISO8601DateFormatter().date(from: reset))
+            let opening = try XCTUnwrap(ISO8601DateFormatter().date(from: first))
+            var calendar = Calendar(identifier: .gregorian)
+            calendar.timeZone = try XCTUnwrap(TimeZone(identifier: zone))
+            let samples = [
+                makeWeeklySample(at: opening, used: 12, resetsAt: resetAt),
+                makeWeeklySample(at: resetAt.addingTimeInterval(-86_400), used: 34, resetsAt: resetAt)
+            ]
+
+            let chart = makeCycleChart(
+                samples, cache: CodexHistoryViewCache(), now: resetAt.addingTimeInterval(-3_600), calendar: calendar)
+
+            XCTAssertEqual(chart.weeklyPoints.first?.date, opening, name)
+            XCTAssertEqual(spokenValue(chart, calendar), "\(range). Weekly latest 34%, peak 34%.", name)
+        }
+    }
+
+    func testSpokenCycleRangeFollowsTheAccountAndEndsWithTheReset() throws {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = try XCTUnwrap(TimeZone(identifier: "UTC"))
+        let now = Date(timeIntervalSince1970: 1_800_000_000) // 15 January 2027, 08:00 UTC
+        let resetA = now.addingTimeInterval(2 * 86_400)
+        let resetB = now.addingTimeInterval(4 * 86_400)
+        let accountA = [makeWeeklySample(at: now.addingTimeInterval(-3_600), used: 20, resetsAt: resetA, account: "scope-a")]
+        let accountB = [makeWeeklySample(at: now.addingTimeInterval(-3_600), used: 70, resetsAt: resetB, account: "scope-b")]
+        let cache = CodexHistoryViewCache()
+
+        XCTAssertEqual(
+            spokenValue(makeCycleChart(accountA, cache: cache, now: now, calendar: calendar), calendar),
+            "10 Jan to 17 Jan. Weekly latest 20%, peak 20%.")
+        XCTAssertEqual(
+            spokenValue(makeCycleChart(accountB, cache: cache, now: now, calendar: calendar), calendar),
+            "12 Jan to 19 Jan. Weekly latest 70%, peak 70%.")
+        // Once the reset has passed, the old reading describes no current cycle.
+        XCTAssertEqual(
+            spokenValue(
+                makeCycleChart(accountA, cache: cache, now: resetA.addingTimeInterval(60), calendar: calendar), calendar),
+            "10 Jan to 17 Jan. No usage data.")
+    }
+
+    private func spokenValue(_ chart: CodexHistoryChart, _ calendar: Calendar) -> String {
+        PopupUsageHistoryAccessibility.graphAccessibilityValue(
+            chart: chart, calendar: calendar, locale: Locale(identifier: "en_GB"))
+    }
+
+    private func makeCycleChart(
+        _ samples: [CodexUsageHistorySample], cache: CodexHistoryViewCache, now: Date, calendar: Calendar
+    ) -> CodexHistoryChart {
+        cache.view(
+            CodexHistoryViewCache.Inputs(
+                samples: samples,
+                accountScope: samples.last?.accountScope,
+                mode: .cycle,
+                showFiveHour: false,
+                now: now,
+                calendar: calendar
+            )
+        ).chart
+    }
+
+    private func makeWeeklySample(
+        at date: Date, used: Double, resetsAt: Date, account: String = "scope-a"
+    ) -> CodexUsageHistorySample {
+        CodexUsageHistorySample(
+            capturedAt: date,
+            fiveHour: nil,
+            weekly: .init(usedPercent: used, windowDurationMinutes: 10_080, resetsAt: resetsAt),
+            accountScope: account
+        )
+    }
+
     private func makeSnapshot(credits: CodexCredits? = nil) -> CodexSnapshot {
         let now = Date(timeIntervalSince1970: 1_800_000_000)
         return CodexSnapshot(
