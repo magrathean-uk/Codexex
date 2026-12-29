@@ -123,8 +123,12 @@ final class CodexPopupEventMonitorTests: XCTestCase {
         XCTAssertEqual(bench.recorder.installed.count, 2)
     }
 
-    /// The real popover, because the class relies on AppKit to report every close.
+    /// The real popover, because the class relies on AppKit to report every close. It shows on the
+    /// screen for a moment, so an ordinary test run leaves it out.
     func testRealPopoverReportsClosing() throws {
+        guard ProcessInfo.processInfo.environment["CODEXEX_REAL_POPOVER_TEST"] == "1" else {
+            throw XCTSkip("Opt in with CODEXEX_REAL_POPOVER_TEST=1; it shows a small popover.")
+        }
         _ = NSApplication.shared
         let recorder = Recorder()
         let anchor = NSWindow(contentRect: NSRect(x: 200, y: 200, width: 2, height: 2),
@@ -143,7 +147,7 @@ final class CodexPopupEventMonitorTests: XCTestCase {
         let closings: [@MainActor () -> Void] = [{ popover.performClose(nil) }, { popover.close() }]
         for close in closings {
             popover.show(relativeTo: view.bounds, of: view, preferredEdge: .minY)
-            try XCTSkipUnless(popover.isShown, "This session has no screen to show a popover on.")
+            XCTAssertTrue(popover.isShown, "This session needs a screen to show a popover on.")
             monitor.start()
             XCTAssertEqual(recorder.installed.count, 2)
             close()
