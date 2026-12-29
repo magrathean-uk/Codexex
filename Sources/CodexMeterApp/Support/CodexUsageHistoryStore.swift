@@ -391,13 +391,30 @@ actor CodexUsageHistoryStore {
         incoming: CodexUsageHistorySample
     ) -> Bool {
         guard let existing else { return false }
-        guard existing.fiveHour == incoming.fiveHour,
-              existing.weekly == incoming.weekly,
+        guard Self.asStored(existing.fiveHour) == Self.asStored(incoming.fiveHour),
+              Self.asStored(existing.weekly) == Self.asStored(incoming.weekly),
               Self.planMark(existing.planType) == Self.planMark(incoming.planType),
               existing.codexCreditsBalance == incoming.codexCreditsBalance else {
             return false
         }
-        return abs(existing.capturedAt.timeIntervalSince(incoming.capturedAt)) < duplicateSampleInterval
+        let gap = Self.asStored(existing.capturedAt).timeIntervalSince(Self.asStored(incoming.capturedAt))
+        return abs(gap) < duplicateSampleInterval
+    }
+
+    /// The file keeps whole seconds. Duplicates are compared that way, so the decision does not depend
+    /// on whether the earlier reading is still in memory or was read back.
+    private static func asStored(_ date: Date) -> Date {
+        Date(timeIntervalSince1970: date.timeIntervalSince1970.rounded(.down))
+    }
+
+    private static func asStored(_ window: CodexUsageHistoryWindow?) -> CodexUsageHistoryWindow? {
+        window.map {
+            CodexUsageHistoryWindow(
+                usedPercent: $0.usedPercent,
+                windowDurationMinutes: $0.windowDurationMinutes,
+                resetsAt: $0.resetsAt.map(asStored)
+            )
+        }
     }
 
     private func readSamplesLocked() throws -> [CodexUsageHistorySample] {
@@ -639,6 +656,13 @@ actor CodexUsageHistoryStore {
             retained.sort { $0.capturedAt < $1.capturedAt }
         }
 
+        // The newest reading of each window is the one the app calls latest. A bucket keeps it beside its
+        // peaks, because a reset can leave it lower than an earlier reading of the same half hour.
+        let newest = [
+            retained.last { $0.fiveHour != nil },
+            retained.last { $0.weekly != nil }
+        ].compactMap { $0 }
+
         let fullResolutionCutoff = now.addingTimeInterval(-fullResolutionRetention)
         var compacted: [CodexUsageHistorySample] = []
         var bucket: [CodexUsageHistorySample] = []
@@ -656,17 +680,18 @@ actor CodexUsageHistoryStore {
             if peaks.isEmpty {
                 peaks = [bucket[bucket.count - 1]]
             }
-            var uniquePeaks: [CodexUsageHistorySample] = []
-            var seenIDs = Set<UUID>()
-            for peak in peaks.sorted(by: { $0.capturedAt < $1.capturedAt }) {
-                guard uniquePeaks.contains(peak) == false else { continue }
-                if seenIDs.insert(peak.id).inserted {
-                    uniquePeaks.append(peak)
-                } else {
-                    uniquePeaks.append(peak.copy(id: UUID(), accountScope: peak.accountScope))
-                }
+            peaks += bucket.filter(newest.contains)
+            var kept: [CodexUsageHistorySample] = []
+            for sample in peaks.sorted(by: { $0.capturedAt < $1.capturedAt }) where kept.contains(sample) == false {
+                kept.append(sample)
             }
-            compacted.append(contentsOf: uniquePeaks)
+            // Only now: a reading with a new ID would no longer equal its other copies.
+            var seenIDs = Set<UUID>()
+            compacted += kept.map { sample in
+                seenIDs.insert(sample.id).inserted
+                    ? sample
+                    : sample.copy(id: UUID(), accountScope: sample.accountScope)
+            }
             bucket.removeAll(keepingCapacity: true)
         }
 
