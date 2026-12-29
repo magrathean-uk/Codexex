@@ -693,6 +693,27 @@ final class CodexUsageInsightsTests: XCTestCase {
         XCTAssertEqual(codex.weeklyWindow?.percentText(.left), "95%")
     }
 
+    func testTheNewestPreviewSampleIsTheReadingOnTheDashboard() throws {
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        let limit = try XCTUnwrap(CodexPreviewData.snapshot(now: now).codexLimit)
+        let history = CodexPreviewData.history(now: now)
+        let newest = try XCTUnwrap(history.last)
+
+        XCTAssertEqual(history.count, 30)
+        XCTAssertEqual(newest.capturedAt, now)
+        XCTAssertEqual(newest.fiveHour, try CodexUsageHistoryWindow(from: XCTUnwrap(limit.fiveHourWindow)))
+        XCTAssertEqual(newest.weekly, try CodexUsageHistoryWindow(from: XCTUnwrap(limit.weeklyWindow)))
+        XCTAssertEqual(newest.codexCreditsBalance, limit.credits?.balance)
+
+        // The earlier days keep their own figures.
+        let dayBefore = history[28]
+        XCTAssertEqual(dayBefore.fiveHour?.usedPercent, 29)
+        XCTAssertEqual(dayBefore.weekly?.usedPercent, 70)
+        XCTAssertEqual(dayBefore.codexCreditsBalance, "14.20")
+        XCTAssertEqual(history[0].weekly?.usedPercent, 56)
+        XCTAssertEqual(history[0].codexCreditsBalance, "24.00")
+    }
+
     func testPreviewLocalUsageMatchesReferenceEmptyState() {
         let summary = CodexPreviewData.localUsageSummary(now: Date(timeIntervalSince1970: 1_800_000_000))
         let sessionsPath = CodexLocalUsageDirectoryReader.defaultSessionsURL().path
