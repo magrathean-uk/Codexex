@@ -26,6 +26,8 @@ raw = sys.stdin.buffer.read().decode("utf-8", "replace")
 try:
     payload = json.loads(raw) if raw.strip() else {}
 except Exception:
+    payload = None
+if not isinstance(payload, dict):
     payload = {"parse_error": True}
 
 safe = {
