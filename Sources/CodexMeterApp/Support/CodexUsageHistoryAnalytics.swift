@@ -312,13 +312,6 @@ enum CodexUsageHistoryAnalytics {
         let fiveHour: [Observation]
         let weekly: [Observation]
 
-        func observations(for series: CodexUsageHistorySeries) -> [Observation] {
-            switch series {
-            case .fiveHour: fiveHour
-            case .weekly: weekly
-            }
-        }
-
         /// Whether the newest reading that `now` has reached names a weekly reset. One with a 5-hour
         /// window alone does not.
         func newestReadingNamesWeeklyReset(at now: Date) -> Bool {
