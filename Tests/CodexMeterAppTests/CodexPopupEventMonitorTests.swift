@@ -33,18 +33,18 @@ final class CodexPopupEventMonitorTests: XCTestCase {
 
     /// Opens without a screen and reports closing to its delegate, as AppKit does.
     private final class StandInPopover: NSPopover {
-        var shown = false
+        var simulatedVisibility = false
         var refusesToClose = false
-        override var isShown: Bool { shown }
+        override var isShown: Bool { simulatedVisibility }
 
         override func performClose(_ sender: Any?) {
-            guard shown, refusesToClose == false else { return }
+            guard simulatedVisibility, refusesToClose == false else { return }
             closeAsAppKitDoes()
         }
 
         /// Escape and a click elsewhere end here without any call from the app.
         func closeAsAppKitDoes() {
-            shown = false
+            simulatedVisibility = false
             (delegate as? CodexPopupEventMonitor)?
                 .popoverWillClose(Notification(name: NSPopover.willCloseNotification, object: self))
         }
@@ -61,7 +61,7 @@ final class CodexPopupEventMonitorTests: XCTestCase {
         }
 
         func open() {
-            popover.shown = true
+            popover.simulatedVisibility = true
             monitor.start()
         }
     }
