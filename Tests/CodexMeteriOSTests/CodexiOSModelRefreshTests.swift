@@ -195,16 +195,21 @@ final class CodexiOSModelRefreshTests: XCTestCase {
         let widgets = WidgetStoreStandIn()
         let activity = RecordingLiveActivity()
         let model = makeModel(service: service, history: history, widgets: widgets, activity: activity)
+        func state() async -> String {
+            "\(await service.fetchCallCount()) fetches, refreshing: \(model.isRefreshing), account: \(model.liveAccountState)"
+        }
         let running = Task { await model.refresh() }
-        try await waitUntil { await service.fetchCallCount() == 1 }
+        try await waitUntil(state: state) { await service.fetchCallCount() == 1 }
 
         model.enablePreviewMode()
         model.disablePreviewMode()
-        try await waitUntil { model.isLiveActivityTransitioning == false }
+        try await waitUntil(state: state) { model.isLiveActivityTransitioning == false }
         XCTAssertTrue(model.isCheckingSavedAccount)
+        let checksWhileHeld = await service.fetchCallCount()
+        XCTAssertEqual(checksWhileHeld, 1, "The second check must wait for the end of the first.")
         await gate.release(snapshot: first)
-        await running.value
-        try await waitUntil { await service.fetchCallCount() == 2 }
+        await waitForEnd(of: running)
+        try await waitUntil(state: state) { await service.fetchCallCount() == 2 }
 
         // The second check is still held, so whatever shows now came from the first one.
         XCTAssertTrue(model.isCheckingSavedAccount)
@@ -213,7 +218,7 @@ final class CodexiOSModelRefreshTests: XCTestCase {
         XCTAssertNil(model.activeAccountScope)
         XCTAssertTrue(model.usageHistory.isEmpty)
         await gate.release(snapshot: second)
-        try await waitUntil { model.isSignedIn && model.isRefreshing == false }
+        try await waitUntil(state: state) { model.isSignedIn && model.isRefreshing == false }
 
         XCTAssertEqual(model.snapshot, second)
         XCTAssertEqual(model.lastUpdatedAt, second.capturedAt)
@@ -338,9 +343,10 @@ final class CodexiOSModelRefreshTests: XCTestCase {
     }
 
     private func waitUntil(
+        state: (@MainActor () async -> String)? = nil,
         file: StaticString = #filePath, line: UInt = #line, _ condition: @MainActor () async -> Bool
     ) async throws {
-        await CodexMeteriOSTests.waitUntil(timeout: 3, file: file, line: line, condition)
+        await CodexMeteriOSTests.waitUntil(timeout: 3, state: state, file: file, line: line, condition)
     }
 }
 

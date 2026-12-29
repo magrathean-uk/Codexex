@@ -1133,7 +1133,8 @@ final class CodexiOSModelTests: XCTestCase {
             await model.beginSignIn()
             XCTAssertEqual(model.deviceCode, "CODE-0001")
             let check = Task { @MainActor in await model.checkSignIn() }
-            await waitUntil { await service.pollCallCount() > 0 }
+            // The recorded call, not the count: the count rises before the call is in the list.
+            await waitUntil { await flows.calls.contains("poll flow-1") }
 
             let restart = Task { @MainActor in await model.restartSignIn() }
             await waitForEnd(of: restart)
@@ -1892,7 +1893,7 @@ private actor SnapshotOutcomeQueue {
 }
 
 actor SnapshotFetchGate {
-    private var continuation: CheckedContinuation<CodexiOSSnapshotOutcome, Never>?
+    private var waiting: [CheckedContinuation<CodexiOSSnapshotOutcome, Never>] = []
     private var queuedOutcome: CodexiOSSnapshotOutcome?
 
     func wait() async -> CodexiOSSnapshotOutcome {
@@ -1900,15 +1901,15 @@ actor SnapshotFetchGate {
             self.queuedOutcome = nil
             return queuedOutcome
         }
-        return await withCheckedContinuation { continuation = $0 }
+        return await withCheckedContinuation { waiting.append($0) }
     }
 
+    /// Answers the check that has waited longest, or the next one when none waits.
     func release(snapshot: CodexSnapshot) {
-        if let continuation {
-            self.continuation = nil
-            continuation.resume(returning: .loaded(snapshot))
-        } else {
+        if waiting.isEmpty {
             queuedOutcome = .loaded(snapshot)
+        } else {
+            waiting.removeFirst().resume(returning: .loaded(snapshot))
         }
     }
 }
