@@ -108,7 +108,7 @@ final class CodexiOSStoreRenderTests: XCTestCase {
     /// One reading supplies the headline, the update time and the newest history sample.
     private func showSample(plan: String, at reference: Date, in model: CodexiOSModel) {
         let snapshot = CodexiOSPreviewData.snapshot(now: reference, planType: plan)
-        let history = CodexiOSPreviewData.history(now: reference, planType: plan)
+        let history = CodexiOSPreviewData.history(for: snapshot)
         model.snapshot = snapshot
         model.lastUpdatedAt = snapshot.capturedAt
         // The earlier samples always have a five-hour window, also for a plan that shows none.
