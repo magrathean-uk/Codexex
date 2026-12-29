@@ -128,9 +128,25 @@ enum MatrixDragAxis: Equatable {
     case horizontal // density
     case vertical // speed
 
-    /// Chosen once, when the gesture starts to move; a diagonal drag keeps it.
+    /// The axis with the larger movement; `MatrixDragAxisLock` asks for it once per gesture.
     static func dominant(for translation: CGSize) -> MatrixDragAxis {
         abs(translation.width) > abs(translation.height) ? .horizontal : .vertical
+    }
+}
+
+/// One parameter per gesture: the first movement picks the axis and the drag keeps it until release.
+struct MatrixDragAxisLock: Equatable {
+    private var current: MatrixDragAxis?
+
+    mutating func axis(for translation: CGSize) -> MatrixDragAxis {
+        let axis = current ?? .dominant(for: translation)
+        current = axis
+        return axis
+    }
+
+    /// Release: the next gesture chooses again.
+    mutating func release() {
+        current = nil
     }
 }
 
