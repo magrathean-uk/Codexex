@@ -70,26 +70,112 @@ struct OpenAIAPIClientTests {
         #expect(report.costStart <= report.usageStart)
         #expect(report.end.timeIntervalSince(report.usageStart) == 86_400)
     }
-    @Test func repeatedPaginationCursorFailsWithoutReturningPartialReport() async {
+    @Test func reportAsksForTheSamePeriodThatItNames() async throws {
+        let sent = RequestLog()
         let client = OpenAIAPIClient { request in
-            (Data(#"{"data":[],"has_more":true,"next_page":"repeated"}"#.utf8), Self.response(request))
+            await sent.append(request)
+            return (Data(#"{"data":[],"has_more":false}"#.utf8), Self.response(request))
         }
-        await #expect(throws: OpenAIAPIError.self) { try await client.report(key: "sk-test-fixture") }
+        let report = try await client.report(key: "sk-test-fixture", now: Date(timeIntervalSince1970: 1_800_000_000))
+        let requests = await sent.requests
+        #expect(requests.map { $0.url!.path } == ["/v1/organization/usage/completions", "/v1/organization/costs"])
+        // Usage covers the last 24 hours, and costs start with the UTC day in which those hours begin.
+        #expect(requests.map { Self.values("bucket_width", in: $0) } == [["1h"], ["1d"]])
+        #expect(requests.map { Self.values("start_time", in: $0) } == [["1799913600"], ["1799884800"]])
+        #expect(requests.map { Self.values("end_time", in: $0) } == [["1800000000"], ["1800000000"]])
+        #expect(report.usageStart == Date(timeIntervalSince1970: 1_799_913_600))
+        #expect(report.costStart == Date(timeIntervalSince1970: 1_799_884_800))
+        #expect(report.end == Date(timeIntervalSince1970: 1_800_000_000))
+    }
+    @Test func missingOrEmptyPaginationCursorFailsOnTheFirstRequest() async {
+        for paging in [#""has_more":true"#, #""has_more":true,"next_page":null"#, #""has_more":true,"next_page":"""#] {
+            let sent = RequestLog()
+            let client = OpenAIAPIClient { request in
+                await sent.append(request)
+                return (Data("{\"data\":[],\(paging)}".utf8), Self.response(request))
+            }
+            await #expect(throws: OpenAIAPIError.malformedResponse) { try await client.report(key: "sk-test-fixture") }
+            #expect(await sent.requests.count == 1)
+        }
+    }
+    @Test func repeatedPaginationCursorFailsOnTheSecondRequest() async {
+        let sent = RequestLog()
+        let client = OpenAIAPIClient { request in
+            await sent.append(request)
+            return (Data(#"{"data":[],"has_more":true,"next_page":"repeated"}"#.utf8), Self.response(request))
+        }
+        await #expect(throws: OpenAIAPIError.malformedResponse) { try await client.report(key: "sk-test-fixture") }
+        #expect(await sent.requests.count == 2)
+    }
+    @Test func endlessUniquePaginationCursorsStopAtTheLimit() async {
+        let sent = RequestLog()
+        let client = OpenAIAPIClient { request in
+            await sent.append(request)
+            let next = await sent.requests.count
+            return (Data("{\"data\":[],\"has_more\":true,\"next_page\":\"page-\(next)\"}".utf8), Self.response(request))
+        }
+        await #expect(throws: OpenAIAPIError.paginationLimit) { try await client.report(key: "sk-test-fixture") }
+        #expect(await sent.requests.count == 10)
     }
     @Test func reportAddsUpEveryPage() async throws {
         let client = OpenAIAPIClient { request in
-            let items = URLComponents(url: request.url!, resolvingAgainstBaseURL: false)!.queryItems!
-            let isLast = items.contains(URLQueryItem(name: "page", value: "second"))
-            let result = request.url!.path.contains("usage")
-                ? #"{"input_tokens":100,"input_cached_tokens":40,"output_tokens":25,"num_model_requests":2,"model":"example"}"#
-                : #"{"amount":{"value":0.25,"currency":"usd"}}"#
+            let isUsage = request.url!.path.contains("usage")
+            let isLast = Self.values("page", in: request) == ["second"]
+            let results = switch (isUsage, isLast) {
+            case (true, false): #"{"input_tokens":100,"input_cached_tokens":40,"output_tokens":25,"num_model_requests":2,"model":"first"},{"input_tokens":10,"input_cached_tokens":4,"output_tokens":5,"num_model_requests":1,"model":"shared"}"#
+            case (true, true): #"{"input_tokens":3000,"output_tokens":700,"num_model_requests":16,"model":"shared"},{"input_tokens":200,"input_cached_tokens":8,"output_tokens":60,"num_model_requests":32,"model":"last"}"#
+            case (false, false): #"{"amount":{"value":2.5,"currency":"usd"}}"#
+            case (false, true): #"{"amount":{"value":-0.75,"currency":"usd"}},{"amount":{"value":4,"currency":"eur"}}"#
+            }
             let paging = isLast ? #""has_more":false"# : #""has_more":true,"next_page":"second""#
-            return (Data("{\"data\":[{\"results\":[\(result)]}],\(paging)}".utf8), Self.response(request))
+            return (Data("{\"data\":[{\"results\":[\(results)]}],\(paging)}".utf8), Self.response(request))
         }
         let report = try await client.report(key: "sk-test-fixture", now: Date(timeIntervalSince1970: 1_800_000_000))
-        #expect(report.usage.inputTokens == 200 && report.usage.cachedInputTokens == 80 && report.usage.outputTokens == 50)
-        #expect(report.usage.byModel == ["example": 4])
-        #expect(report.costsByCurrency == ["USD": Decimal(string: "0.5")!])
+        #expect(report.usage.inputTokens == 3_310)
+        #expect(report.usage.outputTokens == 790)
+        #expect(report.usage.requests == 51)
+        #expect(report.usage.byModel == ["first": 2, "shared": 17, "last": 32])
+        // One row on the last page leaves out its cached tokens, so the total covers three rows of four.
+        #expect(report.usage.cachedInputTokens == 52)
+        #expect(report.usage.cachedInputCoverage == .partial(reported: 3, of: 4))
+        #expect(report.costsByCurrency == ["USD": Decimal(string: "1.75")!, "EUR": 4])
+    }
+    @Test func answerAfterACancellationIsNotReturned() async {
+        // The transport ignores the cancellation and completes, on the only page of a check and on the last page of a report.
+        let validation = OpenAIAPIClient { request in
+            withUnsafeCurrentTask { $0?.cancel() }
+            return (Data(#"{"data":[]}"#.utf8), Self.response(request))
+        }
+        await #expect(throws: CancellationError.self) { try await Task { try await validation.validate(key: "sk-test-fixture") }.value }
+        let report = OpenAIAPIClient { request in
+            if request.url!.path.contains("costs") { withUnsafeCurrentTask { $0?.cancel() } }
+            return (Data(#"{"data":[],"has_more":false}"#.utf8), Self.response(request))
+        }
+        await #expect(throws: CancellationError.self) { try await Task { try await report.report(key: "sk-test-fixture") }.value }
+    }
+    @Test func cancellationBetweenPagesStopsTheReport() async {
+        let sent = RequestLog()
+        let client = OpenAIAPIClient { request in
+            await sent.append(request)
+            withUnsafeCurrentTask { $0?.cancel() }
+            return (Data(#"{"data":[],"has_more":true,"next_page":"second"}"#.utf8), Self.response(request))
+        }
+        await #expect(throws: CancellationError.self) { try await Task { try await client.report(key: "sk-test-fixture") }.value }
+        #expect(await sent.requests.count == 1)
+    }
+    @Test func cancelledTransportErrorStaysACancellation() async {
+        let cancelled = OpenAIAPIClient { _ in throw URLError(.cancelled) }
+        await #expect(throws: CancellationError.self) { try await cancelled.validate(key: "sk-test-fixture") }
+        // Any other failure of a cancelled check is a consequence of the cancellation too.
+        let interrupted = OpenAIAPIClient { _ in
+            withUnsafeCurrentTask { $0?.cancel() }
+            throw URLError(.networkConnectionLost)
+        }
+        await #expect(throws: CancellationError.self) { try await Task { try await interrupted.validate(key: "sk-test-fixture") }.value }
+    }
+    @Test func offlineTransportErrorStaysUnavailable() async {
+        let client = OpenAIAPIClient { _ in throw URLError(.notConnectedToInternet) }
+        await #expect(throws: OpenAIAPIError.unavailable) { try await client.validate(key: "sk-test-fixture") }
     }
     @Test func pageMarkerWithAPlusSignIsEscaped() async throws {
         let client = OpenAIAPIClient { request in
@@ -193,7 +279,15 @@ struct OpenAIAPIClientTests {
         await #expect(throws: OpenAIAPIError.invalidKey) { try await client.balance(key: "sess-test-fixture", organizationID: "org-test\r\nInjected: value", allowUnofficial: true) }
     }
 
+    private static func values(_ name: String, in request: URLRequest) -> [String?] {
+        URLComponents(url: request.url!, resolvingAgainstBaseURL: false)!.queryItems!.filter { $0.name == name }.map(\.value)
+    }
     private static func response(_ request: URLRequest, status: Int = 200) -> HTTPURLResponse {
         HTTPURLResponse(url: request.url!, statusCode: status, httpVersion: nil, headerFields: nil)!
     }
+}
+
+private actor RequestLog {
+    private(set) var requests: [URLRequest] = []
+    func append(_ request: URLRequest) { requests.append(request) }
 }
