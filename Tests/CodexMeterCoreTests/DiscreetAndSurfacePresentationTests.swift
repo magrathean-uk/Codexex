@@ -11,10 +11,10 @@ import Testing
     private func snapshot(
         fiveHour: Double?, weekly: Double?,
         fiveHourReset: TimeInterval? = 3600, weeklyReset: TimeInterval? = 86_400,
-        capturedAt: Date? = nil
+        capturedAt: Date? = nil, email: String? = nil
     ) -> CodexSnapshot {
         CodexSnapshot(
-            capturedAt: capturedAt ?? now, executablePath: "", account: .init(authType: "preview", email: nil, planType: nil),
+            capturedAt: capturedAt ?? now, executablePath: "", account: .init(authType: "preview", email: email, planType: nil),
             limits: [.init(
                 id: "codex", rawLimitName: nil, bucket: .codex,
                 primary: fiveHour.map { .init(usedPercent: $0, windowDurationMinutes: 300, resetsAt: fiveHourReset.map(now.addingTimeInterval)) },
@@ -283,14 +283,18 @@ import Testing
     }
 
     @Test func glyphFollowsTheReadingOfTheCurrentAccount() throws {
+        let first = snapshot(fiveHour: nil, weekly: 58, email: "first@example.com")
+        let second = snapshot(fiveHour: nil, weekly: 57, email: "second@example.com")
+        #expect(first.account != second.account)
         for used in [false, true] {
-            // Two made-up accounts, on either side of the cut-off.
-            let glyphs = try [58.0, 57.0].map { weekly in
+            // To the second account and back: each switch shows the needle of the account now in use.
+            let glyphs = try [first, second, first].map { reading in
                 display(try #require(CodexLiveActivityPresentation.state(
-                    snapshot: snapshot(fiveHour: nil, weekly: weekly), showFiveHour: true, showUsedQuota: used
+                    snapshot: reading, showFiveHour: true, showUsedQuota: used
                 ))).glyphName
             }
-            #expect(glyphs == ["gauge.with.dots.needle.67percent", "gauge.with.dots.needle.50percent"])
+            let needles = ["67", "50", "67"].map { "gauge.with.dots.needle.\($0)percent" }
+            #expect(glyphs == needles)
         }
     }
 
