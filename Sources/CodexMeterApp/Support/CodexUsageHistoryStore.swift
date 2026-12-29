@@ -214,8 +214,9 @@ actor CodexUsageHistoryStore {
         let weekly = snapshot.codexLimit?.weeklyWindow.map(CodexUsageHistoryWindow.init(from:))
         let codexCreditsBalance = snapshot.codexLimit?.credits?.balance
         let scope = snapshot.accountScope
-        // A reading without an account identity cannot be attributed, so it is not recorded.
-        guard let scope else { return [] }
+        // A reading without an account identity cannot be attributed, so it is not recorded. What has expired
+        // still leaves the file.
+        guard let scope else { return await load(now: now, scope: nil) }
         guard fiveHour != nil || weekly != nil else { return await load(now: now, scope: scope) }
 
         let newSample = CodexUsageHistorySample(
