@@ -225,6 +225,106 @@ final class CodexUsageHistoryStorePersistenceTests: XCTestCase {
         XCTAssertEqual(kept.count, 1)
     }
 
+    func testRefreshWithAClockThatIsBehindKeepsTheReadingsOfEveryOwner() async throws {
+        let fileURL = try makeHistoryFolder()
+        defer { try? FileManager.default.removeItem(at: fileURL.deletingLastPathComponent()) }
+        let noon = Date(timeIntervalSince1970: 1_800_000_000)
+        let behind = noon.addingTimeInterval(-3_600)
+        let unassigned = """
+        [{"id":"\(UUID().uuidString)","capturedAt":"\(noon.ISO8601Format())","fiveHour":{"usedPercent":77}}]
+        """
+        try Data(unassigned.utf8).write(to: fileURL)
+        let store = CodexUsageHistoryStore(fileURL: fileURL)
+        let readingA = makeSnapshot(now: noon, used: 10)
+        let readingB = makeSnapshot(now: noon, used: 70, email: "history-b@example.test")
+        for reading in [readingA, readingB] { _ = await store.append(snapshot: reading, now: noon) }
+
+        // The second store has its own cache, as after a relaunch or in a second process.
+        let second = CodexUsageHistoryStore(fileURL: fileURL)
+        let early = await store.append(snapshot: makeSnapshot(now: behind, used: 20), now: behind)
+        let repeated = await second.append(
+            snapshot: makeSnapshot(now: behind.addingTimeInterval(60), used: 20, resetFrom: behind),
+            now: behind.addingTimeInterval(60)
+        )
+        let changed = await second.append(
+            snapshot: makeSnapshot(now: behind.addingTimeInterval(120), used: 25), now: behind.addingTimeInterval(120)
+        )
+        let whileBehind = await second.loadResult(now: behind.addingTimeInterval(120), scope: readingB.accountScope)
+
+        XCTAssertEqual(early.map { $0.fiveHour?.usedPercent }, [20], "a reading from the future is not current")
+        XCTAssertEqual(repeated.map { $0.fiveHour?.usedPercent }, [20])
+        XCTAssertEqual(changed.map { $0.fiveHour?.usedPercent }, [20, 25])
+        XCTAssertEqual(whileBehind.samples, [])
+
+        let relaunched = CodexUsageHistoryStore(fileURL: fileURL)
+        let resultA = await relaunched.loadResult(now: noon, scope: readingA.accountScope)
+        let resultB = await relaunched.loadResult(now: noon, scope: readingB.accountScope)
+        XCTAssertEqual(resultA.samples.map { $0.fiveHour?.usedPercent }, [20, 25, 10])
+        XCTAssertEqual(resultB.samples.map { $0.fiveHour?.usedPercent }, [70])
+        XCTAssertEqual(resultB.unassignedCount, 1)
+    }
+
+    func testAReadingCountsAsCurrentUpToFiveMinutesAheadOfTheClock() async throws {
+        let fileURL = try makeHistoryFolder()
+        defer { try? FileManager.default.removeItem(at: fileURL.deletingLastPathComponent()) }
+        let clock = Date(timeIntervalSince1970: 1_800_000_000)
+        let store = CodexUsageHistoryStore(fileURL: fileURL)
+        for (offset, used) in [(300.0, 30.0), (301, 31)] {
+            let date = clock.addingTimeInterval(offset)
+            _ = await store.append(snapshot: makeSnapshot(now: date, used: used), now: date)
+        }
+
+        let current = await store.append(snapshot: makeSnapshot(now: clock, used: 10), now: clock)
+        let later = await CodexUsageHistoryStore(fileURL: fileURL).loadAll(now: clock.addingTimeInterval(1))
+
+        XCTAssertEqual(current.map { $0.fiveHour?.usedPercent }, [10, 30])
+        XCTAssertEqual(later.map { $0.fiveHour?.usedPercent }, [10, 30, 31])
+    }
+
+    func testAFailedSaveWhileTheClockIsBehindLosesNoReading() async throws {
+        let fileURL = try makeHistoryFolder()
+        let folder = fileURL.deletingLastPathComponent()
+        defer {
+            try? setPermissions(0o700, of: folder)
+            try? FileManager.default.removeItem(at: folder)
+        }
+        let noon = Date(timeIntervalSince1970: 1_800_000_000)
+        let behind = noon.addingTimeInterval(-600)
+        let store = CodexUsageHistoryStore(fileURL: fileURL)
+        let saved = noon.addingTimeInterval(-60)
+        _ = await store.append(snapshot: makeSnapshot(now: saved, used: 10), now: saved)
+        try setPermissions(0o500, of: folder)
+        _ = await store.append(snapshot: makeSnapshot(now: noon, used: 20), now: noon)
+        // The same percentages and resets as the unsaved reading, which is no reason to skip this one.
+        let failed = await store.appendResult(snapshot: makeSnapshot(now: behind, used: 20, resetFrom: noon), now: behind)
+        XCTAssertNotNil(failed.failure)
+        XCTAssertEqual(failed.samples.map(\.capturedAt), [behind])
+
+        try setPermissions(0o700, of: folder)
+        let retried = await store.loadResult(now: behind, scope: makeSnapshot(now: noon, used: 0).accountScope)
+        XCTAssertNil(retried.failure)
+        XCTAssertEqual(retried.samples.map(\.capturedAt), [behind])
+        let reloaded = await CodexUsageHistoryStore(fileURL: fileURL).loadAll(now: noon)
+        XCTAssertEqual(reloaded.map(\.capturedAt), [behind, saved, noon])
+    }
+
+    func testReadingsStillExpireWhileTheClockIsBehind() async throws {
+        let fileURL = try makeHistoryFolder()
+        defer { try? FileManager.default.removeItem(at: fileURL.deletingLastPathComponent()) }
+        let noon = Date(timeIntervalSince1970: 1_800_000_000)
+        let store = CodexUsageHistoryStore(fileURL: fileURL)
+        let expiring = noon.addingTimeInterval(-90 * 86_400)
+        for date in [expiring, noon] { _ = await store.append(snapshot: makeSnapshot(now: date, used: 10), now: date) }
+
+        _ = await store.load(now: noon.addingTimeInterval(-3_600), scope: nil)
+        let before = try storedDates(in: fileURL)
+        _ = await store.append(snapshot: makeSnapshot(now: noon.addingTimeInterval(3_600), used: 20), now: noon.addingTimeInterval(3_600))
+        _ = await store.load(now: noon.addingTimeInterval(1_800), scope: nil)
+
+        XCTAssertEqual(before, [expiring, noon])
+        XCTAssertEqual(try storedDates(in: fileURL), [noon, noon.addingTimeInterval(3_600)])
+    }
+
     func testRescueThatWasInterruptedIsRepeated() async throws {
         let fileURL = try makeHistoryFolder()
         let folder = fileURL.deletingLastPathComponent()
@@ -250,6 +350,12 @@ final class CodexUsageHistoryStorePersistenceTests: XCTestCase {
         return root.appendingPathComponent("usage-history.json")
     }
 
+    private func storedDates(in fileURL: URL) throws -> [Date] {
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .iso8601
+        return try decoder.decode([CodexUsageHistorySample].self, from: Data(contentsOf: fileURL)).map(\.capturedAt)
+    }
+
     private func damagedCopy(of fileURL: URL) -> URL {
         fileURL.deletingLastPathComponent().appendingPathComponent("usage-history.json.damaged")
     }
@@ -258,11 +364,18 @@ final class CodexUsageHistoryStorePersistenceTests: XCTestCase {
         try FileManager.default.setAttributes([.posixPermissions: NSNumber(value: permissions)], ofItemAtPath: url.path)
     }
 
-    private func makeSnapshot(now: Date, used: Double) -> CodexSnapshot {
-        CodexSnapshot(
+    /// `resetFrom` is the time from which the resets are counted, when it differs from the time of the reading.
+    private func makeSnapshot(
+        now: Date,
+        used: Double,
+        email: String = "history-a@example.test",
+        resetFrom: Date? = nil
+    ) -> CodexSnapshot {
+        let resetBase = resetFrom ?? now
+        return CodexSnapshot(
             capturedAt: now,
             executablePath: "test",
-            account: CodexAccount(authType: "chatGPT", email: "history-a@example.test", planType: nil),
+            account: CodexAccount(authType: "chatGPT", email: email, planType: nil),
             limits: [
                 CodexLimit(
                     id: "codex",
@@ -271,12 +384,12 @@ final class CodexUsageHistoryStorePersistenceTests: XCTestCase {
                     primary: CodexQuotaWindow(
                         usedPercent: used,
                         windowDurationMinutes: 300,
-                        resetsAt: now.addingTimeInterval(3600)
+                        resetsAt: resetBase.addingTimeInterval(3600)
                     ),
                     secondary: CodexQuotaWindow(
                         usedPercent: used,
                         windowDurationMinutes: 10_080,
-                        resetsAt: now.addingTimeInterval(604800)
+                        resetsAt: resetBase.addingTimeInterval(604800)
                     )
                 )
             ]

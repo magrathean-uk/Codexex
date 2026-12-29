@@ -192,12 +192,12 @@ actor CodexUsageHistoryStore {
             return try withExclusiveFileLock {
                 removeExpiredDamagedCopyLocked()
                 let stored = try readSamplesLocked()
-                let samples = trim(assigningEarlierReadings(in: addingUnsaved(to: stored), to: scope), now: now)
-                // Readings from the future mean that the clock is behind, so this is no moment to delete any.
-                let clockIsBehind = stored.contains { $0.capturedAt > now.addingTimeInterval(futureTolerance) }
-                if samples != stored, clockIsBehind == false {
-                    saveLocked(samples)
-                } else if clockIsBehind == false {
+                let known = assigningEarlierReadings(in: addingUnsaved(to: stored), to: scope)
+                let samples = trim(known, now: now)
+                let kept = samples + readingsAheadOfClock(in: known, now: now)
+                if kept != stored {
+                    saveLocked(kept)
+                } else {
                     unsavedSamples.removeAll()
                     persistenceFailureDescription = nil
                 }
@@ -229,16 +229,18 @@ actor CodexUsageHistoryStore {
 
         do {
             return try withExclusiveFileLock {
-                let known = addingUnsaved(to: try readSamplesLocked())
-                let takesOverReadings = holdsEarlierReadings(known, of: scope)
-                var samples = trim(assigningEarlierReadings(in: known, to: scope), now: now)
+                let stored = addingUnsaved(to: try readSamplesLocked())
+                let takesOverReadings = holdsEarlierReadings(stored, of: scope)
+                var known = assigningEarlierReadings(in: stored, to: scope)
+                var samples = trim(known, now: now)
                 let existing = samples.last { $0.accountScope == newSample.accountScope }
                 if shouldSkipAppend(existing: existing, incoming: newSample) == false {
                     keepUntilSaved(newSample)
-                    samples = trim(samples + [newSample], now: now)
+                    known.append(newSample)
+                    samples = trim(known, now: now)
                 }
                 if takesOverReadings || unsavedSamples.isEmpty == false {
-                    saveLocked(samples)
+                    saveLocked(samples + readingsAheadOfClock(in: known, now: now))
                 } else {
                     persistenceFailureDescription = nil
                 }
@@ -246,8 +248,8 @@ actor CodexUsageHistoryStore {
             }
         } catch {
             recordPersistenceFailure(error, operation: "add to")
-            var samples = assigningEarlierReadings(in: addingUnsaved(to: cached?.samples ?? []), to: scope)
-                .filter { $0.accountScope == newSample.accountScope }
+            let known = assigningEarlierReadings(in: addingUnsaved(to: cached?.samples ?? []), to: scope)
+            var samples = trim(known.filter { $0.accountScope == newSample.accountScope }, now: now)
             if shouldSkipAppend(existing: samples.last, incoming: newSample) == false {
                 keepUntilSaved(newSample)
                 samples.append(newSample)
@@ -537,6 +539,13 @@ actor CodexUsageHistoryStore {
         codexUsageHistoryLog.error(
             "usage history \(operation, privacy: .public) failed message=\(error.localizedDescription, privacy: .private)"
         )
+    }
+
+    /// Readings of any owner that are later than the clock. The clock is behind then, so they are neither
+    /// shown nor used, but they stay stored until it is right again.
+    private func readingsAheadOfClock(in samples: [CodexUsageHistorySample], now: Date) -> [CodexUsageHistorySample] {
+        let futureCutoff = now.addingTimeInterval(futureTolerance)
+        return samples.filter { $0.capturedAt > futureCutoff }.sorted { $0.capturedAt < $1.capturedAt }
     }
 
     /// Retention and compaction run per owner so one account's peaks never absorb another's.
