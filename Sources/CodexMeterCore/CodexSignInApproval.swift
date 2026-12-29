@@ -29,6 +29,7 @@ public enum CodexSignInApprovalOutcome: Sendable, Equatable {
     case cancelled
 
     public static let copyTitle = "Copy code"
+    public static let copyFailedMessage = "The code could not be copied. Try again, or select it and copy it yourself."
     public static let cancelTitle = "Cancel"
 
     public var message: String {

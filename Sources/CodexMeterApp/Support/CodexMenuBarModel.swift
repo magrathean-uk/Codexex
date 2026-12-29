@@ -465,17 +465,23 @@ final class CodexMenuBarModel {
         checkPendingChatGPTSignIn()
     }
 
+    /// Whether the code is on the clipboard now.
+    @discardableResult
     func copyAuthCode(
         write: (String) -> Bool = { text in
             NSPasteboard.general.clearContents()
             return NSPasteboard.general.setString(text, forType: .string)
         }
-    ) {
-        guard let code = authDeviceCode, isCancellingPendingSignIn == false else { return }
-        _ = write(code)
-        // The button shows that the code was copied; a running check keeps its state.
-        guard isSigningIn == false else { return }
-        authSession.apply(.pollingPending(CodexSignInApprovalOutcome.codeCopied.message))
+    ) -> Bool {
+        guard let code = authDeviceCode, isCancellingPendingSignIn == false else { return false }
+        let copied = write(code)
+        // The button shows whether the code was copied; a running check keeps its state.
+        guard isSigningIn == false else { return copied }
+        // An error of an earlier check would hide what to do now.
+        if copied == false { dashboard.setError(nil) }
+        authSession.apply(.pollingPending(
+            copied ? CodexSignInApprovalOutcome.codeCopied.message : CodexSignInApprovalOutcome.copyFailedMessage))
+        return copied
     }
 
     func setLaunchAtLoginEnabled(

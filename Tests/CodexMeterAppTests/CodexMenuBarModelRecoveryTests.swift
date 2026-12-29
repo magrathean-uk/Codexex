@@ -79,6 +79,22 @@ final class CodexMenuBarModelRecoveryTests: XCTestCase {
         XCTAssertFalse(model.launchAtLoginEnabled, "the login item is gone, but its switch is still on")
     }
 
+    /// The sign-in forms show an error before the message, so an old one would hide what to do.
+    func testAFailedCopyReplacesTheErrorOfAnEarlierCheck() async throws {
+        let model = makeIsolatedModel(
+            service: RecoveryService([.noHelper]), provider: QueuedLocalUsageProvider(),
+            deviceAuthPollingConfiguration: .init(intervalSeconds: 60, timeoutSeconds: 120, requestTimeoutSeconds: 1))
+        model.startChatGPTSignIn()
+        try await waitUntil { model.authDeviceCode != nil && model.isSigningIn == false }
+        await model.refreshNow(manual: true)
+        XCTAssertNotNil(model.lastError)
+
+        XCTAssertFalse(model.copyAuthCode(write: { _ in false }))
+        XCTAssertNil(model.lastError)
+        XCTAssertEqual(model.authStatusMessage, CodexSignInApprovalOutcome.copyFailedMessage)
+        XCTAssertNotNil(model.authDeviceCode)
+    }
+
     /// The browser did not open, nobody polls, and the code has long run out.
     func testADeadCodeDoesNotStopAutomaticChecks() async throws {
         let service = RecoveryService([.reading("a@example.invalid", 40)])
