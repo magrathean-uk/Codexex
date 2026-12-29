@@ -471,6 +471,61 @@ final class CodexUsageHistoryStorePersistenceTests: XCTestCase {
         XCTAssertEqual(try Data(contentsOf: damagedCopy(of: fileURL)), Data(damaged.utf8))
     }
 
+    func testTakenOverReadingsAreShownWhenANewReadingDoesNotFit() async throws {
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        let first = makeSnapshot(now: now, used: 20, planType: String(repeating: "x", count: 1_000), workspace: "workspace-1")
+        let mark = try XCTUnwrap(first.accountScope?.legacyRawValue)
+        let earlier = makeSample(at: now.addingTimeInterval(-3_600), scope: mark)
+
+        // At a check.
+        let checkURL = try makeHistoryFolder()
+        defer { try? FileManager.default.removeItem(at: checkURL.deletingLastPathComponent()) }
+        try write([earlier], to: checkURL)
+        let checked = await CodexUsageHistoryStore(fileURL: checkURL, maximumFileBytes: 700)
+            .appendResult(snapshot: first, now: now)
+        XCTAssertNotNil(checked.failure)
+        XCTAssertEqual(checked.samples.map { $0.fiveHour?.usedPercent }, [70, 20])
+
+        // At a load, while the reading of another account is waiting.
+        let loadURL = try makeHistoryFolder()
+        defer { try? FileManager.default.removeItem(at: loadURL.deletingLastPathComponent()) }
+        let store = CodexUsageHistoryStore(fileURL: loadURL, maximumFileBytes: 700)
+        let waiting = makeSnapshot(
+            now: now, used: 30, email: "history-b@example.test", planType: String(repeating: "x", count: 1_000))
+        _ = await store.append(snapshot: waiting, now: now)
+        try write([earlier], to: loadURL)
+
+        let loaded = await store.load(now: now, scope: first.accountScope)
+
+        XCTAssertEqual(loaded.map(\.id), [earlier.id])
+        XCTAssertEqual(try storedSamples(in: loadURL).map(\.accountScope), [first.accountScope?.rawValue])
+    }
+
+    func testAReadingThatDoesNotFitTakesNoStoredReadingsPlace() async throws {
+        let fileURL = try makeHistoryFolder()
+        defer { try? FileManager.default.removeItem(at: fileURL.deletingLastPathComponent()) }
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        let snapshot = makeSnapshot(now: now, used: 30, planType: String(repeating: "x", count: 1_000))
+        let scope = try XCTUnwrap(snapshot.accountScope?.rawValue)
+        // Two readings of one half hour, old enough to be compacted: a peak and a lower reading after a reset.
+        let halfHour = now.addingTimeInterval(-10 * 86_400)
+        let stored = [(60.0, 90.0), (120, 5)].map { offset, used in
+            CodexUsageHistorySample(
+                capturedAt: halfHour.addingTimeInterval(offset),
+                fiveHour: CodexUsageHistoryWindow(usedPercent: used, windowDurationMinutes: 300, resetsAt: nil),
+                weekly: nil,
+                accountScope: scope)
+        }
+        try write(stored, to: fileURL)
+
+        let refused = await CodexUsageHistoryStore(fileURL: fileURL, maximumFileBytes: 700)
+            .appendResult(snapshot: snapshot, now: now)
+
+        XCTAssertNotNil(refused.failure)
+        XCTAssertEqual(refused.samples.map { $0.fiveHour?.usedPercent }, [90, 5, 30])
+        XCTAssertEqual(try storedSamples(in: fileURL), stored)
+    }
+
     private func makeHistoryFolder() throws -> URL {
         let root = FileManager.default.temporaryDirectory
             .appendingPathComponent("CodexHistory-\(UUID().uuidString)", isDirectory: true)
@@ -525,13 +580,20 @@ final class CodexUsageHistoryStorePersistenceTests: XCTestCase {
         now: Date,
         used: Double,
         email: String = "history-a@example.test",
-        resetFrom: Date? = nil
+        resetFrom: Date? = nil,
+        planType: String? = nil,
+        workspace: String? = nil
     ) -> CodexSnapshot {
         let resetBase = resetFrom ?? now
         return CodexSnapshot(
             capturedAt: now,
             executablePath: "test",
-            account: CodexAccount(authType: "chatGPT", email: email, planType: nil),
+            account: CodexAccount(
+                authType: "chatGPT",
+                email: email,
+                planType: planType,
+                workspaceHash: CodexAccountScope.workspaceHash(accountID: workspace)
+            ),
             limits: [
                 CodexLimit(
                     id: "codex",

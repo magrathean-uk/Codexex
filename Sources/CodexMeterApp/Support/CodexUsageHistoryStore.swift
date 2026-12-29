@@ -263,7 +263,8 @@ actor CodexUsageHistoryStore {
                 let kept = samples + readingsAheadOfClock(in: assigned, now: now)
                 if kept != stored {
                     // Without a save the file still offers the earlier readings to every workspace, so none gets them.
-                    guard saveLocked(kept) else { return trim(known, now: now) }
+                    // A save that does not fit still stores the new marks, which the cache then holds.
+                    guard saveLocked(kept) else { return trim(addingUnsaved(to: cached?.samples ?? stored), now: now) }
                 } else {
                     unsavedSamples.removeAll()
                     persistenceFailureDescription = nil
@@ -316,7 +317,9 @@ actor CodexUsageHistoryStore {
                 let hasExpiredReadings = clockIsBehind == false && samples != stored
                 if takesOverReadings || unsavedSamples.isEmpty == false || hasExpiredReadings {
                     let kept = samples + readingsAheadOfClock(in: assigned, now: now)
-                    guard saveLocked(kept) else { return appendWithoutSaving(newSample, to: stored, now: now) }
+                    guard saveLocked(kept) else {
+                        return appendWithoutSaving(newSample, to: cached?.samples ?? stored, now: now)
+                    }
                 } else {
                     persistenceFailureDescription = nil
                 }
@@ -699,11 +702,12 @@ actor CodexUsageHistoryStore {
         }
 
         // The newest reading of each window is the one the app calls latest. A bucket keeps it beside its
-        // peaks, because a reset can leave it lower than an earlier reading of the same half hour.
-        let newest = [
-            retained.last { $0.fiveHour != nil },
-            retained.last { $0.weekly != nil }
-        ].compactMap { $0 }
+        // peaks, because a reset can leave it lower than an earlier reading of the same half hour. The newest
+        // saved one is kept as well: a waiting reading may never be saved.
+        let waiting = Set(unsavedSamples.map(\.id))
+        let newest = [retained, retained.filter { waiting.contains($0.id) == false }].flatMap { series in
+            [series.last { $0.fiveHour != nil }, series.last { $0.weekly != nil }].compactMap { $0 }
+        }
 
         let fullResolutionCutoff = now.addingTimeInterval(-fullResolutionRetention)
         var compacted: [CodexUsageHistorySample] = []
@@ -737,7 +741,6 @@ actor CodexUsageHistoryStore {
             bucket.removeAll(keepingCapacity: true)
         }
 
-        let waiting = Set(unsavedSamples.map(\.id))
         for sample in retained {
             // A reading that no save has stored takes no other one's place yet.
             guard sample.capturedAt < fullResolutionCutoff, waiting.contains(sample.id) == false else {
