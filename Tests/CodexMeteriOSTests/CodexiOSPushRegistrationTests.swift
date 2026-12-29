@@ -5,6 +5,9 @@ import CodexMeterCore
 
 @MainActor
 final class CodexiOSPushRegistrationTests: XCTestCase {
+    /// Counts the callbacks of `handOver` that have started.
+    private var handedOver = 0
+
     override func tearDown() {
         CodexiOSPushURLProtocolStub.reset()
         super.tearDown()
@@ -94,6 +97,98 @@ final class CodexiOSPushRegistrationTests: XCTestCase {
         await nextDay.enable()
         await nextDay.didRegister(deviceToken: Data([4, 5, 6]))
         XCTAssertEqual(requestMethods, ["PUT", "PUT", "PUT", "DELETE", "PUT"], "The relay deleted the registration")
+    }
+
+    func testCallbacksDuringARunningRegistrationSendOneRequest() async throws {
+        let relay = HeldRelay()
+        let store = CodexiOSPushRegistrationStore(backend: InMemorySecureDataStore())
+        let defaults = makeDefaults()
+        for expected in 1...2 {
+            let manager = makeManager(store: store, defaults: defaults)
+            await manager.enable()
+            let callbacks = try await handOver([[1], [1], [1]], to: manager)
+            // A second request would be answered as well, and counted.
+            try await relay.answerNext(status: 201, thenAtOnce: [201, 201])
+            for callback in callbacks { await callback.value }
+
+            XCTAssertEqual(relay.tokens, Array(repeating: "01", count: expected))
+            XCTAssertEqual(manager.registrationState, .registered)
+            relay.answerAtOnce([])
+            // A day later the relay needs the token again, and again only once.
+            defaults.set(Date().addingTimeInterval(-25 * 60 * 60), forKey: "ios.liveActivity.pushRegisteredAt")
+        }
+    }
+
+    func testOnlyTheLatestTokenIsSentAfterARunningRegistration() async throws {
+        let relay = HeldRelay()
+        let manager = makeManager(defaults: makeDefaults())
+        await manager.enable()
+
+        let callbacks = try await handOver([[1], [2], [3]], to: manager)
+        try await relay.answerNext(status: 201, thenAtOnce: [201, 201])
+        for callback in callbacks { await callback.value }
+
+        XCTAssertEqual(relay.tokens, ["01", "03"])
+        XCTAssertEqual(manager.registrationState, .registered)
+    }
+
+    func testATokenThatComesBackLeavesTheRelayWithIt() async throws {
+        let relay = HeldRelay()
+        let manager = makeManager(defaults: makeDefaults())
+        await manager.enable()
+
+        // The relay accepts the first request and would refuse a third one.
+        let callbacks = try await handOver([[1], [2], [1]], to: manager)
+        try await relay.answerNext(status: 201, thenAtOnce: [201, 500])
+        for callback in callbacks { await callback.value }
+
+        XCTAssertEqual(relay.acceptedTokens.last, "01")
+        XCTAssertEqual(relay.tokens, ["01"])
+        XCTAssertEqual(manager.registrationState, .registered)
+    }
+
+    func testARelaunchSendsTheTokenThatTheRelayDoesNotHold() async throws {
+        let relay = HeldRelay()
+        let defaults = makeDefaults()
+        let store = CodexiOSPushRegistrationStore(backend: InMemorySecureDataStore())
+        let manager = makeManager(store: store, defaults: defaults)
+        await manager.enable()
+        let first = try await handOver([[1]], to: manager)
+        try await relay.answerNext(status: 201)
+        await first[0].value
+
+        // The relay takes the second token while iOS already hands over the first one again.
+        let later = try await handOver([[2], [1]], to: manager)
+        try await relay.answerNext(status: 201)
+        try await relay.waitForRequest()
+        XCTAssertEqual(relay.tokens, ["01", "02", "01"])
+
+        // The app ends before the last answer arrives.
+        relay.answerAtOnce([201])
+        let relaunched = makeManager(store: store, defaults: defaults)
+        await relaunched.didRegister(deviceToken: Data([1]))
+        XCTAssertEqual(relay.tokens, ["01", "02", "01", "01"])
+        XCTAssertEqual(relay.acceptedTokens.last, "01")
+
+        try await relay.answerNext(status: 201)
+        for callback in later { await callback.value }
+    }
+
+    func testAFailedRegistrationIsTriedAgainAfterOverlappingCallbacks() async throws {
+        let relay = HeldRelay()
+        let manager = makeManager(defaults: makeDefaults())
+        await manager.enable()
+
+        let callbacks = try await handOver([[2], [1]], to: manager)
+        try await relay.answerNext(status: 201)
+        try await relay.answerNext(status: 500, thenAtOnce: [201])
+        for callback in callbacks { await callback.value }
+        let deadline = Date().addingTimeInterval(3)
+        while manager.registrationState != .registered, Date() < deadline { try await Task.sleep(for: .milliseconds(5)) }
+
+        XCTAssertEqual(relay.tokens, ["02", "01", "01"])
+        XCTAssertEqual(relay.acceptedTokens.last, "01")
+        XCTAssertEqual(manager.registrationState, .registered)
     }
 
     func testDisabledRegistrationIgnoresLateAPNsCallback() async {
@@ -612,6 +707,37 @@ final class CodexiOSPushRegistrationTests: XCTestCase {
         XCTAssertTrue(throttle.begin(now: start.advanced(by: .seconds(60))))
     }
 
+    private func makeManager(
+        store: CodexiOSPushRegistrationStore = CodexiOSPushRegistrationStore(backend: InMemorySecureDataStore()),
+        defaults: UserDefaults
+    ) -> CodexiOSPushRegistrationManager {
+        CodexiOSPushRegistrationManager(
+            store: store, defaults: defaults,
+            session: makeSession(), diagnosticsFileURL: nil, registrationRetryDelay: .milliseconds(1),
+            registerForRemoteNotifications: {})
+    }
+
+    /// Hands over the tokens in this order and returns while the first request still waits for its answer.
+    private func handOver(
+        _ tokens: [[UInt8]], to manager: CodexiOSPushRegistrationManager
+    ) async throws -> [Task<Void, Never>] {
+        var callbacks: [Task<Void, Never>] = []
+        let deadline = Date().addingTimeInterval(3)
+        for token in tokens {
+            let earlier = handedOver
+            callbacks.append(Task {
+                handedOver += 1
+                await manager.didRegister(deviceToken: Data(token))
+            })
+            // Both sides stay on the main actor, so a counted callback has also recorded its token.
+            while handedOver == earlier {
+                guard Date() < deadline else { throw URLError(.timedOut) }
+                try await Task.sleep(for: .milliseconds(1))
+            }
+        }
+        return callbacks
+    }
+
     private func makeDefaults() -> UserDefaults {
         let suiteName = "CodexiOSPushRegistrationTests.\(UUID().uuidString)"
         let defaults = UserDefaults(suiteName: suiteName)!
@@ -656,13 +782,73 @@ final class CodexiOSPushRegistrationTests: XCTestCase {
     }
 }
 
+/// A relay that holds each registration until the test answers it, or answers at once with the listed codes.
+/// Requests arrive on a thread of URLSession, so its records are behind a lock.
+private final class HeldRelay: @unchecked Sendable {
+    private let lock = NSLock()
+    private var received: [String] = []
+    private var accepted: [String] = []
+    private var held: [String] = []
+    private var immediateAnswers: [Int] = []
+
+    init() {
+        CodexiOSPushURLProtocolStub.handler = { [self] request in
+            let body = CodexiOSPushRegistrationTests.bodyData(from: request) ?? Data()
+            let token = try JSONDecoder().decode([String: String].self, from: body)["deviceToken"] ?? ""
+            let status: Int? = lock.withLock {
+                received.append(token)
+                guard immediateAnswers.isEmpty == false else {
+                    held.append(token)
+                    return nil
+                }
+                let status = immediateAnswers.removeFirst()
+                if status == 201 { accepted.append(token) }
+                return status
+            }
+            guard let status else { return nil }
+            return (HTTPURLResponse(url: request.url!, statusCode: status, httpVersion: nil, headerFields: nil)!, Data())
+        }
+    }
+
+    /// The tokens of all requests, in the order in which they arrived.
+    var tokens: [String] { lock.withLock { received } }
+    /// The last one is what the relay holds.
+    var acceptedTokens: [String] { lock.withLock { accepted } }
+
+    /// Without codes, later requests are held again.
+    func answerAtOnce(_ statuses: [Int]) { lock.withLock { immediateAnswers = statuses } }
+
+    func waitForRequest() async throws {
+        let deadline = Date().addingTimeInterval(3)
+        while CodexiOSPushURLProtocolStub.pendingRequestCount == 0 {
+            guard Date() < deadline else { throw URLError(.timedOut) }
+            try await Task.sleep(for: .milliseconds(5))
+        }
+    }
+
+    /// Answers the held request, and any later one at once with the listed codes.
+    func answerNext(status: Int, thenAtOnce later: [Int] = []) async throws {
+        try await waitForRequest()
+        lock.withLock {
+            immediateAnswers = later
+            let token = held.removeFirst()
+            if status == 201 { accepted.append(token) }
+        }
+        CodexiOSPushURLProtocolStub.completeNextPendingRequest(status: status)
+    }
+}
+
 final class CodexiOSPushURLProtocolStub: URLProtocol, @unchecked Sendable {
     nonisolated(unsafe) static var handler: ((URLRequest) throws -> (HTTPURLResponse, Data)?)?
+    /// Requests are added on a thread of URLSession and answered by the test.
+    private static let pendingLock = NSLock()
     nonisolated(unsafe) private static var pendingProtocols: [CodexiOSPushURLProtocolStub] = []
 
+    nonisolated static var pendingRequestCount: Int { pendingLock.withLock { pendingProtocols.count } }
+
     nonisolated static func completeNextPendingRequest(status: Int) {
-        guard pendingProtocols.isEmpty == false else { return }
-        let protocolStub = pendingProtocols.removeFirst()
+        let next = pendingLock.withLock { pendingProtocols.isEmpty ? nil : pendingProtocols.removeFirst() }
+        guard let protocolStub = next else { return }
         let response = HTTPURLResponse(
             url: protocolStub.request.url!,
             statusCode: status,
@@ -675,7 +861,7 @@ final class CodexiOSPushURLProtocolStub: URLProtocol, @unchecked Sendable {
 
     nonisolated static func reset() {
         handler = nil
-        pendingProtocols.removeAll()
+        pendingLock.withLock { pendingProtocols.removeAll() }
     }
 
     override class func canInit(with request: URLRequest) -> Bool { true }
@@ -685,7 +871,7 @@ final class CodexiOSPushURLProtocolStub: URLProtocol, @unchecked Sendable {
         do {
             guard let handler = Self.handler else { throw URLError(.unsupportedURL) }
             guard let (response, data) = try handler(request) else {
-                Self.pendingProtocols.append(self)
+                Self.pendingLock.withLock { Self.pendingProtocols.append(self) }
                 return
             }
             client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)

@@ -423,6 +423,9 @@ final class CodexiOSPushRegistrationManager: CodexiOSPushRegistering {
             guard let self,
                   self.desiredStateVersion == stateVersion,
                   self.defaults.bool(forKey: Self.enabledKey),
+                  // iOS can hand over a token again, or another one, while a request is running. Only the latest
+                  // is still wanted, and nothing is after the relay has accepted it.
+                  self.pendingDeviceToken == token,
                   self.registrationRetryNotBefore.map({ $0 <= Date() }) ?? true
             else {
                 return
@@ -442,14 +445,15 @@ final class CodexiOSPushRegistrationManager: CodexiOSPushRegistering {
                 try self.store.save(record)
                 try await self.register(record, deviceToken: token)
                 guard self.desiredStateVersion == stateVersion,
-                      self.defaults.bool(forKey: Self.enabledKey),
-                      self.pendingDeviceToken == token else {
+                      self.defaults.bool(forKey: Self.enabledKey) else {
                     return
                 }
-                self.pendingDeviceToken = nil
+                // The relay holds this token now, also when iOS has handed over another one meanwhile.
                 self.registeredAt = Date()
                 self.defaults.set(self.registeredAt, forKey: Self.registeredAtKey)
                 self.defaults.set(Self.tokenHash(token), forKey: Self.registeredTokenHashKey)
+                guard self.pendingDeviceToken == token else { return }
+                self.pendingDeviceToken = nil
                 self.setRegistrationState(.registered)
                 self.endRegistrationRetries()
             } catch {
