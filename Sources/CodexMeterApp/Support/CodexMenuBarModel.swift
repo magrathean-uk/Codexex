@@ -2,7 +2,6 @@
 import AppKit
 import Foundation
 import Observation
-import ServiceManagement
 import UserNotifications
 import CodexMeterCore
 
@@ -104,6 +103,7 @@ final class CodexMenuBarModel {
     private let historyRepository: CodexHistoryRepository
     private let notificationDelivery: any CodexQuotaNotificationDelivering
     private let deviceAuthPollingConfiguration: CodexDeviceAuthPollingConfiguration
+    private let loginItemStatus: @MainActor () -> CodexLoginItemStatus
     private let openURL: @MainActor (URL) -> Bool
     private let clock: CodexMenuBarClock
     private let refreshCoordinator = CodexRefreshCoordinator()
@@ -130,6 +130,7 @@ final class CodexMenuBarModel {
         deviceAuthPollingConfiguration: CodexDeviceAuthPollingConfiguration = .production,
         clock: CodexMenuBarClock = .live,
         apiMonitor: OpenAIMonitorModel? = nil,
+        loginItemStatus: @escaping @MainActor () -> CodexLoginItemStatus = { CodexLaunchAtLoginManager.status },
         openURL: @escaping @MainActor (URL) -> Bool = { NSWorkspace.shared.open($0) }
     ) {
         self.service = service
@@ -140,6 +141,7 @@ final class CodexMenuBarModel {
         self.deviceAuthPollingConfiguration = deviceAuthPollingConfiguration
         self.clock = clock
         self.apiMonitor = apiMonitor ?? OpenAIMonitorModel()
+        self.loginItemStatus = loginItemStatus
         self.openURL = openURL
         settingsStore.settleMenuBarDisplayMode()
         let settings = settingsStore.snapshot()
@@ -502,10 +504,13 @@ final class CodexMenuBarModel {
     }
 
     /// The login item can be allowed or removed in System Settings.
-    func refreshLaunchAtLoginStatus(
-        isEnabled: Bool = CodexLaunchAtLoginManager.syncStoredState(),
-        requiresApproval: Bool = SMAppService.mainApp.status == .requiresApproval
-    ) {
+    func refreshLaunchAtLoginStatus() {
+        let status = loginItemStatus()
+        settingsStore.setLaunchAtLoginEnabled(status.isEnabled)
+        refreshLaunchAtLoginStatus(isEnabled: status.isEnabled, requiresApproval: status.requiresApproval)
+    }
+
+    func refreshLaunchAtLoginStatus(isEnabled: Bool, requiresApproval: Bool) {
         launchAtLoginEnabled = isEnabled
         // An update failure stays visible; an approval instruction ends when no approval is pending.
         if isEnabled || (launchAtLoginNeedsApproval && requiresApproval == false) {

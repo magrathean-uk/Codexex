@@ -94,6 +94,38 @@ final class CodexMenuBarModelRecoveryTests: XCTestCase {
         XCTAssertEqual(model.authStatusMessage, CodexSignInApprovalOutcome.copyFailedMessage)
         XCTAssertNotNil(model.authDeviceCode)
     }
+    /// A reset that fails after the settings are gone asks for the login item again.
+    func testAFailedResetReadsTheLoginItemOnlyThroughTheModel() async throws {
+        for status in [
+            CodexLoginItemStatus(isEnabled: true, requiresApproval: false),
+            CodexLoginItemStatus(isEnabled: false, requiresApproval: false),
+            CodexLoginItemStatus(isEnabled: false, requiresApproval: true),
+        ] {
+            let suite = UUID().uuidString
+            let defaults = try XCTUnwrap(UserDefaults(suiteName: "ModelRecovery.\(suite)"))
+            defer { defaults.removePersistentDomain(forName: "ModelRecovery.\(suite)") }
+            let settings = CodexAppSettingsStore(defaults: defaults)
+            var questions = 0
+            let model = makeIsolatedModel(
+                service: RecoveryService([.offline]), provider: QueuedLocalUsageProvider(), suite: suite,
+                settingsStore: settings, loginItemStatus: { questions += 1; return status })
+            // The switch was on and still waited for approval when the reset began.
+            model.setLaunchAtLoginEnabled(true) { _ in
+                CodexLaunchAtLoginChangeResult(isEnabled: false, errorMessage: nil, requiresApproval: true)
+            }
+            XCTAssertEqual(questions, 0)
+
+            model.beginAppReset()
+            _ = await model.clearHelperStateForAppReset(clearWebsiteData: {})
+            settings.removeAll()
+            model.cancelAppReset()
+
+            XCTAssertEqual(questions, 1)
+            XCTAssertEqual(model.launchAtLoginEnabled, status.isEnabled)
+            XCTAssertEqual(model.launchAtLoginNeedsApproval, status.requiresApproval)
+            XCTAssertEqual(defaults.object(forKey: "codexex.launchAtLoginEnabled") as? Bool, status.isEnabled)
+        }
+    }
 
     /// The browser did not open, nobody polls, and the code has long run out.
     func testADeadCodeDoesNotStopAutomaticChecks() async throws {
