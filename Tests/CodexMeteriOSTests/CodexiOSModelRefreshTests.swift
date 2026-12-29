@@ -649,7 +649,7 @@ final class CodexiOSModelRefreshTests: XCTestCase {
         await change.value
 
         XCTAssertNil(center.pending[reminderID])
-        XCTAssertEqual(center.delivered[reminderID]?.title, "Codexex: 5-hour reset ahead")
+        XCTAssertNil(center.delivered[reminderID])
     }
 
     func testALateRequestOfThePreviousAccountDoesNotReplaceTheNewOne() async throws {

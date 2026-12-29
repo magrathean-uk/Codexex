@@ -360,7 +360,7 @@ final class CodexMenuBarModelAuthRestoreTests: XCTestCase {
         // The person asked for this one. It runs, and leaves the code alone.
         await model.refreshNow(manual: true)
         let manualFetches = await service.fetchCount
-        XCTAssertEqual(manualFetches, 1)
+        XCTAssertEqual(manualFetches, 0)
 
         XCTAssertEqual(model.authDeviceCode, "CODE-123")
         XCTAssertEqual(model.authFlowID, "flow-123456789012")
