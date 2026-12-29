@@ -55,6 +55,38 @@ import Testing
         #expect(earlier.quotaIsStale(at: now.addingTimeInterval(1_800)) && earlier.apiIsStale(at: now.addingTimeInterval(1_800)))
     }
 
+    /// Both periods hold the same value, so only the period text tells them apart.
+    @Test func circularWidgetShowsThePeriodNextToEveryFreshnessMark() throws {
+        func widget(_ period: CodexQuotaPeriod, used: Double, failed: Bool = false, resetIn: TimeInterval = 3_600,
+                    preview: Bool = false, discreet: Bool = false) -> MonitoringWidgetSnapshot {
+            let window = CodexQuotaWindow(usedPercent: used, windowDurationMinutes: period.durationMinutes, resetsAt: now.addingTimeInterval(resetIn))
+            return .init(snapshot: CodexSnapshot(capturedAt: now, executablePath: "Synthetic",
+                account: .init(authType: "chatGPT", email: nil, planType: "plus"),
+                limits: [.init(id: "codex", rawLimitName: nil, bucket: .codex, primary: period == .fiveHour ? window : nil,
+                              secondary: period == .weekly ? window : nil, credits: nil)]),
+                quotaStale: failed, isPreview: preview, discreet: discreet)
+        }
+        for (period, text) in [(CodexQuotaPeriod.fiveHour, "5h"), (.weekly, "Wk")] {
+            func circular(_ value: MonitoringWidgetSnapshot, after: TimeInterval = 0) -> MonitoringCircularReading? {
+                value.quotaPresentation(now: now.addingTimeInterval(after)).circular
+            }
+            #expect(circular(widget(period, used: 80)) == .init(periodText: text, leftText: "20%", leftFraction: 0.2, mark: nil))
+            #expect(circular(widget(period, used: 80, failed: true)) == .init(periodText: text, leftText: "20%", leftFraction: 0.2, mark: "Stale"))
+            #expect(circular(widget(period, used: 80, preview: true)) == .init(periodText: text, leftText: "20%", leftFraction: 0.2, mark: "Sample"))
+            // The reading turns old at its reset and not a second before.
+            let passing = widget(period, used: 80, resetIn: 60)
+            #expect(circular(passing, after: 59)?.mark == nil)
+            #expect(circular(passing, after: 60) == .init(periodText: text, leftText: "20%", leftFraction: 0.2, mark: "Stale"))
+            // Nothing left, and nothing used, are readings.
+            #expect(circular(widget(period, used: 100, failed: true)) == .init(periodText: text, leftText: "0%", leftFraction: 0, mark: "Stale"))
+            #expect(circular(widget(period, used: 0)) == .init(periodText: text, leftText: "100%", leftFraction: 1, mark: nil))
+            // Discreet mode shows a symbol only, whatever the state of the reading.
+            for failed in [false, true] { #expect(circular(widget(period, used: 80, failed: failed, discreet: true)) == nil) }
+        }
+        #expect(MonitoringWidgetSnapshot.empty.quotaPresentation(now: now).circular == nil)
+        #expect(MonitoringWidgetSnapshot.empty.quotaPresentation(now: now).readingMark == nil)
+    }
+
     @Test func nextTimelineIsAskedForWhileAgeTextStillHasEntries() {
         let reload = MonitoringWidgetTimeline.reloadDate(now: now)
         #expect(reload == now.addingTimeInterval(3 * 3_600))
