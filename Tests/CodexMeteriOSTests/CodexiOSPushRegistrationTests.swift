@@ -599,16 +599,17 @@ final class CodexiOSPushRegistrationTests: XCTestCase {
         XCTAssertEqual(results, [.failed])
     }
 
+    /// The instants count elapsed time, so there is no wall clock here that a correction could move.
     func testSilentPushThrottleCoalescesConcurrentAndRecentWakes() {
-        let throttle = CodexiOSSilentPushWakeThrottle(minimumInterval: 60)
-        let start = Date(timeIntervalSince1970: 1_000)
+        let throttle = CodexiOSSilentPushWakeThrottle()
+        let start = ContinuousClock.now
 
         XCTAssertTrue(throttle.begin(now: start))
-        XCTAssertFalse(throttle.begin(now: start.addingTimeInterval(60)))
+        XCTAssertFalse(throttle.begin(now: start.advanced(by: .seconds(60))))
 
         throttle.finish()
-        XCTAssertFalse(throttle.begin(now: start.addingTimeInterval(59)))
-        XCTAssertTrue(throttle.begin(now: start.addingTimeInterval(60)))
+        XCTAssertFalse(throttle.begin(now: start.advanced(by: .seconds(59))))
+        XCTAssertTrue(throttle.begin(now: start.advanced(by: .seconds(60))))
     }
 
     private func makeDefaults() -> UserDefaults {

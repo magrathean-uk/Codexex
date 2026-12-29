@@ -34,6 +34,7 @@ protocol CodexiOSLiveActivityManaging: Sendable {
 /// ActivityKit operation is suspended.
 actor CodexiOSLiveActivitySerialManager: CodexiOSLiveActivityManaging {
     private let manager: any CodexiOSLiveActivityManaging
+    private let now: @Sendable () -> Date
     private var isLocked = false
     private var waiters: [CheckedContinuation<Void, Never>] = []
     private var newestSnapshotDate: Date?
@@ -42,8 +43,9 @@ actor CodexiOSLiveActivitySerialManager: CodexiOSLiveActivityManaging {
         activityID: nil
     )
 
-    init(manager: any CodexiOSLiveActivityManaging) {
+    init(manager: any CodexiOSLiveActivityManaging, now: @escaping @Sendable () -> Date = Date.init) {
         self.manager = manager
+        self.now = now
     }
 
     func recover() async -> CodexiOSLiveActivityRuntimeState {
@@ -157,12 +159,19 @@ actor CodexiOSLiveActivitySerialManager: CodexiOSLiveActivityManaging {
         waiters.count
     }
 
+    /// The newer reading wins. A date that the clock has not reached was taken before the clock was set back, so it
+    /// blocks no reading of the corrected clock and, when it arrives late, replaces none.
     private func isCurrent(_ snapshot: CodexSnapshot) -> Bool {
-        newestSnapshotDate.map { snapshot.capturedAt >= $0 } ?? true
+        guard let newestSnapshotDate else { return true }
+        let latestPlausible = now().addingTimeInterval(CodexQuotaFreshness.futureTolerance)
+        let newestIsPlausible = newestSnapshotDate <= latestPlausible
+        guard newestIsPlausible == (snapshot.capturedAt <= latestPlausible) else { return newestIsPlausible == false }
+        return snapshot.capturedAt >= newestSnapshotDate
     }
 
+    /// Only a reading that passed `isCurrent` gets here, so it takes over, also from a date ahead of the clock.
     private func record(_ snapshot: CodexSnapshot) {
-        newestSnapshotDate = max(newestSnapshotDate ?? snapshot.capturedAt, snapshot.capturedAt)
+        newestSnapshotDate = snapshot.capturedAt
     }
 
     private func recoverCurrentState() async -> CodexiOSLiveActivityRuntimeState {
