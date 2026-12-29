@@ -640,7 +640,7 @@ private struct CodexiOSHistoryCard: View {
     }
 }
 
-private struct CodexiOSHistoryGraph: View {
+struct CodexiOSHistoryGraph: View {
     let chart: CodexHistoryChart
 
     var body: some View {
@@ -682,7 +682,7 @@ private struct CodexiOSHistoryGraph: View {
         .accessibilityIdentifier("ios.dashboard.history.graph")
     }
 
-    private var accessibilitySummary: String {
+    var accessibilitySummary: String {
         [
             seriesSummary(name: "Weekly", points: chart.weeklyPoints, latest: chart.latestWeekly),
             chart.fiveHourPoints.isEmpty
@@ -705,7 +705,11 @@ private struct CodexiOSHistoryGraph: View {
         } else {
             range = latest.date.formatted(date: .abbreviated, time: .omitted)
         }
-        return "\(name) latest \(Int(latest.usedPercent.rounded())) percent, peak \(Int(peak.rounded())) percent, \(range)"
+        return "\(name) latest \(amount(latest.usedPercent)), peak \(amount(peak)), \(range)"
+    }
+
+    private func amount(_ percent: Double) -> String {
+        CodexQuotaPercentFormatter.accessibilityAmount(usedPercent: percent, direction: .used)
     }
 }
 

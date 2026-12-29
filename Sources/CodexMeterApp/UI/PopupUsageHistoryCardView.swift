@@ -401,11 +401,11 @@ enum PopupUsageHistoryAccessibility {
 
     private static func seriesSummary(name: String, latest: CodexUsageHistoryPoint?, peak: Double?) -> String? {
         guard let latest, let peak else { return nil }
-        return "\(name) latest \(percentText(latest.usedPercent)), peak \(percentText(peak))"
+        return "\(name) latest \(amount(latest.usedPercent)), peak \(amount(peak))"
     }
 
-    private static func percentText(_ percent: Double) -> String {
-        "\(Int(percent.rounded()))%"
+    private static func amount(_ percent: Double) -> String {
+        CodexQuotaPercentFormatter.accessibilityAmount(usedPercent: percent, direction: .used)
     }
 }
 

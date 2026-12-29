@@ -211,6 +211,31 @@ final class CodexiOSPresentationTests: XCTestCase {
         XCTAssertNotNil(emptyMessage(samples: [old], mode: .monthly, showFiveHour: false, now: now))
     }
 
+    @MainActor func testHistoryGraphSpeechKeepsTheLimitsOfTheLegend() {
+        let noon = Calendar.autoupdatingCurrent.startOfDay(for: Date()).addingTimeInterval(12 * 3_600)
+        let dayBefore = noon.addingTimeInterval(-86_400)
+        func point(_ percent: Double, _ date: Date) -> CodexUsageHistoryPoint {
+            CodexUsageHistoryPoint(id: "\(percent)", date: date, usedPercent: percent, resetsAt: nil, windowDurationMinutes: nil)
+        }
+        func speech(latest: Double?, peak: Double) -> String {
+            CodexiOSHistoryGraph(chart: CodexHistoryChart(
+                domain: CodexUsageHistoryAnalytics.trailingDomain(now: noon, calendar: .autoupdatingCurrent),
+                fiveHourPoints: [],
+                weeklyPoints: [point(peak, dayBefore)],
+                latestFiveHour: nil,
+                latestWeekly: latest.map { point($0, noon) }
+            )).accessibilitySummary
+        }
+        let range = [dayBefore, noon].map { $0.formatted(date: .abbreviated, time: .omitted) }.joined(separator: " to ")
+
+        XCTAssertEqual(speech(latest: 0, peak: 0), "Weekly latest 0 percent, peak 0 percent, \(range)")
+        XCTAssertEqual(
+            speech(latest: 0.4, peak: 99.6),
+            "Weekly latest less than 1 percent, peak more than 99 percent, \(range)")
+        XCTAssertEqual(speech(latest: 12, peak: 100), "Weekly latest 12 percent, peak 100 percent, \(range)")
+        XCTAssertEqual(speech(latest: nil, peak: 40), "Weekly data unavailable")
+    }
+
     private func emptyMessage(
         samples: [CodexUsageHistorySample], mode: CodexiOSHistoryMode, showFiveHour: Bool, now: Date = Date()
     ) -> String? {
