@@ -178,9 +178,10 @@ final class CodexiOSQuotaNotificationScheduler {
 
     /// Re-plans from a fresh reading. Does nothing when the preference is off.
     /// A missing permission, another account or a moved reset removes what is now obsolete.
-    /// `isCurrent` ends the update once the reading's sign-in is gone, also when another model removed it.
+    /// `now` is read again after each wait: saving the reading, the permission check or another request can outlast
+    /// the reset. `isCurrent` ends the update once the reading's sign-in is gone, also when another model removed it.
     func update(
-        snapshot: CodexSnapshot, insights: CodexUsageInsights?, now: Date,
+        snapshot: CodexSnapshot, insights: CodexUsageInsights?, now: @autoclosure () -> Date,
         isCurrent: () -> Bool = { true }
     ) async {
         guard isEnabled else { return }
@@ -194,7 +195,7 @@ final class CodexiOSQuotaNotificationScheduler {
         guard authorization == .authorized else {
             // Permission was withdrawn: nothing pending may still fire.
             center.removePending(identifiers: CodexiOSQuotaNotificationIdentifier.all)
-            receipts = forgettingUndeliveredReminder(in: receipts, now: now)
+            receipts = forgettingUndeliveredReminder(in: receipts, now: now())
             return
         }
 
@@ -206,8 +207,9 @@ final class CodexiOSQuotaNotificationScheduler {
         }
         // Receipts from another account (or from before scoping) never suppress this account's reminders.
         let scopedReceipts = stored.scoped(to: snapshot.accountScope)
+        let plannedAt = now()
         let outdated = scopedReceipts.deliveredFingerprints.filter {
-            CodexQuotaNotificationPlanner.isOutdated(fingerprint: $0.value, snapshot: snapshot, now: now)
+            CodexQuotaNotificationPlanner.isOutdated(fingerprint: $0.value, snapshot: snapshot, now: plannedAt)
         }
         if outdated.isEmpty == false {
             center.removeDelivered(identifiers: outdated.keys.map(CodexiOSQuotaNotificationIdentifier.identifier(for:)))
@@ -218,11 +220,13 @@ final class CodexiOSQuotaNotificationScheduler {
             insights: insights,
             preferences: planned,
             receipts: scopedReceipts,
-            now: now
+            now: plannedAt
         )
         // Read for each step: turning a kind off or the discreet text on removes a receipt at any moment.
         func currentReceipts() -> CodexQuotaNotificationReceipts { receipts.scoped(to: snapshot.accountScope) }
         for notification in plan.notifications {
+            guard isWanted() else { return }
+            guard notification.isTimely(at: now()) else { continue }
             if await submit(notification, fireDate: nil, discreet: planned.discreet, isWanted: isWanted) {
                 // Saved at once, so that another account finds whose notice this is even if this update ends here.
                 receipts = currentReceipts().recording(notification)
@@ -231,15 +235,16 @@ final class CodexiOSQuotaNotificationScheduler {
         }
         // Read again: a switch can have changed while the notices above were handed over.
         let latest = preferences
+        let scheduledAt = now()
         let scheduled = CodexQuotaNotificationPlanner.scheduledResetSoon(
             snapshot: snapshot,
             preferences: latest,
-            now: now
+            now: scheduledAt
         )
         // A reset time that shifts a little just after the reminder arrived must not send it again.
         var updated = currentReceipts()
         let alreadyAnnounced = scheduled.map { updated.hasDelivered($0.notification) } == true
-            && CodexQuotaNotificationPlanner.resetReminderWasDue(receipts: updated, now: now)
+            && CodexQuotaNotificationPlanner.resetReminderWasDue(receipts: updated, now: scheduledAt)
         var isScheduled = false
         if let scheduled, alreadyAnnounced == false {
             isScheduled = await submit(
@@ -253,14 +258,26 @@ final class CodexiOSQuotaNotificationScheduler {
             // does not announce the same reset a second time.
             updated = updated.recording(scheduled.notification)
         } else if CodexQuotaNotificationPlanner.pendingResetReminderIsCurrent(
-            snapshot: snapshot, preferences: preferences, receipts: updated, now: now
+            snapshot: snapshot, preferences: latest, receipts: updated, now: scheduledAt
         ) == false {
             // Only an obsolete pending reminder is removed, also when its replacement was refused. One scheduled
             // for this very reset stays, even inside the lead interval, so a refresh neither duplicates nor drops it.
             center.removePending(
                 identifiers: [CodexiOSQuotaNotificationIdentifier.identifier(for: .fiveHourResetSoon)]
             )
-            updated = forgettingUndeliveredReminder(in: updated, now: now)
+            updated = forgettingUndeliveredReminder(in: updated, now: scheduledAt)
+            // The last minutes can begin while the notices above are handed over. The plan was then too early for
+            // this reminder and the schedule is too late, so it is sent now.
+            let wasPlanned = plan.notifications.contains { $0.kind == .fiveHourResetSoon }
+            let late = CodexQuotaNotificationPlanner.plan(
+                snapshot: snapshot, insights: nil, preferences: latest, receipts: updated, now: scheduledAt
+            ).notifications.first { $0.kind == .fiveHourResetSoon }
+            if wasPlanned == false, let late, late.isTimely(at: now()),
+               await submit(late, fireDate: nil, discreet: latest.discreet, isWanted: isWanted) {
+                guard isWanted() else { return }
+                updated = currentReceipts()
+                updated = updated.recording(late)
+            }
         }
         receipts = updated
     }
@@ -297,12 +314,12 @@ final class CodexiOSQuotaNotificationScheduler {
         discreet: Bool,
         snapshot: CodexSnapshot,
         insights: CodexUsageInsights?,
-        now: Date,
+        now: @autoclosure () -> Date,
         isCurrent: () -> Bool = { true }
     ) async {
         guard isEnabled else { return }
-        if discreet { removeNoticesWithFigures(now: now) }
-        await update(snapshot: snapshot, insights: insights, now: now, isCurrent: isCurrent)
+        if discreet { removeNoticesWithFigures(now: now()) }
+        await update(snapshot: snapshot, insights: insights, now: now(), isCurrent: isCurrent)
     }
 
     func removeNoticesWithFigures(now: Date) {

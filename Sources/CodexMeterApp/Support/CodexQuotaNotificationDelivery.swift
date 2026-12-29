@@ -53,6 +53,11 @@ final class CodexUserNotificationDelivery: CodexQuotaNotificationDelivering, @un
 
         var results: [CodexQuotaNotificationDeliveryResult] = []
         for notification in notifications {
+            // The permission check and the notices before this one can outlast it.
+            guard notification.isTimely(at: Date()) else {
+                results.append(CodexQuotaNotificationDeliveryResult(notification: notification, delivered: false))
+                continue
+            }
             let content = UNMutableNotificationContent()
             content.title = notification.title
             content.body = notification.body

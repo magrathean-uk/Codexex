@@ -16,6 +16,13 @@ struct CodexQuotaNotification: Identifiable, Sendable, Equatable {
     let title: String
     let body: String
     let fingerprint: String
+    /// From this moment the notice is no longer true, so it must not be handed over. Nil when no reset is known.
+    var expiresAt: Date?
+
+    /// Asked again after each wait, because the moment can pass between planning a notice and handing it over.
+    func isTimely(at now: Date) -> Bool {
+        expiresAt.map { $0 > now } ?? true
+    }
 }
 
 /// A notification that should be delivered at a known future time.
@@ -193,6 +200,7 @@ enum CodexQuotaNotificationPlanner {
         var locale: Locale = .autoupdatingCurrent
     }
 
+    /// `now` is the moment of the decision, not of the reading: a check can wait long enough for a reset to pass.
     static func plan(
         snapshot: CodexSnapshot?,
         insights: CodexUsageInsights?,
@@ -313,7 +321,10 @@ enum CodexQuotaNotificationPlanner {
             title = window.clampedUsedPercent >= 100 ? "5-hour allowance used up" : "5-hour allowance running low"
             body = "5-hour window was \(measuredUse(window)) used \(lastCheck(snapshot.capturedAt, reference: now, formatting: formatting)). \(reset)"
         }
-        return CodexQuotaNotification(id: fingerprint, kind: .fiveHourPressure, title: title, body: body, fingerprint: fingerprint)
+        return CodexQuotaNotification(
+            id: fingerprint, kind: .fiveHourPressure, title: title, body: body, fingerprint: fingerprint,
+            expiresAt: window.resetsAt?.addingTimeInterval(-pressureResetGuardSeconds)
+        )
     }
 
     private static func resetSoonNotification(
@@ -332,7 +343,7 @@ enum CodexQuotaNotificationPlanner {
         }
 
         let secondsUntilReset = resetsAt.timeIntervalSince(now)
-        guard secondsUntilReset >= 0,
+        guard secondsUntilReset > 0,
               secondsUntilReset <= resetSoonSeconds else {
             return nil
         }
@@ -454,7 +465,10 @@ enum CodexQuotaNotificationPlanner {
             title = "5-hour window resets soon"
             body = "\(reset) Was \(measuredUse(window)) used \(lastCheck(snapshot.capturedAt, reference: describedAt, formatting: formatting))."
         }
-        return CodexQuotaNotification(id: fingerprint, kind: .fiveHourResetSoon, title: title, body: body, fingerprint: fingerprint)
+        return CodexQuotaNotification(
+            id: fingerprint, kind: .fiveHourResetSoon, title: title, body: body, fingerprint: fingerprint,
+            expiresAt: resetsAt
+        )
     }
 
     /// A projection is an estimate and needs current evidence: a known account, a fresh reading, a
@@ -503,7 +517,10 @@ enum CodexQuotaNotificationPlanner {
                 body = "Weekly window was \(measuredUse(weekly)) used \(lastCheck). Resets \(reset)."
             }
         }
-        return CodexQuotaNotification(id: fingerprint, kind: .weeklyForecastRisk, title: title, body: body, fingerprint: fingerprint)
+        return CodexQuotaNotification(
+            id: fingerprint, kind: .weeklyForecastRisk, title: title, body: body, fingerprint: fingerprint,
+            expiresAt: weeklyReset
+        )
     }
 
     /// The forecast when it supports a risk notice for this cycle. An estimate from earlier weeks alone

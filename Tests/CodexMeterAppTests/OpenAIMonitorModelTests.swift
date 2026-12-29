@@ -1048,7 +1048,8 @@ struct ResetReminderSchedulingTests: IsolatedStorageOwner {
     private let reset = SyntheticSnapshots.now.addingTimeInterval(3 * 3600)
 
     @Test func reminderIsScheduledAheadAndNotRepeatedInsideTheLastMinutes() async throws {
-        let (model, service, delivery, settings) = makeModel()
+        let clock = ReminderClock()
+        let (model, service, delivery, settings) = try makeModel(clock: clock)
         await model.refreshNow(manual: true)
 
         // A single check hours before the reset is enough.
@@ -1059,28 +1060,31 @@ struct ResetReminderSchedulingTests: IsolatedStorageOwner {
         #expect(settings.quotaNotificationReceipts.deliveredFingerprints[.fiveHourResetSoon] == pending.notification.fingerprint)
 
         // A check inside the last 15 minutes neither repeats the reminder nor removes it.
-        await service.set(snapshot(at: reset.addingTimeInterval(-10 * 60)))
+        clock.date = reset.addingTimeInterval(-10 * 60)
+        await service.set(snapshot(at: clock.date))
         await model.refreshNow(manual: true)
         #expect(delivery.delivered.isEmpty)
         #expect(delivery.pending == pending)
     }
 
     @Test func resetThatShiftsJustAfterTheReminderDoesNotSendItAgain() async throws {
-        let (model, service, delivery, _) = makeModel()
+        let clock = ReminderClock()
+        let (model, service, delivery, _) = try makeModel(clock: clock)
         await model.refreshNow(manual: true)
         #expect(delivery.pending != nil)
         delivery.deliverPending()
 
+        clock.date = reset.addingTimeInterval(-14 * 60)
         let shifted = SyntheticSnapshots.snapshot(fiveHourUsed: 85, fiveHourReset: reset.addingTimeInterval(120))
         await service.set(CodexSnapshot(
-            capturedAt: reset.addingTimeInterval(-14 * 60), executablePath: shifted.executablePath,
+            capturedAt: clock.date, executablePath: shifted.executablePath,
             account: shifted.account, limits: shifted.limits))
         await model.refreshNow(manual: true)
         #expect(delivery.pending == nil)
     }
 
     @Test func signingOutRemovesThePendingReminder() async throws {
-        let (model, _, delivery, settings) = makeModel()
+        let (model, _, delivery, settings) = try makeModel()
         await model.refreshNow(manual: true)
         #expect(delivery.pending != nil)
 
@@ -1091,7 +1095,7 @@ struct ResetReminderSchedulingTests: IsolatedStorageOwner {
     }
 
     @Test func turningNotificationsOffRemovesTheReminderAndOnSchedulesItWithoutACheck() async throws {
-        let (model, _, delivery, _) = makeModel()
+        let (model, _, delivery, _) = try makeModel()
         await model.refreshNow(manual: true)
         model.setQuotaNotificationsEnabled(false)
         #expect(delivery.pending == nil)
@@ -1102,7 +1106,7 @@ struct ResetReminderSchedulingTests: IsolatedStorageOwner {
     }
 
     @Test func usageBelowTheThresholdRemovesAnObsoleteReminder() async throws {
-        let (model, service, delivery, _) = makeModel()
+        let (model, service, delivery, _) = try makeModel()
         await model.refreshNow(manual: true)
         #expect(delivery.pending != nil)
 
@@ -1113,7 +1117,7 @@ struct ResetReminderSchedulingTests: IsolatedStorageOwner {
     }
 
     @Test func anotherAccountTakesThePendingReminderAndItsReceiptAway() async throws {
-        let (model, service, delivery, settings) = makeModel()
+        let (model, service, delivery, settings) = try makeModel()
         await model.refreshNow(manual: true)
         #expect(delivery.pending != nil)
 
@@ -1131,7 +1135,7 @@ struct ResetReminderSchedulingTests: IsolatedStorageOwner {
     }
 
     @Test func rejectedReplacementRemovesOnlyAReminderForAMovedReset() async throws {
-        let (model, service, delivery, settings) = makeModel()
+        let (model, service, delivery, settings) = try makeModel()
         await model.refreshNow(manual: true)
         let first = try #require(delivery.pending)
 
@@ -1155,7 +1159,7 @@ struct ResetReminderSchedulingTests: IsolatedStorageOwner {
 
     @Test func optingOutAfterAQuitDuringTheRequestRemovesTheReminder() async throws {
         let suite = UUID().uuidString
-        let (model, _, delivery, settings) = makeModel(suite: suite)
+        let (model, _, delivery, settings) = try makeModel(suite: suite)
         delivery.holdsNextAnswer = true
         let interrupted = Task { await model.refreshNow(manual: true) }
         defer { delivery.releaseHeldAnswer() }
@@ -1167,7 +1171,7 @@ struct ResetReminderSchedulingTests: IsolatedStorageOwner {
 
         // The system has the request but the app never heard back. A relaunch has what was saved until then and
         // finds that request; the process that quit cannot reach either one any more.
-        let (relaunched, _, laterDelivery, laterSettings) = makeModel(
+        let (relaunched, _, laterDelivery, laterSettings) = try makeModel(
             relaunchOf: suite, delivery: ReminderSchedulingDelivery(pending: pending))
         try #require(
             laterSettings.quotaNotificationReceipts.deliveredFingerprints[.fiveHourResetSoon] == fingerprint)
@@ -1185,7 +1189,7 @@ struct ResetReminderSchedulingTests: IsolatedStorageOwner {
     }
 
     @Test func callLeftFromBeforeSignOutKeepsTheNewSessionsReminder() async throws {
-        let (model, service, delivery, settings) = makeModel()
+        let (model, service, delivery, settings) = try makeModel()
         await model.refreshNow(manual: true)
         delivery.holdsNextAnswer = true
         model.setQuotaNotificationsEnabled(true)
@@ -1211,6 +1215,102 @@ struct ResetReminderSchedulingTests: IsolatedStorageOwner {
         #expect(settings.quotaNotificationReceipts.deliveredFingerprints[.fiveHourResetSoon] == pending.notification.fingerprint)
     }
 
+    // MARK: Moments that pass during a check
+
+    @Test(arguments: [(-1.0, 1), (0, 0), (1, 0)])
+    func resetThatPassesWhileTheReadingIsSavedIsNotAnnounced(secondsAfterReset: Double, notices: Int) async throws {
+        let clock = ReminderClock(reset.addingTimeInterval(-2))
+        let (model, service, delivery, _) = try makeModel(clock: clock, savingEndsAt: reset + secondsAfterReset)
+        await service.set(snapshot(at: clock.date))
+        await model.refreshNow(manual: true)
+
+        #expect(clock.date == reset + secondsAfterReset)
+        #expect(delivery.delivered.map(\.kind) == Array(repeating: .fiveHourResetSoon, count: notices))
+        #expect(delivery.pending == nil)
+        // The figure keeps the time of its own check.
+        let checked = CodexTimeText.clock(reset.addingTimeInterval(-2))
+        #expect(delivery.delivered.allSatisfy { $0.body.contains("80% used at last check (\(checked))") })
+    }
+
+    @Test(arguments: [(-1.0, false), (0, true), (1, true)])
+    func resetThatPassesWhileTheReadingIsSavedEndsTheInsightsAtOnce(secondsAfterReset: Double, isOver: Bool) async throws {
+        let clock = ReminderClock(reset.addingTimeInterval(-2))
+        let (model, service, _, _) = try makeModel(clock: clock, savingEndsAt: reset + secondsAfterReset)
+        let base = SyntheticSnapshots.snapshot(
+            fiveHourUsed: 80, fiveHourReset: reset, weeklyUsed: 100, weeklyReset: reset)
+        await service.set(CodexSnapshot(
+            capturedAt: clock.date, executablePath: base.executablePath, account: base.account, limits: base.limits))
+        await model.refreshNow(manual: true)
+
+        let insights = try #require(model.usageInsights)
+        #expect((insights.weeklyPace.message == "Reset passed · check again") == isOver)
+        #expect((insights.weeklyPace.evidence == .noCurrentCycle) == isOver)
+        #expect(model.isDataStale == isOver)
+        #expect(model.lastUpdatedAt == reset.addingTimeInterval(-2))
+    }
+
+    @Test(arguments: [false, true])
+    func leadTimeThatBeginsWhileTheReadingIsSavedAnnouncesTheResetAtOnce(discreet: Bool) async throws {
+        for (minutesLeft, isAhead) in [(15.5, true), (15, false), (14, false)] {
+            let clock = ReminderClock(reset.addingTimeInterval(-16 * 60))
+            let (model, service, delivery, _) = try makeModel(
+                clock: clock, savingEndsAt: reset.addingTimeInterval(-minutesLeft * 60), discreet: discreet)
+            await service.set(snapshot(at: clock.date))
+            await model.refreshNow(manual: true)
+            #expect((delivery.pending != nil) == isAhead)
+            #expect(delivery.delivered.map(\.kind) == (isAhead ? [] : [.fiveHourResetSoon]))
+            #expect(delivery.delivered.allSatisfy { $0.body.contains("%") != discreet })
+
+            // The next check repeats nothing.
+            await model.refreshNow(manual: true)
+            #expect(delivery.delivered.count == (isAhead ? 0 : 1))
+        }
+    }
+
+    @Test func leadTimeThatBeginsWhileMacOSHandlesTheReminderNeitherRepeatsNorDropsIt() async throws {
+        for isAccepted in [true, false] {
+            let clock = ReminderClock(reset.addingTimeInterval(-16 * 60))
+            let (model, service, delivery, _) = try makeModel(clock: clock)
+            await service.set(snapshot(at: clock.date))
+            delivery.acceptsRequests = isAccepted
+            delivery.onRequest = { clock.date = reset.addingTimeInterval(-14 * 60) }
+            await model.refreshNow(manual: true)
+            #expect((delivery.pending != nil) == isAccepted)
+            #expect(delivery.delivered.map(\.kind) == (isAccepted ? [] : [.fiveHourResetSoon]))
+        }
+    }
+
+    @Test(arguments: [(30.5, 1), (30, 0), (29, 0)])
+    func pressureNoticeIsLeftOutOnceTheResetIsNear(minutesLeft: Double, notices: Int) async throws {
+        let decision = reset.addingTimeInterval(-minutesLeft * 60)
+        for isSaving in [true, false] {
+            let clock = ReminderClock(reset.addingTimeInterval(-31 * 60))
+            let (model, service, delivery, _) = try makeModel(clock: clock, savingEndsAt: isSaving ? decision : nil)
+            if isSaving == false { delivery.onRequest = { clock.date = decision } }
+            await service.set(snapshot(at: clock.date, used: 92))
+            await model.refreshNow(manual: true)
+            #expect(delivery.delivered.map(\.kind) == Array(repeating: .fiveHourPressure, count: notices))
+            #expect(delivery.pending?.fireDate == reset.addingTimeInterval(-15 * 60))
+        }
+    }
+
+    @Test func reminderThatIsAlreadyPlannedStaysUntilItsReset() async throws {
+        for (secondsAfterReset, isKept) in [(-14.0 * 60, true), (-1, true), (0, false), (1, false)] {
+            let clock = ReminderClock()
+            let (model, _, delivery, settings) = try makeModel(clock: clock)
+            await model.refreshNow(manual: true)
+            let planned = try #require(delivery.pending)
+
+            clock.date = reset.addingTimeInterval(-16 * 60)
+            let (later, service, _, _) = try makeModel(
+                settings: settings, delivery: delivery, clock: clock, savingEndsAt: reset + secondsAfterReset)
+            await service.set(snapshot(at: clock.date))
+            await later.refreshNow(manual: true)
+            #expect(delivery.pending == (isKept ? planned : nil))
+            #expect(delivery.delivered.isEmpty)
+        }
+    }
+
     func removeAfterTest(_ storage: IsolatedModelStorage) {
         guard let storages = IsolatedStorageScope.current else {
             Issue.record("Nothing removes what this model stores.")
@@ -1219,29 +1319,41 @@ struct ResetReminderSchedulingTests: IsolatedStorageOwner {
         storages.withLock { $0.append(storage) }
     }
 
-    /// `relaunchOf` starts from a copy of the settings that the model of that suite has saved so far.
+    /// Passing the settings and delivery of an earlier model stands in for a relaunch. With `savingEndsAt` the
+    /// clock shows that time once a reading is being saved, as when the disk is slow.
     private func makeModel(
         suite: String = UUID().uuidString,
         relaunchOf earlierSuite: String? = nil,
-        delivery: ReminderSchedulingDelivery = ReminderSchedulingDelivery()
-    ) -> (CodexMenuBarModel, ReminderSnapshotService, ReminderSchedulingDelivery, CodexAppSettingsStore) {
+        settings existingSettings: CodexAppSettingsStore? = nil,
+        delivery existingDelivery: ReminderSchedulingDelivery? = nil,
+        clock: ReminderClock = ReminderClock(),
+        savingEndsAt: Date? = nil,
+        discreet: Bool = false
+    ) throws -> (CodexMenuBarModel, ReminderSnapshotService, ReminderSchedulingDelivery, CodexAppSettingsStore) {
         let storage = IsolatedModelStorage(suite: suite)
         removeAfterTest(storage)
-        let settings = storage.makeSettingsStore(copying: earlierSuite)
+        let settings = existingSettings ?? storage.makeSettingsStore(copying: earlierSuite)
+        let defaults = try #require(UserDefaults(suiteName: IsolatedModelStorage.defaultsName(suite: suite)))
+        CodexDiscreetPreference.set(discreet, in: defaults)
         settings.setQuotaNotificationsEnabled(true)
         let service = ReminderSnapshotService(snapshot: snapshot(at: SyntheticSnapshots.now))
+        let delivery = existingDelivery ?? ReminderSchedulingDelivery()
+        let historyStore = CodexUsageHistoryStore(
+            fileManager: SlowHistoryFiles { if let savingEndsAt { clock.date = savingEndsAt } },
+            fileURL: IsolatedModelStorage.historyURL(suite: suite))
         let model = makeIsolatedModel(
             service: service,
             provider: ReminderLocalUsageProvider(),
             suite: suite,
             settingsStore: settings,
+            historyRepository: CodexHistoryRepository(store: historyStore),
             notificationDelivery: delivery,
-            clock: CodexMenuBarClock(now: { SyntheticSnapshots.now }, sleep: { _ in try await Task.sleep(for: .seconds(3600)) }))
+            clock: CodexMenuBarClock(now: { clock.date }, sleep: { _ in try await Task.sleep(for: .seconds(3600)) }))
         return (model, service, delivery, settings)
     }
 
-    private func snapshot(at date: Date) -> CodexSnapshot {
-        let base = SyntheticSnapshots.snapshot(fiveHourUsed: 80, fiveHourReset: reset)
+    private func snapshot(at date: Date, used: Double = 80) -> CodexSnapshot {
+        let base = SyntheticSnapshots.snapshot(fiveHourUsed: used, fiveHourReset: reset)
         return CodexSnapshot(capturedAt: date, executablePath: base.executablePath, account: base.account, limits: base.limits)
     }
 
@@ -1251,12 +1363,41 @@ struct ResetReminderSchedulingTests: IsolatedStorageOwner {
     }
 }
 
+/// A clock that the history store can move as well, from its own actor.
+private final class ReminderClock: Sendable {
+    private let value: OSAllocatedUnfairLock<Date>
+    var date: Date {
+        get { value.withLock { $0 } }
+        set { value.withLock { $0 = newValue } }
+    }
+    init(_ date: Date = SyntheticSnapshots.now) { value = OSAllocatedUnfairLock(initialState: date) }
+}
+
+/// Says when the store opens its folder, which it does once for each reading it saves.
+private final class SlowHistoryFiles: FileManager, @unchecked Sendable {
+    private let onSave: @Sendable () -> Void
+
+    init(onSave: @escaping @Sendable () -> Void) {
+        self.onSave = onSave
+        super.init()
+    }
+
+    override func createDirectory(
+        at url: URL, withIntermediateDirectories createIntermediates: Bool, attributes: [FileAttributeKey: Any]? = nil
+    ) throws {
+        onSave()
+        try super.createDirectory(at: url, withIntermediateDirectories: createIntermediates, attributes: attributes)
+    }
+}
+
 @MainActor
 private final class ReminderSchedulingDelivery: CodexQuotaNotificationDelivering, CodexQuotaResetReminderScheduling {
     private(set) var delivered: [CodexQuotaNotification] = []
     private(set) var pending: CodexQuotaScheduledNotification?
     /// False rejects a request and, like the system, leaves any earlier one in place.
     var acceptsRequests = true
+    /// Runs while a request is handled.
+    var onRequest: () -> Void = {}
     /// Accepts the next request but withholds the answer until `releaseHeldAnswer()`.
     var holdsNextAnswer = false
     private var heldAnswer: CheckedContinuation<Void, Never>?
@@ -1278,6 +1419,7 @@ private final class ReminderSchedulingDelivery: CodexQuotaNotificationDelivering
         return notifications.map { CodexQuotaNotificationDeliveryResult(notification: $0, delivered: true) }
     }
     func scheduleResetReminder(_ reminder: CodexQuotaScheduledNotification) async -> Bool {
+        onRequest()
         guard acceptsRequests else { return false }
         pending = reminder
         if holdsNextAnswer {

@@ -191,7 +191,38 @@ final class CodexQuotaNotificationPlannerTests: XCTestCase {
         XCTAssertNil(CodexQuotaNotificationPlanner.scheduledResetSoon(snapshot: snapshot, preferences: .enabled, now: later))
     }
 
-    func testANoticeIsOutdatedOnceItsWindowIsOverOrHasMoved() {
+    func testANoticeIsPlannedAndHandedOverOnlyWhileItIsTrue() throws {
+        func planned(_ secondsBeforeReset: TimeInterval) -> [CodexQuotaNotification] {
+            let decision = now.addingTimeInterval(2 * 60 * 60 - secondsBeforeReset)
+            return CodexQuotaNotificationPlanner.plan(
+                snapshot: makeSnapshot(
+                    fiveHourUsed: 92, fiveHourResetOffset: 2 * 60 * 60, weeklyUsed: 100, email: "a@example.invalid",
+                    capturedAt: decision, weeklyResetOffset: 2 * 60 * 60 + 60),
+                insights: nil, preferences: .enabled, receipts: .empty, now: decision
+            ).notifications
+        }
+        XCTAssertEqual(planned(30 * 60 + 1).map(\.kind), [.fiveHourPressure, .weeklyForecastRisk])
+        XCTAssertFalse(planned(30 * 60).contains { $0.kind == .fiveHourPressure })
+        XCTAssertTrue(planned(1).contains { $0.kind == .fiveHourResetSoon })
+        XCTAssertFalse(planned(0).contains { $0.kind == .fiveHourResetSoon })
+        XCTAssertFalse(planned(-1).contains { $0.kind == .fiveHourResetSoon })
+
+        // The same limits hold for a notice that waits after it was planned.
+        let reset = now.addingTimeInterval(2 * 60 * 60)
+        let limits: [CodexQuotaNotificationKind: Date] = [
+            .fiveHourPressure: reset.addingTimeInterval(-30 * 60), .fiveHourResetSoon: reset,
+            .weeklyForecastRisk: reset.addingTimeInterval(60)
+        ]
+        let notices = planned(30 * 60 + 1) + planned(1).filter { $0.kind == .fiveHourResetSoon }
+        XCTAssertEqual(notices.count, limits.count)
+        for notice in notices {
+            let limit = try XCTUnwrap(limits[notice.kind])
+            XCTAssertTrue(notice.isTimely(at: limit.addingTimeInterval(-1)), notice.fingerprint)
+            XCTAssertFalse(notice.isTimely(at: limit), notice.fingerprint)
+        }
+    }
+
+    func testANoticeIsOutdatedOnceItsWindowIsOverOrNoLongerReported() {
         let snapshot = makeSnapshot(fiveHourUsed: 5, fiveHourResetOffset: 5 * 60 * 60)
         func isOutdated(_ fingerprint: String) -> Bool {
             CodexQuotaNotificationPlanner.isOutdated(fingerprint: fingerprint, snapshot: snapshot, now: now)

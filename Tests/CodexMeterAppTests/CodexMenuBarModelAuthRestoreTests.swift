@@ -509,7 +509,8 @@ final class CodexMenuBarModelAuthRestoreTests: XCTestCase {
             service: SnapshotService(snapshot: makeHighPressureSnapshot()),
             provider: StaticLocalUsageProvider(summary: nil),
             settingsStore: settingsStore,
-            notificationDelivery: delivery
+            notificationDelivery: delivery,
+            clock: Self.highPressureClock
         )
 
         await model.refreshNow()
@@ -539,7 +540,8 @@ final class CodexMenuBarModelAuthRestoreTests: XCTestCase {
             }),
             provider: StaticLocalUsageProvider(summary: nil),
             settingsStore: settingsStore,
-            notificationDelivery: delivery
+            notificationDelivery: delivery,
+            clock: Self.highPressureClock
         )
 
         for _ in 0..<3 { await model.refreshNow(manual: true) }
@@ -570,7 +572,8 @@ final class CodexMenuBarModelAuthRestoreTests: XCTestCase {
             }),
             provider: StaticLocalUsageProvider(summary: nil),
             settingsStore: settingsStore,
-            notificationDelivery: delivery
+            notificationDelivery: delivery,
+            clock: Self.highPressureClock
         )
 
         for _ in 0..<2 { await model.refreshNow(manual: true) }
@@ -1205,6 +1208,12 @@ final class CodexMenuBarModelAuthRestoreTests: XCTestCase {
             ]
         )
     }
+
+    /// The moment of `makeHighPressureSnapshot`. Its window has to be running when a notice is decided.
+    private static let highPressureClock = CodexMenuBarClock(
+        now: { Date(timeIntervalSince1970: 1_800_000_000) },
+        sleep: { _ in try await Task.sleep(for: .seconds(3600)) }
+    )
 
     private func makeHighPressureSnapshot(
         email: String? = "user@example.com",
