@@ -217,6 +217,10 @@ After a change of the Sentry pin, run `Scripts/generate-third-party-notices.py` 
 checkout of the pinned sentry-cocoa revision. It writes the licence texts that both apps
 show under About.
 
+A call to the service that brings no answer within two minutes fails, and the app opens a new
+connection for the next one. The service still finishes what it is doing, and its connections
+share one view of the sign-in. The sign-in window waits only 15 seconds for each check.
+
 The hardened runtime applies only to a build with a real signing identity. On the
 signed archive, confirm before a release that sign-in works, and that an existing
 sign-in from an earlier version survives the update.
