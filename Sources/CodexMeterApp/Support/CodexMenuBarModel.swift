@@ -22,7 +22,8 @@ extension CodexUserNotificationDelivery: CodexQuotaResetReminderScheduling {
     @MainActor
     func scheduleResetReminder(_ reminder: CodexQuotaScheduledNotification) async -> Bool {
         // Never asks: an unanswered prompt would hold the refresh that waits for this request.
-        guard await authorizationState(requestIfNeeded: false) == .authorized else { return false }
+        guard await authorizationState(requestIfNeeded: false) == .authorized,
+              reminder.notification.isTimely(at: Date()) else { return false }
         let content = UNMutableNotificationContent()
         content.title = reminder.notification.title
         content.body = reminder.notification.body
@@ -320,7 +321,7 @@ final class CodexMenuBarModel {
                 removeNoticesOfPreviousAccount(for: result)
                 await removeOutdatedNotices(for: result)
                 guard refreshCoordinator.isCurrent(generation) else { return }
-                await updateResetReminder(snapshot: result, now: result.capturedAt, generation: generation)
+                await updateResetReminder(snapshot: result, generation: generation)
                 guard refreshCoordinator.isCurrent(generation) else { return }
                 await deliverQuotaNotificationsIfNeeded(snapshot: result)
             } else {
@@ -552,11 +553,7 @@ final class CodexMenuBarModel {
             self.quotaNotificationsEnabled = granted
             self.settingsStore.setQuotaNotificationsEnabled(granted)
             if granted, let snapshot = self.snapshot {
-                await self.updateResetReminder(
-                    snapshot: snapshot,
-                    now: self.clock.now(),
-                    generation: self.refreshCoordinator.token()
-                )
+                await self.updateResetReminder(snapshot: snapshot, generation: self.refreshCoordinator.token())
             } else if granted == false {
                 self.cancelResetReminder()
             }
@@ -575,8 +572,8 @@ final class CodexMenuBarModel {
         if enabled == false { cancelResetReminder() }
         guard let snapshot else { return }
         let generation = refreshCoordinator.token()
-        Task { @MainActor [weak self, clock] in
-            await self?.updateResetReminder(snapshot: snapshot, now: clock.now(), generation: generation)
+        Task { @MainActor [weak self] in
+            await self?.updateResetReminder(snapshot: snapshot, generation: generation)
         }
     }
 
@@ -1084,12 +1081,12 @@ final class CodexMenuBarModel {
     ///
     /// Every reminder shares one system identifier, so updates run one at a time: a call left over
     /// from an earlier session finishes, and cleans up after itself, before a newer one schedules.
-    private func updateResetReminder(snapshot: CodexSnapshot, now: Date, generation: Int) async {
+    private func updateResetReminder(snapshot: CodexSnapshot, generation: Int) async {
         guard allowsResetReminder(generation: generation) else { return }
         let previous = resetReminderUpdate
         let update = Task { @MainActor [weak self] in
             await previous?.value
-            await self?.applyResetReminder(snapshot: snapshot, now: now, generation: generation)
+            await self?.applyResetReminder(snapshot: snapshot, generation: generation)
         }
         resetReminderUpdate = update
         await update.value
@@ -1099,7 +1096,7 @@ final class CodexMenuBarModel {
         refreshCoordinator.isCurrent(generation) && quotaNotificationsEnabled && previewModeEnabled == false
     }
 
-    private func applyResetReminder(snapshot: CodexSnapshot, now: Date, generation: Int) async {
+    private func applyResetReminder(snapshot: CodexSnapshot, generation: Int) async {
         guard allowsResetReminder(generation: generation),
               let scheduler = notificationDelivery as? any CodexQuotaResetReminderScheduling else {
             return
@@ -1107,6 +1104,8 @@ final class CodexMenuBarModel {
         // A reading that names no account says nothing about a reminder planned for a known one.
         guard snapshot.accountScope != nil || settingsStore.quotaNotificationReceipts.accountScope == nil else { return }
 
+        // Read here and not at the reading: saving it, or an earlier update, can outlast the reset.
+        let now = clock.now()
         // Worded without figures: usage can move, or the discreet preference can be turned on,
         // between scheduling and delivery.
         let preferences = settingsStore.quotaNotificationPreferences(discreet: true)
@@ -1192,7 +1191,7 @@ final class CodexMenuBarModel {
             preferences: settingsStore.quotaNotificationPreferences(
                 discreet: settingsStore.discreetSummariesEnabled),
             receipts: quotaNotificationReceipts(for: snapshot),
-            now: snapshot.capturedAt
+            now: clock.now()
         )
         guard plan.notifications.isEmpty == false else { return }
 

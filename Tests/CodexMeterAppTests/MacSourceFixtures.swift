@@ -129,6 +129,7 @@ func makeIsolatedModel(
     notificationDelivery: any CodexQuotaNotificationDelivering = AcceptingNotificationDelivery(),
     deviceAuthPollingConfiguration: CodexDeviceAuthPollingConfiguration = .production,
     clock: CodexMenuBarClock = .live,
+    historyStore: CodexUsageHistoryStore? = nil,
     apiMonitor: OpenAIMonitorModel? = nil,
     openURL: @escaping @MainActor (URL) -> Bool = { _ in true }
 ) -> CodexMenuBarModel {
@@ -139,7 +140,7 @@ func makeIsolatedModel(
         service: service,
         localUsageProvider: provider,
         settingsStore: settingsStore ?? CodexAppSettingsStore(defaults: defaults),
-        historyRepository: CodexHistoryRepository(store: CodexUsageHistoryStore(fileURL: history)),
+        historyRepository: CodexHistoryRepository(store: historyStore ?? CodexUsageHistoryStore(fileURL: history)),
         notificationDelivery: notificationDelivery,
         deviceAuthPollingConfiguration: deviceAuthPollingConfiguration,
         clock: clock,

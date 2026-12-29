@@ -981,7 +981,7 @@ final class CodexiOSModel {
             usageHistory = appended.samples
             usageHistoryFailure = appended.failure
             unassignedHistoryCount = appended.unassignedCount
-            await updateQuotaNotifications(with: snapshot, generation: notificationGeneration, now: snapshot.capturedAt)
+            await updateQuotaNotifications(with: snapshot, generation: notificationGeneration)
             guard readingIsCurrent() else { return }
             await updateLiveActivity(with: snapshot)
         case .signedOut:
@@ -1195,7 +1195,7 @@ final class CodexiOSModel {
         notificationScheduler.isEnabled = true
         quotaNotificationsEnabled = true
         if let snapshot = checkedSnapshot {
-            await updateQuotaNotifications(with: snapshot, generation: accountOperationGeneration, now: now())
+            await updateQuotaNotifications(with: snapshot, generation: accountOperationGeneration)
         }
         scheduleBackgroundLiveActivityRefreshIfNeeded()
     }
@@ -1214,9 +1214,7 @@ final class CodexiOSModel {
         quotaNotificationChoiceTask = Task { [weak self] in
             await previous?.value
             guard let self, let snapshot = self.checkedSnapshot else { return }
-            await self.updateQuotaNotifications(
-                with: snapshot, generation: self.accountOperationGeneration, now: self.now()
-            )
+            await self.updateQuotaNotifications(with: snapshot, generation: self.accountOperationGeneration)
         }
     }
 
@@ -1243,8 +1241,8 @@ final class CodexiOSModel {
         _ = await openURLAction(url)
     }
 
-    /// `now` is the time of the reading directly after a check, and the real time when a setting changed.
-    private func updateQuotaNotifications(with snapshot: CodexSnapshot, generation: UInt64, now: Date) async {
+    /// The forecast belongs to the time of the reading. Whether a notice is still due is decided by the clock.
+    private func updateQuotaNotifications(with snapshot: CodexSnapshot, generation: UInt64) async {
         guard previewModeEnabled == false,
               isResetting == false,
               readingIsCurrent(),
@@ -1257,7 +1255,7 @@ final class CodexiOSModel {
             now: snapshot.capturedAt
         )
         await notificationScheduler.update(
-            snapshot: snapshot, insights: insights, now: now, isCurrent: readingIsCurrent
+            snapshot: snapshot, insights: insights, now: now(), isCurrent: readingIsCurrent
         )
     }
 
