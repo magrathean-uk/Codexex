@@ -442,9 +442,7 @@ struct SettingsRootView: View {
                 } label: {
                     SettingsRowLabel(
                         "Sessions folder",
-                        detail: model.isLocalUsageStopped
-                            ? "Not reading. Choose a folder to start again."
-                            : model.localUsageSettingsDetail,
+                        detail: model.localUsageSettingsDetail,
                         systemImage: "folder")
                 }
             } header: {
