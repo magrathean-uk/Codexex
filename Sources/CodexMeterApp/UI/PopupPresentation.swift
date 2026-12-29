@@ -84,6 +84,7 @@ enum PopupPresentation {
     static func historyForecast(
         _ forecast: CodexUsageForecast,
         availability: CodexHistoryAvailability,
+        hasUnassignedReadings: Bool = false,
         now: Date,
         timeZone: TimeZone = .autoupdatingCurrent
     ) -> PopupHistoryForecastPresentation {
@@ -97,7 +98,10 @@ enum PopupPresentation {
         case .firstUse:
             return PopupHistoryForecastPresentation(
                 headline: "First readings",
-                detail: availability.explanation,
+                // The card says below that earlier readings are hidden, so there is a history.
+                detail: hasUnassignedReadings
+                    ? "No readings for this account yet. History builds each time quota is checked; estimates need a few readings in one cycle."
+                    : availability.explanation,
                 showsProjection: false
             )
         case .learning:

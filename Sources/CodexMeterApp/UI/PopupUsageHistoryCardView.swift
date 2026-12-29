@@ -73,6 +73,7 @@ struct UsageHistoryCardView: View {
         let presentation = PopupPresentation.historyForecast(
             forecast,
             availability: availability,
+            hasUnassignedReadings: unassignedCount > 0,
             now: now
         )
         return VStack(alignment: .leading, spacing: 4) {

@@ -246,11 +246,22 @@ final class CodexAccountScopedHistoryTests: XCTestCase {
                 unassignedCount: state.unassignedCount
             )
         }
+        func explanation(_ state: CodexHistoryRepositoryState) throws -> String {
+            let model = CodexHistoryViewCache().view(
+                CodexHistoryViewCache.Inputs(samples: state.samples, mode: .cycle, showFiveHour: false, now: now))
+            return try XCTUnwrap(PopupPresentation.historyForecast(
+                model.weeklyForecast,
+                availability: model.availability(failure: state.failure),
+                hasUnassignedReadings: state.unassignedCount > 0,
+                now: now
+            ).detail)
+        }
         let a = snapshot(email: "a@example.test", at: now, used: 12)
         let b = snapshot(email: "b@example.test", at: now.addingTimeInterval(60), used: 5)
 
         let empty = await CodexHistoryRepository(store: CodexUsageHistoryStore(fileURL: url)).load(scope: a.accountScope, now: now)
         XCTAssertFalse(showsSection(empty), "An empty store has nothing to explain")
+        XCTAssertTrue(try explanation(empty).hasPrefix("No history yet."))
 
         try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
         let legacyJSON = """
@@ -264,6 +275,7 @@ final class CodexAccountScopedHistoryTests: XCTestCase {
         XCTAssertTrue(none.samples.isEmpty)
         XCTAssertNil(none.failure)
         XCTAssertTrue(showsSection(none))
+        XCTAssertTrue(try explanation(none).hasPrefix("No readings for this account yet."), "The hidden readings are history")
 
         let one = await repository.append(snapshot: a, now: now)
         XCTAssertEqual(one.samples.map { $0.fiveHour?.usedPercent }, [12])
