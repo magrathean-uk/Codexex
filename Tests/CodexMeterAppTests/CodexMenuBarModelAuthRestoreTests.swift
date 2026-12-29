@@ -154,13 +154,23 @@ final class CodexMenuBarModelAuthRestoreTests: XCTestCase {
         XCTAssertTrue(report.contains("History readings:"))
     }
 
-    func testDiagnosticsReportIncludesAllSessionLocalUsage() async {
+    func testDiagnosticsReportIncludesAllSessionLocalUsage() async throws {
+        let provider = QueuedLocalUsageProvider()
         let model = makeIsolatedModel(
             service: SnapshotService(snapshot: makeRiskSnapshot()),
-            provider: StaticLocalUsageProvider(summary: makeLocalUsageSummary())
+            provider: provider
         )
 
         await model.refreshNow()
+        try await waitUntil(timeout: 1) { await provider.startedCount == 1 }
+
+        // The quota check does not wait for the local scan, so its counts come later.
+        let early = model.diagnosticsReport(now: Date(timeIntervalSince1970: 1_800_000_100))
+        XCTAssertTrue(early.contains("Counts: unavailable"))
+        XCTAssertFalse(early.contains("Sessions:"))
+
+        await provider.finish(0, with: .available(makeLocalUsageSummary()))
+        try await waitUntil(timeout: 1) { model.localUsageSummary?.total.totalTokens == 42_000 }
 
         let report = model.diagnosticsReport(now: Date(timeIntervalSince1970: 1_800_000_100))
 
@@ -300,14 +310,28 @@ final class CodexMenuBarModelAuthRestoreTests: XCTestCase {
         )
 
         model.startChatGPTSignIn()
-        try await waitUntil(timeout: 1) { model.authDeviceCode == "CODE-123" }
+        try await waitUntil(timeout: 1) { model.authDeviceCode == "CODE-123" && model.isSigningIn == false }
 
+        await model.refreshNow()
+        let automaticFetches = await service.fetchCount
+        XCTAssertEqual(automaticFetches, 0, "A usable code stops the automatic check.")
+
+        // The person asked for this one. It runs, and leaves the code alone.
         await model.refreshNow(manual: true)
+        let manualFetches = await service.fetchCount
+        XCTAssertEqual(manualFetches, 1)
 
         XCTAssertEqual(model.authDeviceCode, "CODE-123")
         XCTAssertEqual(model.authFlowID, "flow-123456789012")
         XCTAssertFalse(model.isSignedIn)
         XCTAssertNil(model.lastError)
+
+        model.checkPendingChatGPTSignIn()
+        try await waitUntil(timeout: 1) { await service.polledFlowIDs.isEmpty == false }
+        let polledFlowIDs = await service.polledFlowIDs
+        let beginCount = await service.beginCount
+        XCTAssertEqual(polledFlowIDs, ["flow-123456789012"])
+        XCTAssertEqual(beginCount, 1)
     }
 
     func testSignOutBusyStateBlocksRefreshAndDuplicateSignOut() async throws {
@@ -1293,12 +1317,18 @@ private actor SequenceSnapshotService: CodexServiceClient {
 private struct UnusedTestServiceCallError: Error {}
 
 private actor PendingAuthSignedOutSnapshotService: CodexServiceClient {
+    private(set) var fetchCount = 0
+    private(set) var beginCount = 0
+    private(set) var polledFlowIDs: [String] = []
+
     func fetchSnapshotResponse() async throws -> CodexServiceSnapshotResponse {
-        CodexServiceSnapshotResponse(authMode: nil, snapshot: nil, errorMessage: "Not signed in.")
+        fetchCount += 1
+        return CodexServiceSnapshotResponse(authMode: nil, snapshot: nil, errorMessage: "Not signed in.")
     }
 
     func beginChatGPTSignIn() async throws -> CodexDeviceAuthStart {
-        CodexDeviceAuthStart(
+        beginCount += 1
+        return CodexDeviceAuthStart(
             flowID: "flow-123456789012",
             verificationURL: URL(string: "https://chatgpt.com/activate")!,
             userCode: "CODE-123"
@@ -1306,7 +1336,8 @@ private actor PendingAuthSignedOutSnapshotService: CodexServiceClient {
     }
 
     func completeChatGPTSignIn(flowID: String) async throws -> CodexDeviceAuthPollResult {
-        CodexDeviceAuthPollResult(status: .pending)
+        polledFlowIDs.append(flowID)
+        return CodexDeviceAuthPollResult(status: .pending)
     }
 
     func signOut() async throws {}

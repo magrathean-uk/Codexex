@@ -304,6 +304,7 @@ final class CodexMacHelperParityTests: XCTestCase {
         for field in Field.allCases {
             // Nothing can be wrong in a window that is left out.
             if new.snapshot?.codexLimit?.primary == nil, field.rawValue.contains(".primary") { continue }
+            if new.snapshot?.codexLimit?.secondary == nil, field.rawValue.contains(".secondary") { continue }
             let mutated = try changing(new, [field: try XCTUnwrap(Self.wrong[field])])
             XCTAssertTrue(differences(mutated, expected).contains(field), "\(name): a wrong \(field) is not found")
         }
