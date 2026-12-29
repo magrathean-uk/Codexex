@@ -44,14 +44,7 @@ extension CodexMenuBarModel {
     }
 
     var shouldShowStatusCard: Bool {
-        if previewModeEnabled,
-           snapshot != nil,
-           authDeviceCode == nil,
-           isSigningIn == false,
-           lastError == nil {
-            return false
-        }
-        return snapshot == nil || authDeviceCode != nil || isSigningIn || lastError != nil
+        snapshot == nil || authDeviceCode != nil || isSigningIn || lastError != nil
     }
 
     var statusCardTitle: String {
