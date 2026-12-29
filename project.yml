@@ -251,6 +251,9 @@ schemes:
         CodexMeteriOS: all
         CodexMeterCoreiOS: all
         CodexMeterWidgets: all
+    # XcodeGen would otherwise pick the first target by name, which is a framework that cannot run.
+    run:
+      executable: CodexMeteriOS
     test:
       targets:
         - CodexMeteriOSTests
