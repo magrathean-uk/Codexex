@@ -326,19 +326,20 @@ public enum CodexLocalUsageDirectoryReader {
 
     /// A forked session starts with a copy of its parent's rows, with new times. They count once, for
     /// the parent. When the parent's rows are not in the index, the copies count for the fork.
+    /// A row without a running total is a copy only at the start of the fork, and one row of the parent
+    /// explains one copy, because a later request of the fork can have the same counts.
     private static func entriesWithoutForkCopies(
         _ index: CodexLocalUsageIndexSnapshot
     ) -> [CodexLocalUsageEntry] {
         struct RowCounts: Hashable {
-            let cumulativeTotal: Int
+            let cumulativeTotal: Int?
             let input: Int
             let cachedInput: Int
             let output: Int
             let total: Int
 
-            init?(_ entry: CodexLocalUsageEntry) {
-                guard let cumulativeTotalTokens = entry.cumulativeTotalTokens else { return nil }
-                cumulativeTotal = cumulativeTotalTokens
+            init(_ entry: CodexLocalUsageEntry) {
+                cumulativeTotal = entry.cumulativeTotalTokens
                 input = entry.tokens.inputTokens
                 cachedInput = entry.tokens.cachedInputTokens
                 output = entry.tokens.outputTokens
@@ -349,18 +350,26 @@ public enum CodexLocalUsageDirectoryReader {
         let parentIDs = index.parserStates.compactMapValues(\.forkedFromID)
         guard parentIDs.isEmpty == false else { return index.entries }
         let parents = Set(parentIDs.values)
-        var parentRows: [String: Set<RowCounts>] = [:]
+        var parentRows: [String: [RowCounts: Int]] = [:]
         for entry in index.entries where parents.contains(entry.sessionID) {
-            if let counts = RowCounts(entry) {
-                parentRows[entry.sessionID, default: []].insert(counts)
-            }
+            parentRows[entry.sessionID, default: [:]][RowCounts(entry), default: 0] += 1
         }
+        var unmatchedRows: [String: [RowCounts: Int]] = [:]
+        var pathsWithOwnRows: Set<String> = []
         return index.entries.filter { entry in
-            guard let parentID = parentIDs[entry.sourcePath],
+            let path = entry.sourcePath
+            guard let parentID = parentIDs[path],
                   parentID != entry.sessionID,
-                  let rows = parentRows[parentID],
-                  let counts = RowCounts(entry) else { return true }
-            return rows.contains(counts) == false
+                  let rows = parentRows[parentID] else { return true }
+            let counts = RowCounts(entry)
+            var isCopy = rows[counts] != nil
+            if isCopy, counts.cumulativeTotal == nil {
+                let unmatched = unmatchedRows[path, default: rows][counts] ?? 0
+                isCopy = unmatched > 0 && pathsWithOwnRows.contains(path) == false
+                if isCopy { unmatchedRows[path, default: rows][counts] = unmatched - 1 }
+            }
+            if isCopy == false { pathsWithOwnRows.insert(path) }
+            return isCopy == false
         }
     }
 

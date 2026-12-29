@@ -339,6 +339,30 @@ final class CodexLocalUsageCoreTests: XCTestCase {
         XCTAssertEqual(forkOnly.summary.sessions.map(\.id), ["fork"])
     }
 
+    func testCopiedRowsWithoutARunningTotalCountOnceAndLaterRequestsStay() throws {
+        for total in ["", #","total_token_usage":{}"#, #","total_token_usage":{"total_tokens":0}"#] {
+            let root = try makeTemporaryDirectory(prefix: "CodexLocalUsageForkTotals")
+            defer { try? FileManager.default.removeItem(at: root) }
+            func rows(_ values: [(second: Int, tokens: Int)]) -> [String] {
+                values.map { usageRow(second: $0.second, tokens: $0.tokens, info: total) }
+            }
+            let parentHeader = #"{"type":"session_meta","payload":{"id":"parent"}}"#
+            let forkHeader = #"{"type":"session_meta","payload":{"id":"fork","forked_from_id":"parent"}}"#
+            // The parent goes on with 30 after the fork.
+            try Data(([parentHeader] + rows([(1, 11), (2, 17), (9, 30)])).joined(separator: "\n").utf8)
+                .write(to: root.appending(path: "parent.jsonl"))
+            // The fork copies 11 and 17. Its own requests are 17, 5 and 30.
+            try Data(([forkHeader, parentHeader] + rows([(3, 11), (3, 17), (4, 17), (5, 5), (6, 30)]))
+                .joined(separator: "\n").utf8)
+                .write(to: root.appending(path: "fork.jsonl"))
+
+            let summary = try CodexLocalUsageDirectoryReader.incrementalSummary(in: root, previous: nil).summary
+
+            let tokens = Dictionary(uniqueKeysWithValues: summary.sessions.map { ($0.id, $0.tokens.totalTokens) })
+            XCTAssertEqual(tokens, ["parent": 58, "fork": 52], total)
+        }
+    }
+
     func testAggregatorBuildsProjectsModelsAndWasteSignals() throws {
         let now = Date(timeIntervalSince1970: 1_778_095_200)
         let entries = [
