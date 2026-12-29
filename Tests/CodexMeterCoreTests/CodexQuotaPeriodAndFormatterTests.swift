@@ -140,6 +140,47 @@ final class CodexQuotaPeriodAndFormatterTests: XCTestCase {
         XCTAssertFalse(state.displaysUsedQuota)
     }
 
+    /// A half point has to survive publication: divided by 100 and multiplied back, 14.5 reads 14% used
+    /// and 55.5 reads 44% left.
+    func testActivityKeepsTheReportedPercentageThroughStorageAndRedraw() throws {
+        let cases: [(used: Double, usedText: String, leftText: String)] = [
+            (14.4, "14%", "86%"), (14.5, "15%", "86%"), (14.6, "15%", "85%"),
+            (28.4, "28%", "72%"), (28.5, "29%", "72%"), (28.6, "29%", "71%"),
+            (54.4, "54%", "46%"), (54.5, "55%", "46%"), (54.6, "55%", "45%"),
+            (55.4, "55%", "45%"), (55.5, "56%", "45%"), (55.6, "56%", "44%"),
+            (56.4, "56%", "44%"), (56.5, "57%", "44%"), (56.6, "57%", "43%"),
+            (57.4, "57%", "43%"), (57.5, "58%", "43%"), (57.6, "58%", "42%"),
+            (0, "0%", "100%"), (100, "100%", "0%")
+        ]
+        for (used, usedText, leftText) in cases {
+            // The other period holds another value, so a mix-up of the two would show.
+            for (fiveHour, weekly) in [(used, 7.0), (7.0, used)] {
+                let l = limit(primary: window(fiveHour, 300), secondary: window(weekly, 10_080))
+                let built = try XCTUnwrap(CodexLiveActivityPresentation.state(snapshot: snapshot(l), showFiveHour: true))
+                let stored = try JSONDecoder().decode(CodexLiveActivityAttributes.ContentState.self, from: JSONEncoder().encode(built))
+                XCTAssertEqual(stored, built)
+                XCTAssertEqual(stored.fiveHourUsedPercent, fiveHour)
+                XCTAssertEqual(stored.weeklyUsedPercent, weekly)
+                // A failed check marks the reading as old; its amount stays the same.
+                let failed = Date(timeIntervalSince1970: 1_999_999_500)
+                for (showsUsed, text, other) in [(true, "\(usedText) used", "7% used"), (false, "\(leftText) left", "93% left")] {
+                    let redrawn = stored.redrawn(showsUsedQuota: showsUsed, discreet: false, failedCheckStartedAt: failed)
+                    XCTAssertTrue(redrawn.isStale)
+                    XCTAssertEqual(amounts(redrawn), fiveHour == used ? [text, other] : [other, text], "\(used)")
+                }
+            }
+        }
+    }
+
+    func testActivityOfAnEarlierVersionFallsBackToItsFractions() throws {
+        let json = #"{"weeklyPercentLeft":68,"weeklyUsedFraction":0.32,"fiveHourPercentLeft":75,"fiveHourUsedFraction":0.254,"isStale":false}"#
+        let state = try JSONDecoder().decode(CodexLiveActivityAttributes.ContentState.self, from: Data(json.utf8))
+        XCTAssertNil(state.weeklyReportedUsedPercent)
+        XCTAssertNil(state.fiveHourReportedUsedPercent)
+        XCTAssertEqual(amounts(state), ["75% left", "68% left"])
+        XCTAssertEqual(amounts(state.redrawn(showsUsedQuota: true, discreet: false)), ["25% used", "32% used"])
+    }
+
     // MARK: Credits
 
     func testOnlyAPlainNumberIsReadAsACreditsBalance() {

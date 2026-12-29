@@ -25,6 +25,8 @@ public struct MonitoringQuotaRow: Equatable, Sendable, Identifiable {
     public var id: CodexQuotaPeriod { period }
     public let period: CodexQuotaPeriod
     public let name: String
+    /// "5h" / "Wk" for slots too narrow for the name.
+    public var shortName: String { period == .fiveHour ? "5h" : "Wk" }
     public let usedPercent: Double
     public let leftText: String
     public let resetStatus: CodexResetStatus
@@ -49,6 +51,27 @@ public struct MonitoringQuotaPresentation: Equatable, Sendable {
     public let level: CodexDiscreetLevel
 
     public var hasValue: Bool { !rows.isEmpty }
+
+    /// "Sample" or "Stale": what qualifies the reading, for layouts without a footer.
+    public var readingMark: String? {
+        if isPreview { return "Sample" }
+        return isStale && observedAt != nil ? "Stale" : nil
+    }
+
+    /// What the circular widget writes, or nil when it shows only a symbol: without a reading and in discreet mode.
+    public var circular: MonitoringCircularReading? {
+        guard !isDiscreet, let limiting else { return nil }
+        return .init(periodText: limiting.shortName, leftText: limiting.leftText,
+                     leftFraction: limiting.leftFraction, mark: readingMark)
+    }
+}
+
+/// The mark stands beside the period and never replaces it: "20%" alone does not say which allowance it is.
+public struct MonitoringCircularReading: Equatable, Sendable {
+    public let periodText: String
+    public let leftText: String
+    public let leftFraction: Double
+    public let mark: String?
 }
 
 public struct MonitoringAPIPresentation: Equatable, Sendable {

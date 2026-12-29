@@ -114,18 +114,17 @@ struct MonitoringHomeWidgetView: View {
 
     // MARK: Lock Screen (subscription only)
 
-    /// "Sample" or "Stale": what qualifies the reading, for layouts without a footer.
-    private var readingMark: String? {
-        if entry.snapshot.isPreview { return "Sample" }
-        return isStale && hasObservation ? "Stale" : nil
-    }
-
     @ViewBuilder private var circular: some View {
-        if !quota.isDiscreet, let row = quota.limiting {
-            Gauge(value: row.leftFraction) {
-                Text(readingMark ?? (row.period == .fiveHour ? "5h" : "Wk")).minimumScaleFactor(0.5)
+        if let reading = quota.circular {
+            Gauge(value: reading.leftFraction) {
+                Text(reading.periodText).minimumScaleFactor(0.5)
             } currentValueLabel: {
-                Text(row.leftText).minimumScaleFactor(0.5)
+                VStack(spacing: 0) {
+                    Text(reading.leftText)
+                    if let mark = reading.mark { Text(mark).font(.caption2.weight(.semibold)) }
+                }
+                .lineLimit(1)
+                .minimumScaleFactor(0.5)
             }
             .gaugeStyle(.accessoryCircular)
             .privacySensitive()
@@ -148,7 +147,7 @@ struct MonitoringHomeWidgetView: View {
                     Text("Quota unavailable").font(.headline).widgetAccentable()
                 }
                 Spacer(minLength: 0)
-                if let readingMark { Text(readingMark).font(.caption2.weight(.semibold)) }
+                if let mark = quota.readingMark { Text(mark).font(.caption2.weight(.semibold)) }
             }
             if let row = quota.limiting {
                 Text(quota.isDiscreet ? "\(row.name) · \(row.resetShortText)" : row.resetShortText).font(.caption)
@@ -161,7 +160,7 @@ struct MonitoringHomeWidgetView: View {
     }
 
     @ViewBuilder private var inline: some View {
-        let mark = readingMark.map { "\($0) · " } ?? ""
+        let mark = quota.readingMark.map { "\($0) · " } ?? ""
         if quota.isDiscreet {
             Label(mark + quota.level.title, systemImage: quota.level.systemImage)
         } else if let row = quota.limiting {

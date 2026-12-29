@@ -95,6 +95,39 @@ final class CodexWidgetDesignRenderTests: XCTestCase {
         return .init(snapshot: quota, quotaStale: stale, apiRemainingUSD: Decimal(string: "2.37"), apiUpdatedAt: capturedAt, apiStale: stale)
     }
 
+    /// Pictures of both periods at the same value, to compare period and freshness mark by eye.
+    func testCaptureCircularWidgetPeriods() async throws {
+        let environment = ProcessInfo.processInfo.environment
+        guard environment["HIG_DESIGN_CAPTURE"] == "1" || environment["HIG_DESIGN_RENDER_OUTPUT"] != nil else {
+            throw XCTSkip("Set HIG_DESIGN_CAPTURE=1 or HIG_DESIGN_RENDER_OUTPUT to capture widget design evidence.")
+        }
+        let output = environment["HIG_DESIGN_RENDER_OUTPUT"].map { URL(fileURLWithPath: $0, isDirectory: true) }
+        if let output { try FileManager.default.createDirectory(at: output, withIntermediateDirectories: true) }
+        let now = Date()
+        for (periodName, minutes) in [("5h", 300), ("weekly", 10_080)] {
+            for status in ["fresh", "stale", "reset-passed", "sample", "zero-stale", "discreet"] {
+                let window = CodexQuotaWindow(
+                    usedPercent: status == "zero-stale" ? 100 : 80, windowDurationMinutes: minutes,
+                    resetsAt: now.addingTimeInterval(status == "reset-passed" ? -60 : 7_200)
+                )
+                let quota = CodexSnapshot(
+                    capturedAt: now.addingTimeInterval(-120), executablePath: "Design fixture",
+                    account: .init(authType: "preview", email: nil, planType: nil),
+                    limits: [.init(id: "codex", rawLimitName: nil, bucket: .codex,
+                        primary: minutes == 300 ? window : nil, secondary: minutes == 300 ? nil : window, credits: nil)]
+                )
+                let value = MonitoringWidgetSnapshot(
+                    snapshot: quota, quotaStale: status.hasSuffix("stale"), isPreview: status == "sample", discreet: status == "discreet"
+                )
+                for (textName, textSize) in [("large", DynamicTypeSize.large), ("ax3", .accessibility3)] {
+                    let view = CodexWidgetDesignFixtures.home(snapshot: value, date: now, family: .accessoryCircular, showsAPI: false)
+                    try await attach(view, name: "codexex-widget-circular-\(periodName)-\(status)-\(textName)",
+                                     size: CGSize(width: 76, height: 76), textSize: textSize, output: output)
+                }
+            }
+        }
+    }
+
     private func activityState(stale: Bool, showsUsedQuota: Bool, now: Date) -> CodexLiveActivityAttributes.ContentState {
         .init(weeklyPercentLeft: 68, weeklyUsedFraction: 0.32, weeklyResetAt: now.addingTimeInterval(86_400),
             fiveHourPercentLeft: 80, fiveHourResetAt: now.addingTimeInterval(7_200), isStale: stale,
