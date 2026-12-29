@@ -61,9 +61,9 @@
       <MacroExpansion>
          <BuildableReference
             BuildableIdentifier = "primary"
-            BlueprintIdentifier = "86F920AA7003C4739DEA4777"
-            BuildableName = "CodexMeterCoreiOS.framework"
-            BlueprintName = "CodexMeterCoreiOS"
+            BlueprintIdentifier = "020196355A81BE664A68010B"
+            BuildableName = "CodexMeteriOS.app"
+            BlueprintName = "CodexMeteriOS"
             ReferencedContainer = "container:CodexMeter.xcodeproj">
          </BuildableReference>
       </MacroExpansion>
@@ -100,15 +100,18 @@
       debugDocumentVersioning = "YES"
       debugServiceExtension = "internal"
       allowLocationSimulation = "YES">
-      <MacroExpansion>
+      <BuildableProductRunnable
+         runnableDebuggingMode = "0">
          <BuildableReference
             BuildableIdentifier = "primary"
-            BlueprintIdentifier = "86F920AA7003C4739DEA4777"
-            BuildableName = "CodexMeterCoreiOS.framework"
-            BlueprintName = "CodexMeterCoreiOS"
+            BlueprintIdentifier = "020196355A81BE664A68010B"
+            BuildableName = "CodexMeteriOS.app"
+            BlueprintName = "CodexMeteriOS"
             ReferencedContainer = "container:CodexMeter.xcodeproj">
          </BuildableReference>
-      </MacroExpansion>
+      </BuildableProductRunnable>
+      <CommandLineArguments>
+      </CommandLineArguments>
    </LaunchAction>
    <ProfileAction
       buildConfiguration = "Release"
@@ -116,15 +119,16 @@
       savedToolIdentifier = ""
       useCustomWorkingDirectory = "NO"
       debugDocumentVersioning = "YES">
-      <MacroExpansion>
+      <BuildableProductRunnable
+         runnableDebuggingMode = "0">
          <BuildableReference
             BuildableIdentifier = "primary"
-            BlueprintIdentifier = "86F920AA7003C4739DEA4777"
-            BuildableName = "CodexMeterCoreiOS.framework"
-            BlueprintName = "CodexMeterCoreiOS"
+            BlueprintIdentifier = "020196355A81BE664A68010B"
+            BuildableName = "CodexMeteriOS.app"
+            BlueprintName = "CodexMeteriOS"
             ReferencedContainer = "container:CodexMeter.xcodeproj">
          </BuildableReference>
-      </MacroExpansion>
+      </BuildableProductRunnable>
    </ProfileAction>
    <AnalyzeAction
       buildConfiguration = "Debug">

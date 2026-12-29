@@ -74,11 +74,16 @@ grep -Eq 'CURRENT_PROJECT_VERSION: [1-9][0-9]*' project.yml || fail "missing pos
 # Run and Profile must name the app. A scheme without it leaves the executable to each person's own choice.
 python3 - <<'PY'
 import xml.etree.ElementTree as ET
-for scheme in ("CodexMeterApp", "CodexMeteriOS"):
+for scheme, app in (
+    ("CodexMeterApp", "CodexMeterApp"),
+    ("CodexMeteriOS", "CodexMeteriOS"),
+    ("CodexMeteriOSDesignReview", "CodexMeteriOS"),
+    ("CodexMeteriOSStoreScreens", "CodexMeteriOS"),
+):
     root = ET.parse(f"CodexMeter.xcodeproj/xcshareddata/xcschemes/{scheme}.xcscheme").getroot()
     for action in ("LaunchAction", "ProfileAction"):
         target = root.find(f"{action}/BuildableProductRunnable/BuildableReference")
-        if target is None or target.get("BlueprintName") != scheme:
+        if target is None or target.get("BlueprintName") != app:
             raise SystemExit(f"release-smoke: {scheme} {action} does not run the app; check project.yml and regenerate the Xcode project")
 PY
 release_version="$(sed -nE 's/^ *MARKETING_VERSION: ([0-9.]+).*/\1/p' project.yml | head -n 1)"
