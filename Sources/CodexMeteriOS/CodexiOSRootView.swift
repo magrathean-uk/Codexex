@@ -607,13 +607,11 @@ private struct CodexiOSHistoryCard: View {
                     forecastRows(view, availability: availability, now: now)
                 }
             case .monthly:
-                VStack(alignment: .leading, spacing: 4) {
-                    if let month = view.monthly {
+                if let month = view.monthly {
+                    VStack(alignment: .leading, spacing: 4) {
                         chip("Highest day", CodexQuotaPercentFormatter.labeledText(usedPercent: month.peakPercent, direction: .used))
                         chip("Avg daily peak", CodexQuotaPercentFormatter.text(usedPercent: month.averageDailyPeakPercent, direction: .used))
                         chip("Observed", "\(month.dayCount) of 30 days")
-                    } else {
-                        chip("Data", "No weekly readings in 30 days")
                     }
                 }
             }
