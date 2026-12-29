@@ -316,6 +316,16 @@ enum CodexUsageHistoryAnalytics {
             case .weekly: weekly
             }
         }
+
+        /// Whether the newest reading that `now` has reached names a weekly reset. One with a 5-hour
+        /// window alone does not.
+        func newestReadingNamesWeeklyReset(at now: Date) -> Bool {
+            guard let latestWeekly = weekly.last(where: { $0.date <= now }), latestWeekly.resetsAt != nil else {
+                return false
+            }
+            let latestFiveHour = fiveHour.last { $0.date <= now }
+            return latestFiveHour.map { $0.date <= latestWeekly.date } ?? true
+        }
     }
 
     /// Counts of the expensive steps, for tests. Read deltas, never absolute values.
@@ -621,9 +631,8 @@ enum CodexUsageHistoryAnalytics {
 
     /// With `expectedResetAt` (the active account's current reset) or `now`, a latest stored cycle
     /// that does not match or has already ended yields no projection instead of an old one. The same
-    /// goes for a current reading without a reset: an earlier reading's reset says nothing about it.
-    /// Without `expectedResetAt` that is the newest stored reading, or the check itself when
-    /// `currentResetIsMissing`. Readings later than `now` do not count.
+    /// goes for a current reading without a reset (`currentResetIsMissing`): the reset of an earlier
+    /// reading says nothing about it. Readings later than `now` do not count.
     static func forecast(
         prepared: PreparedHistory,
         series: CodexUsageHistorySeries,
@@ -638,13 +647,11 @@ enum CodexUsageHistoryAnalytics {
         if let latestReset = observations.last?.resetsAt {
             let mismatched = expectedResetAt.map { resetTimesMatch(latestReset, $0) == false } ?? false
             let ended = now.map { latestReset <= $0 } ?? false
-            let lacksReset = currentResetIsMissing
-                || (expectedResetAt == nil && allObservations.last?.resetsAt == nil)
-            if mismatched || ended || lacksReset {
+            if mismatched || ended || currentResetIsMissing {
                 return noCurrentCycleForecast(
                     currentPercent: nil,
                     resetAt: expectedResetAt,
-                    resetPassed: ended && !mismatched && !lacksReset,
+                    resetPassed: ended && !mismatched && !currentResetIsMissing,
                     modelReadiness: modelReadiness
                 )
             }
@@ -1770,7 +1777,9 @@ final class CodexHistoryViewCache {
             prepared: prepared,
             series: .weekly,
             expectedResetAt: inputs.expectedResetAt,
-            currentResetIsMissing: inputs.hasCurrentReading && inputs.expectedResetAt == nil,
+            // Before the first check the newest stored reading is the current one.
+            currentResetIsMissing: inputs.expectedResetAt == nil
+                && (inputs.hasCurrentReading || prepared.newestReadingNamesWeeklyReset(at: now) == false),
             now: now
         )
         let domain = CodexUsageHistoryAnalytics.trailingDomain(now: now, calendar: calendar)

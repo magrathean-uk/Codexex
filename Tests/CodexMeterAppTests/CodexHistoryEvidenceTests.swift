@@ -41,10 +41,11 @@ final class CodexHistoryEvidenceTests: XCTestCase {
         weeklyReset: Date?,
         email: String = "a@example.test",
         fiveHourUsed: Double = 10,
-        namesFiveHourReset: Bool = true
+        namesFiveHourReset: Bool = true,
+        checkedAt: Date? = nil
     ) -> CodexSnapshot {
         CodexSnapshot(
-            capturedAt: now,
+            capturedAt: checkedAt ?? now,
             executablePath: "test",
             account: CodexAccount(authType: "chatGPT", email: email, planType: "pro"),
             limits: [
@@ -481,32 +482,27 @@ final class CodexHistoryEvidenceTests: XCTestCase {
             let samples = quietWeek(ahead: ahead, reset: reset, scope: scopes[0])
                 + quietWeek(ahead: ahead, reset: reset, scope: scopes[1]).dropLast()
             for (email, scope) in zip(emails, scopes) {
-                let reading = snapshot(weeklyUsed: 0, weeklyReset: reset, email: email)
                 var state = CodexDashboardState()
-                state.applySnapshot(
-                    reading,
-                    historyState: CodexHistoryRepositoryState(samples: samples, forecastSamples: samples, insights: nil)
-                )
-                state.refreshInsights(now: now)
-                func check(_ insights: CodexUsageInsights?, isFull: Bool, _ moment: String) throws {
-                    let insights = try XCTUnwrap(insights)
+                func check(at checkedAt: Date, isFull: Bool, _ moment: String) throws {
+                    let reading = snapshot(weeklyUsed: 0, weeklyReset: reset, email: email, checkedAt: checkedAt)
+                    state.applySnapshot(
+                        reading,
+                        historyState: CodexHistoryRepositoryState(samples: samples, forecastSamples: samples, insights: nil)
+                    )
+                    state.refreshInsights(now: checkedAt)
+                    let insights = try XCTUnwrap(state.usageInsights)
                     let notices = CodexQuotaNotificationPlanner.plan(
-                        snapshot: reading, insights: insights, preferences: .enabled, receipts: .empty, now: now
+                        snapshot: reading, insights: insights, preferences: .enabled, receipts: .empty, now: checkedAt
                     ).notifications.map(\.kind)
                     XCTAssertEqual(insights.weeklyPace.isUsedUp, isFull, "\(moment) \(email) \(ahead)")
                     XCTAssertEqual(insights.weeklyPace.isMeasuredZeroPressure, !isFull, "\(moment) \(email) \(ahead)")
                     XCTAssertEqual(notices, isFull ? [.weeklyForecastRisk] : [], "\(moment) \(email) \(ahead)")
                 }
 
-                try check(state.usageInsights, isFull: scope == scopes[0] && ahead <= 0, "now")
+                try check(at: now, isFull: scope == scopes[0] && ahead <= 0, "now")
                 XCTAssertEqual(state.usageHistory, samples, "a reading that waits stays stored")
-                // The clock has caught up with every reading.
-                try check(
-                    CodexUsageHistoryAnalytics.insights(
-                        snapshot: reading, samples: samples, now: now.addingTimeInterval(max(ahead, 0))
-                    ),
-                    isFull: scope == scopes[0], "later"
-                )
+                // The next check comes when the clock has caught up with every reading.
+                try check(at: now.addingTimeInterval(max(ahead, 0)), isFull: scope == scopes[0], "later")
             }
         }
     }
@@ -538,6 +534,27 @@ final class CodexHistoryEvidenceTests: XCTestCase {
             // The other account has no such reading.
             XCTAssertTrue(view(Array(samples.dropLast()), scope: "b", at: caughtUp).weeklyForecast.isMeasuredZeroPressure)
         }
+    }
+
+    func testTheChartCatchesUpWithAReadingOfOneWindowAlone() {
+        let reset = now.addingTimeInterval(4 * 86_400)
+        let quiet = quietWeek(ahead: 0, reset: reset).dropLast()
+        let weeklyAlone = sample(daysAgo: -120 / 86_400, weekly: 60, weeklyReset: reset)
+        let fiveHourAlone = sample(daysAgo: -120 / 86_400, weekly: nil, fiveHour: 70)
+        func latest(_ added: CodexUsageHistorySample) -> [[Double?]] {
+            let cache = CodexHistoryViewCache()
+            return [0.0, 120].map { seconds in
+                let chart = cache.view(.init(
+                    samples: quiet + [added], mode: .dailyPeaks, showFiveHour: true,
+                    expectedResetAt: reset, hasCurrentReading: true,
+                    now: now.addingTimeInterval(seconds), calendar: calendar
+                )).chart
+                return [chart.latestWeekly?.usedPercent, chart.latestFiveHour?.usedPercent]
+            }
+        }
+
+        XCTAssertEqual(latest(weeklyAlone), [[0, 1], [60, 1]])
+        XCTAssertEqual(latest(fiveHourAlone), [[0, 1], [0, 70]])
     }
 
     func testAReadingAheadOfTheClockDoesNotHideThatTheWeekEnds() {
@@ -610,7 +627,9 @@ final class CodexHistoryEvidenceTests: XCTestCase {
                 view(withoutReset, reset: nil, checked: true),
                 view(withoutReset, reset: nil, checked: false),
                 // The check has no reset and its reading was not stored.
-                view(earlier, reset: nil, checked: true)
+                view(earlier, reset: nil, checked: true),
+                // The newest reading has no weekly window at all.
+                view(earlier + [sample(daysAgo: 0, weekly: nil, fiveHour: 10)], reset: nil, checked: false)
             ]
             for model in unsupported {
                 XCTAssertNotEqual(headline(model), claim)
@@ -623,6 +642,11 @@ final class CodexHistoryEvidenceTests: XCTestCase {
                 snapshot: snapshot(weeklyUsed: used, weeklyReset: nil), samples: withoutReset, now: now
             ))
             XCTAssertNil(dashboard.weeklyPace.projectedPercentAtReset, "the card and the dashboard agree")
+
+            // Nor does the end of an earlier week say that the reset of this reading has passed.
+            let ended = [3.0, 2].map { sample(daysAgo: $0, weekly: used, weeklyReset: now.addingTimeInterval(-3_600)) }
+            XCTAssertEqual(view(ended, reset: nil, checked: true).weeklyForecast.message, "Need reset data")
+            XCTAssertEqual(view(ended, reset: nil, checked: false).weeklyForecast.message, "Reset passed · check again")
 
             // Another account with a reset of its own keeps its claim.
             XCTAssertEqual(headline(view(earlier, scope: "b", reset: reset, checked: true)), claim)
