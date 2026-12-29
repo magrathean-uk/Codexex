@@ -145,7 +145,7 @@ final class StatusBarLabelTests: XCTestCase {
             let now = SyntheticSnapshots.now.addingTimeInterval(hoursLater * 3600)
             let probe = CheckProbe()
             let model = makeIsolatedModel(
-                service: ProbedCheckService(probe: probe), provider: QueuedLocalUsageProvider(),
+                service: ProbedCheckService(probe: probe), provider: IdleLocalUsageProvider(),
                 clock: CodexMenuBarClock(now: { now }, sleep: { _ in throw CancellationError() }))
             probe.model = model
             await model.refreshNow(manual: true)
@@ -207,7 +207,7 @@ final class StatusBarLabelTests: XCTestCase {
             },
             load: { OpenAIAPICredential(key: "sess-test-fixture", kind: .billingSession) },
             persist: { _ in }, delete: {}, loadConsent: { true }, persistConsent: { _ in }, clock: { checkedAt })
-        let model = makeIsolatedModel(provider: QueuedLocalUsageProvider(), apiMonitor: monitor)
+        let model = makeIsolatedModel(provider: IdleLocalUsageProvider(), apiMonitor: monitor)
         await model.refreshNow(manual: true)
         await monitor.waitForPendingRequest()
         let deadline = checkedAt.addingTimeInterval(model.quotaFreshness.ageLimit)
@@ -236,7 +236,7 @@ final class StatusBarLabelTests: XCTestCase {
                 },
                 load: { OpenAIAPICredential(key: "sess-test-fixture", kind: .billingSession) },
                 persist: { _ in }, delete: {}, loadConsent: { true }, persistConsent: { _ in })
-            let model = makeIsolatedModel(provider: QueuedLocalUsageProvider(), apiMonitor: monitor)
+            let model = makeIsolatedModel(provider: IdleLocalUsageProvider(), apiMonitor: monitor)
             await model.refreshNow(manual: true)
             await monitor.waitForPendingRequest()
 

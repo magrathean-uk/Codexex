@@ -13,7 +13,7 @@ final class CodexMenuBarModelRecoveryTests: XCTestCase {
         let settings = CodexAppSettingsStore(defaults: defaults)
         settings.setAutoRefreshEnabled(false)
         func model(_ service: RecoveryService) -> CodexMenuBarModel {
-            makeIsolatedModel(service: service, provider: QueuedLocalUsageProvider(), suite: suite,
+            makeIsolatedModel(service: service, provider: IdleLocalUsageProvider(), suite: suite,
                               settingsStore: settings, deviceAuthPollingConfiguration: Self.fast)
         }
         let first = model(RecoveryService([.reading("a@example.invalid", 40)]))
@@ -44,7 +44,7 @@ final class CodexMenuBarModelRecoveryTests: XCTestCase {
         let settings = CodexAppSettingsStore(defaults: defaults)
         settings.setRefreshIntervalSeconds(3_600)
         let service = RecoveryService([.reading("a@example.invalid", 40), .offline, .offline])
-        let model = makeIsolatedModel(service: service, provider: QueuedLocalUsageProvider(), suite: suite,
+        let model = makeIsolatedModel(service: service, provider: IdleLocalUsageProvider(), suite: suite,
                                       settingsStore: settings, clock: clock.clock)
         await model.start()
         try await waitUntil { clock.sleeps.contains(3_600) }
@@ -60,7 +60,7 @@ final class CodexMenuBarModelRecoveryTests: XCTestCase {
         let defaults = try XCTUnwrap(UserDefaults(suiteName: "ModelRecovery.\(suite)"))
         defer { defaults.removePersistentDomain(forName: "ModelRecovery.\(suite)") }
         let settings = CodexAppSettingsStore(defaults: defaults)
-        let provider = QueuedLocalUsageProvider()
+        let provider = makeQueuedProvider()
         let model = makeIsolatedModel(service: RecoveryService([.offline]), provider: provider, suite: suite,
                                       settingsStore: settings)
         model.stopReadingLocalSessions()
@@ -83,7 +83,7 @@ final class CodexMenuBarModelRecoveryTests: XCTestCase {
     func testADeadCodeDoesNotStopAutomaticChecks() async throws {
         let service = RecoveryService([.reading("a@example.invalid", 40)])
         let model = makeIsolatedModel(
-            service: service, provider: QueuedLocalUsageProvider(),
+            service: service, provider: IdleLocalUsageProvider(),
             deviceAuthPollingConfiguration: .init(intervalSeconds: 1, timeoutSeconds: 0.05, requestTimeoutSeconds: 1),
             openURL: { _ in false })
         model.enablePreviewMode()

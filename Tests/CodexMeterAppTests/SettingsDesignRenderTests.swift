@@ -11,7 +11,7 @@ final class SettingsDesignRenderTests: XCTestCase {
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
         let model = makeIsolatedModel(
-            provider: QueuedLocalUsageProvider(), settingsStore: CodexAppSettingsStore(defaults: defaults))
+            provider: makeQueuedProvider(), settingsStore: CodexAppSettingsStore(defaults: defaults))
         model.apiMonitor.setPreview(true)
         for appearance in [CodexAppearanceMode.light, .dark] {
             model.setAppearanceMode(appearance)

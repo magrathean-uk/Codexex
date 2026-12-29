@@ -10,7 +10,7 @@ final class MacLifecycleAndSourceTests: XCTestCase {
     // MARK: #30 local activity follows its folder
 
     func testSwitchingFolderNeverShowsPreviousFoldersCoverage() async throws {
-        let provider = QueuedLocalUsageProvider()
+        let provider = makeQueuedProvider()
         let model = makeIsolatedModel(provider: provider)
         model.setCodexSessionsPath(LocalUsageFixtures.folderA)
         try await waitUntil { await provider.startedCount == 1 }
@@ -30,7 +30,7 @@ final class MacLifecycleAndSourceTests: XCTestCase {
     }
 
     func testLateScanForOldFolderCannotOverwriteCurrentSelection() async throws {
-        let provider = QueuedLocalUsageProvider()
+        let provider = makeQueuedProvider()
         let model = makeIsolatedModel(provider: provider)
         model.setCodexSessionsPath(LocalUsageFixtures.folderA)
         try await waitUntil { await provider.startedCount == 1 }
@@ -45,7 +45,7 @@ final class MacLifecycleAndSourceTests: XCTestCase {
     }
 
     func testRunningScanCannotWriteUnderSampleData() async throws {
-        let provider = QueuedLocalUsageProvider()
+        let provider = makeQueuedProvider()
         let model = makeIsolatedModel(provider: provider)
         model.setCodexSessionsPath(LocalUsageFixtures.folderA)
         try await waitUntil { await provider.startedCount == 1 }
@@ -63,7 +63,7 @@ final class MacLifecycleAndSourceTests: XCTestCase {
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
         let store = CodexAppSettingsStore(defaults: defaults)
-        let provider = QueuedLocalUsageProvider()
+        let provider = makeQueuedProvider()
         let model = makeIsolatedModel(provider: provider, settingsStore: store)
         model.setCodexSessionsPath(LocalUsageFixtures.folderA)
         try await waitUntil { await provider.startedCount == 1 }
@@ -90,10 +90,36 @@ final class MacLifecycleAndSourceTests: XCTestCase {
         try await waitUntil { await provider.startedCount == 2 }
     }
 
+    func testScansThatATestHoldsAnswerLateAndEndWithIt() async throws {
+        let provider = makeQueuedProvider()
+        let scans = (0..<3).map { _ in Task { await provider.fetchLocalUsageSummary() } }
+        try await waitUntil { await provider.heldCount == 3 }
+
+        // A cancel alone releases none, because a real scan can still answer after it.
+        for scan in scans { scan.cancel() }
+        for _ in 0..<20 { await Task.yield() }
+        let heldAfterCancel = await provider.heldCount
+        XCTAssertEqual(heldAfterCancel, 3)
+        await provider.finish(1, with: .unavailable("late"))
+        let heldAfterOneAnswer = await provider.heldCount
+        XCTAssertEqual(heldAfterOneAnswer, 2)
+
+        // This is what the end of a test does, whether it passed, failed or threw.
+        await provider.drain()
+        var answers: [CodexLocalUsageFetchResult] = []
+        for scan in scans { answers.append(await scan.value) }
+        XCTAssertEqual(answers.filter { $0 == .unavailable("late") }.count, 1)
+        XCTAssertEqual(answers.filter { $0 == IdleLocalUsageProvider.result }.count, 2)
+        let later = await provider.fetchLocalUsageSummary()
+        XCTAssertEqual(later, IdleLocalUsageProvider.result)
+        let heldAtTheEnd = await provider.heldCount
+        XCTAssertEqual(heldAtTheEnd, 0)
+    }
+
     // MARK: menu bar state
 
     func testSampleDataIsNamedInTheTitleTooltipAndVoiceOverValue() {
-        let model = makeIsolatedModel(provider: QueuedLocalUsageProvider())
+        let model = makeIsolatedModel(provider: IdleLocalUsageProvider())
         model.enablePreviewMode()
         let state = CodexStatusItemViewState(model: model)
         XCTAssertTrue(state.title.hasPrefix("Sample "), state.title)
@@ -102,14 +128,14 @@ final class MacLifecycleAndSourceTests: XCTestCase {
     }
 
     func testVoiceOverSaysLiveOnlyForAReading() async {
-        let model = makeIsolatedModel(provider: QueuedLocalUsageProvider())
+        let model = makeIsolatedModel(provider: IdleLocalUsageProvider())
         XCTAssertTrue(CodexStatusItemViewState(model: model).accessibilityValue.hasSuffix(", No reading"))
         await model.refreshNow(manual: true)
         XCTAssertTrue(CodexStatusItemViewState(model: model).accessibilityValue.hasSuffix(", Not signed in"))
 
         let connected = makeIsolatedModel(
             service: ScriptedService(snapshot: SyntheticSnapshots.snapshot()),
-            provider: QueuedLocalUsageProvider())
+            provider: IdleLocalUsageProvider())
         await connected.refreshNow(manual: true)
         XCTAssertEqual(CodexStatusItemViewState(model: connected).sourceStatus, "Live")
     }
@@ -117,7 +143,7 @@ final class MacLifecycleAndSourceTests: XCTestCase {
     func testVoiceOverNamesAnAPIConnectionWithoutABalance() async {
         for (isAccepted, status) in [(false, "Not verified"), (true, "Verified")] {
             let monitor = makeIsolatedAPIMonitor(savedKey: true, isAccepted: isAccepted)
-            let model = makeIsolatedModel(provider: QueuedLocalUsageProvider(), apiMonitor: monitor)
+            let model = makeIsolatedModel(provider: IdleLocalUsageProvider(), apiMonitor: monitor)
             await model.refreshNow(manual: true)
             await monitor.waitForPendingRequest()
             XCTAssertEqual(CodexStatusItemViewState(model: model).sourceStatus, status)
@@ -136,7 +162,7 @@ final class MacLifecycleAndSourceTests: XCTestCase {
         let delivery = PromptingNotificationDelivery()
         let model = makeIsolatedModel(
             service: ScriptedService(snapshot: SyntheticSnapshots.snapshot()),
-            provider: QueuedLocalUsageProvider(), settingsStore: store, notificationDelivery: delivery)
+            provider: IdleLocalUsageProvider(), settingsStore: store, notificationDelivery: delivery)
 
         await model.refreshNow(manual: true)
         XCTAssertEqual(delivery.removalCount, 1, "another account is signed in")
@@ -158,7 +184,7 @@ final class MacLifecycleAndSourceTests: XCTestCase {
             store.setQuotaNotificationsEnabled(alertsAreOn)
             let delivery = PromptingNotificationDelivery()
             let model = makeIsolatedModel(
-                provider: QueuedLocalUsageProvider(), settingsStore: store, notificationDelivery: delivery)
+                provider: IdleLocalUsageProvider(), settingsStore: store, notificationDelivery: delivery)
 
             await model.start()
             try await waitUntil { delivery.requests == [alertsAreOn] }
@@ -168,7 +194,7 @@ final class MacLifecycleAndSourceTests: XCTestCase {
 
     func testActivationReadsThePermissionExceptWhileThePromptIsOpen() async throws {
         let delivery = PromptingNotificationDelivery()
-        let model = makeIsolatedModel(provider: QueuedLocalUsageProvider(), notificationDelivery: delivery)
+        let model = makeIsolatedModel(provider: IdleLocalUsageProvider(), notificationDelivery: delivery)
         model.setQuotaNotificationsEnabled(true)
         try await waitUntil { delivery.requests == [true] }
         XCTAssertTrue(model.isRequestingNotificationPermission)
@@ -285,7 +311,7 @@ final class MacLifecycleAndSourceTests: XCTestCase {
 
     func testResetStopsRefreshesAndCancelResumesThem() async throws {
         let sleeps = OSAllocatedUnfairLock(initialState: [TimeInterval]())
-        let provider = QueuedLocalUsageProvider()
+        let provider = makeQueuedProvider()
         let model = makeIsolatedModel(
             service: ScriptedService(snapshot: SyntheticSnapshots.snapshot()),
             provider: provider,
@@ -323,7 +349,7 @@ final class MacLifecycleAndSourceTests: XCTestCase {
             persist: { _ in }, delete: {}, loadConsent: { false }, persistConsent: { _ in })
         let model = makeIsolatedModel(
             service: ScriptedService(snapshot: SyntheticSnapshots.snapshot()),
-            provider: QueuedLocalUsageProvider(), settingsStore: store, apiMonitor: monitor)
+            provider: IdleLocalUsageProvider(), settingsStore: store, apiMonitor: monitor)
         await model.refreshNow(manual: true)
         XCTAssertTrue(model.isSignedIn)
 
@@ -342,7 +368,7 @@ final class MacLifecycleAndSourceTests: XCTestCase {
     func testFinishedResetClearsPresentationAndKeepsUpdatesStopped() async {
         let model = makeIsolatedModel(
             service: ScriptedService(snapshot: SyntheticSnapshots.snapshot()),
-            provider: QueuedLocalUsageProvider())
+            provider: IdleLocalUsageProvider())
         await model.refreshNow(manual: true)
         XCTAssertNotNil(model.snapshot)
 
@@ -372,7 +398,7 @@ final class MacLifecycleAndSourceTests: XCTestCase {
     // MARK: #25 setup completes only on a confirmed connection or a deliberate sample
 
     func testFailedSignInStartLeavesSetupIncompleteAndResumable() async throws {
-        let model = makeIsolatedModel(provider: QueuedLocalUsageProvider())
+        let model = makeIsolatedModel(provider: IdleLocalUsageProvider())
         XCTAssertFalse(model.hasCompletedOnboarding)
         model.startChatGPTSignIn()
         try await waitUntil { model.lastError != nil }
@@ -381,7 +407,7 @@ final class MacLifecycleAndSourceTests: XCTestCase {
     }
 
     func testCancellingBeforeACodeLeavesSetupIncomplete() {
-        let model = makeIsolatedModel(provider: QueuedLocalUsageProvider())
+        let model = makeIsolatedModel(provider: IdleLocalUsageProvider())
         model.cancelPendingChatGPTSignIn()
         XCTAssertFalse(model.hasCompletedOnboarding)
     }
@@ -389,31 +415,31 @@ final class MacLifecycleAndSourceTests: XCTestCase {
     func testConfirmedConnectionAndSampleChoiceCompleteSetup() async {
         let connected = makeIsolatedModel(
             service: ScriptedService(snapshot: SyntheticSnapshots.snapshot()),
-            provider: QueuedLocalUsageProvider())
+            provider: IdleLocalUsageProvider())
         await connected.refreshNow(manual: true)
         XCTAssertTrue(connected.hasCompletedOnboarding)
 
-        let sample = makeIsolatedModel(provider: QueuedLocalUsageProvider())
+        let sample = makeIsolatedModel(provider: IdleLocalUsageProvider())
         sample.enablePreviewMode()
         XCTAssertTrue(sample.hasCompletedOnboarding)
     }
 
     func testSavedAPIKeyCountsAsFinishedSetup() {
-        XCTAssertTrue(makeIsolatedModel(provider: QueuedLocalUsageProvider()).needsSetup)
+        XCTAssertTrue(makeIsolatedModel(provider: IdleLocalUsageProvider()).needsSetup)
         let connected = makeIsolatedModel(
-            provider: QueuedLocalUsageProvider(), apiMonitor: makeIsolatedAPIMonitor(savedKey: true))
+            provider: IdleLocalUsageProvider(), apiMonitor: makeIsolatedAPIMonitor(savedKey: true))
         XCTAssertFalse(connected.needsSetup)
     }
 
     func testUnresolvedStateNeverReadsLive() {
-        let model = makeIsolatedModel(provider: QueuedLocalUsageProvider())
+        let model = makeIsolatedModel(provider: IdleLocalUsageProvider())
         XCTAssertNotEqual(model.designStateBadgeKind, .live)
     }
 
     func testConnectedSettingsNamesIdentityOnceThenPlan() async {
         let model = makeIsolatedModel(
             service: ScriptedService(snapshot: SyntheticSnapshots.snapshot()),
-            provider: QueuedLocalUsageProvider())
+            provider: IdleLocalUsageProvider())
         await model.refreshNow(manual: true)
         XCTAssertEqual(model.accountHeadline, "person@synthetic.invalid")
         XCTAssertEqual(model.connectedPlanText, "Plus plan")
@@ -426,7 +452,7 @@ final class MacLifecycleAndSourceTests: XCTestCase {
         let model = makeIsolatedModel(
             service: ScriptedService(snapshot: SyntheticSnapshots.snapshot(
                 fiveHourUsed: 0, fiveHourReset: nil, weeklyUsed: 40)),
-            provider: QueuedLocalUsageProvider())
+            provider: IdleLocalUsageProvider())
         await model.refreshNow(manual: true)
         let report = model.diagnosticsReport(now: SyntheticSnapshots.now.addingTimeInterval(600))
 
@@ -443,14 +469,14 @@ final class MacLifecycleAndSourceTests: XCTestCase {
     func testDiagnosticsMarksMissingWindowUnavailableNotZero() async {
         let model = makeIsolatedModel(
             service: ScriptedService(snapshot: SyntheticSnapshots.snapshot(fiveHourUsed: nil)),
-            provider: QueuedLocalUsageProvider())
+            provider: IdleLocalUsageProvider())
         await model.refreshNow(manual: true)
         let report = model.diagnosticsReport(now: SyntheticSnapshots.now)
         XCTAssertTrue(report.contains("5-hour: unavailable"), report)
     }
 
     func testDiagnosticsOmitsLocalNamesPathsAndEmail() async throws {
-        let provider = QueuedLocalUsageProvider()
+        let provider = makeQueuedProvider()
         let model = makeIsolatedModel(
             service: ScriptedService(snapshot: SyntheticSnapshots.snapshot()), provider: provider)
         model.setCodexSessionsPath(LocalUsageFixtures.folderA)
@@ -471,7 +497,7 @@ final class MacLifecycleAndSourceTests: XCTestCase {
     }
 
     func testDiagnosticsWithoutAnyReadingSaysUnavailableAndNone() {
-        let model = makeIsolatedModel(provider: QueuedLocalUsageProvider())
+        let model = makeIsolatedModel(provider: IdleLocalUsageProvider())
         let report = model.diagnosticsReport(now: SyntheticSnapshots.now)
         XCTAssertTrue(report.contains("Latest reading: none yet"))
         XCTAssertTrue(report.contains("No allowance reading unavailable"))
@@ -479,7 +505,7 @@ final class MacLifecycleAndSourceTests: XCTestCase {
     }
 
     func testCopyReportsSuccessAndFailureInline() {
-        let model = makeIsolatedModel(provider: QueuedLocalUsageProvider())
+        let model = makeIsolatedModel(provider: IdleLocalUsageProvider())
         var copied: String?
         model.copyDiagnosticsReport(write: { copied = $0; return true })
         XCTAssertEqual(model.diagnosticsStatusMessage, "Copied to the clipboard.")
