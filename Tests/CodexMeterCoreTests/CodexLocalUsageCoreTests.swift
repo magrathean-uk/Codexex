@@ -327,6 +327,38 @@ final class CodexLocalUsageCoreTests: XCTestCase {
         XCTAssertEqual(summary.contextWindowPercent ?? -1, 50, accuracy: 0.001)
     }
 
+    func testContextWindowPressureIsTheNewestReportedValueInEveryRowOrder() {
+        let now = Date(timeIntervalSince1970: 1_778_095_200)
+        func percent(of entries: [CodexLocalUsageEntry]) -> Double? {
+            CodexLocalUsageAggregator.snapshot(
+                entries: entries,
+                dataPath: "/Users/me/.codex/sessions",
+                capturedAt: now
+            ).contextWindowPercent
+        }
+
+        let missing = contextEntry(at: now.addingTimeInterval(-60), percent: nil)
+        for newest in [50.0, 0] {
+            let rows = [
+                contextEntry(at: now.addingTimeInterval(-600), percent: 75),
+                contextEntry(at: now.addingTimeInterval(-300), percent: newest),
+                missing
+            ]
+            for order in [[0, 1, 2], [0, 2, 1], [1, 0, 2], [1, 2, 0], [2, 0, 1], [2, 1, 0]] {
+                XCTAssertEqual(percent(of: order.map { rows[$0] }), newest, "\(newest) in order \(order)")
+            }
+        }
+
+        // An unavailable value is not zero.
+        let day: TimeInterval = 24 * 60 * 60
+        let agedOut = contextEntry(at: now.addingTimeInterval(-day - 1), percent: 75)
+        XCTAssertNil(percent(of: []))
+        XCTAssertNil(percent(of: [missing]))
+        XCTAssertNil(percent(of: [agedOut]))
+        XCTAssertNil(percent(of: [agedOut, missing]))
+        XCTAssertEqual(percent(of: [contextEntry(at: now.addingTimeInterval(-day), percent: 75)]), 75)
+    }
+
     func testAggregatorMarksPartialAttributionWhenLocalContextIsMissing() {
         let now = Date(timeIntervalSince1970: 1_778_095_200)
         let entries = [
@@ -654,17 +686,26 @@ final class CodexLocalUsageCoreTests: XCTestCase {
         {"timestamp":"2026-05-06T09:01:10.000Z","type":"event_msg","payload":{"type":"token_count","info":{"last_token_usage":{"input_tokens":42,"cached_input_tokens":0,"output_tokens":0,"reasoning_output_tokens":0,"total_tokens":42}}}}
         """.utf8)
         try payload.write(to: root.appending(path: "session.jsonl"))
+        // The scan stops inside the second line, after both texts that must stay out of the index.
+        let secondLineStart = try XCTUnwrap(payload.firstIndex(of: 0x0A)) + 1
+        let cut = try XCTUnwrap(payload.range(of: Data(sentinel.utf8))).upperBound
+        let pendingText = String(decoding: payload[secondLineStart..<cut], as: UTF8.self)
+        XCTAssertTrue(pendingText.contains(sentinel))
+        XCTAssertTrue(pendingText.contains("response_item"))
+        XCTAssertFalse(pendingText.contains("\n"))
 
         let partial = try CodexLocalUsageDirectoryReader.incrementalSummary(
             in: root,
             previous: nil,
             maximumFiles: 1,
-            maximumBytes: 160
+            maximumBytes: UInt64(cut)
         )
         let encoded = try JSONEncoder().encode(partial.index)
         let serialized = String(decoding: encoded, as: UTF8.self)
 
-        XCTAssertGreaterThan(partial.index.parserStates.values.first?.pendingLineByteCount ?? 0, 0)
+        XCTAssertEqual(partial.summary.coverage.bytesRead, UInt64(cut))
+        XCTAssertEqual(partial.index.files.values.first?.size, UInt64(secondLineStart))
+        XCTAssertEqual(partial.index.parserStates.values.first?.pendingLineByteCount, cut - secondLineStart)
         XCTAssertFalse(serialized.contains(sentinel))
         XCTAssertFalse(serialized.contains("response_item"))
     }
@@ -750,46 +791,72 @@ final class CodexLocalUsageCoreTests: XCTestCase {
     }
 
     func testIncrementalReaderRebuildsAfterRotation() throws {
-        let root = try makeTemporaryDirectory(prefix: "CodexLocalUsageTruncate")
+        let root = try makeTemporaryDirectory(prefix: "CodexLocalUsageRotation")
         defer { try? FileManager.default.removeItem(at: root) }
         let file = root.appending(path: "session.jsonl")
+        // Size and time stay the same, so only the inode tells that this is another file.
+        let modifiedAt = Date(timeIntervalSince1970: 1_800_000_000)
         try makePayload(session: "old-session", total: 9_999).write(to: file)
+        try FileManager.default.setAttributes([.modificationDate: modifiedAt], ofItemAtPath: file.path)
         let first = try CodexLocalUsageDirectoryReader.incrementalSummary(
             in: root,
             previous: nil,
             maximumFiles: 1,
             maximumBytes: .max
         )
+        let originalState = try XCTUnwrap(first.index.files.values.first)
 
-        try makePayload(session: "new", total: 7).write(to: file, options: .atomic)
-        let second = try CodexLocalUsageDirectoryReader.incrementalSummary(
+        let unchanged = try CodexLocalUsageDirectoryReader.incrementalSummary(
             in: root,
             previous: first.index,
             maximumFiles: 1,
             maximumBytes: .max
         )
+        XCTAssertEqual(unchanged.index.files.values.first?.inode, originalState.inode)
+        XCTAssertEqual(unchanged.summary.coverage.bytesRead, 0)
+        XCTAssertEqual(unchanged.summary.sessions.map(\.id), ["old-session"])
+        XCTAssertEqual(unchanged.summary.total.totalTokens, 9_999)
 
-        XCTAssertEqual(second.summary.sessions.map(\.id), ["new"])
-        XCTAssertEqual(second.summary.total.totalTokens, 7)
+        try makePayload(session: "new-session", total: 7_777).write(to: file, options: .atomic)
+        try FileManager.default.setAttributes([.modificationDate: modifiedAt], ofItemAtPath: file.path)
+        let second = try CodexLocalUsageDirectoryReader.incrementalSummary(
+            in: root,
+            previous: unchanged.index,
+            maximumFiles: 1,
+            maximumBytes: .max
+        )
+
+        let replacedState = try XCTUnwrap(second.index.files.values.first)
+        XCTAssertNotEqual(replacedState.inode, originalState.inode)
+        XCTAssertEqual(replacedState.size, originalState.size)
+        XCTAssertEqual(replacedState.modifiedAt, originalState.modifiedAt)
+        XCTAssertEqual(second.summary.coverage.bytesRead, originalState.size)
+        XCTAssertEqual(second.summary.sessions.map(\.id), ["new-session"])
+        XCTAssertEqual(second.summary.total.totalTokens, 7_777)
     }
 
     func testIncrementalReaderRebuildsAfterInPlaceTruncate() throws {
         let root = try makeTemporaryDirectory(prefix: "CodexLocalUsageTruncate")
         defer { try? FileManager.default.removeItem(at: root) }
         let file = root.appending(path: "session.jsonl")
+        // Inode and time stay the same, so only the smaller size tells that the file was cut.
+        let modifiedAt = Date(timeIntervalSince1970: 1_800_000_000)
         try makePayload(session: "old-session", total: 9_999).write(to: file)
+        try FileManager.default.setAttributes([.modificationDate: modifiedAt], ofItemAtPath: file.path)
         let first = try CodexLocalUsageDirectoryReader.incrementalSummary(
             in: root,
             previous: nil,
             maximumFiles: 1,
             maximumBytes: .max
         )
+        let originalState = try XCTUnwrap(first.index.files.values.first)
 
         let replacement = makePayload(session: "new", total: 7)
         let handle = try FileHandle(forWritingTo: file)
         try handle.truncate(atOffset: 0)
         try handle.write(contentsOf: replacement)
         try handle.close()
+        try FileManager.default.setAttributes([.modificationDate: modifiedAt], ofItemAtPath: file.path)
         let second = try CodexLocalUsageDirectoryReader.incrementalSummary(
             in: root,
             previous: first.index,
@@ -797,6 +864,10 @@ final class CodexLocalUsageCoreTests: XCTestCase {
             maximumBytes: .max
         )
 
+        let truncatedState = try XCTUnwrap(second.index.files.values.first)
+        XCTAssertEqual(truncatedState.inode, originalState.inode)
+        XCTAssertEqual(truncatedState.modifiedAt, originalState.modifiedAt)
+        XCTAssertLessThan(truncatedState.size, originalState.size)
         XCTAssertEqual(second.summary.sessions.map(\.id), ["new"])
         XCTAssertEqual(second.summary.total.totalTokens, 7)
     }
@@ -904,8 +975,7 @@ final class CodexLocalUsageCoreTests: XCTestCase {
         )
 
         XCTAssertEqual(summary.total.totalTokens, 42)
-        let rebuiltIndex = await store.load()
-        XCTAssertNotNil(rebuiltIndex)
+        try await assertSavedIndex(at: indexURL, coversSession: "session-1", total: 42, in: root)
     }
 
     func testIndexStoreRebuildsLegacyIndexVersion() async throws {
@@ -949,55 +1019,69 @@ final class CodexLocalUsageCoreTests: XCTestCase {
         )
 
         XCTAssertEqual(summary.total.totalTokens, 42)
-        let rebuilt = await store.load()
-        XCTAssertEqual(rebuilt?.version, CodexLocalUsageIndex.currentVersion)
+        try await assertSavedIndex(at: indexURL, coversSession: "session-1", total: 42, in: sessions)
     }
 
     func testIndexStoreDoesNotRewriteUnchangedIndex() async throws {
         let root = try makeTemporaryDirectory(prefix: "CodexLocalUsageNoRewrite")
         defer { try? FileManager.default.removeItem(at: root) }
-        let sessions = root.appending(path: "Sessions", directoryHint: .isDirectory)
-        try FileManager.default.createDirectory(at: sessions, withIntermediateDirectories: true)
-        try makePayload(session: "session-1", total: 42).write(
-            to: sessions.appending(path: "session.jsonl")
-        )
-        let indexURL = root.appending(path: "index.json")
-        let store = CodexLocalUsageIndexStore(fileURL: indexURL)
-        _ = try await store.summary(
-            in: sessions,
-            capturedAt: Date(timeIntervalSince1970: 1_800_000_000),
-            maximumFiles: 1,
-            maximumBytes: .max
-        )
-        let loadedIndex = await store.load()
-        let stored = try XCTUnwrap(loadedIndex)
-        XCTAssertEqual(stored.version, CodexLocalUsageIndex.currentVersion)
+        let start = Date(timeIntervalSince1970: 1_800_000_000)
+        // A changed index is due again exactly here, so only the comparison keeps an unchanged one.
+        let nextSave = start.addingTimeInterval(1_800)
         let sentinelModificationDate = Date(timeIntervalSince1970: 123_456)
-        try FileManager.default.setAttributes(
-            [.modificationDate: sentinelModificationDate],
-            ofItemAtPath: indexURL.path
-        )
-        let unchanged = try CodexLocalUsageDirectoryReader.incrementalSummary(
-            in: sessions,
-            previous: stored,
-            capturedAt: Date(timeIntervalSince1970: 1_800_000_100),
-            maximumFiles: 1,
-            maximumBytes: .max
-        ).index
-        XCTAssertEqual(unchanged.rootPath, stored.rootPath)
-        XCTAssertEqual(unchanged.files, stored.files)
-        XCTAssertEqual(unchanged.parserStates, stored.parserStates)
-        XCTAssertEqual(unchanged.entries, stored.entries)
+        let extraRow = Data("\n\(tokenRow(last: 7, cumulative: 7))".utf8)
 
-        _ = try await store.summary(
-            in: sessions,
-            capturedAt: Date(timeIntervalSince1970: 1_800_000_100),
-            maximumFiles: 1,
-            maximumBytes: .max
-        )
+        for isChanged in [false, true] {
+            let folder = root.appending(path: isChanged ? "Changed" : "Unchanged", directoryHint: .isDirectory)
+            let sessions = folder.appending(path: "Sessions", directoryHint: .isDirectory)
+            try FileManager.default.createDirectory(at: sessions, withIntermediateDirectories: true)
+            let file = sessions.appending(path: "session.jsonl")
+            try (makePayload(session: "session-1", total: 42) + extraRow).write(to: file)
+            let indexURL = folder.appending(path: "index.json")
+            let store = CodexLocalUsageIndexStore(fileURL: indexURL)
+            _ = try await store.summary(in: sessions, capturedAt: start, maximumRetainedEntries: 1)
+            let loadedIndex = await CodexLocalUsageIndexStore(fileURL: indexURL).load()
+            let stored = try XCTUnwrap(loadedIndex)
+            XCTAssertEqual(stored.version, CodexLocalUsageIndex.currentVersion)
+            XCTAssertEqual(Array(stored.omittedEntryCountsByFile.values), [1])
+            try FileManager.default.setAttributes(
+                [.modificationDate: sentinelModificationDate],
+                ofItemAtPath: indexURL.path
+            )
+            if isChanged {
+                let handle = try FileHandle(forWritingTo: file)
+                try handle.seekToEnd()
+                try handle.write(contentsOf: Data("\n\(tokenRow(last: 8, cumulative: 15))".utf8))
+                try handle.close()
+            } else {
+                let unchanged = try CodexLocalUsageDirectoryReader.incrementalSummary(
+                    in: sessions,
+                    previous: stored,
+                    capturedAt: nextSave,
+                    maximumRetainedEntries: 1
+                ).index
+                XCTAssertEqual(unchanged.rootPath, stored.rootPath)
+                XCTAssertEqual(unchanged.files, stored.files)
+                XCTAssertEqual(unchanged.parserStates, stored.parserStates)
+                XCTAssertEqual(unchanged.entries, stored.entries)
+                XCTAssertEqual(unchanged.omittedEntryCountsByFile, stored.omittedEntryCountsByFile)
+            }
 
-        let attributes = try FileManager.default.attributesOfItem(atPath: indexURL.path)
-        XCTAssertEqual(attributes[.modificationDate] as? Date, sentinelModificationDate)
+            _ = try await store.summary(in: sessions, capturedAt: nextSave, maximumRetainedEntries: 1)
+
+            let attributes = try FileManager.default.attributesOfItem(atPath: indexURL.path)
+            let modificationDate = attributes[.modificationDate] as? Date
+            let reloaded = await CodexLocalUsageIndexStore(fileURL: indexURL).load()
+            let saved = try XCTUnwrap(reloaded)
+            if isChanged {
+                XCTAssertNotEqual(modificationDate, sentinelModificationDate)
+                XCTAssertEqual(saved.entries.map(\.tokens.totalTokens), [8])
+                XCTAssertEqual(Array(saved.omittedEntryCountsByFile.values), [2])
+            } else {
+                XCTAssertEqual(modificationDate, sentinelModificationDate)
+                XCTAssertEqual(saved, stored)
+            }
+        }
     }
 
     func testChangedIndexIsWrittenAtMostEveryHalfHour() async throws {
@@ -1288,6 +1372,32 @@ final class CodexLocalUsageCoreTests: XCTestCase {
         )
     }
 
+    private func contextEntry(at timestamp: Date, percent: Double?) -> CodexLocalUsageEntry {
+        CodexLocalUsageEntry(
+            id: "row-\(timestamp.timeIntervalSince1970)",
+            timestamp: timestamp,
+            sessionID: "session-1",
+            turnID: nil,
+            projectPath: "/Users/me/App",
+            model: "gpt-5.1-codex-max",
+            tokens: CodexLocalTokenUsage(
+                inputTokens: 10,
+                cachedInputTokens: 0,
+                outputTokens: 0,
+                reasoningOutputTokens: 0,
+                totalTokens: 10
+            ),
+            sourcePath: "/tmp/session-1.jsonl",
+            commandCount: 0,
+            rateLimits: CodexLocalRateLimits(
+                primary: nil,
+                secondary: nil,
+                planType: nil,
+                contextWindowPercent: percent
+            )
+        )
+    }
+
     private func tokenRow(last: Int, cumulative: Int) -> String {
         #"{"timestamp":"2026-05-06T09:01:10.000Z","type":"event_msg","payload":{"type":"token_count","info":{"last_token_usage":{"input_tokens":\#(last),"cached_input_tokens":0,"output_tokens":0,"total_tokens":\#(last)},"total_token_usage":{"total_tokens":\#(cumulative)}}}}"#
     }
@@ -1297,6 +1407,27 @@ final class CodexLocalUsageCoreTests: XCTestCase {
         {"timestamp":"2026-05-06T09:00:00.000Z","type":"session_meta","payload":{"id":"\(session)","cwd":"/Users/me/App"}}
         {"timestamp":"2026-05-06T09:01:10.000Z","type":"event_msg","payload":{"type":"token_count","info":{"last_token_usage":{"input_tokens":\(total),"cached_input_tokens":0,"output_tokens":0,"reasoning_output_tokens":0,"total_tokens":\(total)}}}}
         """.utf8)
+    }
+
+    /// Reads the index file through a new store, because the store that wrote it answers from memory.
+    private func assertSavedIndex(
+        at indexURL: URL,
+        coversSession session: String,
+        total: Int,
+        in sessions: URL,
+        line: UInt = #line
+    ) async throws {
+        let relaunched = CodexLocalUsageIndexStore(fileURL: indexURL)
+        let loaded = await relaunched.load()
+        let saved = try XCTUnwrap(loaded, line: line)
+        XCTAssertEqual(saved.version, CodexLocalUsageIndex.currentVersion, line: line)
+        XCTAssertEqual(saved.entries.map(\.sessionID), [session], line: line)
+        XCTAssertEqual(saved.entries.map(\.tokens.totalTokens), [total], line: line)
+
+        let unchanged = try await relaunched.summary(in: sessions, maximumFiles: 1, maximumBytes: .max)
+        XCTAssertEqual(unchanged.coverage.bytesRead, 0, line: line)
+        XCTAssertEqual(unchanged.sessions.map(\.id), [session], line: line)
+        XCTAssertEqual(unchanged.total.totalTokens, total, line: line)
     }
 
     private func makeTemporaryDirectory(prefix: String) throws -> URL {
