@@ -211,12 +211,11 @@ final class IsolatedModelStorage {
     let historyRepository: CodexHistoryRepository
     private let suite: String
     private let history: CodexUsageHistoryStore
-    private let files = IsolatedFileManager()
     private var defaults: UserDefaults?
 
     init(suite: String) {
         self.suite = suite
-        history = CodexUsageHistoryStore(fileManager: files, fileURL: Self.historyURL(suite: suite))
+        history = CodexUsageHistoryStore(fileURL: Self.historyURL(suite: suite))
         historyRepository = CodexHistoryRepository(store: history)
     }
 
@@ -242,27 +241,10 @@ final class IsolatedModelStorage {
     }
 
     func remove() async {
-        files.refuseNewFolders()
-        // The store works through one call at a time, so its answer means that no write is under way.
-        _ = await history.persistenceFailure()
+        history.close()
+        await history.finishRunningCall()
         try? FileManager.default.removeItem(at: Self.historyURL(suite: suite).deletingLastPathComponent())
         defaults?.removePersistentDomain(forName: Self.defaultsName(suite: suite))
-    }
-}
-
-/// The history store makes sure of its folder before it opens any file. Refusing that keeps a check which ends after
-/// its test from storing something again.
-private final class IsolatedFileManager: FileManager, @unchecked Sendable {
-    private let refuses = OSAllocatedUnfairLock(initialState: false)
-
-    func refuseNewFolders() { refuses.withLock { $0 = true } }
-
-    override func createDirectory(
-        at url: URL, withIntermediateDirectories createIntermediates: Bool,
-        attributes: [FileAttributeKey: Any]? = nil
-    ) throws {
-        if refuses.withLock({ $0 }) { throw CocoaError(.fileWriteNoPermission) }
-        try super.createDirectory(at: url, withIntermediateDirectories: createIntermediates, attributes: attributes)
     }
 }
 
