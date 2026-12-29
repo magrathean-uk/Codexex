@@ -55,13 +55,18 @@ public enum CodexLocalUsageAggregator {
     private static func sessionSummaries(from entries: [CodexLocalUsageEntry]) -> [CodexLocalSessionSummary] {
         Dictionary(grouping: entries, by: \.sessionID)
             .map { sessionID, values in
-                let sorted = values.sorted { $0.timestamp < $1.timestamp }
-                let latest = sorted.last!
+                // Groups are non-empty. A stable sort used the last row at a tied end time.
+                var latest = values[0]
+                var start = latest.timestamp
+                for row in values.dropFirst() {
+                    start = min(start, row.timestamp)
+                    if row.timestamp >= latest.timestamp { latest = row }
+                }
                 return CodexLocalSessionSummary(
                     id: sessionID,
                     projectPath: latest.projectPath,
                     latestModel: latest.model,
-                    startedAt: sorted.first!.timestamp,
+                    startedAt: start,
                     lastActivityAt: latest.timestamp,
                     entryCount: values.count,
                     commandCount: values.reduce(0) { codexSaturatingNonnegativeAdd($0, $1.commandCount) },
@@ -176,7 +181,13 @@ public enum CodexLocalUsageAggregator {
             )
         }
 
-        if let spike = recentEntries.sorted(by: { $0.timestamp > $1.timestamp }).first(where: { $0.tokens.uncachedTokens >= 75_000 }) {
+        // Keep the first qualifying row at a tied time, as in the previous stable sort.
+        var spike: CodexLocalUsageEntry?
+        for row in recentEntries where row.tokens.uncachedTokens >= 75_000 {
+            if let spike, row.timestamp <= spike.timestamp { continue }
+            spike = row
+        }
+        if let spike {
             signals.append(
                 CodexLocalWasteSignal(
                     id: "sudden-spike-\(spike.id)",

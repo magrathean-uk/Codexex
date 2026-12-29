@@ -216,6 +216,24 @@ final class CodexLocalUsageCoreTests: XCTestCase {
         XCTAssertTrue(summary.wasteSignals.contains { $0.kind == .suddenSpike })
     }
 
+    func testSessionAndSpikeKeepTheirDifferentTieBreaksForUnsortedRows() throws {
+        let now = Date(timeIntervalSince1970: 1_778_095_200)
+        let earlier = now.addingTimeInterval(-60)
+        let rows = [
+            entry(id: "first", timestamp: now, sessionID: "s", project: "/A", model: "a", total: 75_000, cached: 0, output: 0, commandCount: 1),
+            entry(id: "older", timestamp: earlier, sessionID: "s", project: nil, model: "b", total: 90_000, cached: 0, output: 0, commandCount: 2),
+            entry(id: "last", timestamp: now, sessionID: "s", project: "/C", model: "c", total: 80_000, cached: 0, output: 0, commandCount: 3)
+        ]
+        let summary = CodexLocalUsageAggregator.snapshot(entries: rows, dataPath: "sample", capturedAt: now)
+        let session = try XCTUnwrap(summary.sessions.first)
+        XCTAssertEqual(session.startedAt, earlier)
+        XCTAssertEqual(session.lastActivityAt, now)
+        XCTAssertEqual(session.latestModel, "c")
+        XCTAssertEqual(session.projectPath, "/C")
+        XCTAssertEqual(session.commandCount, 6)
+        XCTAssertEqual(summary.wasteSignals.first { $0.kind == .suddenSpike }?.id, "sudden-spike-first")
+    }
+
     func testSignalTextsUseTheSameCompactTokensAsTheRows() {
         let now = Date(timeIntervalSince1970: 1_778_095_200)
         let summary = CodexLocalUsageAggregator.snapshot(
