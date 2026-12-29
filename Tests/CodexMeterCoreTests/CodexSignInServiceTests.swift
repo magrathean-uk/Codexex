@@ -5,7 +5,7 @@ import XCTest
 
 /// The rules of the shared sign-in that both apps use. The harness gives it stubs for everything.
 final class CodexSignInServiceTests: XCTestCase {
-    private var harness = MacSignInHarness()
+    private var harness: MacSignInHarness!
 
     override func setUp() {
         super.setUp()

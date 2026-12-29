@@ -5,15 +5,15 @@ import XCTest
 
 /// Compares the Mac sign-in with the answers of the Rust helper that it replaced. The answers were
 /// recorded from that helper (f8c063d) against a local stand-in server with made-up accounts.
-/// Each difference that is meant is listed by name, so that a new one fails and a gone one does too.
+/// Each difference that is meant is listed with its field and its value, so that a new one fails and a gone one does too.
 final class CodexMacHelperParityTests: XCTestCase {
-    private var harness = MacSignInHarness()
+    /// The one of the current recording. Each recording gets a new one.
+    private var harness: MacSignInHarness?
     private var recording: [String: Any] = [:]
-    private var folders: [URL] = []
+    private var folder: URL?
 
     override func setUpWithError() throws {
         try super.setUpWithError()
-        harness = MacSignInHarness()
         let file = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
             .appending(path: "Fixtures/mac-helper-replies.json")
         let text = Self.withTokens(try String(contentsOf: file, encoding: .utf8))
@@ -21,63 +21,63 @@ final class CodexMacHelperParityTests: XCTestCase {
     }
 
     override func tearDown() {
-        harness.cleanUp()
-        folders.forEach { try? FileManager.default.removeItem(at: $0) }
+        cleanUpRecording()
         super.tearDown()
     }
 
     func testQuotaRepliesGiveTheReadingOfTheHelper() async throws {
-        // The helper refused a whole reply for one odd field. The shared mapper leaves out the field.
-        let readable = [
-            "fraction percent", "text percent", "missing percent", "missing reset_at", "missing duration",
-            "credits number balance", "plan None"
-        ]
-        // The helper knew these plans not at all and showed the plan of the last renewal instead.
-        let named = ["guest", "hc", "k12", "free_workspace", "quorum", "something_new"].map { "plan \($0)" }
-
-        // Without a reset time the shared mapper counts from the seconds that are left, which the helper ignored.
-        let timed = ["reset zero", "reset negative"]
-
-        // With one window left out, the shared mapper also forbids to guess the period of the other one.
-        // The periods that the app shows stay the same.
-        let guarded = ["negative percent"]
-
-        var different: [String] = []
-        for entry in try entries("usage") + entries("status") {
+        let usage = try entries("usage")
+        let complete = try old(XCTUnwrap(usage.first { $0["name"] as? String == "both" }))
+        var names: Set<String> = []
+        for entry in try usage + entries("status") {
             let name = try XCTUnwrap(entry["name"] as? String)
+            names.insert(name)
             let session = try importedSession(try object(recording["auth_json"]))
             MacAccountURLProtocolStub.handler = Self.reply(entry)
             let new = try await session.fetchSnapshot()
             let old = try old(entry)
-            if summary(new) != summary(old) { different.append(name) }
-            if guarded.contains(name) {
+            let readAt = new.snapshot?.capturedAt ?? .distantPast
+            if let changes = Self.readable(readAt: readAt)[name] {
+                XCTAssertEqual(old.errorCode, .invalidReply, name)
+                XCTAssertNil(old.snapshot, name)
+                try assertDiffers(new, from: complete, onlyIn: changes, name)
+            } else if let changes = Self.changed(readAt: readAt)[name] {
+                try assertDiffers(new, from: old, onlyIn: changes, name)
+            } else {
+                XCTAssertEqual(differences(new, old), [], name)
+            }
+            if name == "negative percent" {
                 XCTAssertEqual(
-                    String(describing: new.snapshot?.codexLimit?.resolvedPeriods),
-                    String(describing: old.snapshot?.codexLimit?.resolvedPeriods), name
+                    new.snapshot?.codexLimit?.resolvedPeriods, old.snapshot?.codexLimit?.resolvedPeriods,
+                    "The periods that the app shows stay the same."
                 )
             }
-            if readable.contains(name) { XCTAssertNotNil(new.snapshot, name) }
         }
-        XCTAssertEqual(different.sorted(), (readable + named + timed + guarded).sorted())
+        let listed = Set(Self.readable(readAt: .now).keys).union(Self.changed(readAt: .now).keys)
+        XCTAssertEqual(listed.subtracting(names), [], "Not in the recording.")
     }
 
     func testASignInWrittenByTheHelperKeepsItsAccount() async throws {
         // The helper ignored an account ID outside the claim object, and named a missing plan "Unknown".
-        var different: [String] = []
+        var meant: [String: [Field: Any]] = [
+            "no plan": [.plan: NSNull()],
+            "top level account": [
+                .workspace: try XCTUnwrap(CodexAccountScope.workspaceHash(accountID: "account-top"))
+            ]
+        ]
         for entry in try entries("accounts") {
             let name = try XCTUnwrap(entry["name"] as? String)
             let session = try importedSession(try object(entry["auth_json"]))
             MacAccountURLProtocolStub.handler = { _ in .init(status: 200, body: Self.usageWithoutPlan) }
-            let response = try await session.fetchSnapshot()
-            let new = try XCTUnwrap(response.snapshot, name)
-            let old = try XCTUnwrap(try old(entry).snapshot, name)
-            XCTAssertEqual(new.account.email, old.account.email, name)
-            if new.accountScope != old.accountScope
-                || CodexPlanMark.normalized(new.account.planType) != CodexPlanMark.normalized(old.account.planType) {
-                different.append(name)
+            let new = try await session.fetchSnapshot()
+            let old = try old(entry)
+            if let changes = meant.removeValue(forKey: name) {
+                try assertDiffers(new, from: old, onlyIn: changes, name)
+            } else {
+                XCTAssertEqual(differences(new, old), [], name)
             }
         }
-        XCTAssertEqual(different.sorted(), ["no plan", "top level account"])
+        XCTAssertTrue(meant.isEmpty, "Not in the recording: \(meant.keys)")
     }
 
     func testRenewalsEndAsTheyDidInTheHelper() async throws {
@@ -94,11 +94,7 @@ final class CodexMacHelperParityTests: XCTestCase {
             }
             let new = try await session.fetchSnapshot()
             let old = try old(entry)
-            XCTAssertEqual(new.errorCode, old.errorCode, name)
-            XCTAssertEqual(new.errorMessage, old.errorMessage, name)
-            XCTAssertEqual(new.authMode, old.authMode, name)
-            XCTAssertEqual(new.snapshot?.accountScope, old.snapshot?.accountScope, name)
-            XCTAssertEqual(new.snapshot?.limits, old.snapshot?.limits, name)
+            XCTAssertEqual(differences(new, old), [], name)
         }
     }
 
@@ -151,7 +147,7 @@ final class CodexMacHelperParityTests: XCTestCase {
 
     func testSignInStepsKeepTheSentencesAndTheFlowOfTheHelper() async throws {
         for entry in try entries("begin") {
-            let session = newSession()
+            let session = newHarness().session()
             MacAccountURLProtocolStub.handler = Self.reply(entry)
             let message = try object(entry["reply"])["message"] as? String
             do {
@@ -164,7 +160,8 @@ final class CodexMacHelperParityTests: XCTestCase {
         for step in ["poll", "exchange"] {
             for entry in try entries(step) {
                 let name = "\(step) \(entry["status"] ?? "") \(String(describing: entry["body"] ?? "").prefix(40))"
-                let session = newSession()
+                let harness = newHarness()
+                let session = harness.session()
                 let flow = try harness.savePending()
                 let reply = Self.reply(entry)
                 MacAccountURLProtocolStub.handler = { request in
@@ -239,38 +236,198 @@ final class CodexMacHelperParityTests: XCTestCase {
             snapshot["executablePath"] = ""
             payload["snapshot"] = snapshot
         }
+        return try Self.decoded(payload)
+    }
+
+    /// Ends the previous recording, so that nothing of it reaches the next one.
+    private func newHarness() -> MacSignInHarness {
+        cleanUpRecording()
+        let harness = MacSignInHarness()
+        self.harness = harness
+        return harness
+    }
+
+    private func cleanUpRecording() {
+        harness?.cleanUp()
+        harness = nil
+        XCTAssertNil(MacAccountURLProtocolStub.handler)
+        if let folder {
+            // The import removes the folder itself when nothing else is left in it.
+            try? FileManager.default.removeItem(at: folder)
+            XCTAssertFalse(FileManager.default.fileExists(atPath: folder.path(percentEncoded: false)))
+        }
+        folder = nil
+    }
+
+    /// A session whose only sign-in is the file that the helper wrote.
+    private func importedSession(_ signIn: [String: Any]) throws -> CodexMacAccountSession {
+        let harness = newHarness()
+        let folder = URL.temporaryDirectory.appending(path: "parity-\(UUID().uuidString)", directoryHint: .isDirectory)
+        self.folder = folder
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        try JSONSerialization.data(withJSONObject: signIn).write(to: folder.appending(path: "auth.json"))
+        return harness.session(earlierSignIn: CodexLegacySignInFile(folder: folder))
+    }
+
+    // MARK: - Differences
+
+    /// What the app shows or stores of a reply, each with its place in the reply.
+    /// The time of the reading and the path are left out, because they change with each run.
+    private enum Field: String, CaseIterable {
+        case authMode, errorCode, errorMessage, snapshot
+        case authType = "snapshot.account.authType"
+        case email = "snapshot.account.email"
+        case workspace = "snapshot.account.workspaceHash"
+        case plan = "snapshot.account.planType"
+        case limits = "snapshot.limits"
+        case limitID = "snapshot.limits.0.id"
+        case limitName = "snapshot.limits.0.rawLimitName"
+        case bucket = "snapshot.limits.0.bucket"
+        case credits = "snapshot.limits.0.credits"
+        case usageBlock = "snapshot.limits.0.usageBlock"
+        case windowFallback = "snapshot.limits.0.untaggedWindowFallback"
+        case primary = "snapshot.limits.0.primary"
+        case primaryPercent = "snapshot.limits.0.primary.usedPercent"
+        case primaryDuration = "snapshot.limits.0.primary.windowDurationMinutes"
+        case primaryReset = "snapshot.limits.0.primary.resetsAt"
+        case secondary = "snapshot.limits.0.secondary"
+        case secondaryPercent = "snapshot.limits.0.secondary.usedPercent"
+        case secondaryDuration = "snapshot.limits.0.secondary.windowDurationMinutes"
+        case secondaryReset = "snapshot.limits.0.secondary.resetsAt"
+    }
+
+    /// The helper refused a whole reply for one odd field. The shared mapper reads the rest.
+    /// Each case names what is then different from the reading of a complete reply.
+    private static func readable(readAt: Date) -> [String: [Field: Any]] {
+        [
+            "fraction percent": [.primaryPercent: 12.5],
+            "text percent": [:],
+            "missing percent": [.primary: NSNull(), .windowFallback: "disabled"],
+            "missing reset_at": [.primaryReset: readAt.timeIntervalSince1970 + 1_200],
+            "missing duration": [.primaryDuration: NSNull()],
+            "credits number balance": [.credits: ["hasCredits": true, "unlimited": false, "balance": "9.99"]],
+            "plan None": [:]
+        ]
+    }
+
+    /// Each case names what is different from the reading of the helper.
+    private static func changed(readAt: Date) -> [String: [Field: Any]] {
+        var changes: [String: [Field: Any]] = [
+            // Without a reset time the shared mapper counts from the seconds that are left, which the helper ignored.
+            "reset zero": [.primaryReset: readAt.timeIntervalSince1970 + 1_200],
+            "reset negative": [.primaryReset: readAt.timeIntervalSince1970 + 1_200],
+            // With one window left out, the shared mapper also forbids to guess the period of the other one.
+            "negative percent": [.windowFallback: "disabled"]
+        ]
+        // The helper knew these plans not at all and showed the plan of the last renewal instead.
+        for plan in ["guest", "hc", "k12", "free_workspace", "quorum", "something_new"] {
+            changes["plan \(plan)"] = [.plan: plan]
+        }
+        return changes
+    }
+
+    /// One wrong value for each field, which no reading in the recording has.
+    private static var wrong: [Field: Any] {
+        [
+            .authMode: NSNull(), .errorCode: "other", .errorMessage: "Changed.", .snapshot: NSNull(),
+            .authType: "changed", .email: "changed@example.test", .workspace: NSNull(), .plan: "go",
+            .limits: [Any](), .limitID: "changed", .limitName: "Changed", .bucket: "other",
+            .credits: ["hasCredits": true, "unlimited": false, "balance": "1"],
+            .usageBlock: "spendLimit", .windowFallback: "positional",
+            .primary: NSNull(), .primaryPercent: 99, .primaryDuration: 60, .primaryReset: 1_000,
+            .secondary: NSNull(), .secondaryPercent: 99, .secondaryDuration: 60, .secondaryReset: 1_000
+        ]
+    }
+
+    /// `new` has exactly the values of `changes` and otherwise those of `old`. A wrong value in any field is found.
+    private func assertDiffers(
+        _ new: CodexServiceSnapshotResponse, from old: CodexServiceSnapshotResponse,
+        onlyIn changes: [Field: Any], _ name: String
+    ) throws {
+        let expected = try changing(old, changes)
+        XCTAssertEqual(differences(new, expected), [], name)
+        XCTAssertTrue(differences(expected, old).isSuperset(of: changes.keys), "\(name): no difference any more")
+
+        for field in Field.allCases {
+            // Nothing can be wrong in a window that is left out.
+            if new.snapshot?.codexLimit?.primary == nil, field.rawValue.contains(".primary") { continue }
+            if new.snapshot?.codexLimit?.secondary == nil, field.rawValue.contains(".secondary") { continue }
+            let mutated = try changing(new, [field: try XCTUnwrap(Self.wrong[field])])
+            XCTAssertTrue(differences(mutated, expected).contains(field), "\(name): a wrong \(field) is not found")
+        }
+    }
+
+    private func differences(
+        _ new: CodexServiceSnapshotResponse, _ old: CodexServiceSnapshotResponse
+    ) -> Set<Field> {
+        let (newAccount, oldAccount) = (new.snapshot?.account, old.snapshot?.account)
+        let (newLimits, oldLimits) = (new.snapshot?.limits ?? [], old.snapshot?.limits ?? [])
+        let (newLimit, oldLimit) = (newLimits.first, oldLimits.first)
+        let isEqual: [Field: Bool] = [
+            .authMode: new.authMode == old.authMode,
+            .errorCode: new.errorCode == old.errorCode,
+            .errorMessage: new.errorMessage == old.errorMessage,
+            .snapshot: (new.snapshot == nil) == (old.snapshot == nil),
+            .authType: newAccount?.authType == oldAccount?.authType,
+            .email: newAccount?.email == oldAccount?.email,
+            .workspace: newAccount?.workspaceHash == oldAccount?.workspaceHash,
+            .plan: CodexPlanMark.normalized(newAccount?.planType) == CodexPlanMark.normalized(oldAccount?.planType),
+            .limits: newLimits.count == oldLimits.count && newLimits.dropFirst() == oldLimits.dropFirst(),
+            .limitID: newLimit?.id == oldLimit?.id,
+            .limitName: newLimit?.rawLimitName == oldLimit?.rawLimitName,
+            .bucket: newLimit?.bucket == oldLimit?.bucket,
+            .credits: newLimit?.credits == oldLimit?.credits,
+            .usageBlock: newLimit?.usageBlock == oldLimit?.usageBlock,
+            .windowFallback: newLimit?.untaggedWindowFallback == oldLimit?.untaggedWindowFallback,
+            .primary: (newLimit?.primary == nil) == (oldLimit?.primary == nil),
+            .primaryPercent: newLimit?.primary?.usedPercent == oldLimit?.primary?.usedPercent,
+            .primaryDuration: newLimit?.primary?.windowDurationMinutes == oldLimit?.primary?.windowDurationMinutes,
+            .primaryReset: isSameMoment(newLimit?.primary?.resetsAt, oldLimit?.primary?.resetsAt),
+            .secondary: (newLimit?.secondary == nil) == (oldLimit?.secondary == nil),
+            .secondaryPercent: newLimit?.secondary?.usedPercent == oldLimit?.secondary?.usedPercent,
+            .secondaryDuration:
+                newLimit?.secondary?.windowDurationMinutes == oldLimit?.secondary?.windowDurationMinutes,
+            .secondaryReset: isSameMoment(newLimit?.secondary?.resetsAt, oldLimit?.secondary?.resetsAt)
+        ]
+        return Set(Field.allCases.filter { isEqual[$0] != true })
+    }
+
+    /// A date loses a fraction of a microsecond on its way through JSON.
+    private func isSameMoment(_ one: Date?, _ other: Date?) -> Bool {
+        guard let one, let other else { return one == other }
+        return abs(one.timeIntervalSince(other)) < 0.001
+    }
+
+    /// The reply with other values in some fields. `NSNull` stands for a missing value.
+    private func changing(
+        _ response: CodexServiceSnapshotResponse, _ changes: [Field: Any]
+    ) throws -> CodexServiceSnapshotResponse {
+        let encoder = JSONEncoder()
+        encoder.dateEncodingStrategy = .secondsSince1970
+        var payload = try JSONSerialization.jsonObject(with: encoder.encode(response))
+        for (field, value) in changes {
+            payload = Self.setting(field.rawValue.split(separator: ".")[...], to: value, in: payload)
+        }
+        return try Self.decoded(payload)
+    }
+
+    private static func setting(_ path: ArraySlice<Substring>, to value: Any, in node: Any?) -> Any {
+        guard let key = path.first else { return value }
+        if let index = Int(key), var list = node as? [Any] {
+            list[index] = setting(path.dropFirst(), to: value, in: list[index])
+            return list
+        }
+        var object = node as? [String: Any] ?? [:]
+        object[String(key)] = setting(path.dropFirst(), to: value, in: object[String(key)])
+        return object
+    }
+
+    private static func decoded(_ payload: Any) throws -> CodexServiceSnapshotResponse {
         let decoder = JSONDecoder()
         decoder.dateDecodingStrategy = .secondsSince1970
         return try decoder.decode(
             CodexServiceSnapshotResponse.self, from: JSONSerialization.data(withJSONObject: payload)
         )
-    }
-
-    /// Everything that the app shows or stores of a reply.
-    private func summary(_ response: CodexServiceSnapshotResponse) -> [String] {
-        [
-            response.authMode?.rawValue ?? "-", response.errorCode?.rawValue ?? "-", response.errorMessage ?? "-",
-            response.snapshot?.account.email ?? "-", response.snapshot?.accountScope?.rawValue ?? "-",
-            CodexPlanMark.normalized(response.snapshot?.account.planType) ?? "-",
-            String(describing: response.snapshot?.limits)
-        ]
-    }
-
-    private func newSession() -> CodexMacAccountSession {
-        harness.cleanUp()
-        harness = MacSignInHarness()
-        return harness.session()
-    }
-
-    /// A session whose only sign-in is the file that the helper wrote.
-    private func importedSession(_ signIn: [String: Any]) throws -> CodexMacAccountSession {
-        harness.cleanUp()
-        harness = MacSignInHarness()
-        let folder = URL.temporaryDirectory.appending(path: "parity-\(UUID().uuidString)", directoryHint: .isDirectory)
-        folders.append(folder)
-        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        try JSONSerialization.data(withJSONObject: signIn).write(to: folder.appending(path: "auth.json"))
-        return harness.session(earlierSignIn: CodexLegacySignInFile(folder: folder))
     }
 }
 #endif
