@@ -309,31 +309,25 @@ enum CodexUsageHistoryAnalytics {
     struct PreparedHistory: Equatable {
         let fiveHour: [Observation]
         let weekly: [Observation]
-
-        func observations(for series: CodexUsageHistorySeries) -> [Observation] {
-            switch series {
-            case .fiveHour: fiveHour
-            case .weekly: weekly
-            }
-        }
     }
 
     /// Counts of the expensive steps, for tests. Read deltas, never absolute values.
     final class Diagnostics: @unchecked Sendable {
         private let lock = NSLock()
-        private var preparations = 0
+        private var fiveHourPreparations = 0
         private var insightEvaluations = 0
 
-        var preparationCount: Int { lock.lock(); defer { lock.unlock() }; return preparations }
+        var fiveHourPreparationCount: Int { lock.lock(); defer { lock.unlock() }; return fiveHourPreparations }
         var insightEvaluationCount: Int { lock.lock(); defer { lock.unlock() }; return insightEvaluations }
-        func recordPreparation() { lock.lock(); preparations += 1; lock.unlock() }
+        func recordFiveHourPreparation() { lock.lock(); fiveHourPreparations += 1; lock.unlock() }
         func recordInsightEvaluation() { lock.lock(); insightEvaluations += 1; lock.unlock() }
     }
 
     static let diagnostics = Diagnostics()
 
+    /// For callers that use both series. A caller of one series takes `resolvedObservations`.
     static func prepare(samples: [CodexUsageHistorySample]) -> PreparedHistory {
-        diagnostics.recordPreparation()
+        diagnostics.recordFiveHourPreparation()
         var fiveHour: [Observation] = []
         var weekly: [Observation] = []
         for sample in samples {
@@ -385,7 +379,7 @@ enum CodexUsageHistoryAnalytics {
         let weeklyPace: CodexUsageForecast
         if let weeklyWindow, let resetAt = weeklyWindow.resetsAt, resetAt > now {
             let historyPace = forecast(
-                prepared: prepare(samples: accountSamples),
+                observations: resolvedObservations(from: accountSamples, series: .weekly),
                 series: .weekly,
                 expectedResetAt: resetAt
             )
@@ -610,7 +604,7 @@ enum CodexUsageHistoryAnalytics {
         now: Date? = nil
     ) -> CodexUsageForecast {
         forecast(
-            prepared: prepare(samples: samples),
+            observations: resolvedObservations(from: samples, series: series),
             series: series,
             expectedResetAt: expectedResetAt,
             now: now
@@ -620,12 +614,12 @@ enum CodexUsageHistoryAnalytics {
     /// With `expectedResetAt` (the active account's current reset) or `now`, a latest stored cycle
     /// that does not match or has already ended yields no projection instead of an old one.
     static func forecast(
-        prepared: PreparedHistory,
+        observations all: [Observation],
         series: CodexUsageHistorySeries,
         expectedResetAt: Date? = nil,
         now: Date? = nil
     ) -> CodexUsageForecast {
-        let allObservations = currentPlanObservations(in: prepared.observations(for: series))
+        let allObservations = currentPlanObservations(in: all)
         let modelReadiness = self.modelReadiness(observations: allObservations, series: series)
         let observations = currentCycleObservations(from: allObservations)
         if let latestReset = observations.last?.resetsAt {
@@ -973,7 +967,8 @@ enum CodexUsageHistoryAnalytics {
         from samples: [CodexUsageHistorySample],
         series: CodexUsageHistorySeries
     ) -> [Observation] {
-        samples.compactMap { sample -> Observation? in
+        if series == .fiveHour { diagnostics.recordFiveHourPreparation() }
+        return samples.compactMap { sample -> Observation? in
             let window = switch series {
             case .fiveHour:
                 sample.fiveHour
@@ -1741,7 +1736,7 @@ final class CodexHistoryViewCache {
         let calendar = inputs.calendar
         let now = inputs.now
         let forecast = CodexUsageHistoryAnalytics.forecast(
-            prepared: prepared,
+            observations: prepared.weekly,
             series: .weekly,
             expectedResetAt: inputs.expectedResetAt,
             now: now

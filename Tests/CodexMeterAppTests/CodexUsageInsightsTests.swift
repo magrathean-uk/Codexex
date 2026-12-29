@@ -792,7 +792,10 @@ final class CodexUsageInsightsTests: XCTestCase {
 
         XCTAssertEqual(appended.samples.count, 1)
         XCTAssertEqual(loaded.samples.count, 1)
-        XCTAssertEqual(loaded.forecastSamples.map(\.capturedAt), loaded.samples.map(\.capturedAt))
+        XCTAssertEqual(
+            loaded.insights,
+            CodexUsageHistoryAnalytics.insights(snapshot: snapshot, samples: loaded.samples, now: now)
+        )
         XCTAssertEqual(loaded.insights?.fiveHourPressure.message, "42% used")
     }
 

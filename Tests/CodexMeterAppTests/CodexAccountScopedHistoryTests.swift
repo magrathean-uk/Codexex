@@ -50,7 +50,8 @@ final class CodexAccountScopedHistoryTests: XCTestCase {
         let b = snapshot(email: "b@example.test", at: now, used: 5)
         let stateB = await repository.append(snapshot: b, now: now)
         XCTAssertEqual(stateB.samples.map { $0.fiveHour?.usedPercent }, [5])
-        XCTAssertEqual(stateB.forecastSamples.count, 1)
+        XCTAssertEqual(stateB.insights?.weeklyPace.sampleCount, 1)
+        XCTAssertEqual(stateB.insights?.recentPeaks.message, "5H 5% · W 5%", "The peaks of account A stay out")
         XCTAssertFalse(stateB.samples.contains { $0.fiveHour?.usedPercent == 60 })
 
         // Returning to account A restores only A's series.
@@ -232,7 +233,8 @@ final class CodexAccountScopedHistoryTests: XCTestCase {
         XCTAssertEqual(stillThere.map { $0.fiveHour?.usedPercent }, [88])
         let repository = CodexHistoryRepository(store: store)
         let state = await repository.load(snapshot: next, now: now)
-        XCTAssertEqual(state.forecastSamples.count, 1)
+        XCTAssertEqual(state.samples.map { $0.fiveHour?.usedPercent }, [12])
+        XCTAssertEqual(state.insights?.recentPeaks.message, "5H 12% · W 12%")
         XCTAssertEqual(state.unassignedCount, 1, "The person can be told that a stored reading is not shown")
     }
 
@@ -276,6 +278,96 @@ final class CodexAccountScopedHistoryTests: XCTestCase {
         let samplesB = await store.load(now: now, scope: b.accountScope)
         XCTAssertEqual(samplesA.map { $0.fiveHour?.usedPercent }, [90])
         XCTAssertEqual(samplesB.map { $0.fiveHour?.usedPercent }, [10])
+    }
+
+    // MARK: #186 stored readings, trimming and insights
+
+    private func stored(_ secondsAgo: Double, _ used: Double?, scope: String?, credits: String? = nil) -> CodexUsageHistorySample {
+        let window = used.map { CodexUsageHistoryWindow(usedPercent: $0, windowDurationMinutes: 10_080, resetsAt: weeklyReset) }
+        return CodexUsageHistorySample(
+            capturedAt: now.addingTimeInterval(-secondsAgo),
+            fiveHour: window,
+            weekly: window,
+            codexCreditsBalance: credits,
+            accountScope: scope
+        )
+    }
+
+    private func write(_ samples: [CodexUsageHistorySample], to url: URL, damagedEntry: Bool = false) throws {
+        let encoder = JSONEncoder()
+        encoder.dateEncodingStrategy = .iso8601
+        var text = String(decoding: try encoder.encode(samples), as: UTF8.self)
+        if damagedEntry { text = "[{\"id\":1}," + text.dropFirst() }
+        try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try Data(text.utf8).write(to: url)
+    }
+
+    func testRepositoryInsightsNeedOnlyReadingsThatNameAWindow() async throws {
+        let current = snapshot(email: "a@example.test", at: now, used: 30)
+        let a = try XCTUnwrap(current.accountScope?.rawValue)
+        let b = try XCTUnwrap(snapshot(email: "b@example.test", at: now, used: 30).accountScope?.rawValue)
+        let mixed = [
+            stored(400, 10, scope: a), stored(300, nil, scope: a, credits: "4.00"),
+            stored(200, 20, scope: a), stored(100, 30, scope: a)
+        ]
+        let otherOwners = [stored(350, 95, scope: b), stored(250, 80, scope: nil)]
+        let cases: [(name: String, samples: [CodexUsageHistorySample], damaged: Bool, shown: Int, unassigned: Int)] = [
+            ("empty", [], false, 0, 0),
+            ("credits only", [stored(200, nil, scope: a, credits: "5.00")], false, 1, 0),
+            ("mixed", mixed, false, 4, 0),
+            ("recovered", mixed, true, 4, 0),
+            ("two accounts", mixed + otherOwners, false, 4, 1)
+        ]
+
+        for item in cases {
+            let url = fileURL()
+            defer { try? FileManager.default.removeItem(at: url.deletingLastPathComponent()) }
+            try write(item.samples, to: url, damagedEntry: item.damaged)
+
+            let state = await CodexHistoryRepository(store: CodexUsageHistoryStore(fileURL: url)).load(snapshot: current, now: now)
+
+            XCTAssertEqual(state.samples.count, item.shown, item.name)
+            XCTAssertEqual(state.unassignedCount, item.unassigned, item.name)
+            XCTAssertEqual(state.failure != nil, item.damaged, item.name)
+            let withWindow = item.samples.filter { $0.accountScope == a && $0.weekly != nil }
+            XCTAssertEqual(
+                state.insights,
+                CodexUsageHistoryAnalytics.insights(snapshot: current, samples: withWindow, now: now),
+                item.name
+            )
+            XCTAssertEqual(state.insights?.weeklyPace.sampleCount, withWindow.count, item.name)
+            XCTAssertEqual(
+                state.insights?.recentPeaks.message,
+                withWindow.isEmpty ? "Building history" : "5H 30% · W 30%",
+                item.name
+            )
+        }
+    }
+
+    func testTrimmingKeepsReadingsAndOrderForOneAndForSeveralOwners() async throws {
+        let day = 86_400.0
+        // The start of a half hour ten days ago, where only the peak of each owner stays.
+        let old = now.timeIntervalSince1970 - (((now.timeIntervalSince1970 - 10 * day) / 1_800).rounded(.down) * 1_800)
+        func rows(_ owners: [String?]) -> [CodexUsageHistorySample] {
+            // Newest first, with two readings at one instant, one compacted half hour and one expired reading.
+            let times = [(60.0, 5.0), (120, 4), (120, 3), (old - 60, 9), (old - 30, 2), (91 * day, 1)]
+            return times.enumerated().map { stored($1.0, $1.1, scope: owners[$0 % owners.count]) }
+        }
+        let cases: [(name: String, samples: [CodexUsageHistorySample], kept: [Int])] = [
+            ("one owner", rows(["a"]), [3, 1, 2, 0]),
+            ("no owner", rows([nil]), [3, 1, 2, 0]),
+            ("two owners", rows(["a", "b"]), [4, 3, 2, 1, 0]),
+            ("an owner and none", rows([nil, "b"]), [4, 3, 2, 1, 0]),
+            ("empty", [], [])
+        ]
+
+        for item in cases {
+            let url = fileURL()
+            defer { try? FileManager.default.removeItem(at: url.deletingLastPathComponent()) }
+            try write(item.samples, to: url)
+            let loaded = await CodexUsageHistoryStore(fileURL: url).loadAll(now: now)
+            XCTAssertEqual(loaded, item.kept.map { item.samples[$0] }, item.name)
+        }
     }
 
     func testNotificationReceiptsDoNotCrossAccounts() throws {

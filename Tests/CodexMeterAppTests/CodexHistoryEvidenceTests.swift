@@ -107,7 +107,7 @@ final class CodexHistoryEvidenceTests: XCTestCase {
         var state = CodexDashboardState()
         state.applySnapshot(
             snapshot(weeklyUsed: 30, weeklyReset: weeklyReset, fiveHourUsed: 95),
-            historyState: CodexHistoryRepositoryState(samples: samples, forecastSamples: samples, insights: nil)
+            historyState: CodexHistoryRepositoryState(samples: samples, insights: nil)
         )
         func severity(at moment: Date) -> CodexQuotaSeverity? {
             state.refreshInsights(now: moment)
@@ -516,9 +516,58 @@ final class CodexHistoryEvidenceTests: XCTestCase {
         let prepared = CodexUsageHistoryAnalytics.prepare(samples: shuffled)
         XCTAssertEqual(prepared.weekly.map(\.date), prepared.weekly.map(\.date).sorted())
         XCTAssertEqual(
-            CodexUsageHistoryAnalytics.forecast(prepared: prepared, series: .weekly),
+            CodexUsageHistoryAnalytics.forecast(observations: prepared.weekly, series: .weekly),
             CodexUsageHistoryAnalytics.forecast(from: shuffled, series: .weekly)
         )
+    }
+
+    // MARK: #186 unneeded preparation
+
+    func testWeeklyInsightsNeverPrepareTheShortWindow() throws {
+        let reset = now.addingTimeInterval(2 * 86_400)
+        let current = snapshot(weeklyUsed: 40, weeklyReset: reset, fiveHourUsed: 85)
+        // One reading every ten minutes for two weeks. The first week belongs to the previous cycle.
+        let previousReset = reset.addingTimeInterval(-7 * 86_400)
+        let samples = (0..<2_016).map { index -> CodexUsageHistorySample in
+            let isCurrent = index < 720
+            let weekly: Double = isCurrent ? 40 - Double(index) / 18 : 30
+            return sample(
+                daysAgo: Double(index) / 144,
+                weekly: weekly,
+                fiveHour: Double(index % 60),
+                weeklyReset: isCurrent ? reset : previousReset
+            )
+        }
+        let diagnostics = CodexUsageHistoryAnalytics.diagnostics
+        let before = diagnostics.fiveHourPreparationCount
+
+        let insights = try XCTUnwrap(CodexUsageHistoryAnalytics.insights(snapshot: current, samples: samples, now: now))
+        let empty = try XCTUnwrap(CodexUsageHistoryAnalytics.insights(snapshot: current, samples: [], now: now))
+        _ = CodexUsageHistoryAnalytics.forecast(from: samples, series: .weekly)
+        XCTAssertEqual(diagnostics.fiveHourPreparationCount, before, "Weekly pace reads the weekly series alone")
+
+        let prepared = CodexUsageHistoryAnalytics.prepare(samples: samples)
+        XCTAssertEqual(diagnostics.fiveHourPreparationCount, before + 1)
+        XCTAssertEqual(prepared.fiveHour.count, 2_016)
+        XCTAssertEqual(
+            insights.weeklyPace,
+            CodexUsageHistoryAnalytics.forecast(observations: prepared.weekly, series: .weekly, expectedResetAt: reset)
+        )
+        XCTAssertEqual(insights.weeklyPace.sampleCount, 720)
+        XCTAssertEqual(insights.fiveHourPressure.message, "85% used")
+        XCTAssertEqual(insights.recentPeaks.message, "5H 59% · W 40%")
+
+        XCTAssertEqual(empty.weeklyPace.sampleCount, 0)
+        XCTAssertNil(empty.weeklyPace.projectedPercentAtReset)
+        XCTAssertEqual(empty.fiveHourPressure, insights.fiveHourPressure)
+        XCTAssertEqual(empty.recentPeaks.message, "Building history")
+
+        // The short window still has its own forecast, which prepares that series.
+        XCTAssertEqual(
+            CodexUsageHistoryAnalytics.forecast(from: samples, series: .fiveHour),
+            CodexUsageHistoryAnalytics.forecast(observations: prepared.fiveHour, series: .fiveHour)
+        )
+        XCTAssertEqual(diagnostics.fiveHourPreparationCount, before + 2)
     }
 
     func testInsightsCountTheirEvaluations() {

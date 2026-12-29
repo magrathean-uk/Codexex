@@ -541,13 +541,16 @@ actor CodexUsageHistoryStore {
 
     /// Retention and compaction run per owner so one account's peaks never absorb another's.
     private func trim(_ samples: [CodexUsageHistorySample], now: Date) -> [CodexUsageHistorySample] {
+        // The usual history has one owner and needs no groups.
+        guard let first = samples.first, samples.contains(where: { $0.accountScope != first.accountScope }) else {
+            return trimSingleOwner(samples, now: now)
+        }
         var order: [String?] = []
         var groups: [String?: [CodexUsageHistorySample]] = [:]
         for sample in samples {
             if groups[sample.accountScope] == nil { order.append(sample.accountScope) }
             groups[sample.accountScope, default: []].append(sample)
         }
-        if order.count <= 1 { return trimSingleOwner(samples, now: now) }
         let merged = order.flatMap { trimSingleOwner(groups[$0] ?? [], now: now) }
         return merged.sorted { $0.capturedAt < $1.capturedAt }
     }

@@ -4,7 +4,6 @@ import CodexMeterCore
 
 struct CodexHistoryRepositoryState: Equatable {
     let samples: [CodexUsageHistorySample]
-    let forecastSamples: [CodexUsageHistorySample]
     let insights: CodexUsageInsights?
     /// Set when history could not be read or saved. The samples are then incomplete, and an empty
     /// series means "unavailable", not "first use".
@@ -14,13 +13,11 @@ struct CodexHistoryRepositoryState: Equatable {
 
     init(
         samples: [CodexUsageHistorySample],
-        forecastSamples: [CodexUsageHistorySample],
         insights: CodexUsageInsights?,
         failure: String? = nil,
         unassignedCount: Int = 0
     ) {
         self.samples = samples
-        self.forecastSamples = forecastSamples
         self.insights = insights
         self.failure = failure
         self.unassignedCount = unassignedCount
@@ -69,15 +66,11 @@ actor CodexHistoryRepository {
         result: CodexUsageHistoryResult,
         now: Date
     ) -> CodexHistoryRepositoryState {
-        let forecastSamples = result.samples.filter { sample in
-            sample.fiveHour != nil || sample.weekly != nil
-        }
-        return CodexHistoryRepositoryState(
+        CodexHistoryRepositoryState(
             samples: result.samples,
-            forecastSamples: forecastSamples,
             insights: CodexUsageHistoryAnalytics.insights(
                 snapshot: snapshot,
-                samples: forecastSamples,
+                samples: result.samples,
                 now: snapshot?.capturedAt ?? now
             ),
             failure: result.failure,
