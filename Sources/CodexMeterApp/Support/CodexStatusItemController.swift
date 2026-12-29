@@ -446,6 +446,13 @@ enum CodexPopoverSizing {
         min(GlassTokens.popupMaxHeight, max(0, availableHeight))
     }
 
+    /// Measured height of the footer and the sample data banner. The banner's last height is still
+    /// known after it has left, so it counts only while the banner is on screen.
+    static func fixedChromeHeight(footerHeight: CGFloat, bannerHeight: CGFloat, showsBanner: Bool) -> CGFloat {
+        let footer = footerHeight > 0 ? footerHeight : GlassTokens.popupFooterReservedHeight
+        return showsBanner ? footer + bannerHeight : footer
+    }
+
     /// Height for the scrolling body once the measured fixed controls (footer, banner) are
     /// taken from the real available height. Never negative and never below a usable strip.
     static func scrollBodyHeight(availableHeight: CGFloat, fixedChromeHeight: CGFloat) -> CGFloat {
