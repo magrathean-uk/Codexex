@@ -304,9 +304,11 @@ final class CodexiOSModel {
         }
     }
 
-    private func checkAPI(automatic: Bool) {
+    /// Returns whether this call started a request, and not one that was running already.
+    @discardableResult
+    private func checkAPI(automatic: Bool) -> Bool {
         earlierFailedAPIChecks = apiMonitor.error == nil ? 0 : earlierFailedAPIChecks + 1
-        apiMonitor.refresh(automatic: automatic)
+        return apiMonitor.refresh(automatic: automatic)
     }
 
     /// Whether a Live Activity can be started now, and why not otherwise.
@@ -498,8 +500,9 @@ final class CodexiOSModel {
         await checkSubscription(generation: generation)
         guard !Task.isCancelled, generation == accountOperationGeneration, !previewModeEnabled else { return }
         if includeAPIMonitor && prioritizeQuota {
-            checkAPI(automatic: automatic)
-            await apiMonitor.waitForPendingRequest()
+            // The person may have started the running request, so the end of a wake's time must not stop it.
+            let startedRequest = checkAPI(automatic: automatic)
+            await apiMonitor.waitForPendingRequest(ownsRequest: startedRequest)
         }
     }
 

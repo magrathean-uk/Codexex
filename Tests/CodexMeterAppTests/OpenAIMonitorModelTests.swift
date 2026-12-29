@@ -421,13 +421,30 @@ struct OpenAIMonitorLifecycleTests {
         }, load: { nil }, persist: { _ in Issue.record("A cancelled billing session was saved") }, delete: {}, loadConsent: { true }, persistConsent: { _ in })
         monitor.saveKey("sess-test-fixture", kind: .billingSession)
         #expect(monitor.billingSignIn == .validating)
-        // A background refresh joins the running check instead of starting its own.
-        monitor.refresh()
+        // A second check never starts beside the running one.
+        #expect(monitor.refresh() == false)
         let wait = Task { await monitor.waitForPendingRequest() }
         wait.cancel()
         await wait.value
         #expect(!monitor.isRefreshing && !monitor.hasKey)
         #expect(monitor.billingSignIn == .cancelled)
+    }
+
+    @Test(.timeLimit(.minutes(1))) func cancellingAWaitForSomebodyElsesRequestLeavesItRunning() async {
+        let gate = OpenAIMonitorTestGate()
+        let monitor = OpenAIMonitorModel(client: OpenAIAPIClient { request in
+            _ = await gate.responseData()
+            return modelsResponse(request)
+        }, load: { .init(key: "sk-test-fixture", kind: .regular) }, persist: { _ in }, delete: {}, loadConsent: { false }, persistConsent: { _ in })
+        #expect(monitor.refresh())
+        await gate.waitForRequest()
+        let wait = Task { await monitor.waitForPendingRequest(ownsRequest: monitor.refresh()) }
+        wait.cancel()
+        await wait.value
+        #expect(monitor.isRefreshing && monitor.lastTriedAt != nil)
+        await gate.complete()
+        await monitor.waitForPendingRequest()
+        #expect(monitor.isValidated && !monitor.isRefreshing)
     }
 
     @Test func disconnectDuringAReplacementEndsItsVerifyingState() async {
