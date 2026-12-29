@@ -303,6 +303,17 @@ final class MacLifecycleAndSourceTests: XCTestCase {
         await model.refreshNow(manual: true)
         XCTAssertTrue(model.localUsageSettingsDetail.contains("could not be deleted"))
 
+        // Sample data hides it only while it is shown.
+        model.enablePreviewMode()
+        XCTAssertFalse(model.localUsageSettingsDetail.contains("could not be deleted"))
+        model.disablePreviewMode(refreshAfterDisable: false)
+        XCTAssertTrue(model.localUsageSettingsDetail.contains("could not be deleted"))
+        // So does a reset that fails after the sign-in is gone.
+        model.beginAppReset()
+        _ = await model.clearHelperStateForAppReset(clearWebsiteData: {})
+        model.cancelAppReset()
+        XCTAssertTrue(model.localUsageSettingsDetail.contains("could not be deleted"))
+
         // The next launch fails again, and the one after that deletes the index.
         for expectsFailure in [true, false] {
             let relaunched = makeIsolatedModel(service: service, provider: provider, suite: suite, settingsStore: settings)
@@ -314,6 +325,22 @@ final class MacLifecycleAndSourceTests: XCTestCase {
         }
         let scans = await provider.scans
         XCTAssertEqual(scans, 0)
+    }
+
+    func testAFailureDuringSampleDataIsShownAfterItUntilAFolderIsChosen() async throws {
+        let provider = UndeletableIndexProvider(failures: 1)
+        let model = makeIsolatedModel(provider: provider)
+        model.stopReadingLocalSessions()
+        model.enablePreviewMode()
+        try await waitUntil { await provider.deletions == 1 }
+        for _ in 0..<20 { await Task.yield() }
+        XCTAssertFalse(model.localUsageSettingsDetail.contains("could not be deleted"))
+        model.disablePreviewMode(refreshAfterDisable: false)
+        XCTAssertTrue(model.localUsageSettingsDetail.contains("could not be deleted"), model.localUsageSettingsDetail)
+
+        model.setCodexSessionsPath(LocalUsageFixtures.folderA)
+        XCTAssertFalse(model.localUsageSettingsDetail.contains("could not be deleted"), model.localUsageSettingsDetail)
+        try await waitUntil { await provider.scans == 1 }
     }
 
     func testResetStopsRefreshesAndCancelResumesThem() async throws {

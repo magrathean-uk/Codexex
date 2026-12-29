@@ -88,6 +88,9 @@ final class CodexMenuBarModel {
     private(set) var showWeeklyInMenubar: Bool
     private(set) var menuBarDisplayMode: CodexMenuBarDisplayMode
     private(set) var appearanceMode: CodexAppearanceMode
+    /// Why the index of a stopped folder is still on disk. Kept apart from the dashboard, which sample data and a
+    /// reset replace, until the index is deleted or a folder is chosen.
+    private var localIndexFailure: String?
     private(set) var diagnosticsStatusMessage: String?
     private(set) var diagnosticsCopyFailed = false
     private(set) var hasCompletedOnboarding: Bool
@@ -191,7 +194,10 @@ final class CodexMenuBarModel {
         }
         return dashboard.localUsageSummary
     }
-    var localUsageLoadState: CodexLocalUsageLoadState { dashboard.localUsageLoadState }
+    var localUsageLoadState: CodexLocalUsageLoadState {
+        if let localIndexFailure, isLocalUsageStopped, previewModeEnabled == false { return .unavailable(localIndexFailure) }
+        return dashboard.localUsageLoadState
+    }
     /// macOS shows its question, or is about to, and has no answer yet.
     var isRequestingNotificationPermission: Bool {
         openPermissionRequest == notificationPermissionGeneration
@@ -613,6 +619,7 @@ final class CodexMenuBarModel {
     private func setLocalUsageStopped(_ stopped: Bool) {
         isLocalUsageStopped = stopped
         settingsStore.setLocalUsageStopped(stopped)
+        if stopped == false { localIndexFailure = nil }
     }
 
     /// Repeated at each launch while local activity is stopped, in case the app ended before the file was gone.
@@ -620,12 +627,12 @@ final class CodexMenuBarModel {
         Task { @MainActor [weak self, localUsageProvider] in
             do {
                 try await localUsageProvider.deleteLocalUsageIndex()
+                self?.localIndexFailure = nil
             } catch {
                 CodexLog.refresh.error(
                     "local usage index deletion failed message=\(error.localizedDescription, privacy: .private)")
-                guard let self, self.isLocalUsageStopped, self.previewModeEnabled == false else { return }
-                self.dashboard.localUsageLoadState = .unavailable(
-                    "Local activity is off, but its saved index could not be deleted. Codexex tries again at the next launch.")
+                guard let self, self.isLocalUsageStopped else { return }
+                self.localIndexFailure = "Local activity is off, but its saved index could not be deleted. Codexex tries again at the next launch."
             }
         }
     }
