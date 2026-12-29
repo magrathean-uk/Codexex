@@ -50,9 +50,9 @@ struct CodexRefreshBackoff: Sendable, Equatable {
     }
 
     /// The service's own date only makes the wait longer, and one that has passed changes nothing. It stays in force
-    /// when a check that someone asked for meanwhile fails without a date, such as without a connection.
+    /// when a check that someone asked for meanwhile fails without a later date, such as without a connection.
     mutating func recordFailure(_ failureClass: FailureClass, retryAfter: Date? = nil, now: Date = Date()) {
-        let requested = (retryAfter ?? pending(requestedUntil, now: now))
+        let requested = [retryAfter, pending(requestedUntil, now: now)].compactMap { $0 }.max()
             .map { min($0, now.addingTimeInterval(Self.maximumRequestedDelay)) }
         failureCount = failureClass == lastFailure ? min(failureCount + 1, 8) : 1
         lastFailure = failureClass

@@ -115,14 +115,26 @@ final class CodexRefreshBackoffTests: XCTestCase {
         }
     }
 
-    func testARequestedWaitSurvivesALaterFailureWithoutADate() {
+    func testARequestedWaitSurvivesALaterFailureThatNamesNoLaterDate() {
         for failure in [CodexRefreshBackoff.FailureClass.unreachable, .other] {
-            var backoff = CodexRefreshBackoff()
-            backoff.recordFailure(.rateLimited, retryAfter: now.addingTimeInterval(1_800), now: now)
-            for _ in 0..<5 { backoff.recordFailure(failure, now: now.addingTimeInterval(1_500)) }
-            XCTAssertFalse(backoff.allowsAutomaticRefresh(now: now.addingTimeInterval(1_799)))
-            XCTAssertTrue(backoff.allowsAutomaticRefresh(now: now.addingTimeInterval(1_800)))
+            for retryAfter in [nil, now.addingTimeInterval(-60), now.addingTimeInterval(1_530)] {
+                var backoff = CodexRefreshBackoff()
+                backoff.recordFailure(.rateLimited, retryAfter: now.addingTimeInterval(1_800), now: now)
+                for _ in 0..<5 {
+                    backoff.recordFailure(failure, retryAfter: retryAfter, now: now.addingTimeInterval(1_500))
+                }
+                XCTAssertFalse(backoff.allowsAutomaticRefresh(now: now.addingTimeInterval(1_799)))
+                XCTAssertTrue(backoff.allowsAutomaticRefresh(now: now.addingTimeInterval(1_800)))
+            }
         }
+    }
+
+    func testALaterDateReplacesTheEarlierOne() {
+        var backoff = CodexRefreshBackoff()
+        backoff.recordFailure(.rateLimited, retryAfter: now.addingTimeInterval(1_800), now: now)
+        backoff.recordFailure(.unreachable, retryAfter: now.addingTimeInterval(2_400), now: now.addingTimeInterval(60))
+        XCTAssertFalse(backoff.allowsAutomaticRefresh(now: now.addingTimeInterval(2_399)))
+        XCTAssertTrue(backoff.allowsAutomaticRefresh(now: now.addingTimeInterval(2_400)))
     }
 
     func testACorrectedClockEndsARequestedWait() {
