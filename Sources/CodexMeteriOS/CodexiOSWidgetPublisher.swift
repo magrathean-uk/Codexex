@@ -29,7 +29,10 @@ struct CodexiOSWidgetPublisher: CodexiOSWidgetPublishing {
     private let store = MonitoringWidgetStore()
 
     func publish(_ value: MonitoringWidgetSnapshot) {
-        let current = store.load()
+        publish(value, replacing: store.load())
+    }
+
+    private func publish(_ value: MonitoringWidgetSnapshot, replacing current: MonitoringWidgetSnapshot?) {
         guard current != value, (try? store.save(value)) == true else { return }
         for kind in MonitoringWidgetSnapshot.changedKinds(from: current, to: value) {
             WidgetCenter.shared.reloadTimelines(ofKind: kind)
@@ -40,7 +43,10 @@ struct CodexiOSWidgetPublisher: CodexiOSWidgetPublishing {
         // Every publish carries the current discreet preference so widgets never lag behind it.
         var update = update
         if update.discreet == nil { update.discreet = CodexDiscreetPreference.isEnabled() }
-        publish(MonitoringWidgetSnapshot.merged(current: store.load(), update: update))
+        let current = store.load()
+        let value = MonitoringWidgetSnapshot.merged(current: current, update: update)
+        // Keep the second chance to read if the file was unavailable during the merge.
+        publish(value, replacing: current ?? store.load())
     }
 
     func clear() { publish(.empty) }
