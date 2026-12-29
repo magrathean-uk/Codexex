@@ -78,12 +78,13 @@ struct CodexStatusItemViewState: Equatable {
             : signedOut ? "Not signed in"
             : model.snapshot == nil ? "No reading" : "Live"
         hasError = model.lastError != nil
-        nextTimedUpdate = StatusBarLabel.nextTitleChange(
+        let awaited = StatusBarLabel.awaitedResets(
             snapshot: model.snapshot,
             showFiveHour: model.showFiveHourInMenubar,
             showWeekly: model.showWeeklyInMenubar,
             now: now
         )
+        nextTimedUpdate = StatusBarLabel.nextTitleChange(awaited: awaited, now: now)
         let baseTitle = StatusBarLabel.makeTitle(
             snapshot: model.snapshot,
             isRefreshing: model.isRefreshing,
@@ -93,6 +94,7 @@ struct CodexStatusItemViewState: Equatable {
             showWeekly: model.showWeeklyInMenubar,
             insights: model.usageInsights,
             isSignedOut: signedOut,
+            awaited: awaited,
             now: now
         )
         let sourcedTitle = model.previewModeEnabled ? "Sample " + baseTitle : baseTitle

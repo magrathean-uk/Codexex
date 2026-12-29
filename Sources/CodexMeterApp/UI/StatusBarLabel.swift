@@ -12,6 +12,10 @@ enum StatusBarLabel {
     static let imageSlotSize = NSSize(width: 14, height: 14)
     static let identifiableFallbackTitle = "Codexex"
 
+    /// A shown allowance that is used up and whose reset is still to come.
+    typealias AwaitedReset = (label: String, date: Date)
+
+    /// `awaited` is only for a caller that has already asked for `awaitedResets` with the same values.
     static func makeTitle(
         snapshot: CodexSnapshot?,
         isRefreshing: Bool,
@@ -21,6 +25,7 @@ enum StatusBarLabel {
         showWeekly: Bool,
         insights: CodexUsageInsights?,
         isSignedOut: Bool = false,
+        awaited: [AwaitedReset]? = nil,
         now: Date = Date()
     ) -> String {
         guard let snapshot else {
@@ -34,10 +39,11 @@ enum StatusBarLabel {
         let periods = snapshot.codexLimit?.resolvedPeriods
         let fiveHour = periods?.fiveHour
         let weekly = periods?.weekly
-        let unknown = fiveHour == nil && weekly == nil ? snapshot.codexLimit?.unknownPeriodWindow : nil
+        let unknown = fiveHour == nil && weekly == nil ? periods?.unknown : nil
 
         // With nothing left, the time until the reset takes the place of the percentage.
-        let awaited = awaitedResets(snapshot: snapshot, showFiveHour: showFiveHour, showWeekly: showWeekly, now: now)
+        let awaited = awaited
+            ?? awaitedResets(snapshot: snapshot, showFiveHour: showFiveHour, showWeekly: showWeekly, now: now)
         // With both periods used up, work can continue only after the later reset.
         if awaited.count > 1, let last = awaited.max(by: { $0.date < $1.date }) {
             return resetTitle(last, now: now)
@@ -81,35 +87,29 @@ enum StatusBarLabel {
     }
 
     /// When the countdown in the title next changes; nil while the title shows none.
-    static func nextTitleChange(
+    static func nextTitleChange(awaited: [AwaitedReset], now: Date) -> Date? {
+        guard let earliest = awaited.map(\.date).min(), let reset = awaited.map(\.date).max() else { return nil }
+        let seconds = Int(reset.timeIntervalSince(now).rounded())
+        // The units of `countdownText`: minutes, whole hours and whole days.
+        let step = seconds < 10 * 3600 ? 60 : seconds < 48 * 3600 ? 3600 : 86_400
+        // The title also changes when the earlier of two resets passes.
+        return min(now.addingTimeInterval(TimeInterval(seconds % step + 1)), earliest.addingTimeInterval(1))
+    }
+
+    static func awaitedResets(
         snapshot: CodexSnapshot?,
         showFiveHour: Bool,
         showWeekly: Bool,
         now: Date
-    ) -> Date? {
-        guard let snapshot,
-              let reset = awaitedResets(snapshot: snapshot, showFiveHour: showFiveHour, showWeekly: showWeekly, now: now)
-                .map({ $0.date }).max() else { return nil }
-        let seconds = Int(reset.timeIntervalSince(now).rounded())
-        let step = seconds < 10 * 3600 ? 60 : 3600
-        return now.addingTimeInterval(TimeInterval(seconds % step + 1))
-    }
-
-    /// The shown allowances that are used up and whose reset is still to come.
-    private static func awaitedResets(
-        snapshot: CodexSnapshot,
-        showFiveHour: Bool,
-        showWeekly: Bool,
-        now: Date
-    ) -> [(label: String, date: Date)] {
-        guard let periods = snapshot.codexLimit?.resolvedPeriods else { return [] }
+    ) -> [AwaitedReset] {
+        guard let periods = snapshot?.codexLimit?.resolvedPeriods else { return [] }
         let windows: [(label: String, window: CodexQuotaWindow?)]
         if periods.fiveHour == nil, periods.weekly == nil {
             windows = [("Quota", periods.unknown)]
         } else {
             windows = [("5H", showFiveHour ? periods.fiveHour : nil), ("W", showWeekly ? periods.weekly : nil)]
         }
-        var resets: [(label: String, date: Date)] = []
+        var resets: [AwaitedReset] = []
         for (label, window) in windows {
             guard let window, window.usedPercent >= 100, let date = window.resetsAt, date > now else { continue }
             resets.append((label, date))
@@ -117,7 +117,7 @@ enum StatusBarLabel {
         return resets
     }
 
-    private static func resetTitle(_ reset: (label: String, date: Date), now: Date) -> String {
+    private static func resetTitle(_ reset: AwaitedReset, now: Date) -> String {
         "\(reset.label) resets \(countdownText(until: reset.date, now: now))"
     }
 
@@ -175,10 +175,10 @@ enum StatusBarLabel {
     ) -> String {
         var lines = ["Codexex"]
         if let snapshot {
-            let summary = PopupAllowanceSummary.make(snapshot: snapshot, direction: direction, now: now)
+            let summary = PopupAllowanceSummary.make(
+                snapshot: snapshot, direction: direction, now: now, upcomingText: { "resets \(absoluteTime($0))" })
             for row in summary.rows {
-                let reset = if case .upcoming(let date) = row.resetStatus { "resets \(absoluteTime(date))" } else { row.resetText }
-                lines.append("\(row.title): \(row.amountText) · \(reset)")
+                lines.append("\(row.title): \(row.amountText) · \(row.resetText)")
             }
             if displayMode == .pace,
                let forecast = insights?.weeklyPace,

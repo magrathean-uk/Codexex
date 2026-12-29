@@ -38,25 +38,32 @@ struct PopupAllowanceSummary: Equatable {
 
     var isEmpty: Bool { rows.isEmpty && credits == nil }
 
+    /// `upcomingText` replaces the popup's "Today 3:00 PM · in 2 h" for a surface that is redrawn less often.
     static func make(
         snapshot: CodexSnapshot,
         direction: CodexQuotaDisplayDirection,
         now: Date,
         timeZone: TimeZone = .autoupdatingCurrent,
-        locale: Locale = .autoupdatingCurrent
+        locale: Locale = .autoupdatingCurrent,
+        upcomingText: ((Date) -> String)? = nil
     ) -> PopupAllowanceSummary {
+        func row(
+            _ period: PopupAllowanceRow.Period, _ title: String, _ window: CodexQuotaWindow
+        ) -> PopupAllowanceRow {
+            Self.row(period, title, window, direction, now, timeZone, locale, upcomingText)
+        }
         let limit = snapshot.codexLimit
         let periods = limit?.resolvedPeriods
         var rows: [PopupAllowanceRow] = []
         if let window = periods?.fiveHour {
-            rows.append(row(.fiveHour, "5-hour", window, direction, now, timeZone, locale))
+            rows.append(row(.fiveHour, "5-hour", window))
         }
         if let window = periods?.weekly {
-            rows.append(row(.weekly, "Weekly", window, direction, now, timeZone, locale))
+            rows.append(row(.weekly, "Weekly", window))
         }
         if let window = periods?.unknown {
             let title = window.otherPeriodName ?? "Allowance"
-            rows.append(row(.unknown, title, window, direction, now, timeZone, locale))
+            rows.append(row(.unknown, title, window))
         }
         let nextReset = rows.compactMap { row -> Date? in
             if case .upcoming(let date) = row.resetStatus { return date }
@@ -76,13 +83,15 @@ struct PopupAllowanceSummary: Equatable {
         _ direction: CodexQuotaDisplayDirection,
         _ now: Date,
         _ timeZone: TimeZone,
-        _ locale: Locale
+        _ locale: Locale,
+        _ upcomingText: ((Date) -> String)?
     ) -> PopupAllowanceRow {
         let status = CodexResetStatus(resetAt: window.resetsAt, now: now)
         let resetText: String
         switch status {
         case .upcoming(let date):
-            resetText = "\(CodexTimeText.dayAndClock(date, now: now, timeZone: timeZone, locale: locale)) · \(CodexTimeText.relativeDuration(from: now, to: date))"
+            resetText = upcomingText?(date)
+                ?? "\(CodexTimeText.dayAndClock(date, now: now, timeZone: timeZone, locale: locale)) · \(CodexTimeText.relativeDuration(from: now, to: date))"
         case .unavailable, .passed:
             resetText = CodexTimeText.resetLine(status, now: now, timeZone: timeZone, locale: locale)
         }
