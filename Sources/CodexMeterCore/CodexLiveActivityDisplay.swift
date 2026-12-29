@@ -22,6 +22,8 @@ public struct CodexLiveActivityDisplay: Equatable, Sendable {
         /// "left" or "used".
         public let direction: String
         public let fraction: Double
+        /// Used share whatever the display direction, so the needle cannot move with that setting; 0 in discreet mode.
+        let usedFraction: Double
         public let resetStatus: CodexResetStatus
         public let resetText: String
         public let treatment: Treatment
@@ -65,6 +67,7 @@ public struct CodexLiveActivityDisplay: Equatable, Sendable {
                 amountText: discreet ? nil : CodexQuotaPercentFormatter.text(usedPercent: used, direction: direction),
                 direction: direction.label,
                 fraction: discreet ? 0 : (CodexQuotaPercentFormatter.fraction(usedPercent: used, direction: direction) ?? 0),
+                usedFraction: discreet ? 0 : (CodexQuotaPercentFormatter.fraction(usedPercent: used, direction: .used) ?? 0),
                 resetStatus: status, resetText: text,
                 treatment: status.isPassed ? .passed : (isStale ? .stale : .live)
             )
@@ -104,8 +107,7 @@ public struct CodexLiveActivityDisplay: Equatable, Sendable {
     public var glyphName: String {
         if isDiscreet { return level.systemImage }
         if treatment != .live { return "arrow.triangle.2.circlepath" }
-        let used = limiting.map { $0.direction == "used" ? $0.fraction : 1 - $0.fraction } ?? 0
-        switch used {
+        switch limiting?.usedFraction ?? 0 {
         case ..<0.17: return "gauge.with.dots.needle.0percent"
         case ..<0.42: return "gauge.with.dots.needle.33percent"
         case ..<0.58: return "gauge.with.dots.needle.50percent"

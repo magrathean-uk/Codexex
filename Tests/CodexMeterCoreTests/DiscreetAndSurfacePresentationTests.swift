@@ -238,6 +238,62 @@ import Testing
         #expect(display(state(five: 100, weekly: 5)).glyphName == "gauge.with.dots.needle.100percent")
     }
 
+    /// The needle belongs to the reading, so "used" and "left" show the same one, also after a settings redraw (#161).
+    @Test(arguments: [(17.0, "0", "33"), (42.0, "33", "50"), (58.0, "50", "67"), (84.0, "67", "100")])
+    func glyphIgnoresTheDisplayDirectionAtEveryCutOff(cutOff: Double, below: String, above: String) {
+        func check(_ reading: CodexLiveActivityAttributes.ContentState, _ needle: String, _ comment: Comment) {
+            #expect(!reading.displaysUsedQuota)
+            let used = reading.redrawn(showsUsedQuota: true, discreet: false)
+            let back = used.redrawn(showsUsedQuota: false, discreet: false)
+            for value in [reading, used, back] {
+                #expect(display(value).glyphName == "gauge.with.dots.needle.\(needle)percent", comment)
+            }
+        }
+        for (percent, needle) in [(cutOff - 0.01, below), (cutOff, above), (cutOff + 0.01, above)] {
+            check(state(five: nil, weekly: percent), needle, "weekly \(percent)")
+            check(state(five: percent, weekly: 0), needle, "5-hour \(percent)")
+        }
+        // Activities from before the five-hour fraction existed carry only the whole percentage left.
+        for (percent, needle) in [(cutOff - 1, below), (cutOff, above), (cutOff + 1, above)] {
+            check(.init(
+                weeklyPercentLeft: 100, weeklyUsedFraction: 0, weeklyResetAt: nil,
+                fiveHourPercentLeft: 100 - Int(percent), fiveHourResetAt: now.addingTimeInterval(3600), isStale: false
+            ), needle, "5-hour whole \(percent)")
+        }
+    }
+
+    @Test func directionChangesOnlyTheAmountsOfAnActivity() {
+        for used in [false, true] {
+            let live = display(state(five: 58, weekly: 58, used: used))
+            #expect(live.limiting?.period == .fiveHour)
+            let amount = used ? "58% used" : "42% left"
+            #expect(live.accessibilitySummary.hasPrefix("\(amount) of 5-hour quota. Resets "))
+            #expect(live.accessibilitySummary.contains(". \(amount) of weekly quota. Resets "))
+
+            #expect(display(state(five: nil, weekly: 58, used: used), stale: true).glyphName == "arrow.triangle.2.circlepath")
+            let beforeReset = display(state(five: 90, weekly: 58, used: used), at: now.addingTimeInterval(3599))
+            #expect(beforeReset.limiting?.period == .fiveHour && beforeReset.glyphName == "gauge.with.dots.needle.100percent")
+            let atReset = display(state(five: 90, weekly: 58, used: used), at: now.addingTimeInterval(3600))
+            #expect(atReset.limiting?.period == .weekly && atReset.glyphName == "arrow.triangle.2.circlepath")
+
+            let discreet = display(state(five: 58, weekly: 58, used: used, discreet: true))
+            #expect(discreet.glyphName == discreet.level.systemImage)
+            #expect(discreet.rows.allSatisfy { $0.fraction == 0 && $0.usedFraction == 0 })
+        }
+    }
+
+    @Test func glyphFollowsTheReadingOfTheCurrentAccount() throws {
+        for used in [false, true] {
+            // Two made-up accounts, on either side of the cut-off.
+            let glyphs = try [58.0, 57.0].map { weekly in
+                display(try #require(CodexLiveActivityPresentation.state(
+                    snapshot: snapshot(fiveHour: nil, weekly: weekly), showFiveHour: true, showUsedQuota: used
+                ))).glyphName
+            }
+            #expect(glyphs == ["gauge.with.dots.needle.67percent", "gauge.with.dots.needle.50percent"])
+        }
+    }
+
     @Test func discreetActivityCarriesNoFiguresInAnyPresentation() {
         for stale in [false, true] {
             let value = display(state(five: 100, weekly: 99, discreet: true), stale: stale)
