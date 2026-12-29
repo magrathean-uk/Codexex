@@ -156,6 +156,19 @@ final class CodexMenuBarModelAuthRestoreTests: XCTestCase {
         XCTAssertTrue(model.isCurrentSummarySnoozed)
     }
 
+    func testPopupSizingFollowsSummaryVisibility() async throws {
+        let model = testModel(service: SnapshotService(snapshot: makeRiskSnapshot()))
+        func hasSummary() -> Bool {
+            CodexPopupSizingState(model: model, maxHeight: 528).hasVisibleSummary
+        }
+
+        XCTAssertFalse(hasSummary())
+        await model.refreshNow()
+        XCTAssertTrue(hasSummary())
+        model.snoozeSummary(try XCTUnwrap(model.popupSummary))
+        XCTAssertFalse(hasSummary())
+    }
+
     func testDiagnosticsReportRedactsEmail() async {
         let model = testModel(service: SnapshotService(snapshot: makeRiskSnapshot()))
         await model.refreshNow()

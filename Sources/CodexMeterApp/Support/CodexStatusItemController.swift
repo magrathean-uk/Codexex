@@ -317,10 +317,9 @@ final class CodexStatusItemController: NSObject {
         _ = model.apiMonitor.isRefreshing
         _ = model.snapshot
         _ = model.usageInsights
-        _ = model.localIntelligenceSummary
+        _ = model.localUsageSummary
         _ = model.isRefreshing
         _ = model.lastError
-        _ = model.popupSummary
         _ = model.isSignedIn
         _ = model.hasResolvedAuthState
         _ = model.lastUpdatedAt
@@ -340,7 +339,6 @@ final class CodexStatusItemController: NSObject {
         _ = model.localUsageSummary
         _ = model.localUsageLoadState
         _ = model.lastError
-        _ = model.popupSummary
         _ = model.isCurrentSummarySnoozed
         _ = model.isSigningIn
         _ = model.isSigningOut
