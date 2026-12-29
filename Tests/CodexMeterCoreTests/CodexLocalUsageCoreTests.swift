@@ -685,7 +685,10 @@ final class CodexLocalUsageCoreTests: XCTestCase {
         {"timestamp":"2026-05-06T09:00:30.000Z","type":"response_item","payload":{"text":"\(sentinel)"}}
         {"timestamp":"2026-05-06T09:01:10.000Z","type":"event_msg","payload":{"type":"token_count","info":{"last_token_usage":{"input_tokens":42,"cached_input_tokens":0,"output_tokens":0,"reasoning_output_tokens":0,"total_tokens":42}}}}
         """.utf8)
-        try payload.write(to: root.appending(path: "session.jsonl"))
+        let file = root.appending(path: "session.jsonl")
+        let modifiedAt = Date(timeIntervalSince1970: 1_800_000_000)
+        try payload.write(to: file)
+        try FileManager.default.setAttributes([.modificationDate: modifiedAt], ofItemAtPath: file.path)
         // The scan stops inside the second line, after both texts that must stay out of the index.
         let secondLineStart = try XCTUnwrap(payload.firstIndex(of: 0x0A)) + 1
         let cut = try XCTUnwrap(payload.range(of: Data(sentinel.utf8))).upperBound
@@ -697,10 +700,13 @@ final class CodexLocalUsageCoreTests: XCTestCase {
         let partial = try CodexLocalUsageDirectoryReader.incrementalSummary(
             in: root,
             previous: nil,
+            capturedAt: modifiedAt,
             maximumFiles: 1,
             maximumBytes: UInt64(cut)
         )
-        let encoded = try JSONEncoder().encode(partial.index)
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys]
+        let encoded = try encoder.encode(partial.index)
         let serialized = String(decoding: encoded, as: UTF8.self)
 
         XCTAssertEqual(partial.summary.coverage.bytesRead, UInt64(cut))
@@ -708,6 +714,24 @@ final class CodexLocalUsageCoreTests: XCTestCase {
         XCTAssertEqual(partial.index.parserStates.values.first?.pendingLineByteCount, cut - secondLineStart)
         XCTAssertFalse(serialized.contains(sentinel))
         XCTAssertFalse(serialized.contains("response_item"))
+
+        // Bytes are stored in an encoded form that a text search misses. When only the pending text
+        // differs, the whole index has to stay the same.
+        let otherPayload = Data(String(decoding: payload, as: UTF8.self)
+            .replacingOccurrences(of: sentinel, with: String(repeating: "x", count: sentinel.utf8.count))
+            .replacingOccurrences(of: "response_item", with: "another__item").utf8)
+        XCTAssertNotEqual(otherPayload, payload)
+        XCTAssertEqual(otherPayload.count, payload.count)
+        try otherPayload.write(to: file)
+        try FileManager.default.setAttributes([.modificationDate: modifiedAt], ofItemAtPath: file.path)
+        let other = try CodexLocalUsageDirectoryReader.incrementalSummary(
+            in: root,
+            previous: nil,
+            capturedAt: modifiedAt,
+            maximumFiles: 1,
+            maximumBytes: UInt64(cut)
+        )
+        XCTAssertEqual(try encoder.encode(other.index), encoded)
     }
 
     func testParserStateStaysBoundedAcrossManyTurns() throws {
