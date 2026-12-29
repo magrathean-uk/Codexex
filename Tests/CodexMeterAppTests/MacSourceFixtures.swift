@@ -340,6 +340,37 @@ final class IsolatedModelStorageTests: XCTestCase {
     }
 }
 
+@MainActor
+final class LocalIndexDeletionAtResetTests: XCTestCase {
+    func testAResetThatDeletesTheIndexDropsTheEarlierFailure() async throws {
+        let model = makeIsolatedModel(provider: DeletableOnSecondTryProvider())
+        func saysNotDeleted() -> Bool { model.localUsageSettingsDetail.contains("could not be deleted") }
+        model.stopReadingLocalSessions()
+        for _ in 0..<200 where saysNotDeleted() == false { try await Task.sleep(for: .milliseconds(10)) }
+        XCTAssertTrue(saysNotDeleted(), model.localUsageSettingsDetail)
+
+        // The reset deletes the index and then does not finish, so the app keeps running.
+        model.beginAppReset()
+        let failure = await model.clearHelperStateForAppReset(clearWebsiteData: {})
+        XCTAssertNil(failure)
+        model.cancelAppReset()
+
+        XCTAssertTrue(model.isLocalUsageStopped)
+        XCTAssertFalse(saysNotDeleted(), model.localUsageSettingsDetail)
+    }
+}
+
+private actor DeletableOnSecondTryProvider: CodexLocalUsageProviding {
+    private var deletions = 0
+
+    func fetchLocalUsageSummary() async -> CodexLocalUsageFetchResult { .unavailable("Synthetic.") }
+
+    func deleteLocalUsageIndex() async throws {
+        deletions += 1
+        if deletions == 1 { throw CocoaError(.fileWriteNoPermission) }
+    }
+}
+
 private struct IsolatedLocalUsageProvider: CodexLocalUsageProviding {
     func fetchLocalUsageSummary() async -> CodexLocalUsageFetchResult { .unavailable("Synthetic.") }
 }

@@ -924,7 +924,12 @@ final class CodexMenuBarModel {
             try await service.signOut()
             didResetRemoveSignIn = true
             // A cancelled scan can still save its index in the same folder. This waits for it.
-            try? await localUsageProvider.deleteLocalUsageIndex()
+            do {
+                try await localUsageProvider.deleteLocalUsageIndex()
+                localIndexFailure = nil
+            } catch {
+                // An earlier failure stays shown, and the next launch tries again while reading is stopped.
+            }
             CodexLog.auth.log("reset helper sign-out complete")
             return nil
         } catch {
