@@ -625,6 +625,42 @@ final class CodexMenuBarModelAuthRestoreTests: XCTestCase {
         XCTAssertEqual(settingsStore.lastAccountScope, second.accountScope)
     }
 
+    func testSignInRemovesThePendingReminderBeforeTheFirstReadingOfTheNewAccount() async throws {
+        let suiteName = "CodexMenuBarModelNotifications.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let settingsStore = CodexAppSettingsStore(defaults: defaults)
+        settingsStore.setQuotaNotificationsEnabled(true)
+        let delivery = RemindingNotificationDelivery()
+        let earlierRun = makeIsolatedModel(
+            service: SnapshotService(
+                snapshot: makeCurrentSnapshot(email: "a@example.invalid", used: 80, resetHours: 3)),
+            provider: StaticLocalUsageProvider(summary: nil),
+            settingsStore: settingsStore,
+            notificationDelivery: delivery
+        )
+        await earlierRun.refreshNow(manual: true)
+        XCTAssertNotNil(delivery.pending)
+
+        // The first check after this sign-in is told to wait, so it has no reading.
+        let service = AccountChangeDuringAWaitService(
+            retryAfter: Date().addingTimeInterval(1_800), snapshot: makeRiskSnapshot())
+        let model = makeIsolatedModel(
+            service: service,
+            provider: StaticLocalUsageProvider(summary: nil),
+            settingsStore: settingsStore,
+            notificationDelivery: delivery,
+            deviceAuthPollingConfiguration: CodexDeviceAuthPollingConfiguration(
+                intervalSeconds: 0.02, timeoutSeconds: 1, requestTimeoutSeconds: 0.5)
+        )
+        model.startChatGPTSignIn()
+        try await waitUntil(timeout: 1) { await service.fetchCount == 1 && model.isRefreshing == false }
+
+        XCTAssertNil(model.snapshot)
+        XCTAssertNil(delivery.pending)
+        XCTAssertNil(settingsStore.quotaNotificationReceipts.deliveredFingerprints[.fiveHourResetSoon])
+    }
+
     func testNoticesOfAnEndedWindowAreJudgedBeforeTheNextReminderIsRecorded() async throws {
         let suiteName = "CodexMenuBarModelNotifications.\(UUID().uuidString)"
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
@@ -1393,6 +1429,40 @@ final class CodexInterruptedResetReminderTests: XCTestCase {
                 XCTAssertTrue(quiet.settings.quotaNotificationReceipts.deliveredFingerprints.isEmpty)
             }
         }
+    }
+
+    func testAReplyWithoutWindowsKeepsTheReceiptOfAShownReminder() async throws {
+        let settings = try makeSettings()
+        let system = InterruptedReminderSystem(pending: nil)
+        let creditsOnly = CodexSnapshot(
+            capturedAt: reset.addingTimeInterval(-600), executablePath: "/synthetic/codex",
+            account: CodexAccount(authType: "chatGPT", email: "a@example.invalid", planType: "PLUS"),
+            limits: [CodexLimit(id: "codex", rawLimitName: "Codex", bucket: .codex, primary: nil, secondary: nil)])
+        let readings = [
+            snapshot(at: reset.addingTimeInterval(-2 * 3600)), creditsOnly,
+            snapshot(at: reset.addingTimeInterval(-300))
+        ]
+        let time = OSAllocatedUnfairLock(initialState: readings[0].capturedAt)
+        let model = makeIsolatedModel(
+            service: SequenceSnapshotService(responses: readings.map {
+                CodexServiceSnapshotResponse(authMode: .chatGPT, snapshot: $0, errorMessage: nil)
+            }),
+            provider: StaticLocalUsageProvider(summary: nil),
+            settingsStore: settings,
+            notificationDelivery: system,
+            clock: CodexMenuBarClock(
+                now: { time.withLock { $0 } }, sleep: { _ in try await Task.sleep(for: .seconds(3600)) }))
+
+        await model.refreshNow(manual: true)
+        system.advance(to: reset.addingTimeInterval(-900))
+        XCTAssertNotNil(system.shown)
+        for reading in readings.dropFirst() {
+            time.withLock { $0 = reading.capturedAt }
+            await model.refreshNow(manual: true)
+        }
+
+        XCTAssertTrue(system.announced.isEmpty)
+        XCTAssertTrue(settings.quotaNotificationReceipts.isResetReminderConfirmed)
     }
 
     /// The choice, or the other account, is already saved when the app quits, and macOS takes the request after that.

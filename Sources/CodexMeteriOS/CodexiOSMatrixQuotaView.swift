@@ -56,6 +56,7 @@ struct CodexiOSMatrixQuotaView: View {
     @State private var density = matrixDefaultDensity
     @State private var dragStartDensity = matrixDefaultDensity
     @State private var dragAxisLock = MatrixDragAxisLock()
+    @GestureState private var isDragging = false
     @State private var phaseAnchor = MatrixPhaseAnchor(
         time: Date().timeIntervalSinceReferenceDate,
         basePhase: 0,
@@ -160,6 +161,13 @@ struct CodexiOSMatrixQuotaView: View {
                 motion.stop()
             }
         }
+        // SwiftUI resets the flag also when a drag is cancelled or its canvas goes away, which `onEnded` misses.
+        .onChange(of: isDragging) { _, nowDragging in
+            guard nowDragging == false else { return }
+            dragAxisLock.release()
+            dragStartSpeed = speedMultiplier
+            dragStartDensity = density
+        }
         .onChange(of: speedMultiplier) { _, newSpeed in
             phaseAnchor = phaseAnchor.changingSpeed(to: newSpeed, at: Date().timeIntervalSinceReferenceDate)
         }
@@ -211,6 +219,7 @@ struct CodexiOSMatrixQuotaView: View {
 
     private var dragGesture: some Gesture {
         DragGesture(minimumDistance: 4)
+            .updating($isDragging) { _, dragging, _ in dragging = true }
             .onChanged { value in
                 switch dragAxisLock.axis(for: value.translation) {
                 case .horizontal:
@@ -218,11 +227,6 @@ struct CodexiOSMatrixQuotaView: View {
                 case .vertical:
                     speedMultiplier = matrixSpeedMultiplier(from: dragStartSpeed, verticalTranslation: value.translation.height)
                 }
-            }
-            .onEnded { _ in
-                dragAxisLock.release()
-                dragStartSpeed = speedMultiplier
-                dragStartDensity = density
             }
     }
 

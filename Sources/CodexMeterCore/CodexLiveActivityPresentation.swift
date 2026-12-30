@@ -80,15 +80,20 @@ public struct CodexLiveActivityAttributes: Codable, Hashable, Sendable {
         }
 
         /// The same reading with the current display settings. It becomes stale when a check that
-        /// began after it has failed, so a late failure cannot mark a newer reading as old.
-        public func redrawn(showsUsedQuota: Bool, discreet: Bool, failedCheckStartedAt: Date? = nil) -> Self {
-            Self(
+        /// began after it has failed, so a late failure cannot mark a newer reading as old. With `now`, a
+        /// failed check also marks a reading from ahead of the clock, because the clock was set back since.
+        public func redrawn(
+            showsUsedQuota: Bool, discreet: Bool, failedCheckStartedAt: Date? = nil, now: Date? = nil
+        ) -> Self {
+            let checked = lastUpdatedAt ?? .distantPast
+            let isAheadOfClock = now.map { checked.timeIntervalSince($0) > CodexQuotaFreshness.futureTolerance } ?? false
+            return Self(
                 weeklyPercentLeft: weeklyPercentLeft,
                 weeklyUsedFraction: weeklyUsedFraction,
                 weeklyResetAt: weeklyResetAt,
                 fiveHourPercentLeft: fiveHourPercentLeft,
                 fiveHourResetAt: fiveHourResetAt,
-                isStale: isStale || failedCheckStartedAt.map { (lastUpdatedAt ?? .distantPast) < $0 } ?? false,
+                isStale: isStale || failedCheckStartedAt.map { checked < $0 || isAheadOfClock } ?? false,
                 showsUsedQuota: showsUsedQuota,
                 lastUpdatedAt: lastUpdatedAt,
                 fiveHourUsedFraction: fiveHourUsedFraction,

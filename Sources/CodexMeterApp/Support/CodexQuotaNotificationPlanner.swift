@@ -420,6 +420,15 @@ enum CodexQuotaNotificationPlanner {
         return resetsAt.addingTimeInterval(-resetSoonSeconds) <= now
     }
 
+    /// Whether the reset reminder in the receipts was due and its reset is still ahead. Without the receipt,
+    /// the same reset would be announced again.
+    static func resetReminderAnnouncesAComingReset(receipts: CodexQuotaNotificationReceipts, now: Date) -> Bool {
+        guard resetReminderWasDue(receipts: receipts, now: now),
+              let recorded = receipts.deliveredFingerprints[.fiveHourResetSoon],
+              let resetsAt = resetDate(in: recorded) else { return false }
+        return resetsAt > now
+    }
+
     /// Whether a delivered notice describes a window that is over, has moved, or belongs to a period that the
     /// account no longer has. A window without a reset time says nothing about the notice, which then stays.
     static func isOutdated(fingerprint: String, snapshot: CodexSnapshot, now: Date) -> Bool {

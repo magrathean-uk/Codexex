@@ -282,7 +282,8 @@ struct CodexiOSLiveActivity: CodexiOSLiveActivityManaging, Sendable {
             state: current.state.redrawn(
                 showsUsedQuota: showUsedQuota,
                 discreet: CodexDiscreetPreference.isEnabled(),
-                failedCheckStartedAt: failedCheckStartedAt
+                failedCheckStartedAt: failedCheckStartedAt,
+                now: Date()
             ),
             staleDate: current.staleDate
         ))
