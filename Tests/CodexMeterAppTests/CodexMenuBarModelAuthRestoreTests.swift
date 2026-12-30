@@ -1440,7 +1440,7 @@ final class CodexInterruptedResetReminderTests: XCTestCase {
             limits: [CodexLimit(id: "codex", rawLimitName: "Codex", bucket: .codex, primary: nil, secondary: nil)])
         let readings = [
             snapshot(at: reset.addingTimeInterval(-2 * 3600)), creditsOnly,
-            snapshot(at: reset.addingTimeInterval(-300))
+            snapshot(at: reset.addingTimeInterval(-300)), snapshot(at: reset.addingTimeInterval(-240), used: 10)
         ]
         let time = OSAllocatedUnfairLock(initialState: readings[0].capturedAt)
         let model = makeIsolatedModel(
@@ -1456,13 +1456,18 @@ final class CodexInterruptedResetReminderTests: XCTestCase {
         await model.refreshNow(manual: true)
         system.advance(to: reset.addingTimeInterval(-900))
         XCTAssertNotNil(system.shown)
-        for reading in readings.dropFirst() {
+        for reading in readings[1...2] {
             time.withLock { $0 = reading.capturedAt }
             await model.refreshNow(manual: true)
         }
 
         XCTAssertTrue(system.announced.isEmpty)
         XCTAssertTrue(settings.quotaNotificationReceipts.isResetReminderConfirmed)
+
+        // A reading that names the window and needs no reminder withdraws it, also after the reminder was due.
+        time.withLock { $0 = readings[3].capturedAt }
+        await model.refreshNow(manual: true)
+        XCTAssertNil(settings.quotaNotificationReceipts.deliveredFingerprints[.fiveHourResetSoon])
     }
 
     /// The choice, or the other account, is already saved when the app quits, and macOS takes the request after that.

@@ -1170,11 +1170,14 @@ final class CodexMenuBarModel {
                 preferences: preferences,
                 receipts: settingsStore.quotaNotificationReceipts,
                 now: now
-            ) == false,
-               // This reminder has been shown. Its receipt keeps the same reset from being announced again.
-               CodexQuotaNotificationPlanner.resetReminderAnnouncesAComingReset(
-                   receipts: settingsStore.quotaNotificationReceipts, now: now) == false {
-                cancelResetReminder()
+            ) == false {
+                // A reply without this window does not contradict a reminder that was shown. Its receipt then
+                // stays, so that the same reset is not announced again.
+                let namesReset = snapshot.codexLimit?.fiveHourWindow?.resetsAt != nil
+                if namesReset || CodexQuotaNotificationPlanner.resetReminderAnnouncesAComingReset(
+                    receipts: settingsStore.quotaNotificationReceipts, now: now) == false {
+                    cancelResetReminder()
+                }
             }
             return
         }
