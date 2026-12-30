@@ -245,6 +245,45 @@ final class CodexiOSModelRecoveryTests: XCTestCase {
         XCTAssertEqual(polls, 0)
     }
 
+    func testAStorageFailureAtLaunchIsTriedAgainWithoutATap() async {
+        let recovery = RecoveryReplies([.failure(unreadable), .success(waitingCode)])
+        let service = recoveryService(recovery)
+        let clock = SteppedTestClock(start)
+        let scheduler = StubBackgroundRefreshScheduler()
+        let model = makeModel(service, makeDefaults(), clock: clock, scheduler: scheduler)
+        await model.start()
+        XCTAssertFalse(model.isRefreshDue(interval: 300), "The next try waits for a minute.")
+        let wakes = scheduler.scheduledCadences.count
+        await model.handleSceneDidBecomeActive(autoCheckSignInOnReturn: false, refreshWhenActive: false)
+        XCTAssertEqual(scheduler.cancelCount, 0, "The quota widget lost its wake.")
+        XCTAssertGreaterThan(scheduler.scheduledCadences.count, wakes)
+
+        clock.date += 61
+        XCTAssertTrue(model.isRefreshDue(interval: 300))
+        await model.refreshDueSources()
+        XCTAssertEqual(model.flowID, waitingCode.flowID)
+        let (checks, polls) = (await service.fetchCallCount(), await service.pollCallCount())
+        XCTAssertEqual(checks, 0, "The quota check would report signed out.")
+        XCTAssertEqual(polls, 1)
+    }
+
+    /// The launch must not use up the report, which the store hands out only once.
+    func testADamagedHistoryIsStillReportedAfterTheFirstCheck() async throws {
+        let url = URL.temporaryDirectory.appendingPathComponent("recovery-\(UUID().uuidString).json")
+        defer {
+            try? FileManager.default.removeItem(at: url)
+            try? FileManager.default.removeItem(at: url.appendingPathExtension("damaged"))
+        }
+        try Data("damaged".utf8).write(to: url)
+        let loaded = reading(used: 20)
+        let model = makeModel(
+            ScriptedService([.loaded(loaded)], account: loaded.account), makeDefaults(),
+            history: CodexUsageHistoryStore(fileURL: url))
+        await model.start()
+        XCTAssertTrue(model.isSignedIn)
+        XCTAssertNotNil(model.usageHistoryFailure, "The message is gone after one request.")
+    }
+
     /// Each of these ends the sign-in that could not be read, so a later check must not bring it back.
     func testPreviewResetAndSignOutEndTheUnreadCode() async {
         for change in AccountChange.allCases {
@@ -422,11 +461,12 @@ final class CodexiOSModelRecoveryTests: XCTestCase {
     private func makeModel(
         _ service: any CodexiOSServiceProtocol, _ defaults: UserDefaults,
         center: any CodexiOSNotificationCenter = RecordingNotificationCenter(), history: CodexUsageHistoryStore? = nil,
-        api: OpenAIMonitorModel? = nil, clock: SteppedTestClock? = nil, heldQuota: CodexSnapshot? = nil
+        api: OpenAIMonitorModel? = nil, clock: SteppedTestClock? = nil, heldQuota: CodexSnapshot? = nil,
+        scheduler: StubBackgroundRefreshScheduler? = nil
     ) -> CodexiOSModel {
         CodexiOSModel.forTests(
             service: service, defaults: defaults, historyStore: history ?? makeHistory(),
-            liveActivityManager: IdleActivity(), backgroundRefreshScheduler: StubBackgroundRefreshScheduler(),
+            liveActivityManager: IdleActivity(), backgroundRefreshScheduler: scheduler ?? StubBackgroundRefreshScheduler(),
             pushRegistrationManager: IdlePush(), widgetPublisher: IdleWidgets(heldQuota: heldQuota), notificationCenter: center,
             apiMonitor: api ?? OpenAIMonitorModel(
                 load: { nil }, persist: { _ in }, delete: {}, loadConsent: { false }, persistConsent: { _ in }),

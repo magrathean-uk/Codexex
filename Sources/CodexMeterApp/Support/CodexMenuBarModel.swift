@@ -1171,7 +1171,13 @@ final class CodexMenuBarModel {
                 receipts: settingsStore.quotaNotificationReceipts,
                 now: now
             ) == false {
-                cancelResetReminder()
+                // A reply without this window does not contradict a reminder that was shown. Its receipt then
+                // stays, so that the same reset is not announced again.
+                let namesReset = snapshot.codexLimit?.fiveHourWindow?.resetsAt != nil
+                if namesReset || CodexQuotaNotificationPlanner.resetReminderAnnouncesAComingReset(
+                    receipts: settingsStore.quotaNotificationReceipts, now: now) == false {
+                    cancelResetReminder()
+                }
             }
             return
         }
@@ -1409,6 +1415,15 @@ final class CodexMenuBarModel {
             // Only the next reading names this account; what is shown or remembered can belong to another one.
             settingsStore.setLastAccountScope(nil)
             dashboard.clearSnapshot()
+            // A check or a reminder update that started during the sign-in can still hold the earlier reading.
+            refreshCoordinator.invalidate()
+            dashboard.isRefreshing = false
+            // A pending reminder can belong to another account; the next reading plans it again. One that was
+            // shown keeps its receipt, so that the same person is not told twice.
+            if CodexQuotaNotificationPlanner.resetReminderAnnouncesAComingReset(
+                receipts: settingsStore.quotaNotificationReceipts, now: clock.now()) == false {
+                cancelResetReminder()
+            }
             authSession.apply(.signedIn)
             completeOnboarding()
             // A wait that OpenAI asked for concerned the previous account.

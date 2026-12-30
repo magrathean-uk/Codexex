@@ -158,6 +158,22 @@ final class CodexQuotaPeriodAndFormatterTests: XCTestCase {
         }
     }
 
+    func testAFailedCheckMarksAnActivityReadingFromAheadOfTheClock() {
+        let clock = Date(timeIntervalSince1970: 1_800_000_000)
+        func isMarked(ahead: TimeInterval, failed: Date?) -> Bool {
+            let state = CodexLiveActivityAttributes.ContentState(
+                weeklyPercentLeft: 68, weeklyUsedFraction: 0.32, weeklyResetAt: nil,
+                fiveHourPercentLeft: nil, fiveHourResetAt: nil, isStale: false,
+                lastUpdatedAt: clock.addingTimeInterval(ahead)
+            )
+            return state.redrawn(showsUsedQuota: false, discreet: false, failedCheckStartedAt: failed, now: clock).isStale
+        }
+
+        XCTAssertTrue(isMarked(ahead: 7_200, failed: clock), "The clock was set back after this reading.")
+        XCTAssertFalse(isMarked(ahead: 60, failed: clock), "A newer reading within the tolerance stays current.")
+        XCTAssertFalse(isMarked(ahead: 7_200, failed: nil), "No check has failed.")
+    }
+
     func testActivityOfAnEarlierVersionFallsBackToItsFractions() throws {
         let json = #"{"weeklyPercentLeft":68,"weeklyUsedFraction":0.32,"fiveHourPercentLeft":75,"fiveHourUsedFraction":0.254,"isStale":false}"#
         let state = try JSONDecoder().decode(CodexLiveActivityAttributes.ContentState.self, from: Data(json.utf8))

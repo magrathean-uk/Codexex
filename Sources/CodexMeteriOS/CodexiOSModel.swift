@@ -414,6 +414,9 @@ final class CodexiOSModel {
             } else {
                 unreadSignInGeneration = accountGeneration
                 liveAccountState = .unavailable
+                // Storage can fail only for a moment, so the automatic checks look for the code again.
+                retriesTransientAccountFailure = true
+                recordQuotaTry(failedTemporarily: true)
                 applyError(message(for: error))
             }
             return .ended
@@ -426,7 +429,8 @@ final class CodexiOSModel {
         let account = await service.savedAccount()
         let scope = account.flatMap { CodexAccountScope(account: $0) }
         // Without an account the store returns no reading, but it still removes the expired ones.
-        let history = await historyStore.loadResult(scope: scope)
+        // The report of a damaged file is handed out once, so the launch leaves it for the first check.
+        let history = await historyStore.launchResult(scope: scope)
         // A check, sign-out or preview that finished meanwhile has already decided what to show.
         guard startupIsCurrent(accountGeneration: accountGeneration, previewModeAtStart: false),
               snapshot == nil,
