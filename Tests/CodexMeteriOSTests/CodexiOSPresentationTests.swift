@@ -3,6 +3,24 @@ import CodexMeterCore
 @testable import Codexex
 
 final class CodexiOSPresentationTests: XCTestCase {
+    @MainActor func testMissingWeeklyIsNotReplacedByFiveHour() {
+        let limit = CodexLimit(
+            id: "codex",
+            rawLimitName: "Codex",
+            bucket: .codex,
+            primary: CodexQuotaWindow(
+                usedPercent: 80,
+                windowDurationMinutes: 300,
+                resetsAt: nil
+            ),
+            secondary: nil
+        )
+
+        let periods = CodexiOSResetDashboardView.periods(for: limit)
+        XCTAssertNil(periods.weekly)
+        XCTAssertEqual(periods.fiveHour?.usedPercent, 80)
+    }
+
     @MainActor func testMissingLimitAndMonthlyOnlyReadingAreDistinct() {
         XCTAssertTrue(CodexiOSResetDashboardView.periods(for: nil).isEmpty)
         let reset = Date(timeIntervalSince1970: 1_800_000_000)
