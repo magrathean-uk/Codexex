@@ -5,40 +5,42 @@ import XCTest
 final class CodexLocalIntelligenceTests: XCTestCase {
     private let now = Date(timeIntervalSince1970: 1_800_000_000)
 
-    func testSummaryShowsLikelyRangeForSafeForecast() {
-        let summary = CodexLocalIntelligence.summary(
-            insights: makeInsights(tone: .safe, lower: 42, upper: 58),
-            localUsage: nil
-        )
+    func testSummaryFollowsTheForecastSeverityAndRange() {
+        let cases: [(
+            name: String, tone: CodexUsageForecast.Tone, lower: Double, upper: Double, current: Double,
+            signal: CodexLocalWasteSignalKind?, severity: CodexQuotaSeverity, title: String, message: String,
+            value: String?, detail: String?
+        )] = [
+            ("safe range", .safe, 42, 58, 40, nil, .safe, "Safe", "Likely 42-58% by reset.", "42-58%", nil),
+            // A zero projection is not promoted as likely by reset.
+            ("zero projection", .safe, 0, 0, 0, nil, .safe, "Safe", "No weekly pressure yet.", "Low", nil),
+            (
+                "local signal on a safe forecast", .safe, 42, 58, 40, .heavySession, .safe, "Safe",
+                "Likely 42-58% by reset. Heavy session detected.", nil,
+                "Codexex used 160K uncached tokens in the last 24 hours."
+            ),
+            (
+                "danger forecast", .danger, 92, 108, 40, .toolLoop, .risk, "Danger",
+                "Likely 92-108% by reset. Tool loop detected.", nil, nil
+            ),
+        ]
 
-        XCTAssertEqual(summary?.severity, .safe)
-        XCTAssertEqual(summary?.title, "Safe")
-        XCTAssertEqual(summary?.message, "Likely 42-58% by reset.")
-        XCTAssertEqual(summary?.supportingValue, "42-58%")
-    }
+        for row in cases {
+            let summary = CodexLocalIntelligence.summary(
+                insights: makeInsights(tone: row.tone, lower: row.lower, upper: row.upper, current: row.current),
+                localUsage: row.signal.map { makeLocalUsage(signal: $0) }
+            )
 
-    func testSummaryDoesNotPromoteZeroProjectionAsLikelyByReset() {
-        let summary = CodexLocalIntelligence.summary(
-            insights: makeInsights(tone: .safe, lower: 0, upper: 0, current: 0),
-            localUsage: nil
-        )
-
-        XCTAssertEqual(summary?.severity, .safe)
-        XCTAssertEqual(summary?.title, "Safe")
-        XCTAssertEqual(summary?.message, "No weekly pressure yet.")
-        XCTAssertEqual(summary?.supportingValue, "Low")
-    }
-
-    func testLocalSignalLeavesASafeForecastSafe() {
-        let summary = CodexLocalIntelligence.summary(
-            insights: makeInsights(tone: .safe, lower: 42, upper: 58),
-            localUsage: makeLocalUsage(signal: .heavySession)
-        )
-
-        XCTAssertEqual(summary?.severity, .safe)
-        XCTAssertEqual(summary?.title, "Safe")
-        XCTAssertEqual(summary?.message, "Likely 42-58% by reset. Heavy session detected.")
-        XCTAssertEqual(summary?.supportingDetail, "Codexex used 160K uncached tokens in the last 24 hours.")
+            XCTAssertEqual(summary?.severity, row.severity, row.name)
+            XCTAssertEqual(summary?.title, row.title, row.name)
+            XCTAssertEqual(summary?.message, row.message, row.name)
+            if let value = row.value {
+                XCTAssertEqual(summary?.supportingValue, value, row.name)
+            }
+            if let detail = row.detail {
+                XCTAssertEqual(summary?.supportingDetail, detail, row.name)
+            }
+        }
     }
 
     func testPopupHeaderDoesNotClipLongLocalDetailIntoSummaryLine() {
@@ -53,17 +55,6 @@ final class CodexLocalIntelligenceTests: XCTestCase {
         XCTAssertFalse(summary?.popupHeaderText.secondary.contains("AI") ?? true)
         XCTAssertFalse(summary?.popupHeaderText.secondary.contains("tokens") ?? true)
         XCTAssertFalse(summary?.popupHeaderText.secondary.contains("...") ?? true)
-    }
-
-    func testDangerForecastKeepsDangerTitle() {
-        let summary = CodexLocalIntelligence.summary(
-            insights: makeInsights(tone: .danger, lower: 92, upper: 108),
-            localUsage: makeLocalUsage(signal: .toolLoop)
-        )
-
-        XCTAssertEqual(summary?.severity, .risk)
-        XCTAssertEqual(summary?.title, "Danger")
-        XCTAssertEqual(summary?.message, "Likely 92-108% by reset. Tool loop detected.")
     }
 
     func testCautionForecastWithoutCurrentCycleEvidenceDoesNotRaiseWatch() {

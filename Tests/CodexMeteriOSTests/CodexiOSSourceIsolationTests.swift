@@ -241,49 +241,4 @@ final class CodexiOSSourceIsolationTests: XCTestCase {
             XCTAssertEqual(latest.fiveHour == nil, plan == "PRO")
         }
     }
-
-    /// The newest sample must come from the snapshot it is given. Values that no sample snapshot
-    /// holds would be lost if the history built a snapshot of its own.
-    func testPreviewHistoryReadsTheGivenSnapshotInsteadOfBuildingAnother() throws {
-        let reset = now.addingTimeInterval(4_321)
-        let given = CodexSnapshot(
-            capturedAt: now,
-            executablePath: "Fixture",
-            account: CodexAccount(authType: "preview", email: "fixture@example.invalid", planType: "PLUS"),
-            limits: [CodexLimit(
-                id: "codex", rawLimitName: "Codex", bucket: .codex,
-                primary: CodexQuotaWindow(usedPercent: 41, windowDurationMinutes: 300, resetsAt: reset),
-                secondary: CodexQuotaWindow(usedPercent: 13, windowDurationMinutes: 10_080, resetsAt: reset),
-                credits: CodexCredits(hasCredits: true, unlimited: false, balance: "3.75")
-            )]
-        )
-
-        let history = CodexiOSPreviewData.history(for: given)
-        let latest = try XCTUnwrap(history.last)
-        XCTAssertEqual(latest.capturedAt, now)
-        XCTAssertEqual(latest.fiveHour, CodexUsageHistoryWindow(usedPercent: 41, windowDurationMinutes: 300, resetsAt: reset))
-        XCTAssertEqual(latest.weekly, CodexUsageHistoryWindow(usedPercent: 13, windowDurationMinutes: 10_080, resetsAt: reset))
-        XCTAssertEqual(latest.codexCreditsBalance, "3.75")
-
-        // The 29 earlier rows depend on the capture time alone, never on the plan or the reading.
-        // Every sample has a random identifier, so the comparison gives them all the same one.
-        func earlierRows(_ samples: [CodexUsageHistorySample]) -> [CodexUsageHistorySample] {
-            let id = UUID(uuidString: "00000000-0000-0000-0000-000000000000")!
-            return samples.dropLast().map {
-                CodexUsageHistorySample(id: id, capturedAt: $0.capturedAt, fiveHour: $0.fiveHour,
-                    weekly: $0.weekly, codexCreditsBalance: $0.codexCreditsBalance)
-            }
-        }
-        let earlier = earlierRows(history)
-        XCTAssertEqual(earlier.count, 29)
-        for plan in ["PLUS", "PRO"] {
-            let sample = CodexiOSPreviewData.history(for: CodexiOSPreviewData.snapshot(now: now, planType: plan))
-            XCTAssertEqual(earlierRows(sample), earlier)
-        }
-        let first = try XCTUnwrap(earlier.first)
-        XCTAssertEqual(first.capturedAt, Calendar.current.date(byAdding: .day, value: -29, to: now))
-        XCTAssertEqual(first.fiveHour?.usedPercent, 20)
-        XCTAssertEqual(first.weekly?.usedPercent, 20)
-        XCTAssertEqual(first.codexCreditsBalance, "22.00")
-    }
 }

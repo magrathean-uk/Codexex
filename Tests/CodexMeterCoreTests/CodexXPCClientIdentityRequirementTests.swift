@@ -22,27 +22,22 @@ final class CodexXPCClientIdentityRequirementTests: XCTestCase {
         )
     }
 
-    func testDevelopmentBypassDoesNotApplyInReleasePolicy() {
-        XCTAssertFalse(
-            CodexXPCClientIdentityRequirement.allowsDevelopmentBypass(
-                isDebugBuild: false,
-                environment: [CodexXPCClientIdentityRequirement.developmentBypassEnvironmentKey: "1"]
-            )
-        )
-    }
-
     func testDevelopmentBypassRequiresDebugBuildAndExplicitOptIn() {
-        XCTAssertTrue(
-            CodexXPCClientIdentityRequirement.allowsDevelopmentBypass(
-                isDebugBuild: true,
-                environment: [CodexXPCClientIdentityRequirement.developmentBypassEnvironmentKey: "1"]
+        let cases: [(name: String, isDebugBuild: Bool, value: String, allowed: Bool)] = [
+            ("release build with opt-in", false, "1", false),
+            ("debug build with opt-in", true, "1", true),
+            ("debug build with another value", true, "true", false)
+        ]
+
+        for (name, isDebugBuild, value, allowed) in cases {
+            XCTAssertEqual(
+                CodexXPCClientIdentityRequirement.allowsDevelopmentBypass(
+                    isDebugBuild: isDebugBuild,
+                    environment: [CodexXPCClientIdentityRequirement.developmentBypassEnvironmentKey: value]
+                ),
+                allowed,
+                name
             )
-        )
-        XCTAssertFalse(
-            CodexXPCClientIdentityRequirement.allowsDevelopmentBypass(
-                isDebugBuild: true,
-                environment: [CodexXPCClientIdentityRequirement.developmentBypassEnvironmentKey: "true"]
-            )
-        )
+        }
     }
 }

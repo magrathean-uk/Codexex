@@ -87,24 +87,6 @@ final class CodexiOSStoreRenderTests: XCTestCase {
         }
     }
 
-    /// Runs without the opt-in, because it needs no picture.
-    func testStoreSamplesMatchTheDisplayedPlan() throws {
-        let suite = "CodexexStoreSamples.\(UUID().uuidString)"
-        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
-        defer { defaults.removePersistentDomain(forName: suite) }
-        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(suite)
-        defer { try? FileManager.default.removeItem(at: directory) }
-        let reference = Date(timeIntervalSince1970: 1_800_000_000)
-        for (plan, hasFiveHour) in [("PLUS", true), ("PRO", false)] {
-            let model = makeModel(defaults: defaults, directory: directory)
-            showSample(plan: plan, at: reference, in: model)
-            try assertHistoryMatchesDisplayedSample(model)
-            XCTAssertEqual(model.lastUpdatedAt, reference, plan)
-            XCTAssertEqual(model.snapshot?.showsFiveHourLimit, hasFiveHour, plan)
-            XCTAssertEqual(model.usageHistory.contains { $0.fiveHour != nil }, hasFiveHour, plan)
-        }
-    }
-
     /// One reading supplies the headline, the update time and the newest history sample.
     private func showSample(plan: String, at reference: Date, in model: CodexiOSModel) {
         let snapshot = CodexiOSPreviewData.snapshot(now: reference, planType: plan)

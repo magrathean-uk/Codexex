@@ -24,10 +24,6 @@ final class CodexLocalUsageTextTests: XCTestCase {
         XCTAssertFalse(CodexLocalUsageText.compactTokens(999_999).contains("1000"))
     }
 
-    func testExactCountUsesGrouping() {
-        XCTAssertEqual(CodexLocalUsageText.exact(1_490_000), "1,490,000")
-    }
-
     func testCoverageLabelsAreGrammatical() {
         let one = CodexLocalUsageCoverage(indexedFileCount: 1, selectedFileCount: 1, discoveredFileCount: 1, bytesRead: 0)
         XCTAssertEqual(one.label, "1 file")

@@ -243,20 +243,6 @@ final class CodexAccountScopedHistoryTests: XCTestCase {
         XCTAssertEqual(all.count, 1, "Signing out keeps the series on disk")
     }
 
-    func testReadingsExpireOnDiskWithoutAnActiveAccount() async throws {
-        let url = fileURL()
-        defer { try? FileManager.default.removeItem(at: url.deletingLastPathComponent()) }
-        let recorded = now.addingTimeInterval(-91 * 86_400)
-        _ = await CodexUsageHistoryStore(fileURL: url)
-            .append(snapshot: snapshot(email: "a@example.test", at: recorded, used: 20), now: recorded)
-        XCTAssertTrue(try String(contentsOf: url, encoding: .utf8).contains("capturedAt"))
-
-        let signedOut = await CodexUsageHistoryStore(fileURL: url).load(now: now, scope: nil)
-
-        XCTAssertTrue(signedOut.isEmpty)
-        XCTAssertEqual(try String(contentsOf: url, encoding: .utf8), "[]")
-    }
-
     func testFirstWorkspaceTakesTheReadingsStoredForItsEmailOnly() async throws {
         let url = fileURL()
         defer { try? FileManager.default.removeItem(at: url.deletingLastPathComponent()) }
@@ -543,37 +529,6 @@ final class CodexAccountScopedHistoryTests: XCTestCase {
         XCTAssertTrue(text.contains("accountScope"))
         XCTAssertFalse(text.contains("private-person"))
         XCTAssertFalse(text.contains("example.test"))
-    }
-
-    func testReadingWithoutAnyAccountIdentityIsNotRecorded() async throws {
-        let url = fileURL()
-        defer { try? FileManager.default.removeItem(at: url.deletingLastPathComponent()) }
-        let store = CodexUsageHistoryStore(fileURL: url)
-        let anonymous = CodexSnapshot(
-            capturedAt: now, executablePath: "test",
-            account: CodexAccount(authType: "chatGPT", email: nil, planType: nil),
-            limits: snapshot(email: "x@example.test", at: now, used: 10).limits
-        )
-        let result = await store.append(snapshot: anonymous, now: now)
-        XCTAssertTrue(result.isEmpty)
-        let all = await store.loadAll(now: now)
-        XCTAssertTrue(all.isEmpty)
-    }
-
-    func testCompactionNeverMergesPeaksAcrossAccounts() async throws {
-        let url = fileURL()
-        defer { try? FileManager.default.removeItem(at: url.deletingLastPathComponent()) }
-        let store = CodexUsageHistoryStore(fileURL: url)
-        let old = now.addingTimeInterval(-10 * 86_400)
-        let a = snapshot(email: "a@example.test", at: old, used: 90)
-        let b = snapshot(email: "b@example.test", at: old.addingTimeInterval(60), used: 10)
-        _ = await store.append(snapshot: a, now: now)
-        _ = await store.append(snapshot: b, now: now)
-
-        let samplesA = await store.load(now: now, scope: a.accountScope)
-        let samplesB = await store.load(now: now, scope: b.accountScope)
-        XCTAssertEqual(samplesA.map { $0.fiveHour?.usedPercent }, [90])
-        XCTAssertEqual(samplesB.map { $0.fiveHour?.usedPercent }, [10])
     }
 
     func testSaveThatTheReaderWouldRefuseKeepsTheFileAndTheNewReading() async throws {

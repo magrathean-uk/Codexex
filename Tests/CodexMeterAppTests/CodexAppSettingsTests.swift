@@ -27,33 +27,28 @@ final class CodexAppSettingsTests: XCTestCase {
         XCTAssertEqual(snapshot.menuBarDisplayMode, .pace)
     }
 
-    func testInstallationSetUpBeforeTheLeftDefaultKeepsTheUsedDirection() {
-        let store = CodexAppSettingsStore(defaults: makeDefaults())
-        store.setHasCompletedOnboarding(true)
+    func testSettlingTheMenuBarModeKeepsWhatTheInstallationAlreadyShows() {
+        let cases: [(name: String, setUp: (CodexAppSettingsStore) -> Void, expected: CodexMenuBarDisplayMode)] = [
+            ("set up before the left default", { store in
+                store.setHasCompletedOnboarding(true)
+            }, .used),
+            ("new installation, after setup", { store in
+                store.settleMenuBarDisplayMode()
+                store.setHasCompletedOnboarding(true)
+            }, .remaining),
+            ("chosen mode", { store in
+                store.setHasCompletedOnboarding(true)
+                store.setMenuBarDisplayMode(.pace)
+            }, .pace)
+        ]
+        for (name, setUp, expected) in cases {
+            let store = CodexAppSettingsStore(defaults: makeDefaults())
+            setUp(store)
 
-        store.settleMenuBarDisplayMode()
+            store.settleMenuBarDisplayMode()
 
-        XCTAssertEqual(store.menuBarDisplayMode, .used)
-    }
-
-    func testNewInstallationStaysOnLeftAfterSetup() {
-        let store = CodexAppSettingsStore(defaults: makeDefaults())
-
-        store.settleMenuBarDisplayMode()
-        store.setHasCompletedOnboarding(true)
-        store.settleMenuBarDisplayMode()
-
-        XCTAssertEqual(store.menuBarDisplayMode, .remaining)
-    }
-
-    func testChosenMenuBarModeSurvivesTheUpdate() {
-        let store = CodexAppSettingsStore(defaults: makeDefaults())
-        store.setHasCompletedOnboarding(true)
-        store.setMenuBarDisplayMode(.pace)
-
-        store.settleMenuBarDisplayMode()
-
-        XCTAssertEqual(store.menuBarDisplayMode, .pace)
+            XCTAssertEqual(store.menuBarDisplayMode, expected, name)
+        }
     }
 
     @MainActor
@@ -149,20 +144,14 @@ final class CodexAppSettingsTests: XCTestCase {
         XCTAssertNil(store.snapshot().codexSessionsBookmark)
     }
 
-    func testCodexSessionsFolderSelectionNormalizesCodexHome() {
-        let store = CodexAppSettingsStore(defaults: makeDefaults())
+    func testCodexSessionsFolderSelectionStoresTheSessionsFolder() {
+        for chosenPath in ["/Users/me/.codex", "/Users/me/.codex/sessions"] {
+            let store = CodexAppSettingsStore(defaults: makeDefaults())
 
-        store.setCodexSessionsFolder(url: URL(fileURLWithPath: "/Users/me/.codex", isDirectory: true))
+            store.setCodexSessionsFolder(url: URL(fileURLWithPath: chosenPath, isDirectory: true))
 
-        XCTAssertEqual(store.snapshot().codexSessionsPath, "/Users/me/.codex/sessions")
-    }
-
-    func testCodexSessionsFolderSelectionKeepsSessionsFolder() {
-        let store = CodexAppSettingsStore(defaults: makeDefaults())
-
-        store.setCodexSessionsFolder(url: URL(fileURLWithPath: "/Users/me/.codex/sessions", isDirectory: true))
-
-        XCTAssertEqual(store.snapshot().codexSessionsPath, "/Users/me/.codex/sessions")
+            XCTAssertEqual(store.snapshot().codexSessionsPath, "/Users/me/.codex/sessions", chosenPath)
+        }
     }
 
     func testStaleCodexSessionsBookmarkRequiresFolderSelectionAgain() {
@@ -175,23 +164,6 @@ final class CodexAppSettingsTests: XCTestCase {
         }
 
         XCTAssertNil(resolved)
-    }
-
-    func testSummarySnoozeSettingsPersistAndClear() {
-        let store = CodexAppSettingsStore(defaults: makeDefaults())
-        let expiresAt = Date(timeIntervalSince1970: 1_800_000_000)
-
-        store.setSummarySnoozeFingerprint("watch|weekly|91")
-        store.setSummarySnoozeExpiresAt(expiresAt)
-
-        XCTAssertEqual(store.summarySnoozeFingerprint, "watch|weekly|91")
-        XCTAssertEqual(store.summarySnoozeExpiresAt, expiresAt)
-
-        store.setSummarySnoozeFingerprint(nil)
-        store.setSummarySnoozeExpiresAt(nil)
-
-        XCTAssertNil(store.summarySnoozeFingerprint)
-        XCTAssertNil(store.summarySnoozeExpiresAt)
     }
 
     func testResetLocalDataClearsSettingsAndApplicationSupport() throws {

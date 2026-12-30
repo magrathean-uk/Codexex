@@ -264,7 +264,9 @@ final class CodexMenuBarModelRecoveryTests: XCTestCase {
         settings.setQuotaNotificationsEnabled(true)
         let model = makeIsolatedModel(
             service: ReadingsInOrder(readings), provider: makeQueuedProvider(), settingsStore: settings,
-            notificationDelivery: delivery)
+            notificationDelivery: delivery,
+            // The time of the readings. By the real clock their windows end on 15 January 2027.
+            clock: CodexMenuBarClock(now: { SyntheticSnapshots.now }, sleep: CodexMenuBarClock.live.sleep))
         return (model, settings, defaults, delivery)
     }
 

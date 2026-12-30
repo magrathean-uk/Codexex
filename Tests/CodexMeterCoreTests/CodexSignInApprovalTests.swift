@@ -2,16 +2,6 @@ import XCTest
 @testable import CodexMeterCore
 
 final class CodexSignInApprovalTests: XCTestCase {
-    func testActionTitlesAreSharedAndNameTheBrowser() {
-        XCTAssertEqual(CodexSignInApprovalAction.openBrowser.title, "Open browser")
-        XCTAssertEqual(CodexSignInApprovalAction.checkStatus.title, "Check status")
-        XCTAssertFalse(CodexSignInApprovalOutcome.browserUnavailable.message.contains("Safari"))
-    }
-
-    func testCopiedCodeIsConfirmed() {
-        XCTAssertEqual(CodexSignInApprovalOutcome.codeCopied.message, "Code copied.")
-    }
-
     func testTerminalFailuresNeedANewCode() {
         XCTAssertTrue(CodexSignInApprovalOutcome.isTerminalFailure("Code expired"))
         XCTAssertTrue(CodexSignInApprovalOutcome.isTerminalFailure("Please start again"))

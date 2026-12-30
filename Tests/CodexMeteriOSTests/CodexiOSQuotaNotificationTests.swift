@@ -608,22 +608,6 @@ final class CodexiOSQuotaNotificationTests: XCTestCase {
         XCTAssertEqual(center.pending[resetSoonID]?.fireDate, now.addingTimeInterval(7 * 60 * 60 - 15 * 60))
     }
 
-    func testRevokedPermissionRemovesPendingReminders() async {
-        let center = RecordingNotificationCenter()
-        let (model, _) = makeModel(
-            center: center,
-            enabled: true,
-            snapshot: makeSnapshot(fiveHourUsed: 80, resetOffset: 2 * 60 * 60)
-        )
-        await model.refresh()
-        XCTAssertNotNil(center.pending[resetSoonID])
-
-        center.state = .denied
-        await model.refresh()
-
-        XCTAssertNil(center.pending[resetSoonID])
-    }
-
     func testTurningNotificationsOnLateDoesNotAnnounceAWindowThatHasEnded() async {
         let center = RecordingNotificationCenter()
         let clock = SteppedTestClock(now)

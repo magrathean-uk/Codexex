@@ -3,21 +3,17 @@ import XCTest
 
 @MainActor
 final class CodexLocalUsageCardPolicyTests: XCTestCase {
-    func testConfidencePillShowsWithoutAContextReading() {
-        let accessory = CodexLocalUsageHeaderAccessory.resolve(
-            contextWindowPercent: nil,
-            attributionConfidenceTitle: "Unknown confidence"
-        )
+    func testHeaderShowsContextPressureElseTheConfidencePill() {
+        for (contextWindowPercent, confidenceTitle, expected) in [
+            (nil, "Unknown confidence", .confidence("Unknown confidence")),
+            (72, "High confidence", .context("Context 72%")),
+        ] as [(Double?, String, CodexLocalUsageHeaderAccessory)] {
+            let accessory = CodexLocalUsageHeaderAccessory.resolve(
+                contextWindowPercent: contextWindowPercent,
+                attributionConfidenceTitle: confidenceTitle
+            )
 
-        XCTAssertEqual(accessory, .confidence("Unknown confidence"))
-    }
-
-    func testContextPressureWinsOverConfidencePill() {
-        let accessory = CodexLocalUsageHeaderAccessory.resolve(
-            contextWindowPercent: 72,
-            attributionConfidenceTitle: "High confidence"
-        )
-
-        XCTAssertEqual(accessory, .context("Context 72%"))
+            XCTAssertEqual(accessory, expected, confidenceTitle)
+        }
     }
 }

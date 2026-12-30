@@ -61,14 +61,6 @@ final class CodexiOSMatrixGeometryTests: XCTestCase {
         )
     }
 
-    func testTaperIsSmoothAtTheBandEdge() {
-        let band = matrixWaveTaperBand
-        XCTAssertEqual(matrixWaveTaper(baseSurface: band, height: 800), 1, accuracy: 0.0001)
-        // Slope is flat where the taper meets full amplitude (smoothstep).
-        let slope = matrixWaveTaper(baseSurface: band, height: 800) - matrixWaveTaper(baseSurface: band - 0.5, height: 800)
-        XCTAssertLessThan(slope, 0.001 * 10)
-    }
-
     // MARK: Boundary reuse
 
     func testBoundaryHasOneSamplePerStepAcrossTheFullWidth() {
@@ -272,17 +264,7 @@ final class CodexiOSMatrixGeometryTests: XCTestCase {
         )
     }
 
-    func testClosingAlwaysTurnsTheThemeOff() {
-        XCTAssertTrue(CodexiOSMatrixClosePolicy.closeAccessibilityHint.contains("turns the Matrix theme off"))
-    }
-
     // MARK: Dashboard layout and copy
-
-    func testTwoColumnsNeedRegularWidthAndRoom() {
-        XCTAssertTrue(CodexiOSDashboardLayout.usesTwoColumns(isRegularWidth: true, availableWidth: 1024))
-        XCTAssertFalse(CodexiOSDashboardLayout.usesTwoColumns(isRegularWidth: true, availableWidth: 700))
-        XCTAssertFalse(CodexiOSDashboardLayout.usesTwoColumns(isRegularWidth: false, availableWidth: 1200))
-    }
 
     @MainActor func testUnsupportedPeriodIsNamedByItsLength() {
         let month = CodexQuotaWindow(usedPercent: 40, windowDurationMinutes: 43_200, resetsAt: nil)

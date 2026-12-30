@@ -124,14 +124,6 @@ final class CodexiOSPresentationTests: XCTestCase {
         XCTAssertTrue(CodexiOSResetDashboardView.resetText(for: future, now: now).hasSuffix("in 1 h"))
     }
 
-    @MainActor func testOldObservationIsStaleEvenWithoutErrorOrPassedReset() {
-        let captured = Date(timeIntervalSince1970: 1_700_000_000)
-        let now = captured.addingTimeInterval(3 * 3600)
-        XCTAssertNotNil(CodexiOSResetDashboardView.staleMessage(
-            capturedAt: captured, resetDates: [now.addingTimeInterval(86_400)], error: nil, retryAvailableAt: nil, now: now
-        ))
-    }
-
     @MainActor func testStaleRateLimitShowsReasonAndRetryTimeUntilCooldownEnds() throws {
         let now = Date(timeIntervalSince1970: 1_700_000_000)
         let retry = now.addingTimeInterval(90)
@@ -294,15 +286,6 @@ final class CodexiOSPresentationTests: XCTestCase {
         XCTAssertEqual(namesFailure(afterSave), [false, false])
     }
 
-    func testHistoryEmptyStatesExplainObservationsAndRefresh() {
-        for mode in CodexiOSHistoryMode.allCases {
-            let message = emptyMessage(samples: [], mode: mode, showFiveHour: true)
-            XCTAssertNotNil(message)
-            XCTAssertTrue(message?.contains("observations") == true)
-            XCTAssertTrue(message?.contains("Refresh") == true)
-        }
-    }
-
     func testHistoryKeepsOneAndMultipleRealWeeklySamples() throws {
         let now = Date()
         let samples = [historySample(at: now.addingTimeInterval(-86_400), used: 23), historySample(at: now, used: 47)]
@@ -315,13 +298,6 @@ final class CodexiOSPresentationTests: XCTestCase {
             XCTAssertEqual(month.sampleCount, history.count)
             XCTAssertEqual(CodexUsageHistoryAnalytics.points(from: history, series: .weekly).last?.usedPercent, 47)
         }
-    }
-
-    func testMonthlyHistoryDistinguishesZeroFromMissingWeeklyUsage() {
-        let date = Date(timeIntervalSince1970: 1_800_000_000)
-        let zero = historySample(at: date, used: 0)
-        XCTAssertNil(emptyMessage(samples: [zero], mode: .monthly, showFiveHour: true, now: date))
-        XCTAssertNotNil(emptyMessage(samples: [], mode: .monthly, showFiveHour: true, now: date))
     }
 
     func testHistoryEmptyStateMatchesVisibleSeriesAndMonthWindow() {

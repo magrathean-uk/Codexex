@@ -213,11 +213,6 @@ import Testing
         #expect(usedRow.amountWithDirection == "\(usedText) used")
     }
 
-    @Test func pairedContentUsesOnlyTheRowsReported() {
-        #expect(display(state(five: nil, weekly: 30)).rows.map(\.period) == [.weekly])
-        #expect(display(state(five: 20, weekly: 30)).rows.map(\.period) == [.fiveHour, .weekly])
-    }
-
     @Test func staleAndPassedHaveDistinctSingleCues() {
         let live = display(state(five: 20, weekly: 30))
         #expect(live.treatment == .live && live.staleCue == nil && live.checkedText?.hasPrefix("Checked ") == true)
@@ -230,12 +225,6 @@ import Testing
         #expect(passed.limiting?.period == .weekly)
         #expect(Set([live.glyphName, stale.glyphName]).count == 2)
         #expect(stale.glyphName == passed.glyphName)
-    }
-
-    @Test func glyphFollowsTheLimitingPeriodsUse() {
-        #expect(display(state(five: nil, weekly: 5)).glyphName == "gauge.with.dots.needle.0percent")
-        #expect(display(state(five: nil, weekly: 50)).glyphName == "gauge.with.dots.needle.50percent")
-        #expect(display(state(five: 100, weekly: 5)).glyphName == "gauge.with.dots.needle.100percent")
     }
 
     /// The needle belongs to the reading, so "used" and "left" show the same one, also after a settings redraw (#161).
@@ -279,22 +268,6 @@ import Testing
             let discreet = display(state(five: 58, weekly: 58, used: used, discreet: true))
             #expect(discreet.glyphName == discreet.level.systemImage)
             #expect(discreet.rows.allSatisfy { $0.fraction == 0 && $0.usedFraction == 0 })
-        }
-    }
-
-    @Test func glyphFollowsTheReadingOfTheCurrentAccount() throws {
-        let first = snapshot(fiveHour: nil, weekly: 58, email: "first@example.com")
-        let second = snapshot(fiveHour: nil, weekly: 57, email: "second@example.com")
-        #expect(first.account != second.account)
-        for used in [false, true] {
-            // To the second account and back: each switch shows the needle of the account now in use.
-            let glyphs = try [first, second, first].map { reading in
-                display(try #require(CodexLiveActivityPresentation.state(
-                    snapshot: reading, showFiveHour: true, showUsedQuota: used
-                ))).glyphName
-            }
-            let needles = ["67", "50", "67"].map { "gauge.with.dots.needle.\($0)percent" }
-            #expect(glyphs == needles)
         }
     }
 

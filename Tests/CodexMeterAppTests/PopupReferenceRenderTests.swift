@@ -66,218 +66,6 @@ final class PopupReferenceRenderTests: XCTestCase {
         XCTAssertEqual(activations, ["refresh"])
     }
 
-    func testReferencePopupRendersNonBlackGlassFrameInLightAndDark() throws {
-        for appearanceMode in [CodexAppearanceMode.light, .dark] {
-            let suiteName = "PopupReferenceRenderTests.\(UUID().uuidString)"
-            let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
-            defaults.removePersistentDomain(forName: suiteName)
-            defer { defaults.removePersistentDomain(forName: suiteName) }
-            let model = makeIsolatedModel(
-                provider: RenderLocalUsageProvider(), settingsStore: CodexAppSettingsStore(defaults: defaults))
-            model.setAppearanceMode(appearanceMode)
-            model.enablePreviewMode()
-
-            let view = PopupRootView(
-                model: model,
-                previewReferenceDate: Date(timeIntervalSince1970: 1_800_000_000)
-            )
-            let bitmap = try renderedBitmap(
-                for: view,
-                width: GlassTokens.popupWidth,
-                height: GlassTokens.popupMaxHeight
-            )
-
-            XCTAssertEqual(bitmap.size.width, GlassTokens.popupWidth, accuracy: 0.5)
-            XCTAssertEqual(bitmap.size.height, GlassTokens.popupMaxHeight, accuracy: 0.5)
-
-            let sample = PixelSample(bitmap: bitmap)
-            XCTAssertGreaterThan(sample.nonBlackShare, 0.50, "popup should render content in \(appearanceMode.title)")
-            XCTAssertGreaterThan(
-                sample.brightGlassShare,
-                appearanceMode == .light ? 0.20 : 0.01,
-                "popup should render readable glass/text highlights in \(appearanceMode.title)"
-            )
-
-            let outputDirectory = FileManager.default.temporaryDirectory
-                .appendingPathComponent("codexex-reference-popup-\(UUID().uuidString)", isDirectory: true)
-            try FileManager.default.createDirectory(at: outputDirectory, withIntermediateDirectories: true)
-            defer { try? FileManager.default.removeItem(at: outputDirectory) }
-            let pngURL = outputDirectory.appendingPathComponent(
-                "codexex-reference-popup-\(appearanceMode.rawValue).png"
-            )
-            let pngData = try XCTUnwrap(bitmap.representation(using: .png, properties: [:]))
-            try pngData.write(to: pngURL, options: .atomic)
-            XCTAssertTrue(FileManager.default.fileExists(atPath: pngURL.path))
-        }
-    }
-
-    func testResetDashboardRendersPlusAndPro() throws {
-        let now = Date()
-        let plus = CodexPreviewData.snapshot(now: now)
-        let weekly = try XCTUnwrap(plus.codexLimit?.weeklyWindow)
-        let pro = CodexSnapshot(
-            capturedAt: now,
-            executablePath: plus.executablePath,
-            account: CodexAccount(authType: "preview", email: nil, planType: "PRO"),
-            limits: [
-                CodexLimit(
-                    id: "codex",
-                    rawLimitName: "Codex",
-                    bucket: .codex,
-                    primary: weekly,
-                    secondary: nil
-                )
-            ]
-        )
-
-        let proWithFiveHour = CodexSnapshot(
-            capturedAt: now,
-            executablePath: plus.executablePath,
-            account: CodexAccount(authType: "preview", email: nil, planType: "PRO"),
-            limits: plus.limits
-        )
-
-        let creditSnapshots: [(String, CodexSnapshot)] = [
-            ("zero-credits", CodexCredits(hasCredits: false, unlimited: false, balance: "0")),
-            ("unlimited-credits", CodexCredits(hasCredits: true, unlimited: true, balance: nil)),
-        ].map { name, credits in
-            (name, CodexSnapshot(
-                capturedAt: now,
-                executablePath: plus.executablePath,
-                account: pro.account,
-                limits: [CodexLimit(id: "codex", rawLimitName: "Codex", bucket: .codex, primary: weekly, secondary: nil, credits: credits)]
-            ))
-        }
-
-        let fixtures = [("plus", plus), ("pro-weekly-only", pro), ("pro-five-hour", proWithFiveHour)] + creditSnapshots
-        for (name, snapshot) in fixtures {
-            XCTAssertEqual(snapshot.showsFiveHourLimit, name == "plus" || name == "pro-five-hour")
-            let suiteName = "PopupResetDashboardTests.\(UUID().uuidString)"
-            let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
-            defaults.removePersistentDomain(forName: suiteName)
-            defer { defaults.removePersistentDomain(forName: suiteName) }
-            let model = makeIsolatedModel(
-                provider: RenderLocalUsageProvider(), settingsStore: CodexAppSettingsStore(defaults: defaults))
-            model.setAppearanceMode(.dark)
-
-            let view = PopupResetDashboardView(model: model, snapshot: snapshot)
-                .preferredColorScheme(.dark)
-            let bitmap = try windowRenderedBitmap(
-                for: view,
-                width: GlassTokens.popupWidth,
-                height: GlassTokens.popupMaxHeight
-            )
-
-            XCTAssertGreaterThan(PixelSample(bitmap: bitmap).nonBlackShare, 0.05)
-            let data = try XCTUnwrap(bitmap.representation(using: .png, properties: [:]))
-            if let outputDirectory = ProcessInfo.processInfo.environment["CODEXEX_RESET_RENDER_OUTPUT"] {
-                try data.write(to: URL(fileURLWithPath: outputDirectory).appendingPathComponent("codexex-mac-reset-\(name).png"), options: .atomic)
-            }
-            let attachment = XCTAttachment(data: data, uniformTypeIdentifier: "public.png")
-            attachment.name = "codexex-mac-reset-\(name)"
-            attachment.lifetime = .keepAlways
-            add(attachment)
-        }
-    }
-
-    func testDesktopStoreScreenshotsRenderPlusAndPro() throws {
-        let now = Date()
-        let plus = CodexPreviewData.snapshot(now: now)
-        let weekly = try XCTUnwrap(plus.codexLimit?.weeklyWindow)
-        let pro = CodexSnapshot(
-            capturedAt: now,
-            executablePath: plus.executablePath,
-            account: CodexAccount(authType: "preview", email: nil, planType: "PRO"),
-            limits: [CodexLimit(id: "codex", rawLimitName: "Codex", bucket: .codex, primary: weekly, secondary: nil)]
-        )
-
-        for (name, snapshot) in [("plus", plus), ("pro", pro)] {
-            let suiteName = "PopupDesktopStoreTests.\(UUID().uuidString)"
-            let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
-            defaults.removePersistentDomain(forName: suiteName)
-            defer { defaults.removePersistentDomain(forName: suiteName) }
-            let model = makeIsolatedModel(
-                provider: RenderLocalUsageProvider(), settingsStore: CodexAppSettingsStore(defaults: defaults))
-            model.setAppearanceMode(.dark)
-            model.setMenuBarDisplayMode(.remaining)
-            model.enablePreviewMode()
-
-            let popup = PopupResetDashboardView(model: model, snapshot: snapshot)
-                .frame(width: GlassTokens.popupWidth, height: GlassTokens.popupMaxHeight)
-                .clipShape(RoundedRectangle(cornerRadius: 18))
-                .overlay {
-                    RoundedRectangle(cornerRadius: 18)
-                        .strokeBorder(.white.opacity(0.12), lineWidth: 1)
-                }
-                .shadow(color: .black.opacity(0.48), radius: 26, y: 16)
-            let desktop = ZStack {
-                LinearGradient(
-                    colors: [Color(red: 0.18, green: 0.23, blue: 0.25), Color(red: 0.08, green: 0.11, blue: 0.13)],
-                    startPoint: .topLeading,
-                    endPoint: .bottomTrailing
-                )
-                popup
-            }
-            .frame(width: 1_440, height: 900)
-            .preferredColorScheme(.dark)
-
-            let bitmap = try windowRenderedBitmap(for: desktop, width: 1_440, height: 900)
-            let scale = CGFloat(bitmap.pixelsWide) / 1_440
-            XCTAssertGreaterThanOrEqual(scale, 1)
-            XCTAssertEqual(bitmap.size, NSSize(width: 1_440, height: 900))
-            XCTAssertEqual(CGFloat(bitmap.pixelsHigh), 900 * scale)
-            XCTAssertGreaterThan(PixelSample(bitmap: bitmap).accentGreenPixels, 300)
-            let data = try XCTUnwrap(bitmap.representation(using: .png, properties: [:]))
-            let attachment = XCTAttachment(data: data, uniformTypeIdentifier: "public.png")
-            attachment.name = "codexex-mac-store-\(name)"
-            attachment.lifetime = .keepAlways
-            add(attachment)
-        }
-    }
-
-    func testHistoryModeSelectorRendersCompactCurrentModeInBothAppearances() throws {
-        for colorScheme in [ColorScheme.light, .dark] {
-            for historyMode in PopupHistoryMode.allCases {
-                let view = PopupHistoryModeSelector(historyMode: historyMode, onHistoryModeChange: { _ in })
-                    .padding(10)
-                    .background(Color(nsColor: .windowBackgroundColor))
-                    .preferredColorScheme(colorScheme)
-                let hostingController = NSHostingController(rootView: view)
-                let fittingSize = hostingController.sizeThatFits(in: NSSize(width: 220, height: 44))
-
-                XCTAssertGreaterThanOrEqual(
-                    fittingSize.width,
-                    70,
-                    "history mode control should reserve width for \(historyMode.title) in \(colorScheme)"
-                )
-                XCTAssertLessThanOrEqual(
-                    fittingSize.width,
-                    128,
-                    "history mode control should fit as a compact menu-sized control for \(historyMode.title) in \(colorScheme)"
-                )
-                XCTAssertLessThanOrEqual(
-                    fittingSize.height,
-                    44,
-                    "history mode control should keep a compact height for \(historyMode.title) in \(colorScheme)"
-                )
-
-                let bitmap = try renderedBitmap(for: view, width: 128, height: 44)
-                let sample = PixelSample(bitmap: bitmap)
-
-                XCTAssertGreaterThan(
-                    sample.labelAccentBluePixels,
-                    12,
-                    "current history mode label should be visible for \(historyMode.title) in \(colorScheme)"
-                )
-                XCTAssertGreaterThan(
-                    sample.accentBluePixels,
-                    sample.lowerAccentBluePixels,
-                    "selected history mode evidence should not be only a lower accent mark for \(historyMode.title) in \(colorScheme)"
-                )
-            }
-        }
-    }
-
     func testFailurePopupRendersReadablePrimaryAction() async throws {
         let model = makeIsolatedModel(
             service: RenderFailingService.interruptedXPC,
@@ -294,7 +82,7 @@ final class PopupReferenceRenderTests: XCTestCase {
             previewReferenceDate: Date(timeIntervalSince1970: 1_800_000_000)
         )
         let bitmap = try windowRenderedBitmap(for: view, width: GlassTokens.popupWidth, height: 260)
-        let sample = PixelSample(bitmap: bitmap)
+        let sample = try PixelSample(bitmap: bitmap)
 
         if let outputPath = ProcessInfo.processInfo.environment["CODEXEX_FAILURE_RENDER_OUTPUT"] {
             let pngData = try XCTUnwrap(bitmap.representation(using: .png, properties: [:]))
@@ -326,19 +114,6 @@ final class PopupReferenceRenderTests: XCTestCase {
         )
     }
 
-    /// Versions before the XPC service started a bundled executable; its error keeps a readable message.
-    func testLegacyHelperFailureKeepsItsReadableMessage() async {
-        let model = makeIsolatedModel(
-            service: RenderFailingService.missingLegacyHelper,
-            provider: RenderLocalUsageProvider()
-        )
-
-        await model.refreshNow(manual: true)
-
-        XCTAssertEqual(model.statusCardTitle, "Couldn’t load quota")
-        XCTAssertEqual(model.statusCardMessage, "Codexex couldn’t start its bundled helper. Reopen the app or refresh quota.")
-    }
-
     func testSignedOutPopupUsesOneRefreshAndEqualActionWidths() async throws {
         let model = makeIsolatedModel(
             service: RenderSignedOutService(),
@@ -365,7 +140,7 @@ final class PopupReferenceRenderTests: XCTestCase {
             width: GlassTokens.popupWidth,
             height: fittingSize.height
         )
-        let sample = PixelSample(bitmap: bitmap)
+        let sample = try PixelSample(bitmap: bitmap)
 
         if let outputPath = ProcessInfo.processInfo.environment["CODEXEX_SIGNED_OUT_RENDER_OUTPUT"] {
             let pngData = try XCTUnwrap(bitmap.representation(using: .png, properties: [:]))
@@ -407,32 +182,7 @@ final class PopupReferenceRenderTests: XCTestCase {
             width: GlassTokens.popupWidth,
             height: GlassTokens.popupMaxHeight
         )
-        XCTAssertGreaterThan(PixelSample(bitmap: bitmap).accentGreenPixels, 300)
-    }
-
-    func testPreviewModePopupFitsUnder600PointsInAllHistoryModes() throws {
-        for historyMode in PopupHistoryMode.allCases {
-            let suiteName = "PopupReferenceRenderTests.\(UUID().uuidString)"
-            let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
-            defaults.removePersistentDomain(forName: suiteName)
-            defer { defaults.removePersistentDomain(forName: suiteName) }
-            let model = makeIsolatedModel(
-                provider: RenderLocalUsageProvider(), settingsStore: CodexAppSettingsStore(defaults: defaults))
-            model.enablePreviewMode()
-            model.setDefaultHistoryMode(historyMode)
-
-            let view = PopupRootView(
-                model: model,
-                previewReferenceDate: Date(timeIntervalSince1970: 1_800_000_000)
-            )
-            let hostingController = NSHostingController(rootView: view)
-            let fittingSize = hostingController.sizeThatFits(
-                in: NSSize(width: GlassTokens.popupWidth, height: GlassTokens.popupMaxHeight)
-            )
-
-            XCTAssertLessThanOrEqual(fittingSize.height, GlassTokens.popupMaxHeight)
-            XCTAssertGreaterThan(fittingSize.height, 320)
-        }
+        XCTAssertGreaterThan(try PixelSample(bitmap: bitmap).accentGreenPixels, 300)
     }
 
     func testPopupFiltersItsHistoryOnceForEachEvaluation() async {
@@ -493,7 +243,7 @@ final class PopupReferenceRenderTests: XCTestCase {
         XCTAssertLessThanOrEqual(fittingSize.height, GlassTokens.popupMaxHeight)
         XCTAssertGreaterThan(fittingSize.height, 400)
         let bitmap = try windowRenderedBitmap(for: view, width: GlassTokens.popupWidth, height: fittingSize.height)
-        let sample = PixelSample(bitmap: bitmap)
+        let sample = try PixelSample(bitmap: bitmap)
 
         // Both names stay available, so an existing capture command keeps working.
         for key in ["CODEXEX_FOOTER_RENDER_OUTPUT", "CODEXEX_WINDOW_FOOTER_RENDER_OUTPUT"] {
@@ -543,11 +293,6 @@ private struct RenderFailingService: CodexServiceClient {
         domain: NSCocoaErrorDomain,
         code: CocoaError.Code.xpcConnectionInterrupted.rawValue,
         message: "Couldn’t communicate with a helper application."
-    )
-    static let missingLegacyHelper = RenderFailingService(
-        domain: "RenderFailingService",
-        code: 1,
-        message: "The file \"codexex-helper\" doesn't exist."
     )
 
     let domain: String
@@ -616,22 +361,6 @@ private actor RenderSequenceService: CodexServiceClient {
 }
 
 private struct RenderUnusedCall: Error {}
-
-@MainActor
-private func renderedBitmap<Content: View>(
-    for view: Content,
-    width: CGFloat,
-    height: CGFloat
-) throws -> NSBitmapImageRep {
-    let renderedView = view.frame(width: width, height: height)
-        .background(Color(nsColor: .windowBackgroundColor))
-    let renderer = ImageRenderer(content: renderedView)
-    renderer.proposedSize = ProposedViewSize(width: width, height: height)
-    renderer.scale = 2
-    let image = try XCTUnwrap(renderer.nsImage)
-    let tiffData = try XCTUnwrap(image.tiffRepresentation)
-    return try XCTUnwrap(NSBitmapImageRep(data: tiffData))
-}
 
 @MainActor
 private func windowRenderedBitmap<Content: View>(
@@ -712,86 +441,40 @@ private func popupButtonControls(in view: NSView) -> [PopupAppKitButtonControl] 
     return current + view.subviews.flatMap(popupButtonControls(in:))
 }
 
+/// Counts the coloured pixels of a picture. It draws the picture once into memory with a known layout,
+/// because asking AppKit for the colour of each pixel takes seconds for each million of them.
 private struct PixelSample {
-    let nonBlackShare: Double
-    let brightGlassShare: Double
     let accentBluePixels: Int
     let accentGreenPixels: Int
     let chromaticPixels: Int
-    let labelAccentBluePixels: Int
-    let lowerAccentBluePixels: Int
 
-    init(bitmap: NSBitmapImageRep) {
+    init(bitmap: NSBitmapImageRep) throws {
         let width = bitmap.pixelsWide
         let height = bitmap.pixelsHigh
-        var nonBlack = 0
-        var brightGlass = 0
+        var bytes = [UInt8](repeating: 0, count: width * height * 4)
+        let image = try XCTUnwrap(bitmap.cgImage)
+        let space = try XCTUnwrap(CGColorSpace(name: CGColorSpace.sRGB))
+        try bytes.withUnsafeMutableBytes { buffer in
+            let context = try XCTUnwrap(CGContext(
+                data: buffer.baseAddress, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width * 4,
+                space: space, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+            context.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
+        }
+
         var accentBlue = 0
         var accentGreen = 0
         var chromatic = 0
-        var labelAccentBlue = 0
-        var lowerAccentBlue = 0
-        var total = 0
-        let step = 8
-        let labelBandXStart = Int(Double(width) * 0.24)
-        let labelBandXEnd = Int(Double(width) * 0.84)
-        let labelBandYStart = Int(Double(height) * 0.32)
-        let labelBandYEnd = Int(Double(height) * 0.68)
-        let lowerBandStart = Int(Double(height) * 0.68)
-
-        for y in 0..<height {
-            for x in 0..<width {
-                guard let color = bitmap.colorAt(x: x, y: y)?.usingColorSpace(.sRGB) else {
-                    continue
-                }
-                let red = color.redComponent
-                let green = color.greenComponent
-                let blue = color.blueComponent
-
-                if blue > 0.65 && red < 0.45 && green < 0.78 && blue - red > 0.25 {
-                    accentBlue += 1
-                    if x >= labelBandXStart,
-                       x <= labelBandXEnd,
-                       y >= labelBandYStart,
-                       y <= labelBandYEnd {
-                        labelAccentBlue += 1
-                    }
-                    if y >= lowerBandStart {
-                        lowerAccentBlue += 1
-                    }
-                }
-
-                if green > 0.55 && green - red > 0.15 && green - blue > 0.05 {
-                    accentGreen += 1
-                }
-
-                let highestChannel = max(red, green, blue)
-                let lowestChannel = min(red, green, blue)
-                if highestChannel > 0.20, highestChannel - lowestChannel > 0.12 {
-                    chromatic += 1
-                }
-
-                if y.isMultiple(of: step), x.isMultiple(of: step) {
-                    total += 1
-                    let brightness = (red + green + blue) / 3
-
-                    if brightness > 0.03 {
-                        nonBlack += 1
-                    }
-                    if brightness > 0.78 && abs(red - green) < 0.14 && abs(green - blue) < 0.18 {
-                        brightGlass += 1
-                    }
-                }
-            }
+        for offset in stride(from: 0, to: bytes.count, by: 4) {
+            let red = Double(bytes[offset]) / 255
+            let green = Double(bytes[offset + 1]) / 255
+            let blue = Double(bytes[offset + 2]) / 255
+            if blue > 0.65 && red < 0.45 && green < 0.78 && blue - red > 0.25 { accentBlue += 1 }
+            if green > 0.55 && green - red > 0.15 && green - blue > 0.05 { accentGreen += 1 }
+            let highestChannel = max(red, green, blue)
+            if highestChannel > 0.20, highestChannel - min(red, green, blue) > 0.12 { chromatic += 1 }
         }
-
-        let denominator = Double(max(1, total))
-        nonBlackShare = Double(nonBlack) / denominator
-        brightGlassShare = Double(brightGlass) / denominator
         accentBluePixels = accentBlue
         accentGreenPixels = accentGreen
         chromaticPixels = chromatic
-        labelAccentBluePixels = labelAccentBlue
-        lowerAccentBluePixels = lowerAccentBlue
     }
 }

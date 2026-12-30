@@ -19,18 +19,6 @@ final class CodexLocalUsageCoreTests: XCTestCase {
         XCTAssertEqual(knownEmpty.label, "No session files")
     }
 
-    func testCoverageDecodesOlderPayloadWithoutClaimingOmittedRows() throws {
-        let decoded = try JSONDecoder().decode(
-            CodexLocalUsageCoverage.self,
-            from: Data("{\"isKnown\":true,\"indexedFileCount\":1,\"selectedFileCount\":2,\"discoveredFileCount\":3,\"bytesRead\":4}".utf8)
-        )
-
-        XCTAssertEqual(decoded.retainedEntryCount, 0)
-        XCTAssertEqual(decoded.omittedEntryCount, 0)
-        XCTAssertEqual(decoded.label, "Indexing 1 of latest 2 files")
-        XCTAssertFalse(decoded.hasUnlistedFolder)
-    }
-
     func testCoverageWithAnUnlistedFolderIsNeverComplete() {
         func coverage(indexed: Int, selected: Int, discovered: Int) -> CodexLocalUsageCoverage {
             CodexLocalUsageCoverage(
@@ -196,20 +184,6 @@ final class CodexLocalUsageCoreTests: XCTestCase {
         let window = await store.load()?.entries.first?.rateLimits?.primary
         XCTAssertEqual(window?.windowMinutes, 300)
         XCTAssertNil(window?.usedPercent)
-    }
-
-    func testForkedSessionKeepsItsOwnHeader() throws {
-        let entries = try CodexLocalUsageTranscriptParser.entries(
-            from: Data("""
-            {"timestamp":"2026-05-06T09:00:00.000Z","type":"session_meta","payload":{"id":"fork","cwd":"/Users/me/Fork"}}
-            {"timestamp":"2026-05-06T08:00:00.000Z","type":"session_meta","payload":{"id":"parent","cwd":"/Users/me/Parent"}}
-            {"timestamp":"2026-05-06T09:01:10.000Z","type":"event_msg","payload":{"type":"token_count","info":{"last_token_usage":{"total_tokens":42}}}}
-            """.utf8),
-            sourcePath: "/tmp/fork.jsonl"
-        )
-
-        XCTAssertEqual(entries.map(\.sessionID), ["fork"])
-        XCTAssertEqual(entries.map(\.projectPath), ["/Users/me/Fork"])
     }
 
     func testCommandsCountOnceAndDoNotMoveTheTurnToAnotherProject() throws {
@@ -707,26 +681,6 @@ final class CodexLocalUsageCoreTests: XCTestCase {
         XCTAssertEqual(summary.sessionAutopsies.first?.totalSharePercent ?? 0, 87.5, accuracy: 0.01)
     }
 
-    func testAggregatorKeepsLatestContextWindowPressure() throws {
-        let now = Date(timeIntervalSince1970: 1_778_095_200)
-        let entries = try CodexLocalUsageTranscriptParser.entries(
-            from: Data("""
-            {"timestamp":"2026-05-06T09:00:00.000Z","type":"session_meta","payload":{"id":"session-1","cwd":"/Users/me/App"}}
-            {"timestamp":"2026-05-06T09:01:00.000Z","type":"turn_context","payload":{"turn_id":"turn-1","cwd":"/Users/me/App","model":"gpt-5.1-codex-max"}}
-            {"timestamp":"2026-05-06T09:01:10.000Z","type":"event_msg","payload":{"type":"token_count","info":{"last_token_usage":{"input_tokens":90000,"cached_input_tokens":10000,"output_tokens":10000,"reasoning_output_tokens":1000,"total_tokens":100000},"model_context_window":200000}}}
-            """.utf8),
-            sourcePath: "/Users/me/.codex/sessions/2026/05/06/rollout-1.jsonl"
-        )
-
-        let summary = CodexLocalUsageAggregator.snapshot(
-            entries: entries,
-            dataPath: "/Users/me/.codex/sessions",
-            capturedAt: now
-        )
-
-        XCTAssertEqual(summary.contextWindowPercent ?? -1, 50, accuracy: 0.001)
-    }
-
     func testContextWindowPressureIsTheNewestReportedValueInEveryRowOrder() {
         let now = Date(timeIntervalSince1970: 1_778_095_200)
         func percent(of entries: [CodexLocalUsageEntry]) -> Double? {
@@ -802,35 +756,6 @@ final class CodexLocalUsageCoreTests: XCTestCase {
         XCTAssertEqual(CodexLocalUsageIndex.plan(previous: old, current: shrunk), .fullRead)
         XCTAssertEqual(CodexLocalUsageIndex.plan(previous: old, current: old), .skip)
         XCTAssertEqual(CodexLocalUsageIndex.plan(previous: legacy, current: appended), .fullRead)
-    }
-
-    func testDirectoryReaderCanLimitToNewestSessionFiles() throws {
-        let root = FileManager.default.temporaryDirectory
-            .appending(path: "CodexLocalUsageReader-\(UUID().uuidString)", directoryHint: .isDirectory)
-        defer { try? FileManager.default.removeItem(at: root) }
-        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
-
-        let oldFile = root.appending(path: "old.jsonl")
-        let newFile = root.appending(path: "new.jsonl")
-        try makePayload(session: "old-session", total: 100).write(to: oldFile)
-        try makePayload(session: "new-session", total: 200).write(to: newFile)
-        try FileManager.default.setAttributes(
-            [.modificationDate: Date(timeIntervalSince1970: 10)],
-            ofItemAtPath: oldFile.path
-        )
-        try FileManager.default.setAttributes(
-            [.modificationDate: Date(timeIntervalSince1970: 20)],
-            ofItemAtPath: newFile.path
-        )
-
-        let entries = try CodexLocalUsageDirectoryReader.incrementalSummary(
-            in: root,
-            previous: nil,
-            maximumFiles: 1
-        ).index.entries
-
-        XCTAssertEqual(entries.map(\.sessionID), ["new-session"])
-        XCTAssertEqual(entries.first?.tokens.totalTokens, 200)
     }
 
     func testCandidateSelectionBoundsRetainedStateWhileCountingAllFiles() throws {

@@ -33,27 +33,25 @@ final class CodexQuotaPeriodAndFormatterTests: XCTestCase {
 
     // MARK: Periods
 
-    func testTaggedPrimaryOnlyAndSecondaryOnly() {
-        let a = limit(primary: window(10, 300), secondary: nil).resolvedPeriods
-        XCTAssertEqual(a.fiveHour?.usedPercent, 10)
-        XCTAssertNil(a.weekly); XCTAssertNil(a.unknown)
-        let b = limit(primary: nil, secondary: window(20, 10_080)).resolvedPeriods
-        XCTAssertEqual(b.weekly?.usedPercent, 20)
-        XCTAssertNil(b.fiveHour); XCTAssertNil(b.unknown)
-    }
-
-    func testReversedTaggedPairAgreesWithTags() {
-        let periods = limit(primary: window(40, 10_080), secondary: window(5, 300)).resolvedPeriods
-        XCTAssertEqual(periods.weekly?.usedPercent, 40)
-        XCTAssertEqual(periods.fiveHour?.usedPercent, 5)
-        XCTAssertEqual(periods.entries.count, 2)
-    }
-
-    func testRejectedPartnerLeavesAmbiguousReadingUnknown() {
-        let periods = limit(primary: window(0, nil), secondary: nil, fallback: .disabled).resolvedPeriods
-        XCTAssertNil(periods.fiveHour)
-        XCTAssertNil(periods.weekly)
-        XCTAssertEqual(periods.unknown?.usedPercent, 0)
+    func testTagsDecideThePeriodAndPositionOnlyWhenBothWindowsAreUntagged() {
+        // `entries` lists the used percentages in the order five-hour, weekly, unknown.
+        let cases: [(name: String, primary: CodexQuotaWindow?, secondary: CodexQuotaWindow?,
+                     fallback: CodexUntaggedQuotaWindowFallback?,
+                     fiveHour: Double?, weekly: Double?, unknown: Double?, entries: [Double])] = [
+            ("tagged primary only", window(10, 300), nil, nil, 10, nil, nil, [10]),
+            ("tagged secondary only", nil, window(20, 10_080), nil, nil, 20, nil, [20]),
+            ("reversed tagged pair", window(40, 10_080), window(5, 300), nil, 5, 40, nil, [5, 40]),
+            ("rejected partner", window(0, nil), nil, .disabled, nil, nil, 0, [0]),
+            ("untagged pair", window(1, nil), window(2, nil), nil, 1, 2, nil, [1, 2]),
+            ("two windows of another length", window(60, 43_200), window(5, 1_440), nil, nil, nil, 60, [60])
+        ]
+        for row in cases {
+            let periods = limit(primary: row.primary, secondary: row.secondary, fallback: row.fallback).resolvedPeriods
+            XCTAssertEqual(periods.fiveHour?.usedPercent, row.fiveHour, row.name)
+            XCTAssertEqual(periods.weekly?.usedPercent, row.weekly, row.name)
+            XCTAssertEqual(periods.unknown?.usedPercent, row.unknown, row.name)
+            XCTAssertEqual(periods.entries.map { $0.window.usedPercent }, row.entries, row.name)
+        }
     }
 
     func testAmbiguousReadingNeverYieldsTwoCycles() {
@@ -64,13 +62,6 @@ final class CodexQuotaPeriodAndFormatterTests: XCTestCase {
             XCTAssertEqual(entries.filter { $0.window.usedPercent == 23 }.count, 1)
             XCTAssertEqual(entries.filter { $0.window.usedPercent == 23 }.first?.period, .unknown)
         }
-    }
-
-    func testPairedUntaggedKeepsPositionalEvidence() {
-        let periods = limit(primary: window(1, nil), secondary: window(2, nil)).resolvedPeriods
-        XCTAssertEqual(periods.fiveHour?.usedPercent, 1)
-        XCTAssertEqual(periods.weekly?.usedPercent, 2)
-        XCTAssertNil(periods.unknown)
     }
 
     func testWindowOfAnotherLengthIsKeptUnderItsRealLength() {
@@ -90,11 +81,6 @@ final class CodexQuotaPeriodAndFormatterTests: XCTestCase {
             XCTAssertEqual(window(60, minutes).otherPeriodName, name)
         }
         XCTAssertNil(window(60, nil).otherPeriodName)
-    }
-
-    func testFirstOfTwoWindowsOfAnotherLengthIsKept() {
-        let periods = limit(primary: window(60, 43_200), secondary: window(5, 1_440)).resolvedPeriods
-        XCTAssertEqual(periods.entries.map { $0.window.usedPercent }, [60])
     }
 
     func testDuplicateTagsAndAmbiguousReadingsKeepTheirPrecedence() {

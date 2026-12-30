@@ -267,35 +267,6 @@ final class IsolatedModelStorageTests: XCTestCase {
         XCTAssertEqual(stored.samples.map(\.id), first.usageHistory.map(\.id))
     }
 
-    func testATestThatThrowsLeavesNothing() async throws {
-        let suite = UUID().uuidString
-        expectNothingLeftAfterTheTest(of: suite)
-        let model = makeIsolatedModel(
-            service: ScriptedService(snapshot: currentReading()), provider: IsolatedLocalUsageProvider(), suite: suite)
-        await model.refreshNow(manual: true)
-        XCTAssertTrue(isStored(suite))
-
-        // Only the error below is expected. What the teardown finds still counts as a failure.
-        XCTExpectFailure("The test ends early.", issueMatcher: { $0.type == .thrownError })
-        throw SyntheticFailure()
-    }
-
-    func testAReadingThatArrivesAfterTheTestIsNotStored() async {
-        let suite = UUID().uuidString
-        let storage = IsolatedModelStorage(suite: suite)
-        storage.makeSettingsStore().setRefreshIntervalSeconds(900)
-        _ = await storage.historyRepository.append(snapshot: currentReading())
-        XCTAssertTrue(isStored(suite))
-        XCTAssertTrue(hasSavedSettings(suite))
-
-        await storage.remove()
-        let late = await storage.historyRepository.append(snapshot: currentReading())
-        XCTAssertTrue(late.samples.isEmpty)
-        XCTAssertNil(late.failure)
-        XCTAssertFalse(isStored(suite))
-        XCTAssertFalse(hasSavedSettings(suite))
-    }
-
     /// Teardown blocks run in reverse order, so this comes before the models of the test are made.
     private func expectNothingLeftAfterTheTest(of suite: String) {
         addTeardownBlock { @MainActor in

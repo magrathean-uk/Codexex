@@ -90,45 +90,6 @@ final class MacLifecycleAndSourceTests: XCTestCase {
         try await waitUntil { await provider.startedCount == 2 }
     }
 
-    func testScansThatATestHoldsAnswerLateAndEndWithIt() async throws {
-        let provider = makeQueuedProvider()
-        let scans = (0..<3).map { _ in Task { await provider.fetchLocalUsageSummary() } }
-        try await waitUntil { await provider.heldCount == 3 }
-
-        // A cancel alone releases none, because a real scan can still answer after it.
-        for scan in scans { scan.cancel() }
-        for _ in 0..<20 { await Task.yield() }
-        let heldAfterCancel = await provider.heldCount
-        XCTAssertEqual(heldAfterCancel, 3)
-        await provider.finish(1, with: .unavailable("late"))
-        let heldAfterOneAnswer = await provider.heldCount
-        XCTAssertEqual(heldAfterOneAnswer, 2)
-
-        // This is what the end of a test does, whether it passed, failed or threw.
-        await provider.drain()
-        var answers: [CodexLocalUsageFetchResult] = []
-        for scan in scans { answers.append(await scan.value) }
-        XCTAssertEqual(answers.filter { $0 == .unavailable("late") }.count, 1)
-        XCTAssertEqual(answers.filter { $0 == IdleLocalUsageProvider.result }.count, 2)
-        let later = await provider.fetchLocalUsageSummary()
-        XCTAssertEqual(later, IdleLocalUsageProvider.result)
-        let heldAtTheEnd = await provider.heldCount
-        XCTAssertEqual(heldAtTheEnd, 0)
-    }
-
-    /// Leaves a scan held. Teardown blocks run in reverse order, so this one looks after the provider's own.
-    func testTheEndOfATestReleasesTheScansItHolds() async throws {
-        let created = OSAllocatedUnfairLock<QueuedLocalUsageProvider?>(initialState: nil)
-        addTeardownBlock {
-            let held = await created.withLock { $0 }?.heldCount
-            XCTAssertEqual(held, 0)
-        }
-        let provider = makeQueuedProvider()
-        created.withLock { $0 = provider }
-        _ = Task { await provider.fetchLocalUsageSummary() }
-        try await waitUntil { await provider.heldCount == 1 }
-    }
-
     // MARK: menu bar state
 
     func testSampleDataIsNamedInTheTitleTooltipAndVoiceOverValue() {

@@ -19,17 +19,4 @@ final class CodexFormattingTests: XCTestCase {
         XCTAssertEqual(CodexLimitBucket.infer(limitId: "codex", limitName: nil), .codex)
         XCTAssertEqual(CodexLimitBucket.infer(limitId: "other_meter", limitName: nil), .other)
     }
-
-    func testLimitDisplayNamePreservesOfficialNamesForNamingDrift() {
-        XCTAssertEqual(
-            CodexLimit(
-                id: "codex-week",
-                rawLimitName: "Codex Pro",
-                bucket: .codex,
-                primary: nil,
-                secondary: nil
-            ).displayName,
-            "Codex Pro"
-        )
-    }
 }

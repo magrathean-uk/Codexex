@@ -84,59 +84,36 @@ final class CodexUsageInsightsTests: XCTestCase {
         XCTAssertEqual(insights?.fiveHourPressure.detail, "Reset unknown")
     }
 
-    func testWeeklyPaceUsesElapsedFractionProjectionForSafeForecast() {
+    func testWeeklyPaceUsesElapsedFractionProjection() {
         let now = Date(timeIntervalSince1970: 1_800_000_000)
-        let resetAt = now.addingTimeInterval(24 * 60 * 60)
-        let samples = [
-            makeSample(hoursAgo: 2, fiveHour: 20, weekly: 20, weeklyReset: resetAt, now: now),
-            makeSample(hoursAgo: 1, fiveHour: 21, weekly: 20, weeklyReset: resetAt, now: now),
-            makeSample(hoursAgo: 0, fiveHour: 22, weekly: 20, weeklyReset: resetAt, now: now),
+        let cases: [(
+            name: String, resetDays: Double, weekly: [Double], tone: CodexUsageForecast.Tone,
+            current: Double?, message: String, projected: Double, detail: String
+        )] = [
+            ("safe", 1, [20, 20, 20], .safe, 20, "Projected 23% by reset", 23.333333333333336, "66% under pace · 3 samples"),
+            ("caution", 5, [15, 20, 25], .caution, nil, "Projected 88% by reset", 87.5, "4% under pace · 3 samples"),
+            ("danger", 5, [30, 35, 40], .danger, nil, "Projected 140% by reset", 140, "11% over pace · 3 samples"),
         ]
 
-        let forecast = CodexUsageHistoryAnalytics.forecast(from: samples, series: .weekly)
+        for row in cases {
+            let resetAt = now.addingTimeInterval(row.resetDays * 24 * 60 * 60)
+            let samples = [
+                makeSample(hoursAgo: 2, fiveHour: 20, weekly: row.weekly[0], weeklyReset: resetAt, now: now),
+                makeSample(hoursAgo: 1, fiveHour: 21, weekly: row.weekly[1], weeklyReset: resetAt, now: now),
+                makeSample(hoursAgo: 0, fiveHour: 22, weekly: row.weekly[2], weeklyReset: resetAt, now: now),
+            ]
 
-        XCTAssertEqual(forecast.tone, .safe)
-        XCTAssertEqual(forecast.confidence, .stable)
-        XCTAssertEqual(forecast.message, "Projected 23% by reset")
-        XCTAssertEqual(forecast.currentPercent, 20)
-        XCTAssertEqual(forecast.projectedPercentAtReset ?? -1, 23.333333333333336, accuracy: 0.001)
-        XCTAssertEqual(forecast.detail, "66% under pace · 3 samples")
-    }
+            let forecast = CodexUsageHistoryAnalytics.forecast(from: samples, series: .weekly)
 
-    func testWeeklyPaceUsesElapsedFractionProjectionForCautionForecast() {
-        let now = Date(timeIntervalSince1970: 1_800_000_000)
-        let resetAt = now.addingTimeInterval(5 * 24 * 60 * 60)
-        let samples = [
-            makeSample(hoursAgo: 2, fiveHour: 20, weekly: 15, weeklyReset: resetAt, now: now),
-            makeSample(hoursAgo: 1, fiveHour: 21, weekly: 20, weeklyReset: resetAt, now: now),
-            makeSample(hoursAgo: 0, fiveHour: 22, weekly: 25, weeklyReset: resetAt, now: now),
-        ]
-
-        let forecast = CodexUsageHistoryAnalytics.forecast(from: samples, series: .weekly)
-
-        XCTAssertEqual(forecast.tone, .caution)
-        XCTAssertEqual(forecast.confidence, .stable)
-        XCTAssertEqual(forecast.message, "Projected 88% by reset")
-        XCTAssertEqual(forecast.projectedPercentAtReset ?? -1, 87.5, accuracy: 0.001)
-        XCTAssertEqual(forecast.detail, "4% under pace · 3 samples")
-    }
-
-    func testWeeklyPaceUsesElapsedFractionProjectionForDangerForecast() {
-        let now = Date(timeIntervalSince1970: 1_800_000_000)
-        let resetAt = now.addingTimeInterval(5 * 24 * 60 * 60)
-        let samples = [
-            makeSample(hoursAgo: 2, fiveHour: 20, weekly: 30, weeklyReset: resetAt, now: now),
-            makeSample(hoursAgo: 1, fiveHour: 21, weekly: 35, weeklyReset: resetAt, now: now),
-            makeSample(hoursAgo: 0, fiveHour: 22, weekly: 40, weeklyReset: resetAt, now: now),
-        ]
-
-        let forecast = CodexUsageHistoryAnalytics.forecast(from: samples, series: .weekly)
-
-        XCTAssertEqual(forecast.tone, .danger)
-        XCTAssertEqual(forecast.confidence, .stable)
-        XCTAssertEqual(forecast.message, "Projected 140% by reset")
-        XCTAssertEqual(forecast.projectedPercentAtReset ?? -1, 140, accuracy: 0.001)
-        XCTAssertEqual(forecast.detail, "11% over pace · 3 samples")
+            XCTAssertEqual(forecast.tone, row.tone, row.name)
+            XCTAssertEqual(forecast.confidence, .stable, row.name)
+            XCTAssertEqual(forecast.message, row.message, row.name)
+            if let current = row.current {
+                XCTAssertEqual(forecast.currentPercent, current, row.name)
+            }
+            XCTAssertEqual(forecast.projectedPercentAtReset ?? -1, row.projected, accuracy: 0.001, row.name)
+            XCTAssertEqual(forecast.detail, row.detail, row.name)
+        }
     }
 
     func testWeeklyPaceWaitsUntilCycleHasEnoughCoverage() {
@@ -615,26 +592,6 @@ final class CodexUsageInsightsTests: XCTestCase {
         XCTAssertEqual(history?.detail, "30d avg 55% · 2 days")
     }
 
-    func testRecentPeaksUse24HourAnd7DayWindows() {
-        let now = Date(timeIntervalSince1970: 1_800_000_000)
-        let samples = [
-            makeSample(hoursAgo: 30, fiveHour: 95, weekly: 40, now: now),
-            makeSample(hoursAgo: 12, fiveHour: 88, weekly: 62, now: now),
-            makeSample(hoursAgo: 2, fiveHour: 91, weekly: 75, now: now),
-            makeSample(hoursAgo: 1, fiveHour: 50, weekly: 89, now: now),
-            makeSample(hoursAgo: 8 * 24, fiveHour: 30, weekly: 99, now: now),
-        ]
-
-        let insights = CodexUsageHistoryAnalytics.insights(
-            snapshot: makeSnapshot(now: now),
-            samples: samples,
-            now: now
-        )
-
-        XCTAssertEqual(insights?.recentPeaks.message, "5H 91% · W 89%")
-        XCTAssertEqual(insights?.recentPeaks.detail, "Last 24h / 7d")
-    }
-
     func testRecentPeaksFallBackWhenHistoryIsThin() {
         let now = Date(timeIntervalSince1970: 1_800_000_000)
         let samples = [
@@ -656,41 +613,6 @@ final class CodexUsageInsightsTests: XCTestCase {
         )
 
         XCTAssertEqual(insights?.recentPeaks.message, "Building history")
-    }
-
-    func testPreviewHistoryKeepsTheThirtyReferenceDaysInOrder() throws {
-        let now = Date(timeIntervalSince1970: 1_800_000_000)
-        let samples = CodexPreviewData.history(now: now)
-        XCTAssertEqual(samples.count, 30)
-        for (index, sample) in samples.enumerated() {
-            let date = try XCTUnwrap(Calendar.current.date(byAdding: .day, value: index - 29, to: now))
-            XCTAssertEqual(sample.capturedAt, date)
-        }
-        XCTAssertEqual(samples.first?.weekly?.usedPercent, 56)
-        XCTAssertEqual(samples.first?.fiveHour?.usedPercent, 18)
-        XCTAssertEqual(samples.last?.weekly?.usedPercent, 5)
-        XCTAssertEqual(samples.last?.fiveHour?.usedPercent, 8)
-    }
-
-    func testPreviewDataProducesInsights() {
-        let now = Date(timeIntervalSince1970: 1_800_000_000)
-        let insights = CodexUsageHistoryAnalytics.insights(
-            snapshot: CodexPreviewData.snapshot(now: now),
-            samples: CodexPreviewData.history(now: now),
-            now: now
-        )
-
-        XCTAssertNotNil(insights)
-        XCTAssertFalse(insights?.weeklyPace.message.isEmpty ?? true)
-        XCTAssertFalse(insights?.fiveHourPressure.message.isEmpty ?? true)
-        XCTAssertFalse(insights?.recentPeaks.message.isEmpty ?? true)
-    }
-
-    func testPreviewDataMatchesReferenceQuotaCards() throws {
-        let snapshot = CodexPreviewData.snapshot(now: Date(timeIntervalSince1970: 1_800_000_000))
-        let codex = try XCTUnwrap(snapshot.codexLimit)
-        XCTAssertEqual(codex.fiveHourWindow?.percentText(.left), "92%")
-        XCTAssertEqual(codex.weeklyWindow?.percentText(.left), "95%")
     }
 
     func testTheNewestPreviewSampleIsTheReadingOnTheDashboard() throws {

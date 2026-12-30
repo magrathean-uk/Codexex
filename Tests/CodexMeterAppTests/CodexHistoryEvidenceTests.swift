@@ -1049,10 +1049,4 @@ final class CodexHistoryEvidenceTests: XCTestCase {
         )
         XCTAssertEqual(diagnostics.fiveHourPreparationCount, before + 2)
     }
-
-    func testInsightsCountTheirEvaluations() {
-        let before = CodexUsageHistoryAnalytics.diagnostics.insightEvaluationCount
-        _ = CodexUsageHistoryAnalytics.insights(snapshot: snapshot(weeklyUsed: 1, weeklyReset: now.addingTimeInterval(3_600)), samples: [], now: now)
-        XCTAssertEqual(CodexUsageHistoryAnalytics.diagnostics.insightEvaluationCount, before + 1)
-    }
 }

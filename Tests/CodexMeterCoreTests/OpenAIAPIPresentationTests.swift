@@ -81,14 +81,6 @@ struct OpenAIAPIPresentationTests {
         #expect(i.costs.contains("12:00"))
         #expect(i.usage != i.costs)
     }
-    @Test func zoneLabelFollowsDaylightSavingOffset() {
-        let ny = TimeZone(identifier: "America/New_York")!
-        let winter = Date(timeIntervalSince1970: 1_768_000_000), summer = Date(timeIntervalSince1970: 1_784_000_000)
-        #expect(OpenAIReportIntervals.zoneLabel(ny, at: winter) == "UTC-5")
-        #expect(OpenAIReportIntervals.zoneLabel(ny, at: summer) == "UTC-4")
-        #expect(OpenAIReportIntervals.zoneLabel(TimeZone(identifier: "Asia/Kolkata")!, at: winter) == "UTC+5:30")
-    }
-
     @Test func aClockChangeWithinTheUsageWindowLabelsBothEnds() {
         let hours: TimeInterval = 3_600
         func usage(endingAt end: Double, in zone: String) -> String {

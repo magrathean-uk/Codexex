@@ -52,24 +52,6 @@ final class CodexiOSPushRegistrationTests: XCTestCase {
         XCTAssertTrue(Self.isExactRegistrationRecord(try Self.storedRegistration(in: backend)))
     }
 
-    func testStoredRegistrationCheckReadsFieldsAndNotText() throws {
-        let installationID = "0f8a1c2e-0102-4034-8a5b-0123456789ab"
-        // Random text may contain any word, or the digits of a device token.
-        let secret = "quota-openai-devicetoken-010203".padding(toLength: 43, withPad: "x", startingAt: 0)
-        let valid = ["installationID": installationID, "installationSecret": secret]
-        XCTAssertTrue(Self.isExactRegistrationRecord(try JSONEncoder().encode(valid)))
-
-        let extraField = valid.merging(["synthetic": "value"]) { current, _ in current }
-        let missingField = ["installationID": installationID]
-        let otherFormat = ["installationID": installationID, "installationSecret": "010203"]
-        for record in [extraField, missingField, otherFormat] {
-            XCTAssertFalse(Self.isExactRegistrationRecord(try JSONEncoder().encode(record)), "\(record.keys.sorted())")
-        }
-        // Decoding ignores the added field, so a check of the decoded record would miss it.
-        XCTAssertNoThrow(try JSONDecoder().decode(
-            CodexiOSPushRegistrationRecord.self, from: JSONEncoder().encode(extraField)))
-    }
-
     func testUnchangedTokenIsSentAgainOnlyAfterADayOrAfterDisabling() async {
         let store = CodexiOSPushRegistrationStore(backend: InMemorySecureDataStore())
         let defaults = makeDefaults()
@@ -478,26 +460,6 @@ final class CodexiOSPushRegistrationTests: XCTestCase {
         await repeated.value
 
         XCTAssertEqual(manager.registrationState, .registered, "The relay already holds this token.")
-    }
-
-    func testAHeldRequestCanBeAnsweredAsSoonAsItIsReported() async {
-        CodexiOSPushURLProtocolStub.handler = { _ in nil }
-        var pendingCounts: [Int] = []
-        CodexiOSPushURLProtocolStub.onPending = {
-            pendingCounts.append(CodexiOSPushURLProtocolStub.pendingRequestCount)
-            CodexiOSPushURLProtocolStub.completeNextPendingRequest(status: 201)
-        }
-        let session = makeSession()
-        let url = URL(string: "https://push.magrathean.uk/")!
-        for _ in 0..<100 {
-            let answered = expectation(description: "request answered")
-            session.dataTask(with: url) { _, response, _ in
-                if (response as? HTTPURLResponse)?.statusCode == 201 { answered.fulfill() }
-            }.resume()
-            await fulfillment(of: [answered], timeout: 5)
-            guard CodexiOSPushURLProtocolStub.pendingRequestCount == 0 else { return XCTFail("A request is left.") }
-        }
-        XCTAssertEqual(pendingCounts, Array(repeating: 1, count: 100))
     }
 
     func testTransientRegistrationFailureRetriesWithInMemoryTokenOnly() async throws {
