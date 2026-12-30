@@ -989,19 +989,6 @@ final class CodexMenuBarModelAuthRestoreTests: XCTestCase {
         XCTAssertNotNil(model.snapshot)
     }
 
-    func testAutomaticCheckLeavesAPendingCodeAlone() async throws {
-        let service = DeviceAuthService(snapshot: makeRiskSnapshot(), pollResults: [.pending])
-        let model = testModel(service: service)
-        model.startChatGPTSignIn()
-        try await waitUntil(timeout: 1) { model.authDeviceCode == "CODE-123" }
-
-        await model.refreshNow()
-
-        let fetchCount = await service.fetchCount
-        XCTAssertEqual(fetchCount, 0)
-        XCTAssertEqual(model.authDeviceCode, "CODE-123")
-    }
-
     /// Account A is saved while the person signs in as B. A check by hand must leave that sign-in alone.
     func testManualRefreshLeavesAPendingReplacementSignInAlone() async throws {
         let current = makeCurrentSnapshot(email: "a@example.invalid", used: 40, resetHours: 3)

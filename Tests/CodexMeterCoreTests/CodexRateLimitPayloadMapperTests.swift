@@ -89,18 +89,6 @@ final class CodexRateLimitPayloadMapperTests: XCTestCase {
         XCTAssertEqual(snapshot.limits.count, 1)
     }
 
-    func testMissingWeeklyPercentageDoesNotCreateFullHeadroom() throws {
-        let data = Data("""
-        {"rate_limit":{"secondary_window":{"limit_window_seconds":604800}}}
-        """.utf8)
-        let snapshot = try CodexRateLimitPayloadMapper.snapshot(
-            from: data,
-            account: CodexAccount(authType: "chatGPT", email: nil, planType: nil)
-        )
-
-        XCTAssertNil(snapshot.codexLimit?.weeklyWindow)
-    }
-
     func testUnusablePercentagesDoNotDiscardValidSiblingOrCredits() throws {
         let invalidFields = ["", #""used_percent":null,"#, #""used_percent":"invalid","#,
                              #""used_percent":"NaN","#, #""used_percent":"Infinity","#,

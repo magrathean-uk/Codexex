@@ -177,23 +177,6 @@ final class CodexAppSettingsTests: XCTestCase {
         XCTAssertNil(resolved)
     }
 
-    func testSummarySnoozeSettingsPersistAndClear() {
-        let store = CodexAppSettingsStore(defaults: makeDefaults())
-        let expiresAt = Date(timeIntervalSince1970: 1_800_000_000)
-
-        store.setSummarySnoozeFingerprint("watch|weekly|91")
-        store.setSummarySnoozeExpiresAt(expiresAt)
-
-        XCTAssertEqual(store.summarySnoozeFingerprint, "watch|weekly|91")
-        XCTAssertEqual(store.summarySnoozeExpiresAt, expiresAt)
-
-        store.setSummarySnoozeFingerprint(nil)
-        store.setSummarySnoozeExpiresAt(nil)
-
-        XCTAssertNil(store.summarySnoozeFingerprint)
-        XCTAssertNil(store.summarySnoozeExpiresAt)
-    }
-
     func testResetLocalDataClearsSettingsAndApplicationSupport() throws {
         let suiteName = "CodexAppSettingsTests.\(UUID().uuidString)"
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))

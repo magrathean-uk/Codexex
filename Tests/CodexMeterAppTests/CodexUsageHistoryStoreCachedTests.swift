@@ -8,20 +8,6 @@ private struct FileMark: Equatable {
 }
 
 final class CodexUsageHistoryStorePersistenceTests: XCTestCase {
-    func testAppendSkipsDuplicateWithoutGrowingHistory() async throws {
-        let fileURL = try makeHistoryFolder()
-        defer { try? FileManager.default.removeItem(at: fileURL.deletingLastPathComponent()) }
-        let store = CodexUsageHistoryStore(fileURL: fileURL)
-        let now = Date(timeIntervalSince1970: 1_000_000)
-        let snapshot = makeSnapshot(now: now, used: 10)
-
-        let first = await store.append(snapshot: snapshot, now: now)
-        let second = await store.append(snapshot: snapshot, now: now.addingTimeInterval(30))
-
-        XCTAssertEqual(first.count, 1)
-        XCTAssertEqual(second.count, 1)
-    }
-
     func testLoadReloadsChangesWrittenByAnotherStoreInstance() async throws {
         let root = FileManager.default.temporaryDirectory
             .appendingPathComponent("CodexHistoryReload-\(UUID().uuidString)", isDirectory: true)

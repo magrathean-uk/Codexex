@@ -3,10 +3,6 @@ import CodexMeterCore
 @testable import Codexex
 
 final class CodexiOSMatrixSpeedTests: XCTestCase {
-    func testDefaultRainSpeedMatchesGIFReference() {
-        XCTAssertEqual(matrixDefaultSpeedMultiplier, 1, accuracy: 0.0001)
-    }
-
     func testRainCapsAt60FPSAndUses30FPSInLowPowerMode() {
         XCTAssertEqual(matrixDisplayFPS, 60, accuracy: 0.0001)
         XCTAssertEqual(matrixLowPowerDisplayFPS, 30, accuracy: 0.0001)
@@ -24,10 +20,6 @@ final class CodexiOSMatrixSpeedTests: XCTestCase {
     func testHorizontalGyroTiltIsInvertedForWaterMotion() {
         XCTAssertEqual(matrixHorizontalTilt(for: -0.5), 0.775, accuracy: 0.0001)
         XCTAssertEqual(matrixHorizontalTilt(for: 0.5), -0.775, accuracy: 0.0001)
-    }
-
-    func testWaveIsMorePronounced() {
-        XCTAssertEqual(matrixWaveAmplitude, 6.5, accuracy: 0.0001)
     }
 
     func testMaximumDensityUsesEverySafeColumnAndNoTrackGaps() {

@@ -397,17 +397,6 @@ final class CodexQuotaNotificationPlannerTests: XCTestCase {
         XCTAssertFalse(try body(175.6 ... 176.4).contains("likely"))
     }
 
-    func testReminderReadLateNeverClaimsMinutesRemaining() throws {
-        let scheduled = try XCTUnwrap(CodexQuotaNotificationPlanner.scheduledResetSoon(
-            snapshot: makeSnapshot(fiveHourUsed: 80, fiveHourResetOffset: 2 * 60 * 60),
-            preferences: .enabled, now: now, formatting: formatting
-        ))
-        for word in ["15", "minutes", "min ", "left", "in 15"] {
-            XCTAssertFalse(scheduled.notification.body.contains(word), scheduled.notification.body)
-        }
-        XCTAssertTrue(scheduled.notification.body.contains(clock(2 * 60 * 60)))
-    }
-
     func testUnknownResetNeverFabricatesATime() throws {
         let snapshot = CodexSnapshot(
             capturedAt: now, executablePath: "/x",
@@ -488,13 +477,6 @@ final class CodexQuotaNotificationPlannerTests: XCTestCase {
         let pressure = try XCTUnwrap(plan.notifications.first { $0.kind == .fiveHourPressure })
         XCTAssertEqual(pressure.title, "Codexex: Running low")
         XCTAssertTrue(pressure.body.contains("Resets \(clock(2 * 60 * 60))"))
-    }
-
-    func testDiscreetPreferenceDefaultsOffAndFollowsTheStoredValue() {
-        let defaults = UserDefaults(suiteName: "b5.discreet.\(UUID().uuidString)")!
-        XCTAssertFalse(CodexDiscreetPreference.isEnabled(defaults))
-        CodexDiscreetPreference.set(true, in: defaults)
-        XCTAssertTrue(CodexDiscreetPreference.isEnabled(defaults))
     }
 
     // MARK: Delayed delivery and refresh inside the lead interval

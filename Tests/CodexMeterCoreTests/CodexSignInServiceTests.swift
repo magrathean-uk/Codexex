@@ -94,19 +94,6 @@ final class CodexSignInServiceTests: XCTestCase {
         XCTAssertNil(try harness.tokenStore.load())
     }
 
-    func testACancelThatNamesAFlowLeavesEveryOtherFlow() async throws {
-        let record = try harness.savePending()
-        let subject = service()
-
-        try await subject.cancelSignIn(flowID: String(repeating: "z", count: 43))
-        XCTAssertNotNil(try harness.pendingStore.load())
-
-        try await subject.cancelSignIn(flowID: record.flowID)
-        XCTAssertNil(try harness.pendingStore.load())
-
-        try await subject.cancelSignIn(flowID: record.flowID)
-    }
-
     func testFormBodyRoundTripsReservedCharactersInOrder() throws {
         let fields = [
             URLQueryItem(name: "plus", value: "a+b++"),

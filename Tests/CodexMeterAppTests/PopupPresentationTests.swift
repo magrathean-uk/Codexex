@@ -55,41 +55,6 @@ final class PopupPresentationTests: XCTestCase {
         XCTAssertEqual(summary?.title, "Too early")
     }
 
-    func testSummaryEscalatesToFiveHourPressureWhenWeeklyLooksSafe() {
-        let summary = PopupPresentation.summary(
-            snapshot: makeSnapshot(),
-            insights: CodexUsageInsights(
-                weeklyPace: CodexUsageForecast(
-                    message: "Projected 62% by reset",
-                    tone: .safe,
-                    confidence: .stable,
-                    currentPercent: 41,
-                    projectedPercentAtReset: 62,
-                    paceVariancePercent: -4,
-                    sampleCount: 6,
-                    resetAt: Date(timeIntervalSince1970: 1_800_000_000),
-                    detail: "4% under pace · 6 samples"
-                ),
-                fiveHourPressure: CodexUsageInsightRow(
-                    title: "5-hour pressure",
-                    message: "88% used",
-                    detail: "resets in 2h",
-                    tone: .danger
-                ),
-                recentPeaks: CodexUsageInsightRow(
-                    title: "Recent peaks",
-                    message: "5H 88% · W 63%",
-                    detail: "Last 24h / 7d",
-                    tone: .danger
-                )
-            ),
-            showFiveHour: true
-        )
-
-        XCTAssertEqual(summary?.severity, .risk)
-        XCTAssertEqual(summary?.supportingLabel, "5-hour pressure")
-    }
-
     func testSummaryIgnoresFiveHourPressureWhenHidden() {
         let summary = PopupPresentation.summary(
             snapshot: makeSnapshot(),

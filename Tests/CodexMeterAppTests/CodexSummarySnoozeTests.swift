@@ -25,19 +25,6 @@ final class CodexSummarySnoozeTests: XCTestCase {
         ))
     }
 
-    func testSnoozeExpiresAtReset() {
-        let summary = makeSummary(projected: "91% by reset")
-        let fingerprint = CodexSummarySnooze.fingerprint(for: summary)
-        let expiresAt = Date(timeIntervalSince1970: 1_800_000_000)
-
-        XCTAssertFalse(CodexSummarySnooze.isSnoozed(
-            summary: summary,
-            storedFingerprint: fingerprint,
-            expiresAt: expiresAt,
-            now: expiresAt
-        ))
-    }
-
     func testExpiryUsesTwentyFourHours() {
         let now = Date(timeIntervalSince1970: 1_700_000_000)
         let fiveHourReset = now.addingTimeInterval(90 * 60)

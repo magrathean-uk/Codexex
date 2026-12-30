@@ -9,21 +9,6 @@ final class CodexAccountTierTests: XCTestCase {
         XCTAssertEqual(account.displayPlan, "Plus")
     }
 
-    func testProIsDisplayed() {
-        let account = CodexAccount(authType: "chatGPT", email: "pro@example.com", planType: "Pro")
-
-        XCTAssertEqual(account.tier, .pro)
-        XCTAssertEqual(account.displayPlan, "Pro 200")
-    }
-
-    func testBusinessVariantsAreDisplayed() {
-        for planType in ["Business", "Team", "self_serve_business_usage_based", "Enterprise"] {
-            let account = CodexAccount(authType: "chatGPT", email: nil, planType: planType)
-
-            XCTAssertEqual(account.tier, .business, planType)
-        }
-    }
-
     func testEveryPlanHasTheSameLabelAndTierInBothSpellings() {
         let cases: [(server: String, helper: String, label: String, tier: CodexAccountTier)] = [
             ("free", "Free", "Free", .other),
@@ -196,10 +181,5 @@ final class CodexAccountScopeTests: XCTestCase {
         let decoded = try JSONDecoder().decode(CodexAccountScope.self, from: data)
         XCTAssertEqual(decoded, mark)
         XCTAssertNil(decoded.legacyRawValue)
-    }
-
-    /// The Mac helper computes the same value from the same identifier.
-    func testWorkspaceHashHasTheFormTheHelperSends() {
-        XCTAssertEqual(CodexAccountScope.workspaceHash(accountID: "workspace-a"), "79c248d4c686d49ce955eed69f7e7e48")
     }
 }

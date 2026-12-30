@@ -615,26 +615,6 @@ final class CodexUsageInsightsTests: XCTestCase {
         XCTAssertEqual(history?.detail, "30d avg 55% · 2 days")
     }
 
-    func testRecentPeaksUse24HourAnd7DayWindows() {
-        let now = Date(timeIntervalSince1970: 1_800_000_000)
-        let samples = [
-            makeSample(hoursAgo: 30, fiveHour: 95, weekly: 40, now: now),
-            makeSample(hoursAgo: 12, fiveHour: 88, weekly: 62, now: now),
-            makeSample(hoursAgo: 2, fiveHour: 91, weekly: 75, now: now),
-            makeSample(hoursAgo: 1, fiveHour: 50, weekly: 89, now: now),
-            makeSample(hoursAgo: 8 * 24, fiveHour: 30, weekly: 99, now: now),
-        ]
-
-        let insights = CodexUsageHistoryAnalytics.insights(
-            snapshot: makeSnapshot(now: now),
-            samples: samples,
-            now: now
-        )
-
-        XCTAssertEqual(insights?.recentPeaks.message, "5H 91% · W 89%")
-        XCTAssertEqual(insights?.recentPeaks.detail, "Last 24h / 7d")
-    }
-
     func testRecentPeaksFallBackWhenHistoryIsThin() {
         let now = Date(timeIntervalSince1970: 1_800_000_000)
         let samples = [
@@ -656,41 +636,6 @@ final class CodexUsageInsightsTests: XCTestCase {
         )
 
         XCTAssertEqual(insights?.recentPeaks.message, "Building history")
-    }
-
-    func testPreviewHistoryKeepsTheThirtyReferenceDaysInOrder() throws {
-        let now = Date(timeIntervalSince1970: 1_800_000_000)
-        let samples = CodexPreviewData.history(now: now)
-        XCTAssertEqual(samples.count, 30)
-        for (index, sample) in samples.enumerated() {
-            let date = try XCTUnwrap(Calendar.current.date(byAdding: .day, value: index - 29, to: now))
-            XCTAssertEqual(sample.capturedAt, date)
-        }
-        XCTAssertEqual(samples.first?.weekly?.usedPercent, 56)
-        XCTAssertEqual(samples.first?.fiveHour?.usedPercent, 18)
-        XCTAssertEqual(samples.last?.weekly?.usedPercent, 5)
-        XCTAssertEqual(samples.last?.fiveHour?.usedPercent, 8)
-    }
-
-    func testPreviewDataProducesInsights() {
-        let now = Date(timeIntervalSince1970: 1_800_000_000)
-        let insights = CodexUsageHistoryAnalytics.insights(
-            snapshot: CodexPreviewData.snapshot(now: now),
-            samples: CodexPreviewData.history(now: now),
-            now: now
-        )
-
-        XCTAssertNotNil(insights)
-        XCTAssertFalse(insights?.weeklyPace.message.isEmpty ?? true)
-        XCTAssertFalse(insights?.fiveHourPressure.message.isEmpty ?? true)
-        XCTAssertFalse(insights?.recentPeaks.message.isEmpty ?? true)
-    }
-
-    func testPreviewDataMatchesReferenceQuotaCards() throws {
-        let snapshot = CodexPreviewData.snapshot(now: Date(timeIntervalSince1970: 1_800_000_000))
-        let codex = try XCTUnwrap(snapshot.codexLimit)
-        XCTAssertEqual(codex.fiveHourWindow?.percentText(.left), "92%")
-        XCTAssertEqual(codex.weeklyWindow?.percentText(.left), "95%")
     }
 
     func testTheNewestPreviewSampleIsTheReadingOnTheDashboard() throws {

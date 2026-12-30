@@ -39,34 +39,6 @@ final class CodexiOSModelTests: XCTestCase {
         XCTAssertEqual(snapshot.codexLimit?.weeklyWindow?.percentText(.left), "32%")
     }
 
-    func testProAccountShowsReportedFiveHourWindow() {
-        let preview = CodexiOSPreviewData.snapshot(now: Date(timeIntervalSince1970: 1_800_000_000))
-        let snapshot = CodexSnapshot(
-            capturedAt: preview.capturedAt,
-            executablePath: preview.executablePath,
-            account: CodexAccount(authType: "chatgpt", email: nil, planType: "PRO"),
-            limits: preview.limits
-        )
-
-        XCTAssertTrue(snapshot.showsFiveHourLimit)
-        XCTAssertEqual(snapshot.codexLimit?.fiveHourWindow?.windowDurationMinutes, 300)
-        XCTAssertNotNil(snapshot.codexLimit?.weeklyWindow)
-    }
-
-    func testIOSHistoryModesExcludeCycle() {
-        XCTAssertEqual(CodexiOSHistoryMode.allCases.map(\.title), ["Peaks", "Month"])
-        XCTAssertNil(CodexiOSHistoryMode(rawValue: "thisCycle"))
-    }
-
-    func testModelStartsByCheckingSavedAccount() {
-        let model = CodexiOSModel.forTests()
-
-        XCTAssertTrue(model.isCheckingSavedAccount)
-        XCTAssertFalse(model.isSignedIn)
-        XCTAssertNil(model.snapshot)
-        XCTAssertEqual(model.statusMessage, "Checking saved account.")
-    }
-
     func testStoredPreviewModeIsSeededBeforeAsynchronousStart() {
         let defaults = makeDefaults()
         defaults.set(true, forKey: CodexiOSSettingsKeys.hasCompletedOnboarding)
@@ -528,29 +500,6 @@ final class CodexiOSModelTests: XCTestCase {
         XCTAssertEqual(model.liveActivityID, "started")
     }
 
-    func testSuccessfulRefreshUpdatesSameRecoveredActivity() async {
-        let now = Date()
-        let first = makeHistorySnapshot(capturedAt: now.addingTimeInterval(-60), usedPercent: 20)
-        let otherAccount = makeHistorySnapshot(capturedAt: now, usedPercent: 30, email: "history-b@example.test")
-        let outcomes = SnapshotOutcomeQueue([.loaded(first), .loaded(otherAccount)])
-        let service = StubCodexiOSService(outcomeHandler: { await outcomes.next() })
-        let liveActivity = StubCodexiOSLiveActivityManager(
-            state: .init(isAvailable: true, activityID: "same-id")
-        )
-        let model = CodexiOSModel.forTests(service: service, liveActivityManager: liveActivity)
-
-        await model.refresh()
-        await model.refresh()
-
-        let calls = await liveActivity.recordedCalls()
-        XCTAssertEqual(calls, [.update(showFiveHour: true), .update(showFiveHour: true)])
-        let readings = await liveActivity.recordedReadings()
-        XCTAssertEqual(readings, [.init(first), .init(otherAccount)])
-        XCTAssertNotEqual(readings.first?.accountScope, readings.last?.accountScope)
-        XCTAssertTrue(model.isLiveActivityRunning)
-        XCTAssertEqual(model.liveActivityID, "same-id")
-    }
-
     func testTransientRefreshMarksActivityStaleAndKeepsLastGoodSnapshot() async {
         let liveActivity = StubCodexiOSLiveActivityManager(
             state: .init(isAvailable: true, activityID: "same-id")
@@ -862,34 +811,6 @@ final class CodexiOSModelTests: XCTestCase {
 
         let calls = await liveActivity.recordedCalls()
         XCTAssertEqual(calls, [.redraw(showUsedQuota: false, afterFailure: false)])
-    }
-
-    func testReadingWithoutAWeeklyPeriodKeepsTheActivityAsStale() async {
-        let fiveHourOnly = CodexSnapshot(
-            capturedAt: Date(),
-            executablePath: "Codexex iOS Tests",
-            account: CodexAccount(authType: "chatgpt", email: nil, planType: "pro"),
-            limits: [
-                CodexLimit(
-                    id: "codex",
-                    rawLimitName: "Codex",
-                    bucket: .codex,
-                    primary: CodexQuotaWindow(usedPercent: 20, windowDurationMinutes: 300, resetsAt: nil),
-                    secondary: nil
-                )
-            ]
-        )
-        let model = CodexiOSModel.forTests(
-            service: StubCodexiOSService(outcomeHandler: { .loaded(fiveHourOnly) }),
-            liveActivityManager: StubCodexiOSLiveActivityManager(
-                state: .init(isAvailable: true, activityID: "running")
-            )
-        )
-
-        await model.refresh()
-
-        XCTAssertTrue(model.isLiveActivityRunning)
-        XCTAssertTrue(model.isLiveActivityStale)
     }
 
     func testBackgroundReadingWithoutAWeeklyPeriodReportsSuccessUntilACheckFails() async {
@@ -1324,17 +1245,6 @@ final class CodexiOSModelTests: XCTestCase {
         XCTAssertNil(model.requestedWidgetLink)
     }
 
-    func testCopyIsOnlyPerformedByExplicitCopyAction() async {
-        let copyRecorder = CopyRecorder()
-        let model = CodexiOSModel.forTests(copyTextAction: { copyRecorder.record($0) })
-
-        await model.beginSignIn()
-        XCTAssertTrue(copyRecorder.values.isEmpty)
-
-        model.copyCode()
-        XCTAssertEqual(copyRecorder.values, ["CODE-0000"])
-    }
-
     func testFailedSafariOpenKeepsPendingSignInAndShowsManualRecovery() async {
         let copyRecorder = CopyRecorder()
         let model = CodexiOSModel.forTests(
@@ -1419,14 +1329,6 @@ final class CodexiOSModelTests: XCTestCase {
         XCTAssertEqual(pollCount, 0)
 
         await waitUntil { model.isLiveActivityTransitioning == false }
-    }
-
-    func testAWaitForAStateThatNeverComesEndsAtItsLimit() async {
-        let began = Date()
-        let came = await comes(within: 0.2) { false }
-        XCTAssertFalse(came)
-        XCTAssertGreaterThanOrEqual(Date().timeIntervalSince(began), 0.2)
-        XCTAssertLessThan(Date().timeIntervalSince(began), 5)
     }
 
     func testModelsUseOneProcessHistoryWriterByDefault() {

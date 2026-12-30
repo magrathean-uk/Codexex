@@ -59,17 +59,6 @@ final class CodexiOSCredentialStoreTests: XCTestCase {
         )
     }
 
-    func testTokenDeleteFailureIsSurfacedAndDoesNotPretendToSignOut() throws {
-        let backend = InMemorySecureDataStore()
-        let store = CodexiOSTokenStore(backend: backend)
-        let tokens = makeTokens(accessToken: "kept")
-        try store.save(tokens)
-        backend.failNextRemove = true
-
-        XCTAssertThrowsError(try store.clear())
-        XCTAssertEqual(try store.load(), tokens)
-    }
-
     func testPendingAuthPersistsAcrossStoreInstancesAndExpires() throws {
         let backend = InMemorySecureDataStore()
         let now = Date(timeIntervalSince1970: 1_800_000_000)

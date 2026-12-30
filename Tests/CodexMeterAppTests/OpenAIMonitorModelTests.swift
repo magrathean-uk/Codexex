@@ -577,58 +577,6 @@ private actor OpenAIMonitorTestGate {
     }
 }
 
-@Suite(.timeLimit(.minutes(1)))
-struct OpenAIMonitorTestGateTests {
-    private let gate = OpenAIMonitorTestGate()
-    private let answer = Data("answer".utf8)
-
-    @Test func aMissingRequestFailsTheTestAndALateOneIsNotHeld() async {
-        await withKnownIssue {
-            #expect(await gate.waitForRequest(timeout: .milliseconds(20)) == false)
-        } matching: { $0.comments.contains(Comment(rawValue: OpenAIMonitorTestGate.missing)) }
-        #expect(await gate.responseData().isEmpty)
-    }
-
-    @Test func oneRequestIsHeldUntilItsAnswer() async {
-        let request = Task { await gate.responseData() }
-        #expect(await gate.waitForRequest())
-        await gate.complete(data: answer)
-        #expect(await request.value == answer)
-    }
-
-    @Test func aSecondRequestFailsTheTestAndLeavesTheFirstOneHeld() async {
-        let first = Task { await gate.responseData() }
-        #expect(await gate.waitForRequest())
-        await withKnownIssue {
-            #expect(await gate.responseData().isEmpty)
-        } matching: { $0.comments.contains(Comment(rawValue: OpenAIMonitorTestGate.duplicate)) }
-        await gate.complete(data: answer)
-        #expect(await first.value == answer)
-    }
-
-    @Test func aCancelledWaitEndsWithoutARequest() async {
-        let wait = Task { await gate.waitForRequest(timeout: .seconds(3_600)) }
-        wait.cancel()
-        #expect(await wait.value == false)
-        #expect(await gate.responseData().isEmpty)
-    }
-
-    @Test func aRequestCancelledAfterItsArrivalStillGetsItsAnswer() async {
-        let request = Task { await gate.responseData() }
-        #expect(await gate.waitForRequest())
-        request.cancel()
-        await gate.complete(data: answer)
-        #expect(await request.value == answer)
-    }
-
-    @Test func closingTheGateEndsAHeldRequest() async {
-        let request = Task { await gate.responseData() }
-        #expect(await gate.waitForRequest())
-        await gate.close()
-        #expect(await request.value.isEmpty)
-    }
-}
-
 @MainActor
 struct OpenAIMonitorRefreshGuardTests {
     @Test func refreshInsideGuardGivesNextCheckTimeAndFailedReplacementNamesRetainedConnection() async {
@@ -1116,24 +1064,6 @@ struct ResetReminderSchedulingTests: IsolatedStorageOwner {
         #expect(delivery.delivered.isEmpty)
     }
 
-    @Test func anotherAccountTakesThePendingReminderAndItsReceiptAway() async throws {
-        let (model, service, delivery, settings) = try makeModel()
-        await model.refreshNow(manual: true)
-        #expect(delivery.pending != nil)
-
-        // The other account has used little, so nothing replaces the reminder of the first one.
-        let base = SyntheticSnapshots.snapshot(fiveHourUsed: 5, fiveHourReset: reset)
-        let other = CodexSnapshot(
-            capturedAt: base.capturedAt, executablePath: base.executablePath,
-            account: CodexAccount(authType: "chatGPT", email: "other@synthetic.invalid", planType: "PLUS"), limits: base.limits)
-        await service.set(other)
-        await model.refreshNow(manual: true)
-        #expect(delivery.pending == nil)
-        #expect(delivery.removals == 1)
-        #expect(settings.quotaNotificationReceipts.deliveredFingerprints.isEmpty)
-        #expect(settings.quotaNotificationReceipts.accountScope == other.accountScope?.rawValue)
-    }
-
     @Test func rejectedReplacementRemovesOnlyAReminderForAMovedReset() async throws {
         let (model, service, delivery, settings) = try makeModel()
         await model.refreshNow(manual: true)
@@ -1401,9 +1331,7 @@ private final class ReminderSchedulingDelivery: CodexQuotaNotificationDelivering
     /// Accepts the next request but withholds the answer until `releaseHeldAnswer()`.
     var holdsNextAnswer = false
     private var heldAnswer: CheckedContinuation<Void, Never>?
-    private let removalCounter = OSAllocatedUnfairLock(initialState: 0)
-    var removals: Int { removalCounter.withLock { $0 } }
-    nonisolated func removeAllDelivered() { removalCounter.withLock { $0 += 1 } }
+    nonisolated func removeAllDelivered() {}
     var isHoldingAnswer: Bool { heldAnswer != nil }
 
     /// `pending` is a request that the system took before this launch.

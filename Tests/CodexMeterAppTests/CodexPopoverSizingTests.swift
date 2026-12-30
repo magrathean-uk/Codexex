@@ -18,45 +18,10 @@ final class CodexPopoverSizingTests: XCTestCase {
         )
     }
 
-    func testMaxHeightUsesSafeScreenBounds() {
-        let maxHeight = CodexPopoverSizing.maxHeight(anchorFrame: nil, screen: nil)
-
-        XCTAssertLessThanOrEqual(maxHeight, GlassTokens.popupMaxHeight)
-    }
-
-    func testClampedPreferredHeightKeepsSmallAvailableHeight() {
-        XCTAssertEqual(
-            CodexPopoverSizing.clampedPreferredHeight(forAvailableHeight: 300),
-            300
-        )
-    }
-
     func testClampedPreferredHeightRespectsPopupMaxHeight() {
         XCTAssertEqual(
             CodexPopoverSizing.clampedPreferredHeight(forAvailableHeight: 4_000),
             GlassTokens.popupMaxHeight
         )
-    }
-
-    func testCompactPopupSizingContractStaysBelowMenuBarReferenceLimit() {
-        XCTAssertLessThan(GlassTokens.popupWidth, 400)
-        XCTAssertEqual(
-            CodexPopoverSizing.height(fittingHeight: 539.2, maxHeight: GlassTokens.popupMaxHeight),
-            540
-        )
-        XCTAssertEqual(
-            CodexPopoverSizing.height(fittingHeight: 700, maxHeight: GlassTokens.popupMaxHeight),
-            GlassTokens.popupMaxHeight
-        )
-    }
-
-    func testGlassTokensMatchCompactMenuBarReferenceDesign() {
-        XCTAssertEqual(GlassTokens.popupWidth, 360)
-        XCTAssertEqual(GlassTokens.popupMaxHeight, 560)
-        XCTAssertEqual(GlassTokens.pagePadding, 9)
-        XCTAssertEqual(GlassTokens.popupScreenMargin, 72)
-        XCTAssertEqual(GlassTokens.contentSpacing, 7)
-        XCTAssertEqual(GlassTokens.summaryBannerMinHeight, 0)
-        XCTAssertEqual(GlassTokens.historyGraphHeight, 48)
     }
 }

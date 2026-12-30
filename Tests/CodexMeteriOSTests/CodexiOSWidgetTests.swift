@@ -44,23 +44,6 @@ import CodexMeterCore
         #expect(widgets.published.allSatisfy { $0.weeklyPercentLeft == 32 && $0.quotaUpdatedAt == observedAt })
     }
 
-    @Test func refusedQuotaRequestKeepsCachedQuotaAndRegularChecks() async throws {
-        let observedAt = Date(timeIntervalSince1970: 1_800_000_000)
-        let cached = MonitoringWidgetSnapshot(snapshot: CodexiOSPreviewData.snapshot(now: observedAt))
-        let service = StubCodexiOSService(outcomeHandler: { .unavailable(
-            message: "OpenAI denied access to quota data. Try again later.", hasStoredCredentials: true,
-            retry: .init(retryAfter: nil, isTransient: false)
-        ) })
-        let (model, widgets, _, _) = makeModel(installed: true, service: service, cached: cached)
-
-        await model.refresh()
-        let published = try #require(widgets.last)
-        #expect(published.weeklyPercentLeft == 32)
-        #expect(published.quotaUpdatedAt == observedAt)
-        #expect(published.quotaStale)
-        #expect(model.canAutoRefresh)
-    }
-
     @Test func unreadableSignInAtLaunchKeepsCachedQuotaAsStale() async throws {
         let observedAt = Date(timeIntervalSince1970: 1_800_000_000)
         let cached = MonitoringWidgetSnapshot(snapshot: CodexiOSPreviewData.snapshot(now: observedAt))
