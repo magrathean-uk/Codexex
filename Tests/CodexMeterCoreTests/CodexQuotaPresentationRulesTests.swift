@@ -3,39 +3,29 @@ import XCTest
 @testable import CodexMeterCore
 
 final class CodexQuotaPresentationRulesTests: XCTestCase {
-    func testCreditsVisibilityIsShared() {
-        XCTAssertNil(CodexQuotaPresentationRules.visibleCredits(nil))
-        XCTAssertNil(CodexQuotaPresentationRules.visibleCredits(.init(hasCredits: false, unlimited: false, balance: nil)))
-        XCTAssertNil(CodexQuotaPresentationRules.visibleCredits(.init(hasCredits: true, unlimited: false, balance: "  ")))
-
-        XCTAssertEqual(
-            CodexQuotaPresentationRules.visibleCredits(.init(hasCredits: true, unlimited: false, balance: "12.345678901234"))?.displayText,
-            "12.35"
-        )
-    }
-
-    func testReportedZeroAndUnlimitedCreditsStayVisible() {
-        for balance in ["0", "0.00", "-0.00"] {
+    func testCreditsAreShownOnlyWhenReportedAndAMissingBalanceIsNotZero() {
+        // A nil label means the credits are hidden.
+        let cases: [(credits: CodexCredits?, label: String?)] = [
+            (nil, nil),
+            (.init(hasCredits: false, unlimited: false, balance: nil), nil),
+            (.init(hasCredits: true, unlimited: false, balance: "  "), nil),
+            (.init(hasCredits: true, unlimited: false, balance: "12.345678901234"), "12.35"),
+            // A reported zero and unlimited credits stay visible.
+            (.init(hasCredits: false, unlimited: false, balance: "0"), "0.00"),
+            (.init(hasCredits: false, unlimited: false, balance: "0.00"), "0.00"),
+            (.init(hasCredits: false, unlimited: false, balance: "-0.00"), "0.00"),
+            (.init(hasCredits: true, unlimited: true, balance: nil), "Unlimited"),
+            // A missing balance is not presented as zero.
+            (.init(hasCredits: true, unlimited: false, balance: nil), "Unavailable"),
+            (.init(hasCredits: true, unlimited: false, balance: "-12.50"), "-12.50")
+        ]
+        for (credits, label) in cases {
             XCTAssertEqual(
-                CodexQuotaPresentationRules.visibleCredits(.init(hasCredits: false, unlimited: false, balance: balance))?.displayText,
-                "0.00"
+                CodexQuotaPresentationRules.visibleCredits(credits)?.displayText,
+                label,
+                String(describing: credits)
             )
         }
-        XCTAssertEqual(
-            CodexQuotaPresentationRules.visibleCredits(.init(hasCredits: true, unlimited: true, balance: nil))?.displayText,
-            "Unlimited"
-        )
-    }
-
-    func testMissingCreditBalanceIsNotPresentedAsZero() {
-        XCTAssertEqual(
-            CodexQuotaPresentationRules.visibleCredits(.init(hasCredits: true, unlimited: false, balance: nil))?.displayText,
-            "Unavailable"
-        )
-        XCTAssertEqual(
-            CodexQuotaPresentationRules.visibleCredits(.init(hasCredits: true, unlimited: false, balance: "-12.50"))?.displayText,
-            "-12.50"
-        )
     }
 
     func testVisibilityFollowsTheLabelForEveryKindOfBalance() {

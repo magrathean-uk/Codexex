@@ -5,138 +5,83 @@ import XCTest
 
 @MainActor
 final class StatusBarLabelTests: XCTestCase {
-    func testMenuBarUsedModeShowsUsedPercentages() {
-        let title = StatusBarLabel.makeTitle(
-            snapshot: makeSnapshot(),
-            isRefreshing: false,
-            hasError: false,
-            displayMode: .used,
-            showFiveHour: true,
-            showWeekly: true,
-            insights: nil
-        )
+    func testMenuBarTitleFollowsTheDisplayModeAndTheFiveHourSwitch() {
+        for (mode, showFiveHour, expected) in [
+            (.used, true, "5H 13% W 70%"),
+            (.remaining, true, "5H 87% W 30%"),
+            (.remaining, false, "W 30%"),
+        ] as [(CodexMenuBarDisplayMode, Bool, String)] {
+            let title = StatusBarLabel.makeTitle(
+                snapshot: makeSnapshot(),
+                isRefreshing: false,
+                hasError: false,
+                displayMode: mode,
+                showFiveHour: showFiveHour,
+                showWeekly: true,
+                insights: nil
+            )
 
-        XCTAssertEqual(title, "5H 13% W 70%")
+            XCTAssertEqual(title, expected, "mode \(mode) five hour \(showFiveHour)")
+        }
     }
 
-    func testMenuBarRemainingModeShowsRemainingPercentages() {
-        let title = StatusBarLabel.makeTitle(
-            snapshot: makeSnapshot(),
-            isRefreshing: false,
-            hasError: false,
-            displayMode: .remaining,
-            showFiveHour: true,
-            showWeekly: true,
-            insights: nil
-        )
-
-        XCTAssertEqual(title, "5H 87% W 30%")
-    }
-
-    func testWeeklyOnlyMenuBarShowsOnlyTheWeek() {
-        let title = StatusBarLabel.makeTitle(
-            snapshot: makeSnapshot(),
-            isRefreshing: false,
-            hasError: false,
-            displayMode: .remaining,
-            showFiveHour: false,
-            showWeekly: true,
-            insights: nil
-        )
-
-        XCTAssertEqual(title, "W 30%")
-    }
-
-    func testMenuBarPaceModeShowsWeeklyProjection() {
-        let title = StatusBarLabel.makeTitle(
-            snapshot: makeSnapshot(),
-            isRefreshing: false,
-            hasError: false,
-            displayMode: .pace,
-            showFiveHour: true,
-            showWeekly: true,
-            insights: CodexUsageInsights(
-                weeklyPace: CodexUsageForecast(
-                    message: "Projected 89% by reset",
-                    tone: .caution,
-                    confidence: .volatile,
-                    currentPercent: 70,
-                    projectedPercentAtReset: 89,
-                    paceVariancePercent: -4
-                ),
-                fiveHourPressure: CodexUsageInsightRow(
-                    title: "5-hour pressure",
-                    message: "13% used",
-                    detail: nil,
-                    tone: .safe
-                ),
-                recentPeaks: CodexUsageInsightRow(
-                    title: "Recent peaks",
-                    message: "5H 13% · W 70%",
-                    detail: nil,
-                    tone: .safe
-                )
+    func testPaceTitleShowsTheWeeklyProjectionAndFollowsTheSwitches() {
+        let projection = CodexUsageInsights(
+            weeklyPace: CodexUsageForecast(
+                message: "Projected 89% by reset",
+                tone: .caution,
+                confidence: .volatile,
+                currentPercent: 70,
+                projectedPercentAtReset: 89,
+                paceVariancePercent: -4
+            ),
+            fiveHourPressure: CodexUsageInsightRow(
+                title: "5-hour pressure",
+                message: "13% used",
+                detail: nil,
+                tone: .safe
+            ),
+            recentPeaks: CodexUsageInsightRow(
+                title: "Recent peaks",
+                message: "5H 13% · W 70%",
+                detail: nil,
+                tone: .safe
             )
         )
-
-        XCTAssertEqual(title, "W 70%->89% proj.")
-    }
-
-    func testWeeklyOnlyPaceMenuBarShowsWeeklyProjection() {
-        let title = StatusBarLabel.makeTitle(
-            snapshot: makeSnapshot(),
-            isRefreshing: false,
-            hasError: false,
-            displayMode: .pace,
-            showFiveHour: false,
-            showWeekly: true,
-            insights: CodexUsageInsights(
-                weeklyPace: CodexUsageForecast(
-                    message: "Projected 89% by reset",
-                    tone: .caution,
-                    confidence: .volatile,
-                    currentPercent: 70,
-                    projectedPercentAtReset: 89,
-                    paceVariancePercent: -4
-                ),
-                fiveHourPressure: CodexUsageInsightRow(
-                    title: "5-hour pressure",
-                    message: "13% used",
-                    detail: nil,
-                    tone: .safe
-                ),
-                recentPeaks: CodexUsageInsightRow(
-                    title: "Recent peaks",
-                    message: "5H 13% · W 70%",
-                    detail: nil,
-                    tone: .safe
-                )
+        for (showFiveHour, showWeekly, insights, expected) in [
+            (true, true, projection, "W 70%->89% proj."),
+            (false, true, projection, "W 70%->89% proj."),
+            (true, false, paceInsights(evidence: .currentCycle), "5H 13%"),
+        ] as [(Bool, Bool, CodexUsageInsights, String)] {
+            let title = StatusBarLabel.makeTitle(
+                snapshot: makeSnapshot(),
+                isRefreshing: false,
+                hasError: false,
+                displayMode: .pace,
+                showFiveHour: showFiveHour,
+                showWeekly: showWeekly,
+                insights: insights
             )
-        )
 
-        XCTAssertEqual(title, "W 70%->89% proj.")
+            XCTAssertEqual(title, expected, "five hour \(showFiveHour) weekly \(showWeekly)")
+        }
     }
 
-    func testNormalMenuBarImageUsesSeverityDotInTheStableSlot() {
-        let image = StatusBarLabel.menuBarImage(hasError: false, isStale: false, severity: .safe)
-
-        XCTAssertEqual(image.size, StatusBarLabel.imageSlotSize)
-        XCTAssertFalse(image.isTemplate)
-    }
-
-    func testGaugeTakesTheSameSlotWithoutACurrentSeverity() throws {
-        for (error, stale, severity) in [
-            (true, false, CodexQuotaSeverity.risk), (false, true, .risk), (false, false, nil)
-        ] as [(Bool, Bool, CodexQuotaSeverity?)] {
+    func testMenuBarImageIsTheSeverityDotOrTheGaugeInTheSameSlot() throws {
+        for (error, stale, severity, isTemplate) in [
+            (true, false, CodexQuotaSeverity.risk, true), (false, true, .risk, true), (false, false, nil, true),
+            (false, false, .safe, false),
+        ] as [(Bool, Bool, CodexQuotaSeverity?, Bool)] {
+            let row = "error \(error) stale \(stale) severity \(String(describing: severity))"
             let image = StatusBarLabel.menuBarImage(hasError: error, isStale: stale, severity: severity)
-            XCTAssertTrue(image.isTemplate, "error \(error) stale \(stale)")
-            XCTAssertEqual(image.size, StatusBarLabel.imageSlotSize)
+            XCTAssertEqual(image.isTemplate, isTemplate, row)
+            XCTAssertEqual(image.size, StatusBarLabel.imageSlotSize, row)
             // A symbol name that the system does not know would leave the slot empty.
-            let bitmap = try XCTUnwrap(image.tiffRepresentation.flatMap(NSBitmapImageRep.init(data:)))
+            let bitmap = try XCTUnwrap(image.tiffRepresentation.flatMap(NSBitmapImageRep.init(data:)), row)
             let hasInk = (0..<bitmap.pixelsWide).contains { x in
                 (0..<bitmap.pixelsHigh).contains { y in (bitmap.colorAt(x: x, y: y)?.alphaComponent ?? 0) > 0 }
             }
-            XCTAssertTrue(hasInk)
+            XCTAssertTrue(hasInk, row)
         }
     }
 
@@ -328,29 +273,16 @@ final class StatusBarLabelTests: XCTestCase {
         }
     }
 
-    func testSignedOutTitleIsIdentifiable() {
-        let title = StatusBarLabel.makeTitle(
-            snapshot: nil, isRefreshing: false, hasError: false, displayMode: .used,
-            showFiveHour: false, showWeekly: false, insights: nil, isSignedOut: true
-        )
-        XCTAssertEqual(title, "Sign in")
-    }
-
-    func testTitleIsNeverEmptyWithBothDisplaysOffAndNoSnapshot() {
-        let title = StatusBarLabel.makeTitle(
-            snapshot: nil, isRefreshing: false, hasError: false, displayMode: .used,
-            showFiveHour: false, showWeekly: false, insights: nil
-        )
-        XCTAssertEqual(title, "Codexex")
+    func testTitleWithoutASnapshotSaysSignInOrTheAppName() {
+        for (isSignedOut, expected) in [(true, "Sign in"), (false, "Codexex")] {
+            let title = StatusBarLabel.makeTitle(
+                snapshot: nil, isRefreshing: false, hasError: false, displayMode: .used,
+                showFiveHour: false, showWeekly: false, insights: nil, isSignedOut: isSignedOut
+            )
+            XCTAssertEqual(title, expected, "signed out \(isSignedOut)")
+        }
+        // A title of spaces alone is never shown as an empty one.
         XCTAssertEqual(StatusBarLabel.boundedTitle("  "), "Codexex")
-    }
-
-    func testPaceFollowsTheWeeklySwitch() {
-        let title = StatusBarLabel.makeTitle(
-            snapshot: makeSnapshot(), isRefreshing: false, hasError: false, displayMode: .pace,
-            showFiveHour: true, showWeekly: false, insights: paceInsights(evidence: .currentCycle)
-        )
-        XCTAssertEqual(title, "5H 13%")
     }
 
     func testMissingCurrentWeekNeverShowsAnOldProjection() {

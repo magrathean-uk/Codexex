@@ -78,36 +78,27 @@ final class CodexiOSCredentialStoreTests: XCTestCase {
         XCTAssertNil(try CodexiOSPendingAuthStore(backend: backend).load(now: record.expiresAt))
     }
 
-    func testPendingAuthRejectsExcessiveTTL() {
-        let backend = InMemorySecureDataStore()
-        let now = Date(timeIntervalSince1970: 1_800_000_000)
-        let record = CodexiOSPendingAuthRecord(
-            flowID: String(repeating: "f", count: 43),
-            userCode: "ABCD-1234",
-            deviceAuthID: "device-auth",
-            interval: 5,
-            createdAt: now,
-            expiresAt: now.addingTimeInterval(CodexiOSPendingAuthStore.ttl + 60),
-            lastPolledAt: nil
-        )
+    func testPendingAuthRejectsExcessiveTTLAndNonURLSafeFlowID() {
+        let cases: [(name: String, flowID: String, lifetime: TimeInterval)] = [
+            ("excessive TTL", String(repeating: "f", count: 43), CodexiOSPendingAuthStore.ttl + 60),
+            ("non URL-safe flow ID", String(repeating: "f", count: 42) + ".", CodexiOSPendingAuthStore.ttl)
+        ]
 
-        XCTAssertThrowsError(try CodexiOSPendingAuthStore(backend: backend).save(record))
-    }
+        for (name, flowID, lifetime) in cases {
+            let backend = InMemorySecureDataStore()
+            let now = Date(timeIntervalSince1970: 1_800_000_000)
+            let record = CodexiOSPendingAuthRecord(
+                flowID: flowID,
+                userCode: "ABCD-1234",
+                deviceAuthID: "device-auth",
+                interval: 5,
+                createdAt: now,
+                expiresAt: now.addingTimeInterval(lifetime),
+                lastPolledAt: nil
+            )
 
-    func testPendingAuthRejectsNonURLSafeFlowID() {
-        let backend = InMemorySecureDataStore()
-        let now = Date(timeIntervalSince1970: 1_800_000_000)
-        let record = CodexiOSPendingAuthRecord(
-            flowID: String(repeating: "f", count: 42) + ".",
-            userCode: "ABCD-1234",
-            deviceAuthID: "device-auth",
-            interval: 5,
-            createdAt: now,
-            expiresAt: now.addingTimeInterval(CodexiOSPendingAuthStore.ttl),
-            lastPolledAt: nil
-        )
-
-        XCTAssertThrowsError(try CodexiOSPendingAuthStore(backend: backend).save(record))
+            XCTAssertThrowsError(try CodexiOSPendingAuthStore(backend: backend).save(record), name)
+        }
     }
 
     func testCoordinatorSignOutAttemptsPendingDeletionWhenTokenDeletionFailsAndCanRetry() throws {

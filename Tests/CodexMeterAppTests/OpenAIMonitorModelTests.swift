@@ -184,40 +184,28 @@ struct OpenAIMonitorLifecycleTests {
         #expect(monitor.error == OpenAIAPIError.permissionDenied.localizedDescription)
     }
 
-    @Test func enteringPreviewWhileValidationWaitsPreventsPersistence() async {
-        let gate = OpenAIMonitorTestGate()
-        defer { await gate.close() }
-        var saved: OpenAIAPICredential?
-        let monitor = OpenAIMonitorModel(client: OpenAIAPIClient { request in
-            let data = await gate.responseData()
-            return (data, HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!)
-        }, load: { saved }, persist: { saved = $0 }, delete: { saved = nil }, loadConsent: { false }, persistConsent: { _ in })
-        monitor.saveKey("sk-test-fixture", kind: .regular)
-        await gate.waitForRequest()
-        monitor.setPreview(true)
-        await gate.complete()
-        await monitor.waitForPendingRequest()
-        #expect(saved == nil)
-        #expect(!monitor.hasKey)
-        #expect(!monitor.isValidated)
-    }
-
-    @Test func disconnectWhileValidationWaitsPreventsPersistence() async {
-        let gate = OpenAIMonitorTestGate()
-        defer { await gate.close() }
-        var saved: OpenAIAPICredential?
-        let monitor = OpenAIMonitorModel(client: OpenAIAPIClient { request in
-            let data = await gate.responseData()
-            return (data, HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!)
-        }, load: { saved }, persist: { saved = $0 }, delete: { saved = nil }, loadConsent: { false }, persistConsent: { _ in })
-        monitor.saveKey("sk-test-fixture", kind: .regular)
-        await gate.waitForRequest()
-        monitor.disconnect()
-        await gate.complete()
-        await monitor.waitForPendingRequest()
-        #expect(saved == nil)
-        #expect(!monitor.hasKey)
-        #expect(!monitor.isValidated)
+    @Test func leavingWhileValidationWaitsPreventsPersistence() async {
+        let interruptions: [(name: String, interrupt: @MainActor (OpenAIMonitorModel) -> Void)] = [
+            ("entering preview", { $0.setPreview(true) }),
+            ("disconnect", { $0.disconnect() })
+        ]
+        for (name, interrupt) in interruptions {
+            let gate = OpenAIMonitorTestGate()
+            defer { await gate.close() }
+            var saved: OpenAIAPICredential?
+            let monitor = OpenAIMonitorModel(client: OpenAIAPIClient { request in
+                let data = await gate.responseData()
+                return (data, HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!)
+            }, load: { saved }, persist: { saved = $0 }, delete: { saved = nil }, loadConsent: { false }, persistConsent: { _ in })
+            monitor.saveKey("sk-test-fixture", kind: .regular)
+            await gate.waitForRequest()
+            interrupt(monitor)
+            await gate.complete()
+            await monitor.waitForPendingRequest()
+            #expect(saved == nil, "\(name)")
+            #expect(!monitor.hasKey, "\(name)")
+            #expect(!monitor.isValidated, "\(name)")
+        }
     }
 
     @Test func failedKeyDeletionStopsMonitoringAndCanBeRetried() async {

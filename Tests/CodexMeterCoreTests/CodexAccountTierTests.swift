@@ -2,13 +2,6 @@ import XCTest
 @testable import CodexMeterCore
 
 final class CodexAccountTierTests: XCTestCase {
-    func testPlusIsDisplayed() {
-        let account = CodexAccount(authType: "chatGPT", email: "plus@example.com", planType: " plus ")
-
-        XCTAssertEqual(account.tier, .plus)
-        XCTAssertEqual(account.displayPlan, "Plus")
-    }
-
     func testEveryPlanHasTheSameLabelAndTierInBothSpellings() {
         let cases: [(server: String, helper: String, label: String, tier: CodexAccountTier)] = [
             ("free", "Free", "Free", .other),
@@ -35,7 +28,9 @@ final class CodexAccountTierTests: XCTestCase {
             ("edu_plus", "EduPlus", "Edu Plus", .business),
             ("edu_pro", "EduPro", "Edu Pro", .business),
             ("sci", "Sci", "Academic Researchers", .business),
-            ("sci_plus", "SciPlus", "Academic Researchers Plus", .business)
+            ("sci_plus", "SciPlus", "Academic Researchers Plus", .business),
+            // Padding around a plan name is ignored.
+            (" plus ", " Plus ", "Plus", .plus)
         ]
 
         for plan in cases {
@@ -80,66 +75,37 @@ final class CodexAccountTierTests: XCTestCase {
         }
     }
 
-    func testSnapshotShowsReportedFiveHourWindowRegardlessOfPlan() {
-        let limit = CodexLimit(
-            id: "codex",
-            rawLimitName: nil,
-            bucket: .codex,
-            primary: CodexQuotaWindow(usedPercent: 20, windowDurationMinutes: 300, resetsAt: nil),
-            secondary: nil
-        )
+    func testASingleTaggedWindowKeepsItsDurationWhateverThePlan() {
+        let cases: [(used: Double, minutes: Int, isFiveHour: Bool, isWeekly: Bool)] = [
+            (20, 300, true, false),
+            (20, 10_080, false, true),
+            (40, 10_080, false, true)
+        ]
 
-        for planType in ["PLUS", "PRO", "Business", "unknown"] {
-            let snapshot = CodexSnapshot(
-                capturedAt: .distantPast,
-                executablePath: "test",
-                account: CodexAccount(authType: "chatGPT", email: nil, planType: planType),
-                limits: [limit]
+        for row in cases {
+            let limit = CodexLimit(
+                id: "codex",
+                rawLimitName: nil,
+                bucket: .codex,
+                primary: CodexQuotaWindow(usedPercent: row.used, windowDurationMinutes: row.minutes, resetsAt: nil),
+                secondary: nil
             )
-            XCTAssertTrue(snapshot.showsFiveHourLimit, planType)
+            let name = "\(row.used)% of \(row.minutes) minutes"
+
+            XCTAssertEqual(limit.fiveHourWindow != nil, row.isFiveHour, name)
+            XCTAssertEqual(limit.weeklyWindow != nil, row.isWeekly, name)
+
+            // A five-hour window is shown when it is reported and never invented, for every plan.
+            for planType in ["PLUS", "PRO", "Business", "unknown"] {
+                let snapshot = CodexSnapshot(
+                    capturedAt: .distantPast,
+                    executablePath: "test",
+                    account: CodexAccount(authType: "chatGPT", email: nil, planType: planType),
+                    limits: [limit]
+                )
+                XCTAssertEqual(snapshot.showsFiveHourLimit, row.isFiveHour, "\(name), \(planType)")
+            }
         }
-    }
-
-    func testSnapshotDoesNotInventFiveHourWindowWhenOnlyWeeklyIsReported() {
-        let weekly = CodexLimit(
-            id: "codex",
-            rawLimitName: nil,
-            bucket: .codex,
-            primary: CodexQuotaWindow(usedPercent: 20, windowDurationMinutes: 10_080, resetsAt: nil),
-            secondary: nil
-        )
-
-        for planType in ["PLUS", "PRO", "Business", "unknown"] {
-            let snapshot = CodexSnapshot(
-                capturedAt: .distantPast,
-                executablePath: "test",
-                account: CodexAccount(authType: "chatGPT", email: nil, planType: planType),
-                limits: [weekly]
-            )
-            XCTAssertFalse(snapshot.showsFiveHourLimit, planType)
-        }
-    }
-
-    func testTaggedSingleWindowIsNotMislabelledAsAnotherDuration() {
-        let fiveHourOnly = CodexLimit(
-            id: "codex",
-            rawLimitName: nil,
-            bucket: .codex,
-            primary: CodexQuotaWindow(usedPercent: 20, windowDurationMinutes: 300, resetsAt: nil),
-            secondary: nil
-        )
-        let weeklyOnly = CodexLimit(
-            id: "codex",
-            rawLimitName: nil,
-            bucket: .codex,
-            primary: CodexQuotaWindow(usedPercent: 40, windowDurationMinutes: 10_080, resetsAt: nil),
-            secondary: nil
-        )
-
-        XCTAssertNotNil(fiveHourOnly.fiveHourWindow)
-        XCTAssertNil(fiveHourOnly.weeklyWindow)
-        XCTAssertNil(weeklyOnly.fiveHourWindow)
-        XCTAssertNotNil(weeklyOnly.weeklyWindow)
     }
 }
 

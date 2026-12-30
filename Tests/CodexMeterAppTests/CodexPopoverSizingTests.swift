@@ -4,18 +4,14 @@ import AppKit
 
 @MainActor
 final class CodexPopoverSizingTests: XCTestCase {
-    func testHeightClampsToMaxHeight() {
-        XCTAssertEqual(
-            CodexPopoverSizing.height(fittingHeight: 900.2, maxHeight: 640),
-            640
-        )
-    }
-
-    func testHeightRoundsFittingHeightUp() {
-        XCTAssertEqual(
-            CodexPopoverSizing.height(fittingHeight: 512.2, maxHeight: 640),
-            513
-        )
+    func testHeightRoundsFittingHeightUpAndClampsToMaxHeight() {
+        for (fittingHeight, height) in [(900.2, 640), (512.2, 513)] as [(CGFloat, CGFloat)] {
+            XCTAssertEqual(
+                CodexPopoverSizing.height(fittingHeight: fittingHeight, maxHeight: 640),
+                height,
+                "fitting height \(fittingHeight)"
+            )
+        }
     }
 
     func testClampedPreferredHeightRespectsPopupMaxHeight() {

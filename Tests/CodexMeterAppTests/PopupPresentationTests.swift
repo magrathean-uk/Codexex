@@ -55,28 +55,21 @@ final class PopupPresentationTests: XCTestCase {
         XCTAssertEqual(summary?.title, "Too early")
     }
 
-    func testSummaryIgnoresFiveHourPressureWhenHidden() {
-        let summary = PopupPresentation.summary(
-            snapshot: makeSnapshot(),
-            insights: makeFiveHourPressureInsights(),
-            showFiveHour: false
-        )
+    func testSummaryCountsFiveHourPressureOnlyWhileFiveHourIsShown() {
+        for (showFiveHour, severity, message, label) in [
+            (false, .safe, "You are on track for this cycle.", "Weekly forecast"),
+            (true, .risk, "Short-term pressure is unusually high.", "5-hour pressure"),
+        ] as [(Bool, CodexQuotaSeverity, String, String)] {
+            let summary = PopupPresentation.summary(
+                snapshot: makeSnapshot(),
+                insights: makeFiveHourPressureInsights(),
+                showFiveHour: showFiveHour
+            )
 
-        XCTAssertEqual(summary?.severity, .safe)
-        XCTAssertEqual(summary?.message, "You are on track for this cycle.")
-        XCTAssertEqual(summary?.supportingLabel, "Weekly forecast")
-    }
-
-    func testSummaryRestoresFiveHourPressureWhenEnabled() {
-        let summary = PopupPresentation.summary(
-            snapshot: makeSnapshot(),
-            insights: makeFiveHourPressureInsights(),
-            showFiveHour: true
-        )
-
-        XCTAssertEqual(summary?.severity, .risk)
-        XCTAssertEqual(summary?.message, "Short-term pressure is unusually high.")
-        XCTAssertEqual(summary?.supportingLabel, "5-hour pressure")
+            XCTAssertEqual(summary?.severity, severity, "five hour \(showFiveHour)")
+            XCTAssertEqual(summary?.message, message, "five hour \(showFiveHour)")
+            XCTAssertEqual(summary?.supportingLabel, label, "five hour \(showFiveHour)")
+        }
     }
 
     func testSummaryUsesCompactForecastInsteadOfRepeatingCurrentUsage() {

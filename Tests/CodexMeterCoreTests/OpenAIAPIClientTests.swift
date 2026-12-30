@@ -87,35 +87,25 @@ struct OpenAIAPIClientTests {
         #expect(report.costStart == Date(timeIntervalSince1970: 1_799_884_800))
         #expect(report.end == Date(timeIntervalSince1970: 1_800_000_000))
     }
-    @Test func missingOrEmptyPaginationCursorFailsOnTheFirstRequest() async {
-        for paging in [#""has_more":true"#, #""has_more":true,"next_page":null"#, #""has_more":true,"next_page":"""#] {
+    @Test func paginationThatCannotFinishFailsTheReport() async {
+        // `paging` gets the number of requests sent so far.
+        let cases: [(name: String, paging: @Sendable (Int) -> String, expected: OpenAIAPIError, requests: Int)] = [
+            ("missing cursor", { _ in #""has_more":true"# }, .malformedResponse, 1),
+            ("null cursor", { _ in #""has_more":true,"next_page":null"# }, .malformedResponse, 1),
+            ("empty cursor", { _ in #""has_more":true,"next_page":"""# }, .malformedResponse, 1),
+            ("repeated cursor", { _ in #""has_more":true,"next_page":"repeated""# }, .malformedResponse, 2),
+            ("endless unique cursors", { #""has_more":true,"next_page":"page-\#($0)""# }, .paginationLimit, 10)
+        ]
+        for (name, paging, expected, requests) in cases {
             let sent = RequestLog()
             let client = OpenAIAPIClient { request in
                 await sent.append(request)
-                return (Data("{\"data\":[],\(paging)}".utf8), Self.response(request))
+                let count = await sent.requests.count
+                return (Data("{\"data\":[],\(paging(count))}".utf8), Self.response(request))
             }
-            await #expect(throws: OpenAIAPIError.malformedResponse) { try await client.report(key: "sk-test-fixture") }
-            #expect(await sent.requests.count == 1)
+            await #expect(throws: expected, "\(name)") { try await client.report(key: "sk-test-fixture") }
+            #expect(await sent.requests.count == requests, "\(name)")
         }
-    }
-    @Test func repeatedPaginationCursorFailsOnTheSecondRequest() async {
-        let sent = RequestLog()
-        let client = OpenAIAPIClient { request in
-            await sent.append(request)
-            return (Data(#"{"data":[],"has_more":true,"next_page":"repeated"}"#.utf8), Self.response(request))
-        }
-        await #expect(throws: OpenAIAPIError.malformedResponse) { try await client.report(key: "sk-test-fixture") }
-        #expect(await sent.requests.count == 2)
-    }
-    @Test func endlessUniquePaginationCursorsStopAtTheLimit() async {
-        let sent = RequestLog()
-        let client = OpenAIAPIClient { request in
-            await sent.append(request)
-            let next = await sent.requests.count
-            return (Data("{\"data\":[],\"has_more\":true,\"next_page\":\"page-\(next)\"}".utf8), Self.response(request))
-        }
-        await #expect(throws: OpenAIAPIError.paginationLimit) { try await client.report(key: "sk-test-fixture") }
-        #expect(await sent.requests.count == 10)
     }
     @Test func reportAddsUpEveryPage() async throws {
         let client = OpenAIAPIClient { request in
