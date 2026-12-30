@@ -44,6 +44,29 @@ bash Scripts/check-codexex-companions.sh
 
 There is no linter or formatter configuration. CI covers code scanning only, so a green pull request does not show that the apps build or that their tests pass.
 
+## Which tests a change needs
+
+While you work, run only the tests of the part that you change: `swift test` with one `--filter` for each name in the table. A filter matches class names, not file names. For an iOS class, add `-only-testing:CodexMeteriOSTests/<class>` to the Xcode command above. Run everything once before the merge, and at once after a change to `project.yml`, `Package.swift` or a file that the table does not name.
+
+| Changed | `swift test` filters | Also |
+|---|---|---|
+| Wording, colour, font or spacing of a view | none | A build and a look at the view |
+| Popup | `PopupPresentation`, `PopupAllowance`, `CodexPopup`, `CodexPopover`, `PopupAppKitButton` | |
+| Menu bar title and tooltip | `StatusBarLabelTests`, `StatusMenuPreviewTests` | |
+| Settings and Welcome on the Mac | `CodexAppSettingsTests`, `SettingsDesignRenderTests` | |
+| `CodexMenuBarModel`, `CodexAuth…`, `CodexRefresh…`, `CodexexTelemetry` | `CodexMenuBarModel`, `CodexAuth`, `CodexRefresh`, `MacLifecycleAndSourceTests`, `CodexInterruptedReset` | |
+| History and forecast | `History`, `CodexUsageInsightsTests`, `CodexForecastAndAllowanceToneTests` | `CodexiOSUsageHistoryStoreTests` |
+| Notices | `CodexQuotaNotificationPlannerTests`, `Reminder` | `CodexiOSQuotaNotificationTests` |
+| Local activity (`CodexLocal…`) | `CodexLocal` | |
+| OpenAI API key and balance (`OpenAI…`) | `OpenAI` | An iOS build |
+| Widget and Live Activity data in core | `MonitoringWidget`, `DiscreetAndSurface`, `CodexLiveActivity` | `CodexiOSWidgetTests` |
+| Sign-in, tokens, quota requests and any other file in core | `CodexMeterCoreTests` | `CodexexXPCServiceTests`, `CodexiOSServiceTests`, `CodexiOSCredentialStoreTests` |
+| `CodexXPCClient`, `Sources/CodexexXPCService/` | `CodexXPCClient` | `CodexexXPCServiceTests` |
+| `Sources/CodexMeteriOS/` | none | The iOS class with the name of the file; for `CodexiOSModel` every class that starts with it |
+| `Sources/CodexMeterWidgets/`, `Sources/CodexDesign/` | none | An iOS build and a look at the picture |
+
+A fix of real behaviour brings a test, as a new row of an existing table where one fits. A change of wording, colour or layout brings none, unless the words keep an unavailable or a sample reading from being taken for a real one.
+
 ## What must stay true
 
 - Keep the reported usage window, the time a reading was taken and the account it belongs to visible through parsing, storage and display. People plan their work around these numbers, and a number without them can be wrong without looking wrong.
