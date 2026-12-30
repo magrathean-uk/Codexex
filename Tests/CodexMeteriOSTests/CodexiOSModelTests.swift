@@ -39,6 +39,15 @@ final class CodexiOSModelTests: XCTestCase {
         XCTAssertEqual(snapshot.codexLimit?.weeklyWindow?.percentText(.left), "32%")
     }
 
+    func testModelStartsByCheckingSavedAccount() {
+        let model = CodexiOSModel.forTests()
+
+        XCTAssertTrue(model.isCheckingSavedAccount)
+        XCTAssertFalse(model.isSignedIn)
+        XCTAssertNil(model.snapshot)
+        XCTAssertEqual(model.statusMessage, "Checking saved account.")
+    }
+
     func testStoredPreviewModeIsSeededBeforeAsynchronousStart() {
         let defaults = makeDefaults()
         defaults.set(true, forKey: CodexiOSSettingsKeys.hasCompletedOnboarding)
